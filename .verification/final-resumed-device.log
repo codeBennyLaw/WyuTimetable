@@ -1,0 +1,137 @@
+INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictAcrossWeeksAndReadOnlyFallback
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictReopenRebuildAndRawPreservation
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=dockSceneCapsuleAndLabelsAreOrderedSiblings
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=fabEightDirectionDragDoesNotMoveOrChangeWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=styledButtonTapDragCancelGlowAndParentScroll
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictCardTransitionKeepsSourceIdentity
+INSTRUMENTATION_STATUS_CODE: 1
+
+FAIL conflictCardTransitionKeepsSourceIdentity
+java.util.concurrent.ExecutionException: java.lang.IllegalStateException: Check failed.
+	at java.util.concurrent.FutureTask.report(FutureTask.java:122)
+	at java.util.concurrent.FutureTask.get(FutureTask.java:191)
+	at cn.wyu.timetable.DeviceRegressionRunner.onMain(DeviceRegressionRunner.kt:900)
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition(DeviceRegressionRunner.kt:594)
+	at cn.wyu.timetable.DeviceRegressionRunner.access$conflictCardTransition(DeviceRegressionRunner.kt:64)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner.onStart(DeviceRegressionRunner.kt:124)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2597)
+Caused by: java.lang.IllegalStateException: Check failed.
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition$lambda$123(DeviceRegressionRunner.kt:599)
+	at cn.wyu.timetable.DeviceRegressionRunner.$r8$lambda$D_HiW3IunyhwJHaspYbM-JoGCLE(Unknown Source:0)
+	at cn.wyu.timetable.DeviceRegressionRunner$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+	at cn.wyu.timetable.DeviceRegressionRunner.onMain$lambda$170(DeviceRegressionRunner.kt:898)
+	at cn.wyu.timetable.DeviceRegressionRunner.$r8$lambda$Oquue7S0H4RDDBFOu5S00NxosqE(Unknown Source:0)
+	at cn.wyu.timetable.DeviceRegressionRunner$$ExternalSyntheticLambda62.call(D8$$SyntheticClass:0)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:317)
+	at android.app.Instrumentation$SyncRunnable.run(Instrumentation.java:2616)
+	at android.os.Handler.handleCallback(Handler.java:995)
+	at android.os.Handler.dispatchMessage(Handler.java:103)
+	at android.os.Looper.loopOnce(Looper.java:248)
+	at android.os.Looper.loop(Looper.java:338)
+	at android.app.ActivityThread.main(ActivityThread.java:9067)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+
+INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=fabTapStillReturnsToCurrentWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=runtimeShaderSamplesMovingSceneRatherThanFallback
+INSTRUMENTATION_STATUS_CODE: 1
+
+OPTICAL initialActiveGlassSurfaces=3, api=36
+
+OPTICAL active=3, movingSceneMeanRgbDelta=130.0552526354053, changedFraction=0.9954198473282443
+
+OPTICAL shaderVsFallbackMeanRgbDelta=20.497491821155943, changedFraction=1.0
+
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+.
+PASS conflictAcrossWeeksAndReadOnlyFallback
+PASS conflictReopenRebuildAndRawPreservation
+PASS dockSceneCapsuleAndLabelsAreOrderedSiblings
+PASS dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+PASS fabEightDirectionDragDoesNotMoveOrChangeWeek
+PASS styledButtonTapDragCancelGlowAndParentScroll
+FAIL conflictCardTransitionKeepsSourceIdentity
+java.util.concurrent.ExecutionException: java.lang.IllegalStateException: Check failed.
+	at java.util.concurrent.FutureTask.report(FutureTask.java:122)
+	at java.util.concurrent.FutureTask.get(FutureTask.java:191)
+	at cn.wyu.timetable.DeviceRegressionRunner.onMain(DeviceRegressionRunner.kt:900)
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition(DeviceRegressionRunner.kt:594)
+	at cn.wyu.timetable.DeviceRegressionRunner.access$conflictCardTransition(DeviceRegressionRunner.kt:64)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner.onStart(DeviceRegressionRunner.kt:124)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2597)
+Caused by: java.lang.IllegalStateException: Check failed.
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition$lambda$123(DeviceRegressionRunner.kt:599)
+	at cn.wyu.timetable.DeviceRegressionRunner.$r8$lambda$D_HiW3IunyhwJHaspYbM-JoGCLE(Unknown Source:0)
+	at cn.wyu.timetable.DeviceRegressionRunner$$ExternalSyntheticLambda1.invoke(D8$$SyntheticClass:0)
+	at cn.wyu.timetable.DeviceRegressionRunner.onMain$lambda$170(DeviceRegressionRunner.kt:898)
+	at cn.wyu.timetable.DeviceRegressionRunner.$r8$lambda$Oquue7S0H4RDDBFOu5S00NxosqE(Unknown Source:0)
+	at cn.wyu.timetable.DeviceRegressionRunner$$ExternalSyntheticLambda62.call(D8$$SyntheticClass:0)
+	at java.util.concurrent.FutureTask.run(FutureTask.java:317)
+	at android.app.Instrumentation$SyncRunnable.run(Instrumentation.java:2616)
+	at android.os.Handler.handleCallback(Handler.java:995)
+	at android.os.Handler.dispatchMessage(Handler.java:103)
+	at android.os.Looper.loopOnce(Looper.java:248)
+	at android.os.Looper.loop(Looper.java:338)
+	at android.app.ActivityThread.main(ActivityThread.java:9067)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)
+
+PASS fabTapStillReturnsToCurrentWeek
+OPTICAL initialActiveGlassSurfaces=3, api=36
+OPTICAL active=3, movingSceneMeanRgbDelta=130.0552526354053, changedFraction=0.9954198473282443
+OPTICAL shaderVsFallbackMeanRgbDelta=20.497491821155943, changedFraction=1.0
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+PASS runtimeShaderSamplesMovingSceneRatherThanFallback
+
+9 tests, 1 failures
+

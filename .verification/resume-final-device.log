@@ -1,0 +1,99 @@
+INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictAcrossWeeksAndReadOnlyFallback
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictReopenRebuildAndRawPreservation
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=dockSceneCapsuleAndLabelsAreOrderedSiblings
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=fabEightDirectionDragDoesNotMoveOrChangeWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=styledButtonTapDragCancelGlowAndParentScroll
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=conflictCardTransitionKeepsSourceIdentity
+INSTRUMENTATION_STATUS_CODE: 1
+
+FAIL conflictCardTransitionKeepsSourceIdentity
+java.lang.IllegalStateException: Timed out waiting for conflict transition intermediate frame
+	at cn.wyu.timetable.DeviceRegressionRunner.await(DeviceRegressionRunner.kt:894)
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition(DeviceRegressionRunner.kt:575)
+	at cn.wyu.timetable.DeviceRegressionRunner.access$conflictCardTransition(DeviceRegressionRunner.kt:64)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner.onStart(DeviceRegressionRunner.kt:124)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2597)
+
+INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=8
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=fabTapStillReturnsToCurrentWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=9
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=9
+INSTRUMENTATION_STATUS: test=runtimeShaderSamplesMovingSceneRatherThanFallback
+INSTRUMENTATION_STATUS_CODE: 1
+
+OPTICAL initialActiveGlassSurfaces=3, api=36
+
+OPTICAL active=3, movingSceneMeanRgbDelta=130.0552526354053, changedFraction=0.9954198473282443
+
+OPTICAL shaderVsFallbackMeanRgbDelta=20.497491821155943, changedFraction=1.0
+
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+.
+PASS conflictAcrossWeeksAndReadOnlyFallback
+PASS conflictReopenRebuildAndRawPreservation
+PASS dockSceneCapsuleAndLabelsAreOrderedSiblings
+PASS dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+PASS fabEightDirectionDragDoesNotMoveOrChangeWeek
+PASS styledButtonTapDragCancelGlowAndParentScroll
+FAIL conflictCardTransitionKeepsSourceIdentity
+java.lang.IllegalStateException: Timed out waiting for conflict transition intermediate frame
+	at cn.wyu.timetable.DeviceRegressionRunner.await(DeviceRegressionRunner.kt:894)
+	at cn.wyu.timetable.DeviceRegressionRunner.conflictCardTransition(DeviceRegressionRunner.kt:575)
+	at cn.wyu.timetable.DeviceRegressionRunner.access$conflictCardTransition(DeviceRegressionRunner.kt:64)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner$onStart$tests$7.invoke(DeviceRegressionRunner.kt:105)
+	at cn.wyu.timetable.DeviceRegressionRunner.onStart(DeviceRegressionRunner.kt:124)
+	at android.app.Instrumentation$InstrumentationThread.run(Instrumentation.java:2597)
+
+PASS fabTapStillReturnsToCurrentWeek
+OPTICAL initialActiveGlassSurfaces=3, api=36
+OPTICAL active=3, movingSceneMeanRgbDelta=130.0552526354053, changedFraction=0.9954198473282443
+OPTICAL shaderVsFallbackMeanRgbDelta=20.497491821155943, changedFraction=1.0
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+PASS runtimeShaderSamplesMovingSceneRatherThanFallback
+
+9 tests, 1 failures
+

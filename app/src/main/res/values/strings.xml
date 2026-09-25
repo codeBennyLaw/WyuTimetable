@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">五邑课表</string>
+    <string name="widget_week_desc">按星期分组展示本周课表</string>
+    <string name="widget_upcoming_desc">展示今天和明天尚未开始的课程</string>
+</resources>

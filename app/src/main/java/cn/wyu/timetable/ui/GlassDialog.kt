@@ -1,0 +1,240 @@
+package cn.wyu.timetable.ui
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+/** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
+object GlassDialog {
+
+    private const val MAX_WIDTH_RATIO = 0.92f
+    private const val MAX_HEIGHT_RATIO = 0.62f
+    private const val MAX_CONTENT_RATIO = 0.46f
+
+    fun show(
+        activity: Activity,
+        title: String,
+        message: CharSequence? = null,
+        content: View? = null,
+        positive: String? = null,
+        onPositive: (() -> Unit)? = null,
+        negative: String? = "取消",
+        neutral: String? = null,
+        onNeutral: (() -> Unit)? = null,
+        neutralColor: Int? = null
+    ): Dialog {
+        val context = activity
+        val metrics = context.resources.displayMetrics
+        val maxWidth = (metrics.widthPixels * MAX_WIDTH_RATIO).toInt()
+        val maxHeight = (metrics.heightPixels * MAX_HEIGHT_RATIO).toInt()
+        val minWidth = Glass.dp(context, 248)
+
+        val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val glass: ViewGroup = if (Glass.canGlass()) {
+            LiquidGlassView(context).apply {
+                GlassMaterial.applyDialog(this, context, cornerDp = 28)
+    // 实时玻璃已提供表面，避免叠加不透明遮罩。
+                background = null
+            }
+        } else {
+            FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
+        }
+
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), Glass.dp(context, 10))
+            background = GradientDrawable().apply {
+    // 保持面板透明，让玻璃折射和窗口模糊可见。
+                setColor(ContextCompat.getColor(context, R.color.dialog_surface))
+                cornerRadius = Glass.dp(context, 28).toFloat()
+            }
+        }
+        column.addView(TextView(context).apply {
+            text = title
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+        })
+        if (message != null) {
+            column.addView(TextView(context).apply {
+                text = message
+                textSize = 14f
+                setPadding(0, Glass.dp(context, 10), 0, 0)
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+            })
+        }
+        var scroller: ScrollView? = null
+        val contentView = content
+        if (contentView != null) {
+            val view = ScrollView(context).apply {
+                addView(contentView)
+                isFillViewport = false
+            }
+            scroller = view
+            column.addView(view, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Glass.dp(context, 8)
+            })
+        }
+
+        val buttons = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, Glass.dp(context, 8), 0, 0)
+        }
+        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null) {
+            buttons.addView(TextView(context).apply {
+                text = label
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(Glass.dp(context, 18), Glass.dp(context, 11), Glass.dp(context, 18), Glass.dp(context, 11))
+                setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
+                background = ContextCompat.getDrawable(context, R.drawable.glass_button)
+                setOnClickListener {
+                    dismissAnimated(dialog, glass)
+                    onClick?.invoke()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = Glass.dp(context, 8)
+            })
+        }
+        neutral?.let { action(it, false, onNeutral, neutralColor) }
+        negative?.let { action(it, false, null) }
+        positive?.let { action(it, true, onPositive) }
+        column.addView(buttons)
+
+        glass.addView(column, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    // 窗口铺满屏幕，保证采样坐标与 Activity 对齐。
+
+        fun adapt() {
+    // 按内容列测量弹窗，避免使用玻璃视图的规格尺寸。
+            column.measure(
+                View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
+            )
+            val width = column.measuredWidth.coerceIn(minWidth, maxWidth)
+            val height = column.measuredHeight.coerceAtMost(maxHeight)
+            val params = glass.layoutParams as? FrameLayout.LayoutParams ?: return
+            if (params.width != width || params.height != height) {
+                params.width = width
+                params.height = height
+                glass.layoutParams = params
+            }
+        }
+
+        val outer = FrameLayout(context).apply {
+    // 点击外部区域关闭弹窗。
+            setOnClickListener { dismissAnimated(dialog, glass) }
+        }
+    // 弹窗内部点击不向下传递。
+        glass.isClickable = true
+        outer.addView(glass, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER))
+
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(outer)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.32f)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+    // 同时模糊 Activity 背景和玻璃表面。
+                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                setBackgroundBlurRadius(Glass.dp(context, 28))
+            }
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT
+        )
+    // 挂载后绑定，确保渲染器取得正确坐标。
+        Glass.bindToScene(glass)
+        glass.invalidate()
+        adapt()
+    // 长列表限制高度并允许滚动。
+        scroller?.let { view ->
+            contentView?.post {
+                val cap = (metrics.heightPixels * MAX_CONTENT_RATIO).toInt()
+                val desired = minOf(contentView.measuredHeight, cap)
+                val params = view.layoutParams as? LinearLayout.LayoutParams ?: return@post
+                if (desired > 0 && params.height != desired) {
+                    params.height = desired
+                    view.layoutParams = params
+                    view.requestLayout()
+                    adapt()
+                }
+            }
+        }
+    // 弹窗放大进入，背景保持不动。
+        glass.alpha = 0f
+        glass.scaleX = 0.93f
+        glass.scaleY = 0.93f
+        glass.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(300L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
+            .start()
+        return dialog
+    }
+
+/** 淡出面板后关闭，避免突兀消失。 */
+    private fun dismissAnimated(dialog: Dialog, panel: View) {
+        if (!dialog.isShowing) return
+        panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f)
+            .setDuration(190L)
+            .withEndAction { runCatching { dialog.dismiss() } }
+            .start()
+    }
+
+/** 以玻璃行显示单选列表。 */
+    fun showList(
+        activity: Activity,
+        title: String,
+        items: List<String>,
+        onPick: (Int) -> Unit
+    ): Dialog {
+        val context = activity
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        var dialog: Dialog? = null
+        items.forEachIndexed { index, label ->
+            column.addView(TextView(context).apply {
+                text = label
+                textSize = 15f
+                setPadding(Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 14), Glass.dp(context, 12))
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+                background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+                setOnClickListener {
+                    dialog?.dismiss()
+                    onPick(index)
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Glass.dp(context, 2)
+            })
+        }
+        dialog = show(activity, title, content = column, negative = "取消")
+        return dialog
+    }
+}

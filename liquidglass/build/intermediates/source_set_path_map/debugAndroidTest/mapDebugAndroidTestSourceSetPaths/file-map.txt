@@ -1,0 +1,7 @@
+com.qmdeve.liquidglass.test.liquidglass-core-1.1.0-0 C:\Users\Benny\.gradle\caches\8.11.1\transforms\29408dc1326e210809fe6771045d5ef4\transformed\core-1.1.0\res
+com.qmdeve.liquidglass.test.liquidglass-dynamicanimation-1.1.0-1 C:\Users\Benny\.gradle\caches\8.11.1\transforms\764f8ff5d1a8e5c031ca14cae6d6d8ea\transformed\dynamicanimation-1.1.0\res
+com.qmdeve.liquidglass.test.liquidglass-androidTest-2 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\generated\res\resValues\androidTest\debug
+com.qmdeve.liquidglass.test.liquidglass-mergeDebugAndroidTestResources-3 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\incremental\debugAndroidTest\mergeDebugAndroidTestResources\merged.dir
+com.qmdeve.liquidglass.test.liquidglass-mergeDebugAndroidTestResources-4 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\incremental\debugAndroidTest\mergeDebugAndroidTestResources\stripped.dir
+com.qmdeve.liquidglass.test.liquidglass-debugAndroidTest-5 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\merged_res\debugAndroidTest\mergeDebugAndroidTestResources
+com.qmdeve.liquidglass.test.liquidglass-debug-6 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\packaged_res\debug\packageDebugResources

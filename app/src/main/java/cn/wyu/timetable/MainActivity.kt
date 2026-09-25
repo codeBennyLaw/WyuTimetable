@@ -1,0 +1,450 @@
+package cn.wyu.timetable
+
+import android.animation.ValueAnimator
+import android.content.res.Configuration
+import android.content.res.Resources
+import android.graphics.Color
+import android.os.Bundle
+import android.util.Log
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
+import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.SettingsPage
+import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.TimetablePage
+import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.widget.WidgetUpdater
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 双页外壳：课表页和设置页。 */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var scene: FrameLayout
+    private lateinit var content: FrameLayout
+    private lateinit var pill: BottomPillBar
+    private lateinit var rootView: FrameLayout
+    private lateinit var statusBarScrim: android.view.View
+    private var timetablePage: TimetablePage? = null
+    private var settingsPage: SettingsPage? = null
+    private var tab = BottomPillBar.Tab.TIMETABLE
+    private var displayedNight = false
+    private var themeAnimator: ValueAnimator? = null
+    private var animatingToNight: Boolean? = null
+    private var deferredThemeTarget: Boolean? = null
+    private var bottomInset = 0
+    private var notificationPermissionGranted: (() -> Unit)? = null
+    private val notificationPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val resume = notificationPermissionGranted
+        notificationPermissionGranted = null
+        if (granted) resume?.invoke()
+        else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private val refreshExecutor = Executors.newSingleThreadExecutor()
+    private val refreshQueued = AtomicBoolean(false)
+    private val refreshRequested = AtomicBoolean(false)
+
+/** 合并数据通知，后台执行仓库和提醒任务。 */
+    private val dataChanged: () -> Unit = { scheduleDataRefresh() }
+
+    private fun scheduleDataRefresh() {
+        refreshRequested.set(true)
+        runOnUiThread { timetablePage?.refresh() }
+        if (!refreshQueued.compareAndSet(false, true)) return
+        refreshExecutor.execute {
+            try {
+                do {
+                    refreshRequested.set(false)
+                    runCatching { rescheduleReminders() }
+                    runCatching { WidgetUpdater.updateAll(this) }
+                    runCatching { WidgetUpdater.scheduleMidnight(this) }
+                    runCatching { LiveNotificationManager.refresh(this) }
+                } while (refreshRequested.get())
+            } finally {
+                refreshQueued.set(false)
+                if (refreshRequested.get()) scheduleDataRefresh()
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // 启动失败时显示原因，避免应用出现空白页。
+        runCatching { buildUi() }.onFailure { showStartupError(it) }
+        if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_TAB, if (tab == BottomPillBar.Tab.SETTINGS) TAB_SETTINGS else TAB_TIMETABLE)
+    }
+
+    private fun configureSystemBars(night: Boolean = isNight(resources.configuration)) {
+        val statusBarColor = if (::palette.isInitialized) {
+            palette.color(R.color.app_bg, 1f, night, night)
+        } else {
+            if (night) 0xFF101418.toInt() else 0xFFF5F7FA.toInt()
+        }
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (::statusBarScrim.isInitialized) statusBarScrim.setBackgroundColor(statusBarColor)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !night
+        controller.isAppearanceLightNavigationBars = !night
+        window.decorView.post {
+            window.statusBarColor = Color.TRANSPARENT
+            if (::statusBarScrim.isInitialized) statusBarScrim.setBackgroundColor(statusBarColor)
+            controller.isAppearanceLightStatusBars = !night
+            controller.isAppearanceLightNavigationBars = !night
+        }
+    }
+
+    private fun buildUi() {
+        AppCore.init(this)
+        palette = ThemePalette(this)
+        displayedNight = isNight(resources.configuration)
+        configureSystemBars()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+        }
+        rootView = root
+        // 玻璃采样源放在底栏下方，避免递归采样。
+        scene = FrameLayout(this).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+        }
+        scene.addView(android.view.View(this).apply {
+            setBackgroundResource(R.drawable.app_background)
+        }, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        content = FrameLayout(this).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+        }
+        scene.addView(content, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(scene, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // Android 15 状态栏由内容层绘制不透明背景。
+        statusBarScrim = android.view.View(this).apply {
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(statusBarScrim, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, 0).apply { gravity = Gravity.TOP })
+        // 透明容器隔离底栏渲染器和页面采样源。
+        val dockScene = FrameLayout(this)
+        root.addView(dockScene, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        pill = BottomPillBar(this)
+        // 底部居中放置紧凑底栏，选中液滴允许上下溢出。
+        dockScene.addView(pill, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, Glass.dp(this, 52)).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        })
+        // 液滴和文字作为兄弟层放在底栏上方，避免溢出被裁剪。
+        pill.attachOverlays(root, Glass.dp(this, 14))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            content.setPadding(0, bars.top, 0, 0)
+            statusBarScrim.updateLayoutParams<FrameLayout.LayoutParams> { height = bars.top }
+            bottomInset = bars.bottom
+            val dockMargin = bottomInset + Glass.dp(this@MainActivity, 14)
+            pill.updateLayoutParams<FrameLayout.LayoutParams> {
+                bottomMargin = dockMargin
+            }
+            pill.alignOverlays(dockMargin)
+        // 按钮与底栏使用相同底部偏移。
+            timetablePage?.alignWithDock(bottomInset)
+            settingsPage?.alignWithDock(bottomInset)
+            insets
+        }
+        setContentView(root)
+        Glass.setScene(scene)
+        // 底栏采样页面，液滴采样已绘制底栏，避免循环依赖。
+        pill.bindContent(scene, dockScene)
+        pill.onTab = { show(it) }
+        AppCore.session.onReLoginNeeded = { name ->
+            runOnUiThread {
+                runCatching {
+                    show(BottomPillBar.Tab.SETTINGS)
+                    settingsPage?.prefill(name)
+                }
+            }
+        }
+        AppCore.syncEngine.afterSync = { semester ->
+        // 冲突计算在同步线程执行，弹窗回到主线程显示。
+            dataChanged()
+            val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
+            if (hasConflicts) runOnUiThread {
+                if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                    this, "该学期有课程冲突",
+                    message = "点击课程卡片右下角可切换。",
+                    positive = "知道了", negative = null
+                )
+            }
+        }
+        AppCore.syncEngine.afterBatchSync = { semesters ->
+            dataChanged()
+            val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
+            if (conflicts.isNotEmpty()) {
+                val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                        this, "有 ${conflicts.size} 个学期存在课程冲突",
+                        message = conflicts.joinToString("\n") { labels[it] ?: it },
+                        positive = "知道了", negative = null
+                    )
+                }
+            }
+        }
+        show(BottomPillBar.Tab.TIMETABLE)
+        scheduleDataRefresh()
+    }
+
+    private fun show(target: BottomPillBar.Tab) {
+        val from = tab
+        tab = target
+        pill.select(target)
+        val previous = if (content.childCount > 0) content.getChildAt(0) else null
+        val page: android.view.View = runCatching {
+            if (target == BottomPillBar.Tab.TIMETABLE) {
+                timetablePage ?: TimetablePage(this).also {
+                    it.onDataChanged = dataChanged
+                    it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
+                    it.alignWithDock(bottomInset)
+                    timetablePage = it
+                    it.enter()
+                }
+            } else {
+                val page = settingsPage ?: SettingsPage(this).also {
+                    it.onSwitchToTimetable = { show(BottomPillBar.Tab.TIMETABLE) }
+                    it.onDataChanged = dataChanged
+                    it.onThemeChanged = { mode -> requestTheme(mode) }
+                    it.requestNotificationPermission = { onGranted ->
+                        notificationPermissionGranted = onGranted
+                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    it.onNotificationTest = { live ->
+                        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                this, android.Manifest.permission.POST_NOTIFICATIONS
+                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            notificationPermissionGranted = {
+                                if (!LiveNotificationManager.postDebugTest(this, live)) {
+                                    android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else if (!LiveNotificationManager.postDebugTest(this, live)) {
+                            android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    settingsPage = it
+                }
+                page.alignWithDock(bottomInset)
+                page.rebuildSemesters()
+                page
+            }
+        }.getOrElse { error ->
+            Log.e("WyuTimetable", "page failed", error)
+            errorView(error)
+        }
+        // 当前页面已显示时不重复添加。
+        if (page.parent !== content) {
+            content.addView(page, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        // 两页同步淡入淡出并沿底栏方向滑动。
+        if (previous != null && previous !== page) {
+            val direction = if (target.ordinal >= from.ordinal) 1 else -1
+            val travel = Glass.dp(this, 22).toFloat()
+            page.animate().cancel()
+            page.alpha = 0f
+            page.translationX = direction * travel
+            page.animate()
+                .alpha(1f).translationX(0f)
+                .setDuration(360L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.3f))
+                .start()
+            previous.animate().cancel()
+            previous.animate()
+                .alpha(0f).translationX(-direction * travel * 0.55f)
+                .setDuration(300L)
+                .setInterpolator(android.view.animation.AccelerateInterpolator(1.2f))
+                .withEndAction {
+                    if (previous.parent === content) content.removeView(previous)
+        // 页面会缓存后复用，切换结束后清理残留状态。
+                    previous.alpha = 1f
+                    previous.translationX = 0f
+                }
+                .start()
+        } else if (previous == null) {
+            page.alpha = 0f
+            page.animate().alpha(1f).setDuration(320L).start()
+        }
+    }
+
+    private fun isNight(configuration: Configuration): Boolean =
+        (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    private fun requestTheme(mode: String) {
+        val target = when (mode) {
+            PrefsRepository.THEME_DARK -> true
+            PrefsRepository.THEME_LIGHT -> false
+            else -> isNight(Resources.getSystem().configuration)
+        }
+        // 资源更新后直接重绘已有页面。
+        TimetableApplication.applyTheme(mode)
+        configureSystemBars(target)
+        applyThemeInPlace(target)
+    }
+
+    /** 保留页面实例并原位过渡颜色。 */
+    fun applyThemeInPlace(targetNight: Boolean = isNight(resources.configuration)) {
+        if (!::scene.isInitialized) return
+        if (themeAnimator?.isRunning == true) {
+            if (animatingToNight != targetNight) deferredThemeTarget = targetNight
+            return
+        }
+        if (targetNight == displayedNight) {
+            val background = themeColor(R.color.app_bg, targetNight)
+            rootView.setBackgroundColor(background)
+            scene.setBackgroundColor(background)
+            content.setBackgroundColor(background)
+            statusBarScrim.setBackgroundColor(background)
+            configureSystemBars(targetNight)
+            return
+        }
+        val startNight = displayedNight
+        animatingToNight = targetNight
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 480L
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            addUpdateListener { frame ->
+                val fraction = frame.animatedValue as Float
+                runCatching {
+                    val background = themeColor(R.color.app_bg, fraction, startNight, targetNight)
+                    rootView.setBackgroundColor(background)
+                    scene.setBackgroundColor(background)
+                    content.setBackgroundColor(background)
+                    statusBarScrim.setBackgroundColor(background)
+                    scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
+                    timetablePage?.retheme(fraction, startNight, targetNight)
+                    settingsPage?.retheme(fraction, startNight, targetNight)
+                    pill.retheme(fraction, startNight, targetNight)
+                }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    val background = themeColor(R.color.app_bg, targetNight)
+                    rootView.setBackgroundColor(background)
+                    scene.setBackgroundColor(background)
+                    content.setBackgroundColor(background)
+                    statusBarScrim.setBackgroundColor(background)
+                    displayedNight = targetNight
+                    animatingToNight = null
+                    themeAnimator = null
+                    configureSystemBars(targetNight)
+                    deferredThemeTarget?.also {
+                        deferredThemeTarget = null
+                        applyThemeInPlace(it)
+                    }
+                }
+            })
+        }
+        themeAnimator = animator
+        animator.start()
+    }
+
+    private lateinit var palette: ThemePalette
+
+    private fun themeColor(resId: Int, isNight: Boolean): Int =
+        palette.color(resId, 1f, isNight, isNight)
+
+    private fun themeColor(resId: Int, fraction: Float, startNight: Boolean, endNight: Boolean): Int =
+        palette.color(resId, fraction, startNight, endNight)
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyThemeInPlace(isNight(newConfig))
+    }
+
+    private fun showStartupError(error: Throwable) {
+        Log.e("WyuTimetable", "startup failed", error)
+        setContentView(errorView(error))
+    }
+
+    private fun errorView(error: Throwable): ScrollView = ScrollView(this).apply {
+        setBackgroundColor(Color.WHITE)
+        addView(TextView(this@MainActivity).apply {
+            setPadding(48, 120, 48, 48)
+            textSize = 14f
+            setTextColor(Color.rgb(180, 30, 30))
+            text = buildString {
+                appendLine("启动失败，请把以下信息发给开发者：")
+                appendLine()
+                appendLine(error.toString())
+                error.stackTrace.take(12).forEach { appendLine("  at $it") }
+            }
+        })
+    }
+
+    /** 性能档位或主题变化时重新应用玻璃材质。 */
+    private val budgetReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            pill.refreshMaterials()
+            (timetablePage)?.refresh()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        runCatching {
+            registerReceiver(budgetReceiver, android.content.IntentFilter().apply {
+                addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED)
+            })
+        }
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(budgetReceiver) }
+        super.onStop()
+    }
+
+    private fun rescheduleReminders() {
+        val prefs = AppCore.prefs
+        val courses = AppCore.courses.displayedDatedCourses().map { it.toCourse() }
+        if (prefs.reminderEnabled) ReminderScheduler.scheduleAll(this, courses, prefs.reminderMinutes)
+        else ReminderScheduler.cancelAll(this, AppCore.courses.allDatedCourses().map { it.toCourse() })
+    }
+
+    @Deprecated("Kept for API 26 back navigation")
+    override fun onBackPressed() {
+        if (tab == BottomPillBar.Tab.SETTINGS) show(BottomPillBar.Tab.TIMETABLE)
+        else super.onBackPressed()
+    }
+
+    private companion object {
+        const val KEY_TAB = "selected_tab"
+        const val TAB_SETTINGS = "settings"
+        const val TAB_TIMETABLE = "timetable"
+    }
+}

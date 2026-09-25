@@ -1,0 +1,597 @@
+package cn.wyu.timetable.ui
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.R
+import cn.wyu.timetable.net.WeekMath
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** 编辑弹窗的双击保护，冲突按钮不受限制。 */
+internal class EditorTapGate(private val intervalMillis: Long = 350L) {
+    private var lastTapAt = Long.MIN_VALUE
+
+    fun claim(now: Long, dialogOpen: Boolean): Boolean {
+        if (dialogOpen || (lastTapAt != Long.MIN_VALUE && now - lastTapAt < intervalMillis)) return false
+        lastTapAt = now
+        return true
+    }
+}
+
+/** 课表页：顶部日期、分页器、课程编辑和回到当前周按钮。 */
+class TimetablePage(context: Context) : FrameLayout(context) {
+
+    var onDataChanged: (() -> Unit)? = null
+
+    /** 课表滚动时降低底栏玻璃强度。 */
+    var onScrolling: ((Boolean) -> Unit)? = null
+
+    private val repo = AppCore.courses
+    private val prefs = AppCore.prefs
+    private var semester = ""
+    private var viewedWeek = 1
+    private var openDialog: Dialog? = null
+    private val editorTapGate = EditorTapGate()
+    private val refreshExecutor = Executors.newSingleThreadExecutor()
+    private val conflictExecutor = Executors.newSingleThreadExecutor()
+    private val refreshGeneration = AtomicLong()
+    private val conflictPending = AtomicBoolean(false)
+    private val themePalette = ThemePalette(context)
+    private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
+    private var currentTeachingWeek: Int? = null
+    private var headerDates = arrayOf<Map<Int, String>>(emptyMap(), emptyMap(), emptyMap())
+    private val weekdayHost = FrameLayout(context).apply {
+        clipChildren = true
+        setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
+    }
+    private var weekdayHeaders = arrayOf(
+        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
+        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
+        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true }
+    )
+    private val fabPull by lazy { GlassMaterial.AnchoredPull(fabHolder, maxStretch = 0.20f) }
+
+    private data class GridSnapshot(
+        val week: Int,
+        val semesterLabel: String,
+        val current: List<cn.wyu.timetable.Course>,
+        val previous: List<cn.wyu.timetable.Course>,
+        val next: List<cn.wyu.timetable.Course>,
+        val previousDates: Map<Int, String>,
+        val currentDates: Map<Int, String>,
+        val nextDates: Map<Int, String>,
+        val currentWeek: Int?,
+        val firstDate: LocalDate?
+    )
+
+    // 背景由 Activity 统一绘制，页面保持透明。
+    private val column = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
+    private val gridScroll = android.widget.ScrollView(context).apply {
+        isFillViewport = false
+        clipToPadding = false
+        clipChildren = false
+    }
+    private val gridContent = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
+    private val headerSpacer = View(context)
+    private val headerOverlay = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
+        // 顶部保持层级，但不绘制阴影遮挡状态栏。
+        elevation = 0f
+    }
+    private val weekLine = TextView(context).apply {
+        textSize = 21f
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }
+    private val dateLine = TextView(context).apply {
+        textSize = 13f
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+    }
+    private val semesterChip = TextView(context).apply {
+        textSize = 12f
+        gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        setPadding(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 12), Glass.dp(context, 8))
+        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        setOnClickListener { chooseSemester() }
+    }
+    private val pager = WeekPager(context)
+    private val fabHolder = FrameLayout(context)
+    private val fab: android.view.ViewGroup = Glass.circle(context, 60)
+    private val fabLabel = TextView(context).apply {
+        text = "本周"; textSize = 14f; gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+    }
+    private val scrollStop = Runnable { onScrolling?.invoke(false) }
+
+    init {
+        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        gridScroll.addView(gridContent, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 16), Glass.dp(context, 8))
+        }
+        val titles = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+            setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
+            setOnClickListener { chooseWeek() }
+        }
+        titles.addView(weekLine)
+        titles.addView(dateLine)
+        header.addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(semesterChip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        headerOverlay.addView(header, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        headerOverlay.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        column.addView(headerSpacer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(headerOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP
+        })
+        headerOverlay.addOnLayoutChangeListener { view, _, _, _, bottom, _, _, _, _ ->
+            val spacerHeight = bottom - view.top
+            val spacerParams = headerSpacer.layoutParams as? LinearLayout.LayoutParams
+            if (spacerParams != null && spacerParams.height != spacerHeight) {
+                spacerParams.height = spacerHeight
+                headerSpacer.layoutParams = spacerParams
+            }
+        }
+        weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
+            LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
+        weekdayHost.elevation = Glass.dp(context, 8).toFloat()
+        column.addView(weekdayHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
+        weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionWeekdayHeaders(pager.currentOffset)
+        }
+        weekdayHost.setOnTouchListener { _, event -> pager.handleHeaderTouch(event) }
+        column.addView(gridScroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        gridScroll.overScrollMode = View.OVER_SCROLL_ALWAYS
+        gridScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
+        pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
+        pager.previousGrid.showWeekHeader = false
+        pager.currentGrid.showWeekHeader = false
+        pager.nextGrid.showWeekHeader = false
+        // 课表在独立滚动容器中使用自然高度。
+        gridContent.addView(pager, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+        // 横向或纵向滚动时降低底栏效果。
+        pager.onDragging = { moving ->
+            onScrolling?.invoke(moving)
+            if (!moving) flushPendingSnapshot()
+        }
+        pager.onOffsetChanged = ::positionWeekdayHeaders
+        pager.onPagesReordered = { delta ->
+            weekdayHeaders = if (delta > 0) arrayOf(weekdayHeaders[1], weekdayHeaders[2], weekdayHeaders[0])
+            else arrayOf(weekdayHeaders[2], weekdayHeaders[0], weekdayHeaders[1])
+            headerDates = if (delta > 0) arrayOf(headerDates[1], headerDates[2], emptyMap())
+            else arrayOf(emptyMap(), headerDates[0], headerDates[1])
+            weekdayHeaders.forEachIndexed { index, header ->
+                header.setWeekDates(headerDates[index])
+                if (index != 1) header.visibility = View.INVISIBLE
+            }
+        }
+        pager.onSettledWithoutChange = { flushPendingSnapshot() }
+        gridScroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            if (scrollY != oldScrollY) onScrolling?.invoke(true)
+            removeCallbacks(scrollStop)
+            postDelayed(scrollStop, 120L)
+        }
+        pager.setOnGridCallbacks(
+            onCourse = { course -> handleCourseTap(course) },
+            onEmpty = { day, period -> handleEmptyTap(day, period) },
+            onConflict = { course -> handleConflictTap(course) }
+        )
+        // 分页动画完成前刷新数据不能重置位置。
+        pager.onWeekSettled = { delta -> setViewed(viewedWeek + delta, recenter = false) }
+        pager.onJumpCancelled = { refresh(recenter = false) }
+        val fabSize = Glass.dp(context, 60)
+        addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, Glass.dp(context, 18), Glass.dp(context, 64))
+        })
+        // 与底栏使用相同底部偏移。
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            alignWithDock(insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            ).bottom)
+            insets
+        }
+        fabHolder.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize))
+        fab.addView(fabLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // 容器保持固定，只变形内部液滴。
+        clipChildren = false
+        clipToPadding = false
+        fabHolder.clipChildren = false
+        fabHolder.clipToPadding = false
+        refreshFabMaterial()
+        AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
+        fab.setOnClickListener { returnToCurrentWeek() }
+        // 绑定页面内容作为采样源，避免递归采样按钮。
+        Glass.bind(fab, column)
+    }
+
+    private fun ensureVerticalDragRange() {
+        if (gridScroll.height == 0 || pager.height == 0) return
+        val available = gridScroll.height
+        val minimum = available + Glass.dp(context, 24)
+        if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
+        val basePadding = Glass.dp(context, DOCK_BAND_DP) + lastBottomInset
+        val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
+        val desired = basePadding + extra
+        if (gridContent.paddingBottom != desired) {
+            gridContent.setPadding(0, 0, 0, desired)
+        }
+    }
+
+    private var lastBottomInset = 0
+
+    private fun positionWeekdayHeaders(offset: Float) {
+        val w = weekdayHost.width.toFloat()
+        weekdayHeaders.forEachIndexed { index, header ->
+            header.translationX = (index - 1) * w + offset
+        }
+    }
+
+    private fun flushPendingSnapshot() {
+        if (pager.isMoving) return
+        val pending = pendingSnapshot ?: return
+        pendingSnapshot = null
+        if (pending.first.week == viewedWeek) {
+            applySnapshot(pending.first, pending.second, pending.third)
+        }
+    }
+
+    fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        val color: (Int) -> Int = { resId ->
+            themePalette.color(resId, fraction, startNight, endNight)
+        }
+        headerOverlay.setBackgroundColor(color(R.color.app_bg))
+        weekdayHost.setBackgroundColor(color(R.color.app_bg))
+        pager.retheme(color)
+        weekdayHeaders.forEach { it.retheme(color) }
+        weekLine.setTextColor(color(R.color.on_surface))
+        dateLine.setTextColor(color(R.color.on_surface_muted))
+        semesterChip.setTextColor(color(R.color.accent))
+        fabLabel.setTextColor(color(R.color.accent))
+        val night = (if (startNight) 1f - fraction else 0f) +
+            (if (endNight) fraction else 0f)
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+        // 浅色背景使用清透液滴。
+            it.setTintColorRed(0.92f - 0.10f * night)
+            it.setTintColorGreen(0.95f - 0.09f * night)
+            it.setTintColorBlue(1f - 0.06f * night)
+            it.setTintAlpha(0.035f + 0.055f * night)
+            it.setSurfaceAlpha(0.60f + 0.08f * night)
+        }
+    }
+
+    private fun refreshFabMaterial() {
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
+            if (!Glass.isNight(context)) {
+                it.setTintColorRed(0.92f)
+                it.setTintColorGreen(0.95f)
+                it.setTintColorBlue(1f)
+                it.setTintAlpha(0.035f)
+                it.setSurfaceAlpha(0.60f)
+            }
+            it.foreground = Glass.edge(context, 30, specular = false)
+        }
+    }
+
+    private fun applyFabMotion(speedDp: Float) {
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.ACCENT, context, speedDp)
+        }
+    }
+
+    fun enter() {
+        refreshFabMaterial()
+        refreshExecutor.execute {
+            val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
+            val savedWeek = prefs.lastWeek(selectedSemester)
+            val initialWeek = if (savedWeek > 0) savedWeek else currentWeek(selectedSemester) ?: 1
+            post {
+                if (semester != selectedSemester) semester = selectedSemester
+                viewedWeek = initialWeek
+                refresh()
+            }
+        }
+    }
+
+    /** 刷新课表；滑动动画完成后可保持当前位置。 */
+    fun refresh(recenter: Boolean = true, animateConflict: Boolean = false) {
+        val requestedSemester = semester
+        val requestedWeek = viewedWeek
+        val generation = refreshGeneration.incrementAndGet()
+        refreshExecutor.execute {
+            val snapshot = runCatching { loadSnapshot(requestedSemester, requestedWeek) }.getOrNull() ?: return@execute
+            post {
+                if (generation != refreshGeneration.get() || semester != requestedSemester ||
+                    viewedWeek != requestedWeek) return@post
+                if (pager.isMoving) {
+                    pendingSnapshot = Triple(snapshot, recenter, animateConflict)
+                } else {
+                    applySnapshot(snapshot, recenter, animateConflict)
+                }
+            }
+        }
+    }
+
+    private fun loadSnapshot(requestedSemester: String, requestedWeek: Int): GridSnapshot {
+        val info = repo.semesters().firstOrNull { it.code == requestedSemester }
+        val projection = repo.semesterConflictProjection(requestedSemester)
+        fun cards(week: Int) = projection.week(week).map { displayed ->
+            displayed.course.toCourse().copy(
+                conflictGroup = displayed.groupKey,
+                conflictCount = displayed.candidateCount
+            )
+        }
+        val currentDates = repo.weekDates(requestedSemester, requestedWeek)
+        val current = currentWeek(requestedSemester)
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
+        return GridSnapshot(
+            week = requestedWeek,
+            semesterLabel = info?.label?.ifBlank { requestedSemester } ?: requestedSemester,
+            current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
+            previousDates = repo.weekDates(requestedSemester, requestedWeek - 1),
+            currentDates = currentDates, nextDates = repo.weekDates(requestedSemester, requestedWeek + 1),
+            currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull()
+        )
+    }
+
+    private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
+        if (recenter) pager.reset()
+        pager.reloadColors()
+        semesterChip.text = snapshot.semesterLabel + " ▾"
+        pager.currentGrid.setCourses(snapshot.current, animateConflict = animateConflict)
+        pager.previousGrid.setCourses(snapshot.previous)
+        pager.nextGrid.setCourses(snapshot.next)
+        pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
+        currentTeachingWeek = snapshot.currentWeek
+        headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
+        weekdayHeaders.forEachIndexed { index, header -> header.setWeekDates(headerDates[index]) }
+        pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
+        weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
+        weekdayHeaders[2].visibility = if (viewedWeek < WeekMath.MAX_WEEK) View.VISIBLE else View.INVISIBLE
+        pager.neighboursReady()
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val isCurrentWeek = viewedWeek == snapshot.currentWeek
+        applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
+        fabHolder.visibility = if (snapshot.currentWeek != null && !isCurrentWeek) VISIBLE else GONE
+        weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
+        else "第 $viewedWeek 周 （非本周）"
+        val shown = snapshot.firstDate
+        dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+    }
+
+    private fun handleCourseTap(course: cn.wyu.timetable.Course) {
+        if (!claimTap()) return
+        val selectedSemester = semester
+        val selectedWeek = viewedWeek
+        refreshExecutor.execute {
+            val stored = repo.find(course.sourceId)?.takeIf { it.semester == selectedSemester } ?: return@execute
+            post {
+                if (semester != selectedSemester) return@post
+                showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek) {
+                    refresh()
+                    onDataChanged?.invoke()
+                })
+            }
+        }
+    }
+
+    private fun handleConflictTap(course: cn.wyu.timetable.Course) {
+        // 冲突选择立即执行，数据库写入放到后台线程。
+        if (!conflictPending.compareAndSet(false, true)) return
+        val selectedSemester = semester
+        val week = course.week.takeIf { it > 0 } ?: viewedWeek
+        conflictExecutor.execute {
+            val changed = runCatching {
+                repo.cycleConflict(selectedSemester, week, course.sourceId, course.conflictGroup)
+            }.getOrDefault(false)
+            post {
+                conflictPending.set(false)
+                if (changed && semester == selectedSemester) {
+                    // 普通数据刷新先入队，翻转刷新最后生效。
+                    onDataChanged?.invoke()
+                    refresh(recenter = false, animateConflict = true)
+                }
+            }
+        }
+    }
+
+    private fun handleEmptyTap(day: Int, period: Int) {
+        if (!claimTap()) return
+        showDialog(
+            CourseEditDialog.create(
+                context as Activity, semester, null,
+                presetDay = day, presetPeriod = period, defaultWeek = viewedWeek
+            ) {
+                refresh()
+                onDataChanged?.invoke()
+            }
+        )
+    }
+
+    /** 同时只显示一个弹窗。 */
+    private fun claimTap(): Boolean = editorTapGate.claim(
+        System.currentTimeMillis(), openDialog?.isShowing == true
+    )
+
+    private fun showDialog(dialog: Dialog) {
+        openDialog = dialog
+        dialog.setOnDismissListener { if (openDialog === dialog) openDialog = null }
+    }
+
+    /** 将按钮放到底栏同一行并对齐中心。 */
+    fun alignWithDock(bottomInset: Int) {
+        lastBottomInset = bottomInset
+        fabHolder.updateLayoutParams<LayoutParams> {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, Glass.dp(context, 18), bottomInset + Glass.dp(context, 10))
+        }
+        // 在滚动内容中预留底栏区域。
+        if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
+        val bottom = bottomInset + Glass.dp(context, DOCK_BAND_DP)
+        if (gridContent.paddingBottom != bottom) {
+            gridContent.setPadding(0, 0, 0, bottom)
+        }
+        gridScroll.post { ensureVerticalDragRange() }
+    }
+
+
+    private fun weekdayName(day: Int): String =
+        listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.coerceIn(1, 7) - 1]
+
+    private companion object {
+    /** 底栏高度、边距和额外留白。 */
+        const val DOCK_BAND_DP = 74
+
+    }
+
+    private fun returnToCurrentWeek() {
+        val selectedSemester = semester
+        val fromWeek = viewedWeek
+        refreshExecutor.execute {
+            val target = currentWeek(selectedSemester) ?: return@execute
+            if (target == fromWeek) {
+                post { if (semester == selectedSemester) pager.reset() }
+                return@execute
+            }
+            val projection = repo.semesterConflictProjection(selectedSemester)
+            val cards = projection.week(target).map { displayed ->
+                displayed.course.toCourse().copy(
+                    conflictGroup = displayed.groupKey,
+                    conflictCount = displayed.candidateCount
+                )
+            }
+            val dates = repo.weekDates(selectedSemester, target)
+            post {
+                if (semester != selectedSemester || viewedWeek != fromWeek) return@post
+                val delta = target - fromWeek
+                pager.animateJump(delta) {
+                    val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
+                    targetGrid.setCourses(cards)
+                    targetGrid.setWeekDates(dates)
+                    val headerIndex = if (delta < 0) 0 else 2
+                    headerDates[headerIndex] = dates
+                    weekdayHeaders[headerIndex].setWeekDates(dates)
+                    weekdayHeaders[headerIndex].visibility = View.VISIBLE
+                    val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+                    pager.setNeighbourTodayHighlight(today.dayOfWeek.value, delta)
+                    weekdayHeaders[headerIndex].setTodayHighlight(today.dayOfWeek.value)
+                }
+            }
+        }
+    }
+
+    private fun setViewed(week: Int, recenter: Boolean = true) {
+        if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek) return
+        viewedWeek = week
+        prefs.setLastWeek(semester, week)
+        if (!recenter) {
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val isCurrentWeek = viewedWeek == currentTeachingWeek
+            weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
+            else "第 $viewedWeek 周 （非本周）"
+            val shown = headerDates[1][1]?.let { WeekMath.parseDate(it) }
+            dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+            fabHolder.visibility = if (currentTeachingWeek != null && !isCurrentWeek) VISIBLE else GONE
+            applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
+        }
+        refresh(recenter)
+    }
+
+    private fun applyTodayHighlight(currentWeek: Int?, day: Int) {
+        pager.setTodayHighlight(viewedWeek, currentWeek, day)
+        weekdayHeaders.forEachIndexed { index, header ->
+            header.setTodayHighlight(if (viewedWeek + index - 1 == currentWeek) day else 0)
+        }
+    }
+
+    /** 获取当前教学周，缺少周日期时使用课程日期推算。 */
+    private fun currentWeek(requestedSemester: String = semester): Int? {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        WeekMath.currentWeekFor(today, repo.datesByWeek(requestedSemester))?.let { return it }
+        return repo.allDatedCourses()
+            .filter { it.semester == requestedSemester && it.date == today.toString() }
+            .map { it.week }
+            .minOrNull()
+    }
+
+    private fun chooseWeek() {
+        // 未同步或空周仍需允许添加课程。
+        val options = (1..WeekMath.MAX_WEEK).toList()
+        showDialog(
+            GlassDialog.showList(context as Activity, "选择周次", options.map { "第 $it 周" }) { index ->
+                setViewed(options[index])
+            }
+        )
+    }
+
+    private fun chooseSemester() {
+        refreshExecutor.execute {
+            val list = repo.semestersWithData()
+            post {
+                if (list.isEmpty()) {
+                    showDialog(GlassDialog.show(context as Activity, "提示", message = "还没有已同步的学期，请到设置页登录后同步"))
+                    return@post
+                }
+                showDialog(
+                    GlassDialog.showList(
+                        context as Activity, "选择学期",
+                        list.map { it.label.ifBlank { it.code } }
+                    ) { index ->
+                        val info = list[index]
+                        prefs.selectedSemester = info.code
+                        semester = info.code
+                        viewedWeek = prefs.lastWeek(semester).takeIf { it > 0 } ?: 1
+                        refresh()
+                    }
+                )
+            }
+        }
+    }
+
+    private fun defaultSemesterCode(): String {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val year = if (today.monthValue >= 8) today.year else today.year - 1
+        return "$year${if (today.monthValue in 2..7) "02" else "01"}"
+    }
+}

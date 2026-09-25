@@ -1,0 +1,9 @@
+com.qmdeve.liquidglass-core-1.1.0-0 C:\Users\Benny\.gradle\caches\8.11.1\transforms\29408dc1326e210809fe6771045d5ef4\transformed\core-1.1.0\res
+com.qmdeve.liquidglass-dynamicanimation-1.1.0-1 C:\Users\Benny\.gradle\caches\8.11.1\transforms\764f8ff5d1a8e5c031ca14cae6d6d8ea\transformed\dynamicanimation-1.1.0\res
+com.qmdeve.liquidglass-pngs-2 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\generated\res\pngs\release
+com.qmdeve.liquidglass-resValues-3 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\generated\res\resValues\release
+com.qmdeve.liquidglass-mergeReleaseResources-4 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+com.qmdeve.liquidglass-mergeReleaseResources-5 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+com.qmdeve.liquidglass-release-6 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\build\intermediates\merged_res\release\mergeReleaseResources
+com.qmdeve.liquidglass-main-7 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\src\main\res
+com.qmdeve.liquidglass-release-8 E:\Windows11\Documents\WYU\论文、报告\安卓\test1\liquidglass\src\release\res

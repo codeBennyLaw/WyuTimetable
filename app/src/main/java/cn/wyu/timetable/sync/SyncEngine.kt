@@ -1,0 +1,254 @@
+package cn.wyu.timetable.sync
+
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import cn.wyu.timetable.AcademicApiClient
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.net.BulkCourse
+import cn.wyu.timetable.net.SemesterDiscovery
+import cn.wyu.timetable.net.WeekMath
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executors
+import cn.wyu.timetable.net.HttpEngine
+
+/** 后台同步学期课表，并按周保存和合并。 */
+class SyncEngine {
+
+    interface Listener {
+        /** 报告当前同步阶段。 */
+        fun onProgress(stage: String)
+        fun onDone(semester: String, message: String)
+        fun onFailed(message: String)
+        fun onReLoginNeeded(username: String)
+        fun onRunningChanged(running: Boolean) {}
+        fun onBatchDone(summary: SemesterSyncSummary) {}
+    }
+
+    /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
+    var listener: Listener? = null
+
+    /** 单学期完成回调。 */
+    var afterSync: ((String) -> Unit)? = null
+
+    /** 批量完成回调，包含成功提交的学期编码。 */
+    var afterBatchSync: ((List<String>) -> Unit)? = null
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val admission = SyncAdmission()
+
+    val isRunning: Boolean get() = admission.isRunning
+
+    /** 可在主线程调用，返回 false 表示已有刷新任务。 */
+    fun syncSemester(code: String, label: String, replaceLocal: Boolean = false): Boolean = enqueue {
+        try {
+            val message = run(code, label, replaceLocal) { stage -> main.post { listener?.onProgress(stage) } }
+            // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
+            notifyHook { afterSync?.invoke(code) }
+            finish {
+                listener?.onDone(code, message)
+            }
+        } catch (_: HttpEngine.SessionExpired) {
+            val username = AppCore.account.get()?.username.orEmpty()
+            finish { listener?.onReLoginNeeded(username) }
+        } catch (error: Exception) {
+            finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+        }
+    }
+
+    /** 只同步指定学期，网络和数据库操作共用一个工作线程。 */
+    fun syncAllSemesters(semesters: List<SemesterInfo>, replaceLocal: Boolean = false): Boolean {
+        val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
+        if (targets.isEmpty()) return false
+        return enqueue {
+            var prefix = ""
+            val summary = SemesterSyncQueue.run(
+                targets,
+                onProgress = { index, total, target ->
+                    prefix = "正在刷新 $index/$total · ${target.displayLabel}："
+                },
+                isSessionExpired = { it is HttpEngine.SessionExpired }
+            ) { target ->
+                run(target.code, target.label, replaceLocal) { stage ->
+                    val message = prefix + stage
+                    main.post { listener?.onProgress(message) }
+                }
+            }
+            val username = if (summary.sessionExpired) AppCore.account.get()?.username.orEmpty() else ""
+            if (summary.succeeded.isNotEmpty()) notifyHook {
+                val hook = afterBatchSync
+                if (hook != null) hook(summary.succeeded)
+                else afterSync?.invoke(summary.succeeded.first())
+            }
+            finish {
+                if (summary.sessionExpired) listener?.onReLoginNeeded(username)
+                listener?.onBatchDone(summary)
+            }
+        }
+    }
+
+    private fun enqueue(work: () -> Unit): Boolean {
+        if (!admission.acquire()) return false
+        main.post { listener?.onRunningChanged(true) }
+        try {
+            executor.execute {
+                try {
+                    work()
+                } catch (error: Exception) {
+                    finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+                }
+            }
+        } catch (error: Exception) {
+            finish { listener?.onFailed(error.message ?: "无法启动同步") }
+        }
+        return true
+    }
+
+    private fun finish(deliver: () -> Unit) {
+        main.post {
+            try {
+                deliver()
+            } finally {
+                admission.release()
+                listener?.onRunningChanged(false)
+            }
+        }
+    }
+
+    private fun notifyHook(deliver: () -> Unit) {
+        try {
+            deliver()
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Post-sync UI refresh failed", error)
+        }
+    }
+
+    private fun run(code: String, label: String, replaceLocal: Boolean, progress: (String) -> Unit): String {
+        if (!AppCore.session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
+        val client = AppCore.apiClient()
+        progress("正在拉取整学期课表…")
+        val bulk = client.fetchSemesterBulk(code)
+        require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        progress("正在获取学期周次…")
+        val firstDates = client.fetchWeekDates(code, 1)
+        val anchor = requireNotNull(WeekMath.portalMonday(firstDates)) {
+            "学期日期不完整，已保留本地数据"
+        }
+        progress("正在写入课表…")
+        // 日期和课程必须在同一事务中提交。
+        val written = AppCore.db.withTransaction { _ ->
+            seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
+            val rows = applyBulk(code, bulk, replaceLocal)
+            AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
+            rows
+        }
+        val count = AppCore.courses.countVisible(code)
+        return "同步完成：$written 课次，共 $count 门课程"
+    }
+
+    /** 在一个事务中写入整个学期，并展开为逐周课程。 */
+    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean): Int {
+        val repo = AppCore.courses
+        require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
+        require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
+        val incoming = mutableListOf<StoredCourse>()
+        for (course in bulk) {
+            for (week in course.weeks) {
+                val csv = course.periods.sorted().joinToString(",")
+                val date = repo.weekDates(semester, week)[course.dayOfWeek].orEmpty()
+                val identity = CourseKeys.sourceIdentity(
+                    semester, week, course.dayOfWeek, course.periodStart, course.name, course.raw
+                )
+                val hash = CourseKeys.contentHash(
+                    course.periodEnd, course.teacher, course.location,
+                    course.startTime, course.endTime, csv
+                )
+                incoming += StoredCourse(
+                    semester = semester, week = week,
+                    dayOfWeek = course.dayOfWeek, periodStart = course.periodStart,
+                    periodEnd = course.periodEnd, periods = course.periods,
+                    name = course.name, teacher = course.teacher, location = course.location,
+                    date = date, startTime = course.startTime, endTime = course.endTime,
+                    raw = course.raw, identityKey = identity, contentHash = hash
+                )
+            }
+        }
+        AppCore.db.withTransaction { _ ->
+            if (replaceLocal) repo.deleteSemesterCourses(semester)
+        // 在同一事务内读取，避免覆盖并发编辑。
+            val existing = repo.apiRows(semester)
+            val plan = SyncMerger.merge(existing, incoming)
+            plan.insert.forEach { repo.insert(it) }
+            plan.update.forEach { repo.update(it) }
+            plan.deleteIds.forEach { repo.deleteById(it) }
+        }
+        return repo.apiRows(semester).count { it.userState != StoredCourse.STATE_DELETED }
+    }
+
+    /** 用第一周日期加七天推算后续周。 */
+    private fun seedWeekDates(semester: String, anchor: LocalDate, maxWeek: Int) {
+        val repo = AppCore.courses
+        AppCore.db.withTransaction { _ ->
+            for (week in 1..maxWeek) {
+                val monday = anchor.plusDays(((week - 1) * 7).toLong())
+                repo.saveWeekDates(
+                    semester, week,
+                    (1..7).map { day -> day to monday.plusDays((day - 1).toLong()).toString() }
+                )
+            }
+        }
+    }
+
+    /** 探测最近学期，只保留确实有课表的学期。 */
+    fun discoverSemesters(): List<SemesterInfo> {
+        val repo = AppCore.courses
+        val client = AcademicApiClient(AppCore.engine)
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val known = repo.semesters().associateBy { it.code }
+        val candidates = SemesterDiscovery.candidateCodes(today)
+        val withData = mutableSetOf<String>()
+        val confirmedEmpty = mutableSetOf<String>()
+        candidates.forEach { code ->
+            if (AppCore.engine.coolingDown()) return@forEach
+        // 以批量接口是否返回课程判断学期是否有课表。
+            val courses = runCatching { client.fetchSemesterBulk(code) }
+                .onFailure { Log.w("WyuTimetable", "discover $code failed", it) }
+                .getOrNull() ?: return@forEach
+            if (courses.isEmpty()) {
+                confirmedEmpty += code
+                return@forEach
+            }
+            withData += code
+            val label = runCatching { client.fetchTimetablePageHtml(code) }
+                .map { page ->
+                    SemesterDiscovery.parseOptions(page).firstOrNull { it.code == code }?.label.orEmpty()
+                }
+                .getOrDefault("")
+            val previous = known[code]
+            repo.upsertSemester(
+                SemesterInfo(
+                    code = code,
+                    label = SemesterDiscovery.prettifyLabel(label, code),
+                    hasData = true,
+                    courseCount = repo.countVisible(code),
+                    lastSyncAt = previous?.lastSyncAt ?: 0
+                )
+            )
+        }
+        // 门户不再返回且本地为空的学期不显示。
+        if (withData.isNotEmpty()) {
+            repo.deleteSemesters(confirmedEmpty.filter { repo.countVisible(it) == 0 })
+        }
+        return repo.semesters()
+    }
+
+    private fun defaultSemesterCode(today: LocalDate): String {
+        val year = if (today.monthValue >= 8) today.year else today.year - 1
+        return "$year${if (today.monthValue in 2..7) "02" else "01"}"
+    }
+
+}

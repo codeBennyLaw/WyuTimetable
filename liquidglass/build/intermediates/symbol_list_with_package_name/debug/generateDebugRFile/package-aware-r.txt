@@ -1,0 +1,2 @@
+com.qmdeve.liquidglass
+raw liquidglass_effect
