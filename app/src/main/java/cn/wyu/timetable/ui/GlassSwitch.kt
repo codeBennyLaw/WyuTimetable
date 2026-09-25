@@ -1,0 +1,229 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
+import android.widget.Switch
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+/** 原生开关输入，叠加液态玻璃液滴。 */
+class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
+    private val density = resources.displayMetrics.density
+    private val labelView = TextView(context).apply {
+        text = label
+        textSize = 15f
+        gravity = Gravity.CENTER_VERTICAL
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+    }
+    private val track = SwitchTrack(context)
+    private val droplet: ViewGroup = Glass.droplet(context, THUMB_WIDTH_DP, THUMB_HEIGHT_DP).apply {
+        isClickable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    @Suppress("DEPRECATION")
+    private val input = Switch(context).apply {
+        text = ""
+        showText = false
+        thumbDrawable = ColorDrawable(Color.TRANSPARENT)
+        trackDrawable = ColorDrawable(Color.TRANSPARENT)
+        contentDescription = label
+    }
+    private var externalListener: ((GlassSwitch, Boolean) -> Unit)? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var dragFraction = 0f
+    private var dragging = false
+    private val dropletMotion = GlassDropletMotion(
+        droplet, droplet as? LiquidGlassView
+    )
+
+    var isChecked: Boolean
+        get() = input.isChecked
+        set(value) { input.isChecked = value; render(value, false) }
+
+    init {
+        clipChildren = false
+        clipToPadding = false
+        minimumHeight = dp(44)
+        addView(labelView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+            marginEnd = dp(TRACK_WIDTH_DP + 12)
+        })
+        addView(track, LayoutParams(dp(TRACK_WIDTH_DP), dp(TRACK_HEIGHT_DP), Gravity.END or Gravity.CENTER_VERTICAL))
+        addView(droplet, LayoutParams(
+            dp(THUMB_WIDTH_DP),
+            dp(THUMB_HEIGHT_DP),
+            Gravity.END or Gravity.CENTER_VERTICAL
+        ))
+        addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        input.setOnCheckedChangeListener { _, checked ->
+            render(checked, true)
+            externalListener?.invoke(this, checked)
+        }
+        input.setOnTouchListener { _, event -> handleTouch(event) }
+    }
+
+    fun setOnCheckedChangeListener(listener: ((GlassSwitch, Boolean) -> Unit)?) { externalListener = listener }
+
+    fun setGlassColors(accent: Int, trackColor: Int, textColor: Int) {
+        labelView.setTextColor(textColor)
+        track.accentColor = accent
+        track.trackColor = trackColor
+        track.invalidate()
+        (droplet as? LiquidGlassView)?.let { view ->
+            GlassMaterial.applyInteractive(
+                view,
+                GlassMaterial.Tier.ACCENT,
+                context,
+                cornerDp = THUMB_HEIGHT_DP / 2
+            )
+            view.setRefractionHeight(dp(THUMB_HEIGHT_DP / 3).toFloat())
+            view.setRefractionOffset(dp(4).toFloat())
+            view.setDispersion(0.30f)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { Glass.bind(droplet, track); render(isChecked, false) }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (droplet.measuredWidth > 0) positionDroplet(isChecked)
+    }
+
+    private fun render(checked: Boolean, animate: Boolean) {
+        track.checked = checked
+        val travel = thumbTravel().toFloat()
+        droplet.animate().cancel()
+        if (animate) {
+            val start = droplet.left.toFloat()
+            val end = track.left + dp(2) + if (checked) travel else 0f
+            android.animation.ValueAnimator.ofFloat(start, end).apply {
+                duration = 220L
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+                addUpdateListener { value ->
+                    val left = value.animatedValue as Float
+                    droplet.layout(left.toInt(), droplet.top, left.toInt() + droplet.measuredWidth, droplet.bottom)
+                }
+            }.start()
+        } else {
+            positionDroplet(checked)
+        }
+    }
+
+    private fun handleTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                dragFraction = if (isChecked) 1f else 0f
+                dragging = false
+                parent?.requestDisallowInterceptTouchEvent(true)
+                dropletMotion.onTouch(event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val delta = event.x - downX
+                if (kotlin.math.abs(delta) > touchSlop) dragging = true
+                if (dragging) {
+                    val travel = thumbTravel().toFloat().coerceAtLeast(1f)
+                    dragFraction = ((if (isChecked) 1f else 0f) + delta / travel).coerceIn(0f, 1f)
+                    positionDroplet(dragFraction)
+                    track.fraction = dragFraction
+                }
+                dropletMotion.onTouch(event)
+            }
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                dropletMotion.onTouch(event)
+                val next = if (dragging) dragFraction >= 0.5f else !isChecked
+                if (input.isChecked == next) render(next, true) else input.isChecked = next
+                performClick()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                dropletMotion.onTouch(event)
+                render(isChecked, true)
+            }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun positionDroplet(checked: Boolean) {
+        positionDroplet(if (checked) 1f else 0f)
+    }
+
+    private fun positionDroplet(fraction: Float) {
+        val travel = thumbTravel()
+        val left = track.left + dp(2) + (travel * fraction.coerceIn(0f, 1f)).toInt()
+        val top = track.top + (track.height - droplet.measuredHeight) / 2
+        droplet.layout(left, top, left + droplet.measuredWidth, top + droplet.measuredHeight)
+    }
+
+    private fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+
+    private fun thumbTravel(): Int = dp(TRACK_WIDTH_DP - THUMB_WIDTH_DP - 4)
+
+    override fun onDetachedFromWindow() {
+        dropletMotion.reset()
+        super.onDetachedFromWindow()
+    }
+
+    private inner class SwitchTrack(context: Context) : ViewGroup(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
+        private val bounds = RectF()
+        var accentColor = ContextCompat.getColor(context, R.color.accent)
+        var trackColor = ContextCompat.getColor(context, R.color.grid_line)
+        var checked = false
+            set(value) { field = value; fraction = if (value) 1f else 0f }
+        var fraction = 0f
+            set(value) { field = value; invalidate() }
+        init { setWillNotDraw(false) }
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+        override fun onDraw(canvas: Canvas) {
+            bounds.set(0f, 0f, width.toFloat(), height.toFloat())
+            val radius = height / 2f
+            paint.color = withAlpha(blend(trackColor, accentColor, fraction * 0.72f), 0.56f)
+            canvas.drawRoundRect(bounds, radius, radius, paint)
+            edge.color = withAlpha(Color.WHITE, 0.09f + 0.07f * fraction)
+            canvas.drawRoundRect(bounds, radius, radius, edge)
+        }
+    }
+
+    private fun withAlpha(color: Int, fraction: Float): Int = Color.argb(
+        (Color.alpha(color) * fraction).toInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun blend(start: Int, end: Int, fraction: Float): Int {
+        val value = fraction.coerceIn(0f, 1f)
+        return Color.argb(
+            (Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * value).toInt(),
+            (Color.red(start) + (Color.red(end) - Color.red(start)) * value).toInt(),
+            (Color.green(start) + (Color.green(end) - Color.green(start)) * value).toInt(),
+            (Color.blue(start) + (Color.blue(end) - Color.blue(start)) * value).toInt()
+        )
+    }
+
+    private companion object {
+        const val TRACK_WIDTH_DP = 52
+        const val TRACK_HEIGHT_DP = 28
+        const val THUMB_WIDTH_DP = 28
+        const val THUMB_HEIGHT_DP = 22
+    }
+}

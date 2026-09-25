@@ -1,0 +1,65 @@
+INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=1
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=conflictAcrossWeeksAndReadOnlyFallback
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=2
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=conflictReopenRebuildAndRawPreservation
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=3
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=dockSceneCapsuleAndLabelsAreOrderedSiblings
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=4
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=5
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=fabEightDirectionDragDoesNotMoveOrChangeWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=6
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=fabTapStillReturnsToCurrentWeek
+INSTRUMENTATION_STATUS_CODE: 1
+.INSTRUMENTATION_STATUS: class=cn.wyu.timetable.DeviceRegressionRunner
+INSTRUMENTATION_STATUS: current=7
+INSTRUMENTATION_STATUS: id=android.os.Bundle
+INSTRUMENTATION_STATUS: numtests=7
+INSTRUMENTATION_STATUS: test=runtimeShaderSamplesMovingSceneRatherThanFallback
+INSTRUMENTATION_STATUS_CODE: 1
+
+OPTICAL initialActiveGlassSurfaces=3, api=36
+
+OPTICAL active=3, movingSceneMeanRgbDelta=138.30945110868774, changedFraction=0.9989094874591058
+
+OPTICAL shaderVsFallbackMeanRgbDelta=20.551254089422027, changedFraction=1.0
+
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+.
+PASS conflictAcrossWeeksAndReadOnlyFallback
+PASS conflictReopenRebuildAndRawPreservation
+PASS dockSceneCapsuleAndLabelsAreOrderedSiblings
+PASS dockFixedBeadFollowsFingerCommitsBothWaysAndCancels
+PASS fabEightDirectionDragDoesNotMoveOrChangeWeek
+PASS fabTapStillReturnsToCurrentWeek
+OPTICAL initialActiveGlassSurfaces=3, api=36
+OPTICAL active=3, movingSceneMeanRgbDelta=138.30945110868774, changedFraction=0.9989094874591058
+OPTICAL shaderVsFallbackMeanRgbDelta=20.551254089422027, changedFraction=1.0
+OPTICAL PASS runtime optical source, motion response and renderer/fallback control
+PASS runtimeShaderSamplesMovingSceneRatherThanFallback
+
+7 tests, 0 failures
+

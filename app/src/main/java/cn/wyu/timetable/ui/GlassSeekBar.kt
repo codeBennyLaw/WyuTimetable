@@ -1,0 +1,214 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
+import android.util.AttributeSet
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.SeekBar
+import androidx.core.content.ContextCompat
+import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+/** 原生滑动输入，叠加液态玻璃液滴。 */
+class GlassSeekBar @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : FrameLayout(context, attrs, defStyleAttr) {
+    private val density = resources.displayMetrics.density
+    private val trackView = TrackView(context)
+    private val input = SeekBar(context).apply {
+        background = null
+        progressDrawable = ColorDrawable(Color.TRANSPARENT)
+        thumb = ColorDrawable(Color.TRANSPARENT)
+        splitTrack = false
+        setPadding(0, 0, 0, 0)
+    }
+    private val droplet: android.view.ViewGroup = Glass.droplet(
+        context,
+        THUMB_WIDTH_DP,
+        THUMB_HEIGHT_DP
+    ).apply {
+        isClickable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private var externalListener: SeekBar.OnSeekBarChangeListener? = null
+    private val dropletMotion = GlassDropletMotion(
+        droplet, droplet as? LiquidGlassView
+    )
+
+    var max: Int
+        get() = input.max
+        set(value) {
+            input.max = value
+            syncProgressVisual()
+        }
+
+    var progress: Int
+        get() = input.progress
+        set(value) {
+            input.progress = value
+            syncProgressVisual()
+        }
+
+    init {
+        clipChildren = false
+        clipToPadding = false
+        minimumHeight = dp(34)
+        addView(trackView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(droplet, LayoutParams(dp(THUMB_WIDTH_DP), dp(THUMB_HEIGHT_DP)))
+        addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        input.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, value: Int, fromUser: Boolean) {
+                syncProgressVisual()
+                externalListener?.onProgressChanged(seekBar, value, fromUser)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) {
+                externalListener?.onStartTrackingTouch(seekBar)
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar) {
+                externalListener?.onStopTrackingTouch(seekBar)
+            }
+        })
+        input.setOnTouchListener { _, event ->
+            dropletMotion.onTouch(event)
+            false
+        }
+    }
+
+    fun setSliderEnabled(enabled: Boolean) {
+        input.isEnabled = enabled
+        alpha = if (enabled) 1f else 0.42f
+    }
+
+    fun setOnSeekBarChangeListener(listener: SeekBar.OnSeekBarChangeListener?) { externalListener = listener }
+
+    fun setGlassColors(accent: Int, track: Int) {
+        trackView.accentColor = accent
+        trackView.trackColor = track
+        trackView.invalidate()
+        (droplet as? LiquidGlassView)?.let { view ->
+            GlassMaterial.applyInteractive(
+                view,
+                GlassMaterial.Tier.ACCENT,
+                context,
+                cornerDp = THUMB_HEIGHT_DP / 2
+            )
+            view.setRefractionHeight(dp(THUMB_HEIGHT_DP / 3).toFloat())
+            view.setRefractionOffset(dp(4).toFloat())
+            view.setDispersion(0.30f)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { Glass.bind(droplet, trackView); updateDroplet() }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val measuredWidth = resolveSize(suggestedMinimumWidth, widthMeasureSpec)
+        val measuredHeight = resolveSize(dp(34), heightMeasureSpec)
+        setMeasuredDimension(measuredWidth, measuredHeight)
+        val childWidthSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val childHeightSpec = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (child === droplet) {
+                child.measure(
+                    MeasureSpec.makeMeasureSpec(dp(THUMB_WIDTH_DP), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(dp(THUMB_HEIGHT_DP), MeasureSpec.EXACTLY)
+                )
+            } else {
+                child.measure(childWidthSpec, childHeightSpec)
+            }
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateDroplet()
+    }
+
+    private fun updateDroplet() {
+        if (width <= 0) return
+        val inset = dp(TRACK_INSET_DP).toFloat()
+        val travel = (width - inset * 2f).coerceAtLeast(0f)
+        val fraction = progressFraction()
+        val centerX = inset + travel * fraction.coerceIn(0f, 1f)
+        val centerY = height / 2
+        val childLeft = (centerX - droplet.measuredWidth / 2f).toInt()
+        val childTop = centerY - droplet.measuredHeight / 2
+        droplet.layout(childLeft, childTop, childLeft + droplet.measuredWidth, childTop + droplet.measuredHeight)
+    }
+
+    private fun syncProgressVisual() {
+        trackView.fraction = progressFraction()
+        updateDroplet()
+    }
+
+    private fun progressFraction(): Float =
+        if (input.max > 0) (input.progress.toFloat() / input.max).coerceIn(0f, 1f) else 0f
+
+    override fun onDetachedFromWindow() {
+        dropletMotion.reset()
+        super.onDetachedFromWindow()
+    }
+
+    private fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+
+    private inner class TrackView(context: Context) : ViewGroup(context) {
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val bounds = RectF()
+        var accentColor = ContextCompat.getColor(context, R.color.accent)
+        var trackColor = ContextCompat.getColor(context, R.color.grid_line)
+        var fraction = 0f
+            set(value) { field = value; invalidate() }
+        init { setWillNotDraw(false) }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+        }
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+        override fun onDraw(canvas: Canvas) {
+            val inset = dp(TRACK_INSET_DP).toFloat()
+            val centerY = height / 2f
+            val halfHeight = dp(4) / 2f
+            bounds.set(inset, centerY - halfHeight, width - inset, centerY + halfHeight)
+            val radius = bounds.height() / 2f
+            trackPaint.shader = LinearGradient(0f, bounds.top, 0f, bounds.bottom,
+                withAlpha(Color.WHITE, 0.055f), withAlpha(trackColor, 0.72f), Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(bounds, radius, radius, trackPaint)
+            edgePaint.style = Paint.Style.STROKE
+            edgePaint.strokeWidth = density
+            edgePaint.color = withAlpha(Color.WHITE, 0.10f)
+            canvas.drawRoundRect(bounds, radius, radius, edgePaint)
+            val progressRight = bounds.left + bounds.width() * fraction.coerceIn(0f, 1f)
+            if (progressRight > bounds.left) {
+                val filled = RectF(bounds.left, bounds.top, progressRight, bounds.bottom)
+                progressPaint.shader = LinearGradient(0f, filled.top, 0f, filled.bottom,
+                    withAlpha(accentColor, 0.68f), withAlpha(accentColor, 0.46f), Shader.TileMode.CLAMP)
+                canvas.drawRoundRect(filled, radius, radius, progressPaint)
+                edgePaint.color = withAlpha(Color.WHITE, 0.16f)
+                canvas.drawRoundRect(filled, radius, radius, edgePaint)
+            }
+        }
+    }
+
+    private fun withAlpha(color: Int, fraction: Float): Int = Color.argb(
+        (Color.alpha(color) * fraction).toInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    private companion object {
+        const val THUMB_WIDTH_DP = 24
+        const val THUMB_HEIGHT_DP = 18
+        const val TRACK_INSET_DP = 12
+    }
+}

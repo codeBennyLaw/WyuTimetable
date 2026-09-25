@@ -1,0 +1,163 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import androidx.core.content.ContextCompat
+import cn.wyu.timetable.R
+
+/** 统一设置常规控件的圆角和颜色。 */
+object Widgets {
+
+    fun applyTo(root: ViewGroup) {
+        if (root is LinearLayout) {
+            root.clipChildren = false
+            root.clipToPadding = false
+        }
+        for (i in 0 until root.childCount) {
+            when (val child = root.getChildAt(i)) {
+                // CheckBox 继承 Button，需要优先匹配。
+                is CheckBox -> styleCheck(child)
+                is GlassSwitch -> styleSwitch(child)
+                is GlassSeekBar -> styleSlider(child)
+                is SeekBar -> styleSlider(child)
+                is Button -> styleButton(child)
+                is EditText -> styleField(child)
+                is ViewGroup -> applyTo(child)
+                else -> Unit
+            }
+        }
+    }
+
+    fun styleField(field: EditText) {
+        val context = field.context
+        field.background = ContextCompat.getDrawable(context, R.drawable.glass_field)
+        field.setPadding(
+            Glass.dp(context, 14), Glass.dp(context, 11),
+            Glass.dp(context, 14), Glass.dp(context, 11)
+        )
+        field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+        field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        field.textSize = 15f
+    }
+
+    /** 设置紧凑的扁平按钮。 */
+    fun styleButton(button: Button) {
+        if (button is CheckBox) return
+        val context = button.context
+        button.background = ContextCompat.getDrawable(context, R.drawable.glass_button)
+        button.setTextColor(ContextCompat.getColor(context, R.color.accent))
+        button.textSize = 13f
+        button.isAllCaps = false
+        button.stateListAnimator = null
+        button.elevation = 0f
+        button.minWidth = 0
+        button.minimumWidth = 0
+        button.minHeight = 0
+        button.minimumHeight = 0
+        button.setPadding(
+            Glass.dp(context, 10), Glass.dp(context, 6),
+            Glass.dp(context, 10), Glass.dp(context, 6)
+        )
+        AnchoredTouch.install(button)
+    }
+
+    fun styleCheck(box: CheckBox) {
+        val accent = ContextCompat.getColor(box.context, R.color.accent)
+        box.buttonTintList = ColorStateList.valueOf(accent)
+        box.setTextColor(ContextCompat.getColor(box.context, R.color.on_surface))
+        box.textSize = 15f
+    }
+
+    fun styleSlider(slider: SeekBar) {
+        val accent = ContextCompat.getColor(slider.context, R.color.accent)
+        val track = ContextCompat.getColor(slider.context, R.color.grid_line)
+        slider.progressTintList = ColorStateList.valueOf(accent)
+        slider.thumbTintList = ColorStateList.valueOf(accent)
+        slider.progressBackgroundTintList = ColorStateList.valueOf(track)
+    }
+
+    fun styleSlider(slider: GlassSeekBar) {
+        slider.setGlassColors(
+            ContextCompat.getColor(slider.context, R.color.accent),
+            ContextCompat.getColor(slider.context, R.color.grid_line)
+        )
+    }
+
+    fun styleSwitch(toggle: GlassSwitch) {
+        toggle.setGlassColors(
+            ContextCompat.getColor(toggle.context, R.color.accent),
+            ContextCompat.getColor(toggle.context, R.color.grid_line),
+            ContextCompat.getColor(toggle.context, R.color.on_surface)
+        )
+    }
+
+    /** 原位更新控件颜色，不改变焦点。 */
+    fun retheme(root: ViewGroup, palette: ThemePalette, fraction: Float, startNight: Boolean, endNight: Boolean) {
+        fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
+        for (i in 0 until root.childCount) {
+            when (val child = root.getChildAt(i)) {
+                is CheckBox -> {
+                    child.buttonTintList = ColorStateList.valueOf(color(R.color.accent))
+                    child.setTextColor(color(R.color.on_surface))
+                }
+                is GlassSwitch -> child.setGlassColors(
+                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface)
+                )
+                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line))
+                is SeekBar -> {
+                    val accent = ColorStateList.valueOf(color(R.color.accent))
+                    child.progressTintList = accent
+                    child.thumbTintList = accent
+                    child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
+                }
+                is Button -> {
+                    val states = child.background as? StateListDrawable ?: StateListDrawable().also {
+                        val radius = Glass.dp(root.context, 14).toFloat()
+                        it.addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
+                            cornerRadius = radius
+                        })
+                        it.addState(intArrayOf(), GradientDrawable().apply { cornerRadius = radius })
+                        child.background = it
+                    }
+                    (states.getStateDrawable(0) as? GradientDrawable)?.setColor(color(R.color.button_fill_pressed))
+                    (states.getStateDrawable(1) as? GradientDrawable)?.setColor(color(R.color.button_fill))
+                    child.setTextColor(color(R.color.accent))
+                }
+                is EditText -> {
+                    val background = child.background as? GradientDrawable ?: GradientDrawable().also {
+                        it.cornerRadius = Glass.dp(root.context, 14).toFloat()
+                        child.background = it
+                    }
+                    background.setColor(color(R.color.field_fill))
+                    child.setTextColor(color(R.color.on_surface))
+                    child.setHintTextColor(color(R.color.on_surface_muted))
+                }
+                is ViewGroup -> retheme(child, palette, fraction, startNight, endNight)
+            }
+        }
+    }
+
+    /** 设置单个独立控件。 */
+    fun applyOne(view: View) {
+        when (view) {
+            is CheckBox -> styleCheck(view)
+            is GlassSwitch -> styleSwitch(view)
+            is GlassSeekBar -> styleSlider(view)
+            is SeekBar -> styleSlider(view)
+            is Button -> styleButton(view)
+            is EditText -> styleField(view)
+            else -> Unit
+        }
+    }
+
+    fun accent(context: Context): Int = ContextCompat.getColor(context, R.color.accent)
+}

@@ -1,0 +1,252 @@
+package cn.wyu.timetable.net
+
+import cn.wyu.timetable.Course
+import org.json.JSONArray
+import org.json.JSONObject
+
+fun ParsedCourse.toCourse(semester: String, week: Int): Course = Course(
+    dayOfWeek = dayOfWeek,
+    periodStart = periodStart,
+    periodEnd = periodEnd,
+    name = name,
+    teacher = teacher,
+    location = location,
+    rawText = raw,
+    periods = periods,
+    semester = semester,
+    week = week,
+    date = date,
+    startTime = startTime,
+    endTime = endTime
+)
+
+/** 教务接口返回的课表行，尚未保存。 */
+data class ParsedCourse(
+    val dayOfWeek: Int,
+    val periodStart: Int,
+    val periodEnd: Int,
+    val periods: Set<Int>,
+    val name: String,
+    val teacher: String,
+    val location: String,
+    val date: String,
+    val startTime: String,
+    val endTime: String,
+    val raw: String
+)
+
+/** 解析正方桌面课表数据，日期和节次字段优先。 */
+object TimetableParser {
+    internal val blockedNames = listOf(
+        "预选阶段", "选课阶段", "选课开始", "选课结束", "选课时间", "报名阶段", "退补选阶段"
+    )
+
+    // 每天十节课，时间间隔属于课间休息。
+    val sectionStartMinutes = intArrayOf(
+        8 * 60 + 15, 9 * 60 + 5, 10 * 60 + 10, 11 * 60,
+        14 * 60 + 30, 15 * 60 + 20, 16 * 60 + 25, 17 * 60 + 15,
+        19 * 60 + 30, 20 * 60 + 20
+    )
+
+    fun parseDates(array: JSONArray): List<Pair<Int, String>> =
+        (0 until array.length()).mapNotNull { index ->
+            val row = array.optJSONObject(index) ?: return@mapNotNull null
+            val day = row.optString("xqmc").toIntOrNull() ?: return@mapNotNull null
+            val date = row.optString("rq")
+            if (day in 1..7 && date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) day to date else null
+        }
+
+    fun resolveDay(row: JSONObject, dates: Map<Int, String>): Int? {
+        fun valid(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..7 }
+        val rowDate = listOf("rq", "qsrq").firstNotNullOfOrNull { key ->
+            row.optString(key).takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+        }
+    // 周日期接口以周一为首，避免不同版本的星期编号差异。
+        if (rowDate != null) dates.entries.firstOrNull { it.value == rowDate }?.key?.let { return it }
+        return valid(row.optString("xq"))
+    }
+
+/** 解析课表行的教学周表达式。 */
+    fun parseWeekSet(value: Any?): Set<Int> {
+        val text = value?.toString().orEmpty().trim()
+        if (text.isBlank()) return emptySet()
+        val normalized = text.replace(Regex("[第周\\s()（）\\[\\]]"), "")
+            .replace('－', '-').replace('—', '-').replace('～', '~')
+            .replace('，', ',').replace('、', ',').replace('；', ',').replace(';', ',')
+        val result = linkedSetOf<Int>()
+        for (part in normalized.split(',')) {
+            val match = Regex("(\\d+)(?:[-~至](\\d+))?([单双])?").matchEntire(part) ?: return emptySet()
+            val first = match.groupValues[1].toIntOrNull() ?: return emptySet()
+            val last = match.groupValues[2].toIntOrNull() ?: first
+            if (first !in 1..30 || last !in first..30) return emptySet()
+            val parity = match.groupValues[3]
+            result += (first..last).filter { parity.isEmpty() || (it % 2 == if (parity == "单") 1 else 0) }
+        }
+        return result
+    }
+
+    /** 解析节次编码，兼容连续和分隔格式。 */
+    fun parsePeriods(code: String, legacyCode: String, startTime: String, endTime: String): List<Int> {
+        fun decode(value: String): List<Int> {
+            val normalized = value.trim()
+                .replace('－', '-')
+                .replace('—', '-')
+                .replace('，', ',')
+                .replace('、', ',')
+                .replace(" ", "")
+            if (normalized.isBlank()) return emptyList()
+            val tokens = Regex("\\d{1,2}").findAll(normalized)
+                .map { it.value.toInt() }
+                .filter { it in 1..10 }
+                .toList()
+            val hasRange = normalized.contains('-') || normalized.contains('~') || normalized.contains('至')
+            val hasDelimiter = Regex("[,;:/|]").containsMatchIn(normalized)
+            if (hasRange && tokens.size >= 2) {
+                val low = minOf(tokens.first(), tokens.last())
+                val high = maxOf(tokens.first(), tokens.last())
+                return (low..high).toList()
+            }
+            if (hasDelimiter && tokens.isNotEmpty()) return tokens.distinct()
+            val digits = normalized.filter(Char::isDigit)
+            if (digits.length >= 4 && digits.length % 2 == 0) {
+                val compact = digits.chunked(2).mapNotNull { it.toIntOrNull() }
+                    .filter { it in 1..10 }
+                if (compact.isNotEmpty()) {
+    // 解析连续节次编码，避免把 0102 误判为第 12 节。
+                    return if (compact.size == 2 && compact[1] >= compact[0]) {
+                        (compact.first()..compact.last()).toList()
+                    } else compact.distinct()
+                }
+            }
+            return tokens.distinct()
+        }
+        val primary = decode(code)
+        val legacy = decode(legacyCode)
+    // 优先使用包含完整范围的节次字段。
+        val explicit = listOf(primary, legacy).maxWithOrNull(
+            compareBy<List<Int>> { it.size }.thenBy { it.maxOrNull() ?: 0 }
+        ).orEmpty()
+    // 课表位置只由节次编码决定，时间仅用于详情和提醒。
+        if (explicit.isNotEmpty()) return explicit.filter { it in 1..10 }.distinct()
+        val start = timePeriod(startTime)
+        val end = timePeriod(endTime, start, endBoundary = true)
+        return if (start in 1..10 && end in start..10) (start..end).toList() else emptyList()
+    }
+
+/** 获取每节课的结束时间。 */
+    fun sectionEndMinutes(section: Int): Int? {
+        if (section !in 1..sectionStartMinutes.size) return null
+        val index = section - 1
+        return sectionStartMinutes.getOrNull(index + 1)?.minus(1) ?: (sectionStartMinutes[index] + 45)
+    }
+
+    fun timeMinutes(value: String): Int =
+        Regex("(\\d{1,2})[:：](\\d{2})").find(value)?.let {
+            it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()
+        } ?: -1
+
+    fun timePeriod(value: String, fallback: Int = 0, endBoundary: Boolean = false): Int {
+        val minutes = timeMinutes(value)
+        if (minutes < 0) return fallback
+        if (!endBoundary) {
+    // 按不晚于时间戳的最近节次归类。
+            return sectionStartMinutes.indexOfLast { it <= minutes }
+                .takeIf { it >= 0 }
+                ?.plus(1)?.coerceIn(1, 10) ?: fallback
+        }
+        return sectionStartMinutes.indices
+            .firstOrNull { minutes <= sectionEndMinutes(it + 1)!! }
+            ?.plus(1) ?: fallback
+    }
+
+    fun mapCourse(row: JSONObject?, dates: Map<Int, String>): ParsedCourse? {
+        if (row == null) return null
+        val name = row.optString("kcmc").trim()
+        if (name.isBlank() || blockedNames.any(name::contains)) return null
+        val day = resolveDay(row, dates) ?: return null
+        val periods = parsePeriods(
+            row.optString("jcdm2"), row.optString("jcdm"),
+            row.optString("qssj"), row.optString("jssj")
+        )
+        if (periods.isEmpty()) return null
+        val start = periods.minOrNull() ?: return null
+        val end = periods.maxOrNull() ?: start
+        if (start !in 1..10 || end !in 1..10) return null
+        return ParsedCourse(
+            dayOfWeek = day,
+            periodStart = start,
+            periodEnd = end,
+            periods = periods.toSet(),
+            name = name,
+            teacher = row.optString("teaxms").ifBlank { row.optString("teaxm") },
+            location = row.optString("jxcdmc").ifBlank { row.optString("zdjxcdmc") },
+            date = dates[day] ?: row.optString("rq").takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }.orEmpty(),
+            startTime = row.optString("qssj"),
+            endTime = row.optString("jssj"),
+            raw = row.toString()
+        )
+    }
+}
+
+/** 合并同一楼栋的多个地点。 */
+internal fun compactLocation(raw: String): String {
+    val parts = raw.split(',', '，', ';', '；', '/')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    if (parts.size <= 1) return parts.firstOrNull().orEmpty()
+    val prefix = parts.reduce { a, b -> a.commonPrefixWith(b) }.trimEnd()
+    // 只有同楼栋时才合并地点名称。
+    return if (prefix.length >= 3) prefix + parts.joinToString("/") { it.removePrefix(prefix) }
+    else parts.joinToString("/")
+}
+
+/** 批量接口返回的一条学期课程。 */
+data class BulkCourse(
+    val dayOfWeek: Int,
+    val periodStart: Int,
+    val periodEnd: Int,
+    val name: String,
+    val teacher: String,
+    val location: String,
+    val startTime: String,
+    val endTime: String,
+    val weeks: Set<Int>,
+    val raw: String
+) {
+    val periods: Set<Int> get() = (periodStart..periodEnd).toSet()
+}
+
+/** 解析批量课表接口返回的全部课程。 */
+fun TimetableParser.parseBulk(array: JSONArray, semester: String? = null): List<BulkCourse> =
+    (0 until array.length()).mapNotNull { index ->
+        fun invalid(reason: String): Nothing = throw IllegalArgumentException("课表第 ${index + 1} 条$reason，已保留本地数据")
+        val row = array.optJSONObject(index) ?: invalid("格式错误")
+        fun text(key: String) = if (row.isNull(key)) "" else row.optString(key).trim()
+        val name = text("kcmc")
+        if (blockedNames.any { name.contains(it) }) return@mapNotNull null
+        if (name.isEmpty()) invalid("缺少课程名称")
+        if (semester != null && text("xnxqdm") != semester) invalid("学期与请求不一致")
+        if (semester != null && (text("kcrwdm").isEmpty() || text("jxbdm").isEmpty())) invalid("缺少稳定课程标识")
+        val day = text("xq").toIntOrNull() ?: invalid("星期无效")
+        if (day !in 1..7) invalid("星期无效")
+        var start = text("ps").toIntOrNull() ?: 0
+        var end = text("pe").toIntOrNull() ?: 0
+        val startTime = text("qssj").take(5)
+        val endTime = text("jssj").take(5)
+        if (start !in 1..10 || end !in 1..10) {
+            val sections = parsePeriods(text("jcdm2"), text("jcdm"), startTime, endTime)
+            start = sections.minOrNull() ?: invalid("节次无法解析")
+            end = sections.maxOrNull() ?: start
+            if (sections.toSet() != (start..end).toSet()) invalid("节次不连续")
+        }
+        if (end < start) invalid("节次范围无效")
+        val weeks = parseWeekSet(row.opt("zc"))
+        if (weeks.isEmpty()) invalid("周次无法解析")
+        BulkCourse(
+            dayOfWeek = day, periodStart = start, periodEnd = end, name = name,
+            teacher = text("teaxms").ifBlank { text("teaxm") },
+            location = compactLocation(text("jxcdmc").ifBlank { text("zdjxcdmc") }),
+            startTime = startTime, endTime = endTime, weeks = weeks, raw = row.toString()
+        )
+    }

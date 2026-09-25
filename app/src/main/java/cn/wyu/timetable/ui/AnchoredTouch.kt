@@ -1,0 +1,226 @@
+package cn.wyu.timetable.ui
+
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+import kotlin.math.hypot
+import kotlin.math.min
+
+/** 固定锚点触摸效果，普通滑动交给父容器。 */
+internal class AnchoredTouch private constructor(
+    private val view: View,
+    private val pull: GlassMaterial.AnchoredPull,
+    cornerDp: Int,
+    private val onMotion: ((Float) -> Unit)?
+) : View.OnTouchListener, View.OnAttachStateChangeListener {
+    private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+    private val glow = TouchGlow(view, cornerDp)
+    private var pressing = false
+    private var dragged = false
+    private var held = false
+    private var ownsParent = false
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastAt = 0L
+    private var motionAt = 0L
+    private val hold = Runnable {
+        if (pressing && !dragged && view.isEnabled && view.isAttachedToWindow) {
+            held = true
+                // 只有停留按压才捕获后续拉伸，普通竖向滑动交给滚动容器。
+            ownsParent = true
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+        }
+    }
+
+    init {
+        view.overlay.add(glow)
+        view.setOnTouchListener(this)
+        view.addOnAttachStateChangeListener(this)
+    }
+
+    override fun onTouch(v: View, event: MotionEvent): Boolean {
+        if (!view.isEnabled || !view.isClickable) {
+            finish(reset = true)
+            return false
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressing = true
+                dragged = false
+                held = false
+                downX = event.rawX
+                downY = event.rawY
+                lastX = downX
+                lastY = downY
+                lastAt = event.eventTime
+                motionAt = 0L
+                view.isPressed = true
+                pull.press()
+                glow.show(event.x, event.y)
+                view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+            }
+            MotionEvent.ACTION_MOVE -> if (pressing) {
+                val dx = event.rawX - downX
+                val dy = event.rawY - downY
+                if (hypot(dx, dy) > slop) {
+                    dragged = true
+                    view.removeCallbacks(hold)
+                }
+                pull.pull(dx, dy)
+                glow.move(event.x, event.y)
+                val dt = (event.eventTime - lastAt).coerceAtLeast(1L)
+                val speed = hypot(event.rawX - lastX, event.rawY - lastY) *
+                    1000f / dt / view.resources.displayMetrics.density
+                if (event.eventTime - motionAt >= 48L) {
+                    motionAt = event.eventTime
+                    onMotion?.invoke(speed)
+                }
+                lastX = event.rawX
+                lastY = event.rawY
+                lastAt = event.eventTime
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> finish()
+            MotionEvent.ACTION_UP -> {
+                val click = pressing && !dragged && !held &&
+                    hypot(event.rawX - downX, event.rawY - downY) <= slop &&
+                    event.x >= 0f && event.y >= 0f && event.x < view.width && event.y < view.height
+                finish()
+                // 保留原点击监听和无障碍事件。
+                if (click) view.performClick()
+            }
+        }
+        return true
+    }
+
+    private fun finish(reset: Boolean = false) {
+        pressing = false
+        view.removeCallbacks(hold)
+        view.isPressed = false
+        if (ownsParent) view.parent?.requestDisallowInterceptTouchEvent(false)
+        ownsParent = false
+        if (reset) {
+            pull.reset()
+            glow.reset()
+        } else {
+            pull.release()
+            glow.hide()
+        }
+        onMotion?.invoke(0f)
+    }
+
+    override fun onViewAttachedToWindow(v: View) {
+        view.overlay.add(glow)
+    }
+    override fun onViewDetachedFromWindow(v: View) = finish(reset = true)
+
+    companion object {
+            // 弱引用避免控制器反向持有 View。
+        private val installed = WeakHashMap<View, WeakReference<AnchoredTouch>>()
+
+        fun install(
+            view: View,
+            cornerDp: Int = 14,
+            pull: GlassMaterial.AnchoredPull? = null,
+            onMotion: ((Float) -> Unit)? = null
+        ) {
+            if (installed[view]?.get() != null) return
+            val controller = AnchoredTouch(
+                view, pull ?: GlassMaterial.AnchoredPull(view, maxStretch = 0.12f), cornerDp, onMotion
+            )
+            installed[view] = WeakReference(controller)
+        }
+    }
+}
+
+    /** 在现有表面内绘制柔和高光。 */
+private class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
+    private val density = view.resources.displayMetrics.density
+    private val corner = cornerDp * density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clip = Path()
+    private val rect = RectF()
+    private val gradientMatrix = Matrix()
+    private var gradient: RadialGradient? = null
+    private var radius = 0f
+    private var x = 0f
+    private var y = 0f
+    private var strength = 0f
+    private var drawableAlpha = 255
+    private var animator: ValueAnimator? = null
+
+    fun show(x: Float, y: Float) {
+        setBounds(0, 0, view.width, view.height)
+        move(x, y)
+        animateTo(1f, 90L)
+    }
+
+    fun move(x: Float, y: Float) {
+        this.x = x.coerceIn(0f, view.width.toFloat())
+        this.y = y.coerceIn(0f, view.height.toFloat())
+        invalidateSelf()
+    }
+
+    fun hide() = animateTo(0f, 200L)
+
+    fun reset() {
+        animator?.cancel()
+        animator = null
+        strength = 0f
+        invalidateSelf()
+    }
+
+    private fun animateTo(target: Float, durationMs: Long) {
+        animator?.cancel()
+        animator = ValueAnimator.ofFloat(strength, target).apply {
+            duration = durationMs
+            addUpdateListener {
+                strength = it.animatedValue as Float
+                invalidateSelf()
+            }
+            start()
+        }
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (strength <= 0f || !view.isEnabled) return
+        val nextRadius = min(26f * density, min(view.width, view.height) * 0.62f).coerceAtLeast(1f)
+        if (radius != nextRadius || gradient == null) {
+            radius = nextRadius
+            gradient = RadialGradient(
+                0f, 0f, radius, intArrayOf(0x30FFFFFF, 0x13FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
+            )
+            paint.shader = gradient
+        }
+        gradientMatrix.setTranslate(x, y)
+        gradient?.setLocalMatrix(gradientMatrix)
+        paint.alpha = (strength * drawableAlpha).toInt()
+        rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        clip.rewind()
+        clip.addRoundRect(rect, corner, corner, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawCircle(x, y, radius, paint)
+        canvas.restoreToCount(save)
+    }
+
+    override fun setAlpha(alpha: Int) { drawableAlpha = alpha; invalidateSelf() }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}

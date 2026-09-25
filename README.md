@@ -1,0 +1,51 @@
+# 五邑课表（WyuTimetable）
+
+Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑大学教务系统（CAS 主、乘方 `/new/login` 备），同步本学期课表，液态玻璃双页界面，SQLite 本地存储，桌面组件与上课提醒。
+
+## 功能
+
+- 底部玻璃长条切换「课表 / 设置」两页，默认课表页。液滴可横向跟手拖动，按压膨胀、速度驱动形变与弹簧吸附；本周和设置按钮支持方向拉扯与触点微光，普通滑动不阻碍设置页滚动。
+- 课表页：学期切换、周次记忆（上次退出时的周）、当前周标题与日期区间、非本周时右下圆形按钮回本周、本周时当天列头高亮；点空白格新增课程、点课程卡编辑/删除（手动课程与用户修改在同步时保留）。
+- 周切换动画：左右滑动时相邻两周同时可见，一周滑出一周滑入，松手后按速度/位移吸附并继续播完动画，动画结束才换数据（所以看不到跳变）。
+- 设置页：登录卡（验证码人工输入）、学期卡列表（单独刷新/切换、全部刷新串行队列与结果汇总）、提醒卡（10–60 分钟提前量）、胶囊提示卡（“开启上课提示”“开启下课提示”两个独立开关）、外观卡（浅色/深色/跟随系统）、数据卡。课程门数从本地未删除课程名称归一化去重，包含手动及已编辑课程，不使用接口计数或教学班数量。
+- 过渡：冲突卡片切换采用 300ms 局部交叉淡化；回本周采用 330ms 目标周滑入，多周跨度只播放一次过渡。
+- 登录：`authserver.wyu.edu.cn` CAS（AES-128-CBC，salt 取自登录页）→ 302 → `jxgl.wyu.edu.cn/new/ssoLogin?ticket=`；失败回退乘方 `/new/login`（AES-ECB，key=验证码×4）。密码以 Android Keystore(AES/GCM) 加密落库，会话过期静默重登。
+- 同步：`week.page` 建会话 → `getCalendarWeekDatas` 带 `zc=''`（教务自己「全部」周次）**一次取整学期**，每行自带 `zc` 周次表 / `ps,pe` 起止节 / `xq` 星期，本地展开成每周一行落盘；周日期由第 1 周推算。整学期约 0.5s、一次同步约 15s（旧版逐周爬 20 次）。WAF 冷却 300s；override 规则保留 edited/deleted/manual。
+- 课表网格十节逐行编号 1–10（左列不合并，每行带起始时间）；课程按接口真实节次跨度占行，两节之间以成对分隔线辅助阅读，整周不用滚动。
+- 冲突课程：整学期检测重叠安排，同步后提示；卡片右下角 `↻` 切换，按学期保存偏好，跨周、重启仍生效。当前周没有偏好的课程时自动显示可用课程，不删除原始记录；提醒和组件使用同一选择。
+- 提醒：上课提示在课前 10–60 分钟出现，紧凑通知使用系统数字倒计时，展开后显示下一节课程、地点、距离上课时间和进度条；下课提示在课程进行中显示当前课程、地点、距离下课倒计时和实时进度条。开机/时区/时间变化以及自链式闹钟会自动刷新，无需打开 App；未获精确闹钟权限时采用系统允许的降级调度。
+- 灵动岛/胶囊兼容性：所有国内厂商均有标准 Android 持续通知回退；Android 16 的 Live Update/Promoted Ongoing 在系统授权后可由系统显示。荣耀 MagicOS、鸿蒙、HyperOS、ColorOS、OriginOS、Flyme 的专属灵动岛/原子岛仍由厂商准入和系统策略决定，应用不能通过公开 Android API 强制展示或保证动画样式。
+- 桌面组件：本周课表（按星期分组列表）、今明两日未上课程；同步/增删改/午夜刷新。`RemoteViews` 不支持直接承载 `LiquidGlassView`，因此组件使用同一套液态玻璃颜色、圆角、描边和半透明材质回退，API 33+ 主界面仍使用库的真实折射效果。
+- 液态玻璃：vendored `:liquidglass` 模块（MIT，源自 AndroidLiquidGlassView），API 33+ 渲染，26–32 回退圆角半透明面。
+
+## 构建产物
+
+运行 `./gradlew.bat clean test assembleDebug assembleRelease`，原始产物位于 `app/build/outputs/apk/{debug,release}/`。
+
+release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystore 签名（本机只手动安装，同证书才能覆盖升级），因此 `assembleRelease` 直接产出**已签名**的 `app-release.apk`，不会再有 `app-release-unsigned.apk` 被误装（那会报 `INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。
+
+## 结构
+
+- `app/src/main/java/cn/wyu/timetable/`
+  - `net/` HttpEngine（白名单/节流/WAF）、CookieJar、TimetableParser、WeekMath、SemesterDiscovery、CasAuthClient、ChengfangAuthClient
+  - `data/` TimetableDb(SQLite)、TimetableRepository、AccountRepository、PrefsRepository、LegacyMigrator
+  - `auth/` CasCrypto、PasswordVault、SessionManager
+  - `sync/` CourseKeys、SyncMerger、SyncEngine
+  - `ui/` Glass、BottomPillBar、TimetablePage、SettingsPage、CourseEditDialog
+  - `reminder/` LiveNotificationManager、LiveTickReceiver
+  - `widget/` WidgetData、Provider/Service、WidgetUpdater
+- `liquidglass/` vendored 玻璃库模块。
+- 图标源文件：`app/icons/wyu_favicon.ico`（`tools/make_icons.py` 重新生成 mipmap）。
+
+## 构建
+
+```bash
+./gradlew.bat clean test assembleDebug
+```
+
+APK：`app/build/outputs/apk/debug/app-debug.apk`
+
+## 说明
+
+- 接口为非官方私有协议，可能随教务系统升级变化；401/-401 触发重新登录，403/429 不重试并冷却。
+- 不上传任何课表/凭据到第三方；Cookie 与密码密文仅存本机 SQLite/Keystore。

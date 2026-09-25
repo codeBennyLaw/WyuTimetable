@@ -1,0 +1,92 @@
+Configuration on demand is an incubating feature.
+
+> Configure project :app
+WARNING: The option setting 'android.overridePathCheck=true' is experimental.
+The current default is 'false'.
+
+> Task :app:preBuild UP-TO-DATE
+> Task :liquidglass:preBuild UP-TO-DATE
+> Task :liquidglass:preDebugBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :liquidglass:writeDebugAarMetadata UP-TO-DATE
+> Task :liquidglass:generateDebugResValues UP-TO-DATE
+> Task :liquidglass:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :liquidglass:packageDebugResources UP-TO-DATE
+> Task :liquidglass:extractDeepLinksDebug UP-TO-DATE
+> Task :liquidglass:processDebugManifest UP-TO-DATE
+> Task :liquidglass:compileDebugLibraryResources UP-TO-DATE
+> Task :liquidglass:parseDebugLocalResources UP-TO-DATE
+> Task :liquidglass:generateDebugRFile UP-TO-DATE
+> Task :liquidglass:javaPreCompileDebug UP-TO-DATE
+> Task :liquidglass:compileDebugJavaWithJavac UP-TO-DATE
+> Task :liquidglass:bundleLibCompileToJarDebug UP-TO-DATE
+> Task :liquidglass:mergeDebugShaders UP-TO-DATE
+> Task :liquidglass:compileDebugShaders NO-SOURCE
+> Task :liquidglass:generateDebugAssets UP-TO-DATE
+> Task :liquidglass:mergeDebugAssets UP-TO-DATE
+> Task :liquidglass:bundleLibRuntimeToJarDebug UP-TO-DATE
+> Task :liquidglass:processDebugJavaRes NO-SOURCE
+> Task :liquidglass:bundleLibRuntimeToDirDebug UP-TO-DATE
+> Task :liquidglass:mergeDebugJniLibFolders UP-TO-DATE
+> Task :liquidglass:mergeDebugNativeLibs NO-SOURCE
+> Task :liquidglass:copyDebugJniLibsProjectOnly UP-TO-DATE
+> Task :liquidglass:stripDebugDebugSymbols NO-SOURCE
+> Task :liquidglass:copyDebugJniLibsProjectAndLocalJars UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :liquidglass:extractDebugAnnotations UP-TO-DATE
+> Task :liquidglass:extractDeepLinksForAarDebug UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :liquidglass:mergeDebugGeneratedProguardFiles UP-TO-DATE
+> Task :liquidglass:mergeDebugConsumerProguardFiles UP-TO-DATE
+> Task :liquidglass:prepareDebugArtProfile UP-TO-DATE
+> Task :liquidglass:prepareLintJarForPublish UP-TO-DATE
+> Task :liquidglass:mergeDebugJavaResource UP-TO-DATE
+> Task :liquidglass:syncDebugLibJars UP-TO-DATE
+> Task :liquidglass:bundleDebugAar UP-TO-DATE
+> Task :liquidglass:assembleDebug UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:mergeDebugShaders UP-TO-DATE
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:compressDebugAssets UP-TO-DATE
+> Task :app:desugarDebugFileDependencies UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses UP-TO-DATE
+> Task :app:mergeExtDexDebug UP-TO-DATE
+> Task :app:mergeLibDexDebug UP-TO-DATE
+> Task :app:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeDebugNativeLibs NO-SOURCE
+> Task :app:stripDebugDebugSymbols NO-SOURCE
+> Task :app:validateSigningDebug UP-TO-DATE
+> Task :app:writeDebugAppMetadata UP-TO-DATE
+> Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+
+> Task :app:compileDebugKotlin
+w: file:///E:/Windows11/Documents/WYU/论文、报告/安卓/test1/app/src/main/java/cn/wyu/timetable/MainActivity.kt:332:20 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+w: file:///E:/Windows11/Documents/WYU/论文、报告/安卓/test1/app/src/main/java/cn/wyu/timetable/TimetableGridView.kt:28:58 'field scaledDensity: Float' is deprecated. Deprecated in Java.
+
+> Task :app:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:dexBuilderDebug
+> Task :app:mergeDebugGlobalSynthetics UP-TO-DATE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugJavaResource UP-TO-DATE
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 16s
+61 actionable tasks: 4 executed, 57 up-to-date

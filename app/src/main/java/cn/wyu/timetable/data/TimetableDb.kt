@@ -1,0 +1,108 @@
+package cn.wyu.timetable.data
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+/** 手写 SQLite 表结构，统一保存课表、账户、Cookie 和偏好。 */
+class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    companion object {
+        const val DATABASE_NAME = "wyu_timetable.db"
+        const val DATABASE_VERSION = 1
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE courses(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                semester TEXT NOT NULL,
+                week INTEGER NOT NULL DEFAULT 0,
+                day_of_week INTEGER NOT NULL,
+                period_start INTEGER NOT NULL,
+                period_end INTEGER NOT NULL,
+                periods_csv TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                teacher TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '',
+                date TEXT NOT NULL DEFAULT '',
+                start_time TEXT NOT NULL DEFAULT '',
+                end_time TEXT NOT NULL DEFAULT '',
+                raw TEXT NOT NULL DEFAULT '',
+                origin TEXT NOT NULL DEFAULT 'api',
+                user_state TEXT NOT NULL DEFAULT 'untouched',
+                identity_key TEXT NOT NULL DEFAULT '',
+                content_hash TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX idx_courses_sem_week ON courses(semester, week)")
+        db.execSQL("CREATE INDEX idx_courses_date ON courses(date)")
+        db.execSQL("""
+            CREATE UNIQUE INDEX idx_courses_identity ON courses(semester, identity_key)
+            WHERE origin = 'api' AND identity_key != ''
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE week_dates(
+                semester TEXT NOT NULL,
+                week INTEGER NOT NULL,
+                day INTEGER NOT NULL,
+                date TEXT NOT NULL,
+                PRIMARY KEY(semester, week, day)
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE semesters(
+                code TEXT PRIMARY KEY,
+                label TEXT NOT NULL DEFAULT '',
+                has_data INTEGER NOT NULL DEFAULT 0,
+                course_count INTEGER NOT NULL DEFAULT 0,
+                last_sync_at INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE account(
+                id INTEGER PRIMARY KEY CHECK(id = 1),
+                username TEXT NOT NULL DEFAULT '',
+                display_name TEXT NOT NULL DEFAULT '',
+                password_cipher BLOB,
+                password_iv BLOB,
+                last_login_at INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("""
+            CREATE TABLE http_cookies(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                name TEXT NOT NULL,
+                value TEXT NOT NULL,
+                path TEXT NOT NULL DEFAULT '/',
+                expires_at INTEGER NOT NULL DEFAULT 0,
+                secure INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(domain, name, path)
+            )
+        """.trimIndent())
+        db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    }
+
+    init {
+        setWriteAheadLoggingEnabled(true)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // 当前为 v1，后续迁移在此追加。
+    }
+
+    fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val result = block(db)
+            db.setTransactionSuccessful()
+            result
+        } finally {
+            db.endTransaction()
+        }
+    }
+}

@@ -1,0 +1,535 @@
+package cn.wyu.timetable
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Camera
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.content.ContextCompat
+
+/** 一周课表网格，每两节课组成一张课程卡片。 */
+class TimetableGridView(context: Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val scaledDensity = density * resources.configuration.fontScale
+    private var labelWidth = 42f * density
+    private var dayWidth = 46f * density
+    private var rowHeight = ROW_HEIGHT_DP * density
+    private var headerHeight = 54f * density
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = density
+    }
+    /** 同一课程两节之间使用粗分隔线。 */
+    private val pairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 12.5f * scaledDensity; isFakeBoldText = true; color = android.graphics.Color.WHITE
+    }
+    private val placePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 10.5f * scaledDensity; color = android.graphics.Color.WHITE; alpha = 232
+    }
+    private val slotPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13f * scaledDensity; isFakeBoldText = true
+    }
+    private val slotTimePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 8.5f * scaledDensity
+    }
+    private val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 13f * scaledDensity; isFakeBoldText = true
+    }
+    private val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * scaledDensity
+    }
+    private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val switchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(85, 0, 0, 0)
+    }
+    private val switchTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 10f * scaledDensity
+        isFakeBoldText = true
+    }
+    private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?)
+    private val cardHits = mutableListOf<CardHit>()
+    private var courses: List<Course> = emptyList()
+    private var outgoingCards: List<Course> = emptyList()
+    private var fadingGroups: Set<String> = emptySet()
+    private var cardProgress = 1f
+    private var cardAnimator: ValueAnimator? = null
+    private val flipCamera = Camera().apply { setLocation(0f, 0f, -8f * density) }
+    private val flipMatrix = Matrix()
+    private var weekDates: Map<Int, String> = emptyMap()
+    var showWeekHeader = true
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+            invalidate()
+        }
+    var headerOnly = false
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+            invalidate()
+        }
+    private var todayColumn = 0
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+    private var conflictDown = false
+    private var palette = intArrayOf()
+    var onCourseClick: ((Course) -> Unit)? = null
+    var onConflictClick: ((Course) -> Unit)? = null
+    var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
+    private val days = listOf("一", "二", "三", "四", "五", "六", "日")
+
+    init {
+        reloadColors()
+    }
+
+    /** 切换主题后重新读取颜色。 */
+    fun reloadColors() {
+        gridPaint.color = ContextCompat.getColor(context, R.color.grid_line)
+        pairPaint.color = ContextCompat.getColor(context, R.color.grid_line)
+        pairPaint.strokeWidth = 2f * density
+        slotPaint.color = ContextCompat.getColor(context, R.color.on_surface)
+        slotTimePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
+        headerPaint.color = ContextCompat.getColor(context, R.color.accent)
+        datePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
+        highlightPaint.color = ContextCompat.getColor(context, R.color.today_highlight)
+        palette = intArrayOf(
+            ContextCompat.getColor(context, R.color.course_1),
+            ContextCompat.getColor(context, R.color.course_2),
+            ContextCompat.getColor(context, R.color.course_3),
+            ContextCompat.getColor(context, R.color.course_4),
+            ContextCompat.getColor(context, R.color.course_5)
+        )
+        invalidate()
+    }
+
+    fun retheme(color: (Int) -> Int) {
+        gridPaint.color = color(R.color.grid_line)
+        pairPaint.color = color(R.color.grid_line)
+        slotPaint.color = color(R.color.on_surface)
+        slotTimePaint.color = color(R.color.on_surface_muted)
+        headerPaint.color = color(R.color.accent)
+        datePaint.color = color(R.color.on_surface_muted)
+        highlightPaint.color = color(R.color.today_highlight)
+        palette = intArrayOf(
+            color(R.color.course_1), color(R.color.course_2), color(R.color.course_3),
+            color(R.color.course_4), color(R.color.course_5)
+        )
+        invalidate()
+    }
+
+    /** 设置今日列，0 表示不标记。 */
+    fun setTodayHighlight(day: Int) {
+        todayColumn = day
+        invalidate()
+    }
+
+    /** 设置一周日期并显示在星期下方。 */
+    fun setWeekDates(dates: Map<Int, String>) {
+        weekDates = dates
+        invalidate()
+    }
+
+    fun setCourses(value: List<Course>, animateConflict: Boolean = false) {
+        val next = merge(value)
+        // 本地选择后可能立即刷新相同投影。
+        if (next == courses) return
+        val previous = courses
+        finishCardTransition()
+        courses = next
+        rebuildCardHits()
+        if (animateConflict && width > 0 && height > 0) {
+            val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
+            val newGroups = next.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
+            // 冲突切换保留过渡动画。
+            fadingGroups = (oldGroups.keys + newGroups.keys)
+                .filterTo(mutableSetOf()) { oldGroups[it] != newGroups[it] }
+                .ifEmpty { setOf(ALL_CARDS_GROUP) }
+            outgoingCards = if (ALL_CARDS_GROUP in fadingGroups) previous
+            else previous.filter { it.conflictGroup in fadingGroups }
+            if (outgoingCards.isNotEmpty()) {
+                cardProgress = 0f
+                val transition = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 620L
+                    interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+                    addUpdateListener {
+                        cardProgress = it.animatedValue as Float
+                        invalidate()
+                    }
+                    addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (cardAnimator !== animation) return
+                            cardAnimator = null
+                            outgoingCards = emptyList()
+                            fadingGroups = emptySet()
+                            cardProgress = 1f
+                            invalidate()
+                        }
+                    })
+                }
+                cardAnimator = transition
+                // 下一帧启动，避免布局阶段取消动画。
+                post { if (cardAnimator === transition) transition.start() }
+            }
+        }
+        invalidate()
+    }
+
+    private fun finishCardTransition() {
+        val running = cardAnimator
+        cardAnimator = null
+        running?.cancel()
+        outgoingCards = emptyList()
+        fadingGroups = emptySet()
+        cardProgress = 1f
+    }
+
+    override fun onDetachedFromWindow() {
+        finishCardTransition()
+        super.onDetachedFromWindow()
+    }
+
+    /** 课表按可用高度均分十个节次。 */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val width = when (MeasureSpec.getMode(widthMeasureSpec)) {
+            MeasureSpec.EXACTLY, MeasureSpec.AT_MOST -> MeasureSpec.getSize(widthMeasureSpec)
+            else -> screenWidth
+        }.coerceAtLeast((240 * density).toInt())
+        labelWidth = (40 * density).coerceAtMost(width * 0.15f)
+        dayWidth = (width - labelWidth) / 7f
+        headerHeight = if (showWeekHeader || headerOnly) 54 * density else 0f
+        if (headerOnly) {
+            setMeasuredDimension(width, headerHeight.toInt())
+            return
+        }
+        val available = MeasureSpec.getSize(heightMeasureSpec)
+        rowHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
+            // 滚动容器未限制高度时使用固定行高。
+            ROW_HEIGHT_DP * density
+        } else {
+            ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density)
+        }
+        setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (headerOnly) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                moved = false
+                // 先保留冲突标记手势，普通卡片仍交给分页器。
+                conflictDown = cardHits.lastOrNull {
+                    it.switchRect?.contains(event.x, event.y) == true
+                } != null
+                if (conflictDown) parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (kotlin.math.hypot(event.x - downX, event.y - downY) > touchSlop) moved = true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> moved = true
+            MotionEvent.ACTION_UP -> {
+                if (conflictDown) parent?.requestDisallowInterceptTouchEvent(false)
+                conflictDown = false
+                // 滑动、多指或拖动不触发编辑。
+                if (kotlin.math.hypot(event.x - downX, event.y - downY) > touchSlop) moved = true
+                if (!moved && event.x >= labelWidth && event.x < width &&
+                    event.y >= headerHeight && event.y < headerHeight + SECTION_COUNT * rowHeight) {
+                    val hit = cardHits.lastOrNull { it.rect.contains(event.x, event.y) }
+                    if (hit != null) {
+                        val switch = hit.switchRect
+                        if (switch != null && switch.contains(event.x, event.y) &&
+                            switch.contains(downX, downY)) {
+                            onConflictClick?.invoke(hit.course)
+                        }
+                        else onCourseClick?.invoke(hit.course)
+                    } else {
+                        val day = ((event.x - labelWidth) / dayWidth).toInt() + 1
+                        val period = ((event.y - headerHeight) / rowHeight).toInt() + 1
+                        // 卡片边距仍属于课程，不视为空白添加格。
+                        val course = courses.firstOrNull { it.dayOfWeek == day && period in sectionsOf(it) }
+                        if (course != null) onCourseClick?.invoke(course)
+                        else onEmptyCellClick?.invoke(day, period)
+                    }
+                    performClick()
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (conflictDown) parent?.requestDisallowInterceptTouchEvent(false)
+                conflictDown = false
+                moved = true
+            }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (todayColumn in 1..7) {
+            val left = labelWidth + (todayColumn - 1) * dayWidth
+            canvas.drawRect(left, 0f, left + dayWidth, height.toFloat(), highlightPaint)
+        }
+        if (showWeekHeader || headerOnly) {
+            drawCentered(canvas, "节次", labelWidth / 2, headerHeight / 2, headerPaint)
+            days.forEachIndexed { index, day ->
+                val centerX = labelWidth + index * dayWidth + dayWidth / 2
+                val date = weekDates[index + 1]
+                if (date == null) {
+                    drawCentered(canvas, "周$day", centerX, headerHeight / 2, headerPaint)
+                } else {
+                    drawCentered(canvas, "周$day", centerX, headerHeight * 0.34f, headerPaint)
+                    drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
+                }
+            }
+        }
+        if (headerOnly) {
+            for (day in 0..7) {
+                val x = labelWidth + day * dayWidth
+                canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
+            }
+            canvas.drawLine(0f, height.toFloat(), width.toFloat(), height.toFloat(), gridPaint)
+            return
+        }
+        for (section in 1..SECTION_COUNT) {
+            val top = headerHeight + (section - 1) * rowHeight
+            val centerY = top + rowHeight / 2
+            // 节次和完整时间显示在当前行内。
+            drawCentered(canvas, section.toString(), labelWidth / 2, centerY - 13 * density, slotPaint)
+            drawCentered(canvas, sectionTime(section), labelWidth / 2, centerY + 1 * density, slotTimePaint)
+            drawCentered(canvas, sectionEndTime(section), labelWidth / 2, centerY + 13 * density, slotTimePaint)
+            // 每两节使用粗线分组。
+            canvas.drawLine(
+                0f, top, width.toFloat(), top,
+                if (section % 2 == 1 && section > 1) pairPaint else gridPaint
+            )
+        }
+        for (day in 0..7) {
+            val x = labelWidth + day * dayWidth
+            canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
+        }
+        canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
+        rebuildCardHits()
+        if (cardProgress < 0.5f) {
+            val outgoingRotation = (cardProgress * 180f).coerceAtMost(89.5f)
+            outgoingCards.forEach { course ->
+                cardHit(course)?.let { drawCard(canvas, it, rotationY = outgoingRotation) }
+            }
+        }
+        cardHits.forEach { hit ->
+            val changing = ALL_CARDS_GROUP in fadingGroups || hit.course.conflictGroup in fadingGroups
+            if (!changing) {
+                drawCard(canvas, hit)
+            } else if (cardProgress >= 0.5f) {
+                val incomingRotation = ((cardProgress - 0.5f) * 180f - 90f).coerceAtLeast(-89.5f)
+                drawCard(canvas, hit, rotationY = incomingRotation)
+            }
+        }
+    }
+
+    private fun rebuildCardHits() {
+        cardHits.clear()
+        courses.mapNotNullTo(cardHits) { cardHit(it) }
+    }
+
+    private fun cardHit(course: Course): CardHit? {
+        val sections = sectionsOf(course)
+        val first = sections.minOrNull() ?: return null
+        val last = sections.maxOrNull() ?: return null
+        if (course.dayOfWeek !in 1..7) return null
+        val inset = 3f * density
+        val left = labelWidth + (course.dayOfWeek - 1) * dayWidth + inset
+        val top = headerHeight + (first - 1) * rowHeight + inset
+        val right = left + dayWidth - inset * 2f
+        val bottom = headerHeight + last * rowHeight - inset
+        val rect = RectF(left, top, right, bottom)
+        val switchRect = if (course.conflictGroup.isNotEmpty() && course.conflictCount > 1) {
+            RectF(maxOf(left, right - 34f * density), maxOf(top, bottom - 30f * density), right, bottom)
+        } else null
+        return CardHit(course, rect, switchRect)
+    }
+
+    private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
+        if (opacity <= 0f) return
+        val (course, rect, switchRect) = hit
+        val layer = canvas.saveLayerAlpha(rect, (opacity * 255).toInt())
+        val flipped = kotlin.math.abs(rotationY) > 0.01f
+        if (flipped) {
+            canvas.save()
+            flipMatrix.reset()
+            flipCamera.save()
+            flipCamera.rotateY(rotationY)
+            flipCamera.getMatrix(flipMatrix)
+            flipCamera.restore()
+            flipMatrix.preTranslate(-rect.centerX(), -rect.centerY())
+            flipMatrix.postTranslate(rect.centerX(), rect.centerY())
+            canvas.concat(flipMatrix)
+        }
+        blockPaint.color = palette[Math.floorMod(course.name.hashCode(), palette.size)]
+        canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
+        drawCardText(canvas, course, rect, switchRect)
+        if (switchRect != null) {
+            val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
+                switchRect.right - 2f * density, switchRect.bottom - 2f * density)
+            canvas.drawRoundRect(badge, 6f * density, 6f * density, switchPaint)
+            drawCentered(canvas, "⇄${course.conflictCount}", badge.centerX(), badge.centerY(), switchTextPaint)
+        }
+        if (flipped) canvas.restore()
+        canvas.restoreToCount(layer)
+    }
+
+    /** 绘制课程名称和地点，文字过长时自动缩小。 */
+    private fun drawCardText(canvas: Canvas, course: Course, rect: RectF, switchRect: RectF?) {
+        val padH = 5f * density
+        val padV = 6f * density
+        val textWidth = (rect.width() - padH * 2f).toInt()
+        if (textWidth <= 0) return
+        val teacher = course.teacher.trim()
+        val place = course.location.trim()
+        val nameSize = fitTextSize(course.name, textWidth, 12.5f, 9.5f)
+        val teacherSize = fitTextSize(teacher, textWidth, 9.5f, 7.5f)
+        val placeSize = fitTextSize(place, textWidth, 10.5f, 8.5f)
+        namePaint.textSize = nameSize * scaledDensity
+        placePaint.textSize = placeSize * scaledDensity
+        val layout = StaticLayout.Builder.obtain(course.name, 0, course.name.length, namePaint, textWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .setLineSpacing(1f * density, 1f)
+            .build()
+        canvas.save()
+        canvas.clipRect(rect.left, rect.top, rect.right, switchRect?.top ?: rect.bottom)
+        canvas.translate(rect.left + padH, rect.top + padV)
+        layout.draw(canvas)
+        if (teacher.isNotEmpty()) {
+            canvas.translate(0f, layout.height + 1.5f * density)
+            placePaint.textSize = teacherSize * scaledDensity
+            StaticLayout.Builder.obtain(teacher, 0, teacher.length, placePaint, textWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .build()
+                .draw(canvas)
+        }
+        if (place.isNotEmpty()) {
+            val teacherHeight = if (teacher.isEmpty()) 0f else StaticLayout.Builder
+                .obtain(teacher, 0, teacher.length, placePaint, textWidth)
+                .setIncludePad(false)
+                .build().height + 1.5f * density
+            canvas.translate(0f, (if (teacher.isEmpty()) layout.height.toFloat() else 0f) + teacherHeight + 2f * density)
+            placePaint.textSize = placeSize * scaledDensity
+            StaticLayout.Builder.obtain(place, 0, place.length, placePaint, textWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .build()
+                .draw(canvas)
+        }
+        canvas.restore()
+    }
+
+    /** 计算最长单词能放下的最大字号。 */
+    private fun fitTextSize(text: String, widthPx: Int, max: Float, min: Float): Float {
+        if (text.isBlank()) return min
+        val longest = Regex("[A-Za-z0-9_]+(?:[-'’][A-Za-z0-9_]+)*").findAll(text)
+            .map { it.value }.maxByOrNull { it.length } ?: return max
+        var size = max
+        while (size > min) {
+            namePaint.textSize = size * scaledDensity
+            if (namePaint.measureText(longest) <= widthPx) break
+            size -= 0.5f
+        }
+        return size
+    }
+
+    /** 日期格式转为 M/d。 */
+    private fun shortDate(value: String): String {
+        val parts = value.split('-')
+        if (parts.size != 3) return value
+        val month = parts[1].toIntOrNull() ?: return value
+        val day = parts[2].toIntOrNull() ?: return value
+        return "$month/$day"
+    }
+
+    /** 获取节次开始时间。 */
+    private fun sectionTime(section: Int): String = formatMinutes(
+        cn.wyu.timetable.net.TimetableParser.sectionStartMinutes.getOrNull(section - 1)
+    )
+
+    /** 获取节次结束时间。 */
+    private fun sectionEndTime(section: Int): String = formatMinutes(
+        cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(section)
+    )
+
+    private fun formatMinutes(minutes: Int?): String = minutes?.let {
+        "%02d:%02d".format(it / 60, it % 60)
+    }.orEmpty()
+
+    private fun drawCentered(canvas: Canvas, value: String, x: Float, y: Float, paint: TextPaint) {
+        val old = paint.textAlign
+        paint.textAlign = Paint.Align.CENTER
+        canvas.drawText(value, x, y - (paint.ascent() + paint.descent()) / 2f, paint)
+        paint.textAlign = old
+    }
+
+    companion object {
+        private const val ALL_CARDS_GROUP = "__transition_all__"
+
+        /** 课表单行自然高度。 */
+        private const val ROW_HEIGHT_DP = 86f
+
+        /** 每天课程序号。 */
+        const val SECTION_COUNT = 10
+
+        /** 课表卡片圆角。 */
+        private const val CARD_RADIUS_DP = 10f
+
+        private fun sectionsOf(course: Course): Set<Int> =
+            course.periods.ifEmpty { (course.periodStart..course.periodEnd).toSet() }
+                .filter { it in 1..SECTION_COUNT }
+                .toSortedSet()
+
+        /** 拆分稀疏节次，保留原始行号。 */
+        private fun merge(input: List<Course>): List<Course> {
+            return input.flatMap { first ->
+                val sections = sectionsOf(first)
+                val output = mutableListOf<Course>()
+                var run = mutableListOf<Int>()
+                var last = -2
+                sections.forEach { section ->
+                    if (section != last + 1 && run.isNotEmpty()) {
+                        output += card(first, run)
+                        run = mutableListOf()
+                    }
+                    run += section
+                    last = section
+                }
+                if (run.isNotEmpty()) output += card(first, run)
+                output
+            }
+        }
+
+        /** 连续节次对应的一张卡片。 */
+        private fun card(source: Course, sections: List<Int>): Course = source.copy(
+            periodStart = sections.min(),
+            periodEnd = sections.max(),
+            periods = sections.toSet()
+        )
+    }
+}
