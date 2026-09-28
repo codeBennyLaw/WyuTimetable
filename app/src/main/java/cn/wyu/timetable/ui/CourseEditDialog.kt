@@ -52,21 +52,25 @@ object CourseEditDialog {
         val day = field("星期（1=周一 … 7=周日）", (existing?.dayOfWeek ?: presetDay).toString(), numeric = true)
         val start = field("开始节次（1-10）", (existing?.periodStart ?: presetPeriod).toString(), numeric = true)
         val end = field("结束节次（1-10）", (existing?.periodEnd ?: presetPeriod).toString(), numeric = true)
-        val week = field("教学周（1-20）", (existing?.week ?: defaultWeek).toString(), numeric = true)
-        val everyWeek = CheckBox(context).apply {
-            text = "每周重复"
+        val week = field(
+            "教学周（1-20；0=每周）",
+            (existing?.week?.takeIf { it in 0..20 } ?: defaultWeek).toString(),
+            numeric = true
+        )
+        val courseType = field("课程类型（必修课/选修课/通识课，可留空）", existing?.courseType.orEmpty())
+        val retake = CheckBox(context).apply {
+            text = "重修课程"
             Widgets.styleCheck(this)
-            isChecked = existing?.week == 0
+            isChecked = existing?.isRetake == true
         }
-        form.addView(everyWeek)
+        form.addView(retake)
         val date = field("日期（yyyy-MM-dd，可留空）", existing?.date.orEmpty())
 
         fun save() {
             val dayValue = day.text.toString().toIntOrNull()?.coerceIn(1, 7) ?: return
             val startValue = start.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: return
             val endValue = maxOf(startValue, end.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: startValue)
-            val weekValue = if (everyWeek.isChecked) 0
-            else week.text.toString().toIntOrNull()?.coerceIn(1, 20) ?: 1
+            val weekValue = week.text.toString().toIntOrNull()?.coerceIn(0, 20) ?: 1
             val dateValue = date.text.toString().trim().ifBlank {
                 if (weekValue > 0) repo.weekDates(semester, weekValue)[dayValue].orEmpty() else ""
             }
@@ -77,7 +81,8 @@ object CourseEditDialog {
             )
             val hash = CourseKeys.contentHash(
                 endValue, teacher.text.toString(), location.text.toString(),
-                existing?.startTime.orEmpty(), existing?.endTime.orEmpty(), csv
+                existing?.startTime.orEmpty(), existing?.endTime.orEmpty(), csv,
+                courseType.text.toString().trim(), retake.isChecked
             )
             val base = existing ?: StoredCourse(
                 semester = semester, week = weekValue, dayOfWeek = dayValue,

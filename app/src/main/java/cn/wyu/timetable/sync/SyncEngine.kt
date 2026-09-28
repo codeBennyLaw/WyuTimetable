@@ -165,13 +165,14 @@ class SyncEngine {
                 )
                 val hash = CourseKeys.contentHash(
                     course.periodEnd, course.teacher, course.location,
-                    course.startTime, course.endTime, csv
+                    course.startTime, course.endTime, csv, course.courseType, course.isRetake
                 )
                 incoming += StoredCourse(
                     semester = semester, week = week,
                     dayOfWeek = course.dayOfWeek, periodStart = course.periodStart,
                     periodEnd = course.periodEnd, periods = course.periods,
-                    name = course.name, teacher = course.teacher, location = course.location,
+                    name = course.name, courseType = course.courseType, isRetake = course.isRetake,
+                    teacher = course.teacher, location = course.location,
                     date = date, startTime = course.startTime, endTime = course.endTime,
                     raw = course.raw, identityKey = identity, contentHash = hash
                 )

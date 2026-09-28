@@ -59,6 +59,12 @@ class TimetableGridView(context: Context) : View(context) {
         textSize = 10f * scaledDensity
         isFakeBoldText = true
     }
+    private val retakePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 8f * scaledDensity
+        isFakeBoldText = true
+        textAlign = Paint.Align.CENTER
+    }
     private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?)
     private val cardHits = mutableListOf<CardHit>()
     private var courses: List<Course> = emptyList()
@@ -387,6 +393,7 @@ class TimetableGridView(context: Context) : View(context) {
         blockPaint.color = palette[Math.floorMod(course.name.hashCode(), palette.size)]
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
         drawCardText(canvas, course, rect, switchRect)
+        if (course.isRetake) drawRetakeBadge(canvas, rect, switchRect)
         if (switchRect != null) {
             val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
                 switchRect.right - 2f * density, switchRect.bottom - 2f * density)
@@ -395,6 +402,19 @@ class TimetableGridView(context: Context) : View(context) {
         }
         if (flipped) canvas.restore()
         canvas.restoreToCount(layer)
+    }
+
+    private fun drawRetakeBadge(canvas: Canvas, rect: RectF, switchRect: RectF?) {
+        val right = (switchRect?.left ?: rect.right) - 4f * density
+        val top = rect.top + 4f * density
+        val width = 28f * density
+        val height = 16f * density
+        val badge = RectF(right - width, top, right, top + height)
+        val oldColor = blockPaint.color
+        blockPaint.color = android.graphics.Color.argb(150, 180, 35, 35)
+        canvas.drawRoundRect(badge, 8f * density, 8f * density, blockPaint)
+        drawCentered(canvas, "重修", badge.centerX(), badge.centerY(), retakePaint)
+        blockPaint.color = oldColor
     }
 
     /** 绘制课程名称和地点，文字过长时自动缩小。 */

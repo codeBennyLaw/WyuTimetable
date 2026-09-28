@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -25,7 +26,7 @@ import java.time.format.DateTimeFormatter
 
 /** 使用标准 Android API 的课程倒计时通知。 */
 object LiveNotificationManager {
-    const val CHANNEL = "class_live"
+    const val CHANNEL = "class_live_v2"
     private const val NOTIFICATION_ID = 9001
     private const val TEST_SYSTEM_ID = 9101
     private const val TEST_LIVE_ID = 9102
@@ -68,11 +69,16 @@ object LiveNotificationManager {
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
-            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "上下课实时通知", NotificationManager.IMPORTANCE_LOW).apply {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "上下课实时通知", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "课前和下课倒计时胶囊通知"
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
                 }
             )
+            // v1 was IMPORTANCE_LOW; v2 gives OEM live surfaces a usable channel.
         }
     }
 
@@ -175,7 +181,9 @@ object LiveNotificationManager {
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setSubText("五邑课表 · 实时课程")
+                .addExtras(liveUpdateExtras(context))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setProgress(progressMax, progress, false)
                 .setTimeoutAfter(timeout)
                 .setContentIntent(openApp)
@@ -211,6 +219,8 @@ object LiveNotificationManager {
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
             .setCategory(Notification.CATEGORY_EVENT)
+            .setSubText("五邑课表 · 实时课程")
+            .setExtras(liveUpdateExtras(context))
             .setProgress(max, progress, false)
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
@@ -228,6 +238,17 @@ object LiveNotificationManager {
             }
         }
         return builder.build()
+    }
+
+    /**
+     * 给系统和国内 ROM 提供一致的持续通知语义：厂商是否把它提升为胶囊仍由系统策略决定。
+     * 不依赖私有 SDK，避免在荣耀、OPPO、小米设备上因缺少签名/准入而崩溃。
+     */
+    private fun liveUpdateExtras(context: Context): Bundle = Bundle().apply {
+        putBoolean("android.requestPromotedOngoing", true)
+        putString("android.liveUpdate.appName", context.getString(R.string.app_name))
+        putString("android.liveUpdate.kind", "course_countdown")
+        putBoolean("android.liveUpdate.ongoing", true)
     }
 
     private fun expandedView(

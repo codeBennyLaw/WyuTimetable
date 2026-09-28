@@ -221,7 +221,8 @@ class TimetableRepository(private val db: TimetableDb) {
         put("semester", semester); put("week", week)
         put("day_of_week", dayOfWeek); put("period_start", periodStart); put("period_end", periodEnd)
         put("periods_csv", periodsCsv())
-        put("name", name); put("teacher", teacher); put("location", location)
+        put("name", name); put("course_type", courseType); put("is_retake", if (isRetake) 1 else 0)
+        put("teacher", teacher); put("location", location)
         put("date", date); put("start_time", startTime); put("end_time", endTime); put("raw", raw)
         put("origin", origin); put("user_state", userState)
         put("identity_key", identityKey); put("content_hash", contentHash)
@@ -248,6 +249,8 @@ class TimetableRepository(private val db: TimetableDb) {
             periodEnd = end,
             periods = periods.ifEmpty { (start..end).toSet() },
             name = c.getString(c.getColumnIndexOrThrow("name")),
+            courseType = c.getString(c.getColumnIndexOrThrow("course_type")).orEmpty(),
+            isRetake = c.getInt(c.getColumnIndexOrThrow("is_retake")) != 0,
             teacher = c.getString(c.getColumnIndexOrThrow("teacher")).orEmpty(),
             location = c.getString(c.getColumnIndexOrThrow("location")).orEmpty(),
             date = c.getString(c.getColumnIndexOrThrow("date")).orEmpty(),

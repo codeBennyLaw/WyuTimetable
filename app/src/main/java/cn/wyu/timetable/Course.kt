@@ -19,13 +19,17 @@ data class Course(
     val endTime: String = "",
     val sourceId: Long = 0,
     val conflictGroup: String = "",
-    val conflictCount: Int = 0
+    val conflictCount: Int = 0,
+    val courseType: String = "",
+    val isRetake: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("dayOfWeek", dayOfWeek)
         put("periodStart", periodStart)
         put("periodEnd", periodEnd)
         put("name", name)
+        put("courseType", courseType)
+        put("isRetake", isRetake)
         put("teacher", teacher)
         put("location", location)
         put("rawText", rawText)
@@ -46,13 +50,24 @@ data class Course(
                 (0 until array.length()).map { array.optInt(it) }.filter { it > 0 }.toSet()
             } ?: emptySet()
             return Course(
-                value.optInt("dayOfWeek"), value.optInt("periodStart"),
-                value.optInt("periodEnd"), value.optString("name"),
-                value.optString("teacher"), value.optString("location"),
-                value.optString("rawText"), intSet("periods"),
-                value.optString("semester"), value.optInt("week"), value.optString("date"),
-                value.optString("startTime"), value.optString("endTime"),
-                value.optLong("sourceId"), value.optString("conflictGroup"), value.optInt("conflictCount")
+                dayOfWeek = value.optInt("dayOfWeek"),
+                periodStart = value.optInt("periodStart"),
+                periodEnd = value.optInt("periodEnd"),
+                name = value.optString("name"),
+                teacher = value.optString("teacher"),
+                location = value.optString("location"),
+                rawText = value.optString("rawText"),
+                periods = intSet("periods"),
+                semester = value.optString("semester"),
+                week = value.optInt("week"),
+                date = value.optString("date"),
+                startTime = value.optString("startTime"),
+                endTime = value.optString("endTime"),
+                sourceId = value.optLong("sourceId"),
+                conflictGroup = value.optString("conflictGroup"),
+                conflictCount = value.optInt("conflictCount"),
+                courseType = value.optString("courseType"),
+                isRetake = value.optBoolean("isRetake")
             )
         }
     }
