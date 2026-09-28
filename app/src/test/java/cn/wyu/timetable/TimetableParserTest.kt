@@ -75,6 +75,19 @@ class TimetableParserTest {
     }
 
     @Test
+    fun courseMetadataSupportsTypeAndRetakeFlags() {
+        val rows = JSONArray().put(
+            JSONObject()
+                .put("kcmc", "数据库原理")
+                .put("xq", 2).put("ps", 1).put("pe", 2).put("zc", "1")
+                .put("kclbmc", "必修课").put("sfcx", "1")
+        )
+        val course = TimetableParser.parseBulk(rows).single()
+        assertEquals("必修课", course.courseType)
+        assertEquals(true, course.isRetake)
+    }
+
+    @Test
     fun bulkRowsKeepSectionPairs() {
         val rows = JSONArray().put(
             JSONObject()
