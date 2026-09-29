@@ -36,12 +36,12 @@ class SessionManager {
     fun probe(): Boolean = runCatching {
         // 先建立门户导航上下文。
         val welcome = engine.request(
-            "GET", "https://jxgl.wyu.edu.cn/new/welcome.page", contentType = null
+            "GET", "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new", contentType = null
         )
         if (Regex("userName\\s*:\\s*'([^']+)'").containsMatchIn(welcome.body)) return@runCatching true
         val menu = engine.request(
             "POST", "https://jxgl.wyu.edu.cn/new/desktop/getMenu",
-            referer = "https://jxgl.wyu.edu.cn/new/welcome.page"
+            referer = "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new"
         )
         val body = menu.body.trim()
         menu.status == 200 && (body.startsWith("[") ||

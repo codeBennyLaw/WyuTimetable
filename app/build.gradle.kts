@@ -13,9 +13,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.5"
-        testInstrumentationRunner = "cn.wyu.timetable.DeviceRegressionRunner"
+        versionCode = 26
+        versionName = "2.6"
     }
 
     // 调试和发布共用签名，便于直接覆盖安装。
@@ -59,10 +58,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    testOptions {
-        // 本地测试启用 JVM 版 org.json。
-        unitTests.isReturnDefaultValues = true
-    }
 }
 
 dependencies {
@@ -74,7 +69,4 @@ dependencies {
     // 液滴弹簧动画。
     implementation("androidx.dynamicanimation:dynamicanimation:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    // 本地单元测试使用 JVM 版 JSON。
-    testImplementation("org.json:json:20240303")
-    testImplementation("junit:junit:4.13.2")
 }

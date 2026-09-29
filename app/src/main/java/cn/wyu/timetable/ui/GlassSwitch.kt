@@ -43,6 +43,8 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
     private var externalListener: ((GlassSwitch, Boolean) -> Unit)? = null
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
+    private var downY = 0f
+    private var verticalGesture = false
     private var dragFraction = 0f
     private var dragging = false
     private val dropletMotion = GlassDropletMotion(
@@ -66,7 +68,8 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
             dp(THUMB_HEIGHT_DP),
             Gravity.END or Gravity.CENTER_VERTICAL
         ))
-        addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // 只在开关区域接收点击；左侧文字和页面竖向滚动不再被透明 Switch 抢占。
+        addView(input, LayoutParams(dp(TRACK_WIDTH_DP + 8), LayoutParams.MATCH_PARENT, Gravity.END or Gravity.CENTER_VERTICAL))
         input.setOnCheckedChangeListener { _, checked ->
             render(checked, true)
             externalListener?.invoke(this, checked)
@@ -128,14 +131,23 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
+                downY = event.y
+                verticalGesture = false
                 dragFraction = if (isChecked) 1f else 0f
                 dragging = false
-                parent?.requestDisallowInterceptTouchEvent(true)
                 dropletMotion.onTouch(event)
             }
             MotionEvent.ACTION_MOVE -> {
                 val delta = event.x - downX
-                if (kotlin.math.abs(delta) > touchSlop) dragging = true
+                val dy = event.y - downY
+                if (!dragging && kotlin.math.abs(dy) > touchSlop &&
+                    kotlin.math.abs(dy) >= kotlin.math.abs(delta)) verticalGesture = true
+                if (verticalGesture) return true
+                if (!dragging && kotlin.math.abs(delta) > touchSlop &&
+                    kotlin.math.abs(delta) > kotlin.math.abs(dy)) {
+                    dragging = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
                 if (dragging) {
                     val travel = thumbTravel().toFloat().coerceAtLeast(1f)
                     dragFraction = ((if (isChecked) 1f else 0f) + delta / travel).coerceIn(0f, 1f)
@@ -147,6 +159,10 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
             MotionEvent.ACTION_UP -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 dropletMotion.onTouch(event)
+                if (verticalGesture || (!dragging && kotlin.math.abs(event.y - downY) > touchSlop)) {
+                    render(isChecked, true)
+                    return true
+                }
                 val next = if (dragging) dragFraction >= 0.5f else !isChecked
                 if (input.isChecked == next) render(next, true) else input.isChecked = next
                 performClick()

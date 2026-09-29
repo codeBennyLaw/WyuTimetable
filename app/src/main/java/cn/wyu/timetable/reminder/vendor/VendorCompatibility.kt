@@ -2,7 +2,7 @@ package cn.wyu.timetable.reminder.vendor
 
 import android.os.Build
 
-/** 厂商判断仅作提示，不代表拥有私有接口权限。 */
+/** 厂商判断仅作提示；公开 API 只能提交标准持续通知，最终展示由系统决定。 */
 enum class VendorFamily(val displayName: String) {
     XIAOMI_HYPEROS("小米 HyperOS"),
     HONOR_MAGICOS("荣耀 MagicOS"),
@@ -56,7 +56,7 @@ object VendorDetector {
         if (sdkInt >= 36) {
             return VendorCompatibility(
                 family, IntegrationTier.PUBLIC_API, osVersion,
-                "使用 Android Live Update；系统决定是否显示状态栏胶囊"
+                "有 Android 16.1 Live Updates 接口时请求系统提升；${family.displayName} 的厂商胶囊未接入，是否显示需真机验证"
             )
         }
         return when (family) {
@@ -66,13 +66,13 @@ object VendorDetector {
             )
             else -> VendorCompatibility(
                 family, IntegrationTier.PARTNER_SDK, osVersion,
-                "当前系统的厂商胶囊需要官方 SDK、应用准入或签名授权；使用标准持续通知回退"
+                "${family.displayName}：仅接入标准持续通知，尚未接入厂商胶囊接口；不能保证显示胶囊"
             )
         }
     }
 }
 
-/** 官方厂商 SDK 的扩展接口，默认使用标准通知。 */
+/** 厂商扩展点。未获得官方 SDK、签名或准入前，不猜测私有 action/extra。 */
 interface LiveSurfaceAdapter {
     val family: VendorFamily
     val tier: IntegrationTier

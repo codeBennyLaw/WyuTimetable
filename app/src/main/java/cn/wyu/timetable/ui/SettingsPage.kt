@@ -22,7 +22,6 @@ import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.reminder.LiveNotificationManager
-import cn.wyu.timetable.reminder.vendor.VendorDetector
 import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
@@ -494,26 +493,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
         AppCore.prefs.reminderMinutes = minutes
     }
 
+    fun refreshLiveCapability() = updateLiveCapability()
+
     private fun updateLiveCapability() {
-        val vendor = VendorDetector.detect()
-        when {
-            android.os.Build.VERSION.SDK_INT < 36 -> {
-                liveCapability.text = "${vendor.family.displayName}：使用标准持续通知；系统版本不支持 Android 状态栏 Live Update"
-                promotedSettingsButton.visibility = View.GONE
-            }
-            LiveNotificationManager.canPostPromotedNotifications(context) -> {
-                liveCapability.text = "Android 状态栏 Live Update 已授权；系统会按场景决定是否显示胶囊"
-                promotedSettingsButton.visibility = View.GONE
-            }
-            LiveNotificationManager.canOpenPromotedNotificationSettings(context) -> {
-                liveCapability.text = "Android 状态栏 Live Update 尚未授权；未授权时仍显示标准持续通知"
-                promotedSettingsButton.visibility = View.VISIBLE
-            }
-            else -> {
-                liveCapability.text = "系统暂未提供 Live Update 授权入口；当前使用标准持续通知"
-                promotedSettingsButton.visibility = View.GONE
-            }
-        }
+        liveCapability.text = LiveNotificationManager.liveUpdateStatus(context)
+        promotedSettingsButton.visibility = if (
+            LiveNotificationManager.supportsLiveUpdates() &&
+            !LiveNotificationManager.canPostPromotedNotifications(context) &&
+            LiveNotificationManager.canOpenPromotedNotificationSettings(context)
+        ) View.VISIBLE else View.GONE
     }
 
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */
@@ -588,9 +576,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
                         password.text.clear()
                         status.text = "登录成功：${outcome.displayName}"
                         logoutButton.visibility = View.VISIBLE
-                        io.execute {
-                            AppCore.syncEngine.discoverSemesters()
-                            post { rebuildSemesters() }
+                        // 首先同步当前学期，使课表尽快可见；历史学期由“全部刷新”扫描。
+                        val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
+                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                        ).first()
+                        showSemesterStatus("正在同步当前学期…")
+                        if (!AppCore.syncEngine.syncSemester(
+                                current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
+                            )) {
+                            showSemesterStatus("同步任务正在进行，请稍后刷新")
                         }
                         onDataChanged?.invoke()
                     }

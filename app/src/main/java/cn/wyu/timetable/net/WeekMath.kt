@@ -7,6 +7,13 @@ object WeekMath {
     /** 学期最大教学周数。 */
     const val MAX_WEEK = 20
 
+    /** 从学期内已知的一天推算指定教学周的星期日期。 */
+    fun dateFromAnchor(week: Int, day: Int, knownWeek: Int, knownDate: LocalDate): LocalDate? {
+        if (week !in 1..MAX_WEEK || day !in 1..7 || knownWeek !in 1..MAX_WEEK) return null
+        val monday = knownDate.minusDays((knownDate.dayOfWeek.value - 1).toLong())
+        return monday.plusWeeks((week - knownWeek).toLong()).plusDays((day - 1).toLong())
+    }
+
     /** 查找包含当天日期的教学周。 */
     fun currentWeekFor(today: LocalDate, datesByWeek: Map<Int, List<LocalDate>>): Int? =
         datesByWeek.entries.firstOrNull { (_, dates) ->

@@ -23,7 +23,10 @@ data class StoredCourse(
     val identityKey: String = "",
     val contentHash: String = "",
     val createdAt: Long = 0,
-    val updatedAt: Long = 0
+    val updatedAt: Long = 0,
+    val courseType: String = "",
+    val isRetake: Boolean = false,
+    val assessmentMethod: String = ""
 ) {
     companion object {
         const val ORIGIN_API = "api"
@@ -40,6 +43,9 @@ data class StoredCourse(
         periodStart = periodStart,
         periodEnd = periodEnd,
         name = name,
+        courseType = courseType,
+        isRetake = isRetake,
+        assessmentMethod = assessmentMethod,
         teacher = teacher,
         location = location,
         rawText = raw,

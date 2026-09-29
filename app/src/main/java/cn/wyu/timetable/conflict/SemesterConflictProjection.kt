@@ -31,8 +31,9 @@ class SemesterConflictProjection(
             while (parents.getValue(current) != current) current = parents.getValue(current)
             return current
         }
-    // 按学期和星期分组，避免比较无关日期。
-        rows.groupBy { it.semester to it.dayOfWeek }.values.forEach { day ->
+        // 只比较同一周的安排；周次 0 是跨周课程，需额外和各周比较。
+        // 旧实现把同一天整个学期的课程两两比较，首屏会随周数平方增长。
+        fun compare(day: List<StoredCourse>) {
             for (i in day.indices) for (j in i + 1 until day.size) {
                 val a = day[i]
                 val b = day[j]
@@ -45,6 +46,13 @@ class SemesterConflictProjection(
                 val rb = root(kb)
                 if (ra != rb) parents[maxOf(ra, rb)] = minOf(ra, rb)
             }
+        }
+        rows.groupBy { it.semester to it.dayOfWeek }.values.forEach { day ->
+            val timeless = day.filter { it.week == 0 }
+            day.filter { it.week > 0 }.groupBy { it.week }.values.forEach { week ->
+                compare(week + timeless)
+            }
+            if (day.none { it.week > 0 }) compare(timeless)
         }
         groups = parents.keys.groupBy(::root).values.map { members ->
             val candidates = members.sorted()
