@@ -39,4 +39,11 @@ class WeekMathTest {
     fun outsideAllWeeksReturnsNull() {
         assertNull(WeekMath.currentWeekFor(LocalDate.parse("2026-10-01"), dates))
     }
+    @Test
+    fun extrapolatesManualClassFromKnownTeachingWeek() {
+        val known = LocalDate.parse("2026-09-29")
+        assertEquals(LocalDate.parse("2026-09-30"), WeekMath.dateFromAnchor(5, 3, 5, known))
+        assertEquals(LocalDate.parse("2026-10-07"), WeekMath.dateFromAnchor(6, 3, 5, known))
+        assertNull(WeekMath.dateFromAnchor(0, 3, 5, known))
+    }
 }

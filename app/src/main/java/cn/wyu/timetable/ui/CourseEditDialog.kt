@@ -77,15 +77,23 @@ object CourseEditDialog {
             val endValue = maxOf(startValue, end.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: startValue)
             val weekValue = existing?.week ?: defaultWeek
             val dateValue = existing?.date?.takeIf { existing.dayOfWeek == dayValue && existing.week == weekValue }
-                ?: repo.weekDates(semester, weekValue)[dayValue].orEmpty()
+                ?: repo.dateForWeekDay(semester, weekValue, dayValue)
             val periods = (startValue..endValue).toSet()
+            fun clock(minutes: Int?): String = minutes?.let {
+                "%02d:%02d".format(it / 60, it % 60)
+            }.orEmpty()
+            val changedPeriods = existing == null || existing.periodStart != startValue || existing.periodEnd != endValue
+            val startTime = if (changedPeriods || existing?.startTime.isNullOrBlank()) clock(cn.wyu.timetable.net.TimetableParser.sectionStartMinutes.getOrNull(startValue - 1))
+                else existing.startTime
+            val endTime = if (changedPeriods || existing?.endTime.isNullOrBlank()) clock(cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(endValue))
+                else existing.endTime
             val csv = periods.sorted().joinToString(",")
             val identity = CourseKeys.identity(
                 semester, weekValue, dateValue, dayValue, startValue, name.text.toString()
             )
             val hash = CourseKeys.contentHash(
                 endValue, teacher.text.toString(), location.text.toString(),
-                existing?.startTime.orEmpty(), existing?.endTime.orEmpty(), csv,
+                startTime, endTime, csv,
                 courseType.text.toString().trim(), retake.isChecked, assessment.text.toString().trim()
             )
             val base = existing ?: StoredCourse(
@@ -98,6 +106,7 @@ object CourseEditDialog {
                 periodStart = startValue, periodEnd = endValue, periods = periods,
                 name = name.text.toString(), teacher = teacher.text.toString(),
                 location = location.text.toString(), date = dateValue,
+                startTime = startTime, endTime = endTime,
                 courseType = courseType.text.toString().trim(),
                 isRetake = retake.isChecked, assessmentMethod = assessment.text.toString().trim(),
                 userState = if (base.origin == StoredCourse.ORIGIN_API) StoredCourse.STATE_EDITED else base.userState,
@@ -106,6 +115,9 @@ object CourseEditDialog {
             )
             if (saved.id > 0) repo.update(saved) else repo.insert(saved)
             onSaved()
+            if (saved.origin == StoredCourse.ORIGIN_MANUAL && dateValue.isEmpty()) {
+                android.widget.Toast.makeText(context, "这门课缺少学期日期，先同步教务课表才能开启实时提醒", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
 
         fun delete() {

@@ -96,6 +96,7 @@ class TimetableGridView(context: Context) : View(context) {
     private var moved = false
     private var conflictDown = false
     private var palette = intArrayOf()
+    private var colorSlots = emptyMap<String, Int>()
     var onCourseClick: ((Course) -> Unit)? = null
     var onConflictClick: ((Course) -> Unit)? = null
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
@@ -120,7 +121,14 @@ class TimetableGridView(context: Context) : View(context) {
             ContextCompat.getColor(context, R.color.course_2),
             ContextCompat.getColor(context, R.color.course_3),
             ContextCompat.getColor(context, R.color.course_4),
-            ContextCompat.getColor(context, R.color.course_5)
+            ContextCompat.getColor(context, R.color.course_5),
+            ContextCompat.getColor(context, R.color.course_6),
+            ContextCompat.getColor(context, R.color.course_7),
+            ContextCompat.getColor(context, R.color.course_8),
+            ContextCompat.getColor(context, R.color.course_9),
+            ContextCompat.getColor(context, R.color.course_10),
+            ContextCompat.getColor(context, R.color.course_11),
+            ContextCompat.getColor(context, R.color.course_12)
         )
         invalidate()
     }
@@ -135,7 +143,9 @@ class TimetableGridView(context: Context) : View(context) {
         highlightPaint.color = color(R.color.today_highlight)
         palette = intArrayOf(
             color(R.color.course_1), color(R.color.course_2), color(R.color.course_3),
-            color(R.color.course_4), color(R.color.course_5)
+            color(R.color.course_4), color(R.color.course_5), color(R.color.course_6),
+            color(R.color.course_7), color(R.color.course_8), color(R.color.course_9),
+            color(R.color.course_10), color(R.color.course_11), color(R.color.course_12)
         )
         invalidate()
     }
@@ -159,6 +169,7 @@ class TimetableGridView(context: Context) : View(context) {
         val previous = courses
         finishCardTransition()
         courses = next
+        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size)
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
@@ -390,7 +401,13 @@ class TimetableGridView(context: Context) : View(context) {
             flipMatrix.postTranslate(rect.centerX(), rect.centerY())
             canvas.concat(flipMatrix)
         }
-        blockPaint.color = palette[Math.floorMod(course.name.hashCode(), palette.size)]
+        val slot = colorSlots[course.name] ?: Math.floorMod(course.name.hashCode(), palette.size)
+        blockPaint.color = if (slot < palette.size) palette[slot] else {
+            // 一周超过调色盘时，按序号生成不同色相，避免回到重复取模。
+            android.graphics.Color.HSVToColor(floatArrayOf(
+                (slot * 137.508f) % 360f, 0.65f, 0.65f
+            ))
+        }
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
         drawCardText(canvas, course, rect, switchRect)
         if (course.isRetake) drawRetakeBadge(canvas, rect, switchRect)

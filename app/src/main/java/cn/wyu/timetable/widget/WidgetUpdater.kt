@@ -17,16 +17,10 @@ object WidgetUpdater {
 
     fun updateAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
-        listOf(WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java).forEach { provider ->
-            val ids = manager.getAppWidgetIds(ComponentName(context, provider))
-            if (ids.isNotEmpty()) {
-                manager.notifyAppWidgetViewDataChanged(ids, cn.wyu.timetable.R.id.widget_list)
-                context.sendBroadcast(Intent(context, provider).apply {
-                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-                })
-            }
-        }
+        val weekIds = manager.getAppWidgetIds(ComponentName(context, WeekWidgetProvider::class.java))
+        if (weekIds.isNotEmpty()) WeekWidgetProvider().onUpdate(context, manager, weekIds)
+        val upcomingIds = manager.getAppWidgetIds(ComponentName(context, UpcomingWidgetProvider::class.java))
+        if (upcomingIds.isNotEmpty()) UpcomingWidgetProvider().onUpdate(context, manager, upcomingIds)
     }
 
     fun scheduleMidnight(context: Context) {

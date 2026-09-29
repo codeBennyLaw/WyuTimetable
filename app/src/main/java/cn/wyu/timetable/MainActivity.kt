@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -38,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private var timetablePage: TimetablePage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
+    private var pageTransition: android.animation.AnimatorSet? = null
     private var displayedNight = false
     private var themeAnimator: ValueAnimator? = null
     private var animatingToNight: Boolean? = null
@@ -54,6 +56,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val refreshExecutor = Executors.newSingleThreadExecutor()
+    private val widgetExecutor = Executors.newSingleThreadExecutor()
+    private val widgetQueued = AtomicBoolean(false)
+    private val widgetRequested = AtomicBoolean(false)
     private val refreshQueued = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
 
@@ -62,6 +67,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleDataRefresh() {
         refreshRequested.set(true)
+        scheduleWidgetRefresh()
         runOnUiThread { timetablePage?.refresh() }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
@@ -69,13 +75,28 @@ class MainActivity : AppCompatActivity() {
                 do {
                     refreshRequested.set(false)
                     runCatching { rescheduleReminders() }
-                    runCatching { WidgetUpdater.updateAll(this) }
                     runCatching { WidgetUpdater.scheduleMidnight(this) }
                     runCatching { LiveNotificationManager.refresh(this) }
                 } while (refreshRequested.get())
             } finally {
                 refreshQueued.set(false)
                 if (refreshRequested.get()) scheduleDataRefresh()
+            }
+        }
+    }
+
+    private fun scheduleWidgetRefresh() {
+        widgetRequested.set(true)
+        if (!widgetQueued.compareAndSet(false, true)) return
+        widgetExecutor.execute {
+            try {
+                do {
+                    widgetRequested.set(false)
+                    runCatching { WidgetUpdater.updateAll(this) }
+                } while (widgetRequested.get())
+            } finally {
+                widgetQueued.set(false)
+                if (widgetRequested.get()) scheduleWidgetRefresh()
             }
         }
     }
@@ -227,7 +248,10 @@ class MainActivity : AppCompatActivity() {
         val from = tab
         tab = target
         pill.select(target)
-        val previous = if (content.childCount > 0) content.getChildAt(0) else null
+        val previous = when (from) {
+            BottomPillBar.Tab.TIMETABLE -> timetablePage
+            BottomPillBar.Tab.SETTINGS -> settingsPage
+        }?.takeIf { it.parent === content } ?: if (content.childCount > 0) content.getChildAt(content.childCount - 1) else null
         val page: android.view.View = runCatching {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
@@ -272,35 +296,67 @@ class MainActivity : AppCompatActivity() {
             Log.e("WyuTimetable", "page failed", error)
             errorView(error)
         }
-        // 当前页面已显示时不重复添加。
+        // 取消动画可能会把刚要返回的缓存页面移除，因此先取消再挂载目标页。
+        pageTransition?.cancel()
+        pageTransition = null
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        // 两页同步淡入淡出并沿底栏方向滑动。
+        // 快速连点时统一恢复缓存页面，避免留下半透明页面。
+        for (index in 0 until content.childCount) {
+            content.getChildAt(index).apply {
+                animate().cancel()
+                alpha = 1f; scaleX = 1f; scaleY = 1f
+                translationX = 0f; translationZ = 0f; isEnabled = true
+            }
+        }
+        for (index in content.childCount - 1 downTo 0) {
+            val child = content.getChildAt(index)
+            if (child !== page && child !== previous) content.removeView(child)
+        }
         if (previous != null && previous !== page) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
-            val travel = Glass.dp(this, 22).toFloat()
-            page.animate().cancel()
-            page.alpha = 0f
-            page.translationX = direction * travel
-            page.animate()
-                .alpha(1f).translationX(0f)
-                .setDuration(360L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(1.3f))
-                .start()
-            previous.animate().cancel()
-            previous.animate()
-                .alpha(0f).translationX(-direction * travel * 0.55f)
-                .setDuration(300L)
-                .setInterpolator(android.view.animation.AccelerateInterpolator(1.2f))
-                .withEndAction {
-                    if (previous.parent === content) content.removeView(previous)
-        // 页面会缓存后复用，切换结束后清理残留状态。
-                    previous.alpha = 1f
-                    previous.translationX = 0f
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                content.removeView(previous)
+            } else {
+                val travel = Glass.dp(this, 28).toFloat()
+                content.bringChildToFront(page)
+                previous.isEnabled = false
+                page.alpha = 0f
+                page.scaleX = 1.035f; page.scaleY = 1.035f
+                page.translationX = direction * travel
+                page.translationZ = Glass.dp(this, 8).toFloat()
+                val enter = android.animation.ObjectAnimator.ofPropertyValuesHolder(page,
+                    android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1.035f, 1f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.035f, 1f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, direction * travel, 0f))
+                val exit = android.animation.ObjectAnimator.ofPropertyValuesHolder(previous,
+                    android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.42f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.94f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.94f),
+                    android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, 0f, -direction * travel * 0.35f))
+                val transition = android.animation.AnimatorSet().apply {
+                    playTogether(enter, exit)
+                    duration = 350L
+                    interpolator = android.view.animation.DecelerateInterpolator(1.4f)
                 }
-                .start()
+                pageTransition = transition
+                transition.addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (pageTransition !== transition) return
+                        pageTransition = null
+                        if (previous.parent === content) content.removeView(previous)
+                        previous.apply {
+                            alpha = 1f; scaleX = 1f; scaleY = 1f
+                            translationX = 0f; translationZ = 0f; isEnabled = true
+                        }
+                        page.translationZ = 0f
+                    }
+                })
+                transition.start()
+            }
         } else if (previous == null) {
             page.alpha = 0f
             page.animate().alpha(1f).setDuration(320L).start()
