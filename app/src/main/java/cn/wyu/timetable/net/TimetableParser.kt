@@ -52,11 +52,16 @@ object TimetableParser {
         "预选阶段", "选课阶段", "选课开始", "选课结束", "选课时间", "报名阶段", "退补选阶段"
     )
 
-    // 每天十节课，时间间隔属于课间休息。
+    // 五邑大学作息时间：每节 45 分钟，节间休息不算上课时间。
     val sectionStartMinutes = intArrayOf(
         8 * 60 + 15, 9 * 60 + 5, 10 * 60 + 10, 11 * 60,
         14 * 60 + 30, 15 * 60 + 20, 16 * 60 + 25, 17 * 60 + 15,
         19 * 60 + 30, 20 * 60 + 20
+    )
+    private val sectionFinishMinutes = intArrayOf(
+        9 * 60, 9 * 60 + 50, 10 * 60 + 55, 11 * 60 + 45,
+        15 * 60 + 15, 16 * 60 + 5, 17 * 60 + 10, 18 * 60,
+        20 * 60 + 15, 21 * 60 + 5
     )
 
     fun parseDates(array: JSONArray): List<Pair<Int, String>> =
@@ -145,10 +150,15 @@ object TimetableParser {
     }
 
 /** 获取每节课的结束时间。 */
-    fun sectionEndMinutes(section: Int): Int? {
-        if (section !in 1..sectionStartMinutes.size) return null
-        val index = section - 1
-        return sectionStartMinutes.getOrNull(index + 1)?.minus(1) ?: (sectionStartMinutes[index] + 45)
+    fun sectionEndMinutes(section: Int): Int? = sectionFinishMinutes.getOrNull(section - 1)
+
+    /** 只纠正旧版为手动课程推算并保存的错误下课时间；保留其他自定义时间。 */
+    fun correctedManualEndTime(section: Int, saved: String): String {
+        val start = sectionStartMinutes.getOrNull(section - 1) ?: return saved
+        val oldEnd = sectionStartMinutes.getOrNull(section)?.minus(1) ?: start + 45
+        val corrected = sectionEndMinutes(section) ?: return saved
+        fun clock(minutes: Int) = "%02d:%02d".format(minutes / 60, minutes % 60)
+        return if (saved.isBlank() || saved == clock(oldEnd)) clock(corrected) else saved
     }
 
     fun timeMinutes(value: String): Int =

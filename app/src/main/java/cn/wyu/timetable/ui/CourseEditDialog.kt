@@ -85,8 +85,13 @@ object CourseEditDialog {
             val changedPeriods = existing == null || existing.periodStart != startValue || existing.periodEnd != endValue
             val startTime = if (changedPeriods || existing?.startTime.isNullOrBlank()) clock(cn.wyu.timetable.net.TimetableParser.sectionStartMinutes.getOrNull(startValue - 1))
                 else existing.startTime
-            val endTime = if (changedPeriods || existing?.endTime.isNullOrBlank()) clock(cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(endValue))
-                else existing.endTime
+            val endTime = when {
+                changedPeriods || existing?.endTime.isNullOrBlank() ->
+                    clock(cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(endValue))
+                existing.origin == StoredCourse.ORIGIN_MANUAL ->
+                    cn.wyu.timetable.net.TimetableParser.correctedManualEndTime(endValue, existing.endTime)
+                else -> existing.endTime
+            }
             val csv = periods.sorted().joinToString(",")
             val identity = CourseKeys.identity(
                 semester, weekValue, dateValue, dayValue, startValue, name.text.toString()
