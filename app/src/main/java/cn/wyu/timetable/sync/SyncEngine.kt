@@ -7,6 +7,8 @@ import cn.wyu.timetable.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.net.withGrade
+import cn.wyu.timetable.net.withPlan
 import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -138,11 +140,32 @@ class SyncEngine {
         val anchor = requireNotNull(WeekMath.portalMonday(firstDates)) {
             "学期日期不完整，已保留本地数据"
         }
+        // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
+        progress("正在获取课程大类与考核方式…")
+        val plan = try {
+            client.fetchPlanMetadata(code)
+        } catch (expired: HttpEngine.SessionExpired) {
+            throw expired
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Plan metadata unavailable", error)
+            emptyMap()
+        }
+        // 成绩接口只包含已经登记的课程，失败不影响课表。
+        progress("正在补全课程信息…")
+        val grades = try {
+            client.fetchGradeMetadata(code)
+        } catch (expired: HttpEngine.SessionExpired) {
+            throw expired
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Grade metadata unavailable", error)
+            emptyMap()
+        }
+        val enriched = bulk.map { it.withPlan(plan).withGrade(grades) }
         progress("正在写入课表…")
         // 日期和课程必须在同一事务中提交。
         val written = AppCore.db.withTransaction { _ ->
             seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            val rows = applyBulk(code, bulk, replaceLocal, anchor)
+            val rows = applyBulk(code, enriched, replaceLocal, anchor)
             AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
             rows
         }

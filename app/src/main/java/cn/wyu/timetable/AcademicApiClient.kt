@@ -82,6 +82,50 @@ class AcademicApiClient(private val engine: HttpEngine) {
         decodeSemesterBody(response.body, semesterCode)
     }
 
+    /** 培养方案包含已排入学期的课程大类和考核方式；不包含个人重修记录。 */
+    fun fetchPlanMetadata(semesterCode: String): Map<String, cn.wyu.timetable.net.PlanMetadata> {
+        require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
+        val main = "$base/new/student/xsjxjh/main.page"
+        if (engine.request("GET", main, referer = PAGE_REFERER).status !in 200..299)
+            throw ApiException("培养方案页面未就绪")
+        val list = engine.request("POST", "$base/new/student/xsjxjh/xsjxjhDatas",
+            mapOf("page" to "1", "rows" to "100", "sort" to "jxjhbh", "order" to "asc"), referer = main)
+        val json = JSONObject(list.body)
+        if (json.optString("code") in listOf("-401", "401")) throw SessionExpired("登录会话已失效")
+        if (json.optInt("total", 0) > 100) throw ApiException("培养方案超过分页限制")
+        val plans = json.optJSONArray("rows") ?: throw ApiException("培养方案格式错误")
+        // 只读取培养方案：素质计划可能有大量尚未选修课程，既慢又不代表真实上课任务。
+        val planId = (0 until plans.length()).mapNotNull { plans.optJSONObject(it) }
+            .firstOrNull { it.optString("jhlxmc") == "培养方案" }
+            ?.optString("jxjhdm")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
+            ?: return emptyMap()
+        val urlId = java.net.URLEncoder.encode(planId, "UTF-8")
+        val page = "$base/new/student/xsjxjh/jxjhkc.page?jxjhdm=$urlId"
+        if (engine.request("GET", page, referer = main).status !in 200..299)
+            throw ApiException("培养方案课程页面未就绪")
+        val response = engine.request("POST", "$base/new/student/xsjxjh/xsjxjhkcDatas?jxjhdm=$urlId",
+            mapOf("primarySort" to " rwdm asc", "page" to "1", "rows" to "200",
+                "sort" to "kkxqmc1", "order" to "asc"), referer = page)
+        if (response.status !in 200..299) throw ApiException("培养方案课程请求失败")
+        val courses = JSONObject(response.body)
+        if (courses.optInt("total", 0) > 200) throw ApiException("培养方案课程超过分页限制")
+        return cn.wyu.timetable.net.PlanMetadata.decode(response.body, semesterCode)
+    }
+
+    /** 成绩接口中的课程大类等信息；选课期以外不能依赖已选课程接口。 */
+    fun fetchGradeMetadata(semesterCode: String): Map<String, cn.wyu.timetable.net.GradeMetadata> {
+        require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
+        val page = "$base/new/student/xskccj/main.page"
+        val navigation = engine.request("GET", page, referer = PAGE_REFERER)
+        if (navigation.status !in 200..299) throw ApiException("成绩页面未就绪")
+        val url = "$base/new/student/xskccj/kccjDatas?xnxqdm=$semesterCode&source=kccjlist&primarySort=cjdm%20desc&page=1&rows=500"
+        val response = engine.request("GET", url, referer = page)
+        if (response.status !in 200..299) throw ApiException("成绩请求失败")
+        val json = JSONObject(response.body)
+        if (json.optInt("total", 0) > 500) throw ApiException("成绩超过分页限制，跳过元数据补全")
+        return cn.wyu.timetable.net.GradeMetadata.decode(response.body, semesterCode)
+    }
+
     /** 获取教学周日期，也用于判断学期是否有课表。 */
     fun fetchWeekDates(semesterCode: String, week: Int, pageUrl: String? = null): List<Pair<Int, String>> = synchronized(timetableContextLock) {
         val page = pageUrl ?: "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=$week"

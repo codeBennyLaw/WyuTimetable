@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
 import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -177,7 +176,6 @@ object LiveNotificationManager {
                 .setChronometerCountDown(true)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .setSubText("五邑课表 · 实时课程")
-                .addExtras(liveUpdateExtras(context))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setTimeoutAfter(timeout)
                 .setContentIntent(openApp)
@@ -210,7 +208,6 @@ object LiveNotificationManager {
             .setChronometerCountDown(true)
             .setCategory(Notification.CATEGORY_EVENT)
             .setSubText("五邑课表 · 实时课程")
-            .setExtras(liveUpdateExtras(context))
             .setProgress(max, progress, false)
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
@@ -223,16 +220,8 @@ object LiveNotificationManager {
         return builder.build()
     }
 
-    /**
-     * 给系统和国内 ROM 提供一致的持续通知语义：厂商是否把它提升为胶囊仍由系统策略决定。
-     * 不依赖私有 SDK，避免在荣耀、OPPO、小米设备上因缺少签名/准入而崩溃。
-     */
-    private fun liveUpdateExtras(context: Context): Bundle = Bundle().apply {
-        putBoolean("android.requestPromotedOngoing", true)
-        putString("android.liveUpdate.appName", context.getString(R.string.app_name))
-        putString("android.liveUpdate.kind", "course_countdown")
-        putBoolean("android.liveUpdate.ongoing", true)
-    }
+    // 厂商胶囊没有通用 extra；仅在 Android 16+ 请求公开的 Promoted Ongoing。
+    // 目标 SDK 仍为 35，使用反射调用新 API，缺失时保留普通通知。
 
     private fun expandedView(
         context: Context,
@@ -263,7 +252,7 @@ object LiveNotificationManager {
             ).apply { setShowBadge(false) })
             TEST_CHANNEL
         } else CHANNEL
-        val title = if (live) "Live Update 测试信息" else "系统通知测试"
+        val title = if (live) "实时通知测试" else "系统通知测试"
         val text = if (live) "这是胶囊提示测试，不包含课程数据。" else "通知已成功触发。"
         val openApp = PendingIntent.getActivity(
             context, if (live) TEST_LIVE_ID else TEST_SYSTEM_ID,
