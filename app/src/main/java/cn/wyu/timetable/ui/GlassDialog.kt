@@ -1,10 +1,12 @@
 package cn.wyu.timetable.ui
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -44,6 +46,7 @@ object GlassDialog {
         val minWidth = Glass.dp(context, 248)
 
         val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val backdrop = BackdropTransition(dialog, Glass.dp(context, 28))
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -92,6 +95,14 @@ object GlassDialog {
             })
         }
 
+        var closing = false
+        fun closeDialog() {
+            if (closing || !dialog.isShowing) return
+            closing = true
+            backdrop.animateTo(0f, 190L)
+            dismissAnimated(dialog, glass)
+        }
+
         val buttons = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -107,7 +118,8 @@ object GlassDialog {
                 setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
-                    dismissAnimated(dialog, glass)
+                    if (closing || !dialog.isShowing) return@setOnClickListener
+                    closeDialog()
                     onClick?.invoke()
                 }
             }, LinearLayout.LayoutParams(
@@ -143,7 +155,7 @@ object GlassDialog {
 
         val outer = FrameLayout(context).apply {
     // 点击外部区域关闭弹窗。
-            setOnClickListener { dismissAnimated(dialog, glass) }
+            setOnClickListener { closeDialog() }
         }
     // 弹窗内部点击不向下传递。
         glass.isClickable = true
@@ -157,11 +169,11 @@ object GlassDialog {
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.32f)
+            setDimAmount(0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
     // 同时模糊 Activity 背景和玻璃表面。
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                setBackgroundBlurRadius(Glass.dp(context, 28))
+                setBackgroundBlurRadius(0)
             }
         }
         dialog.show()
@@ -191,11 +203,53 @@ object GlassDialog {
         glass.alpha = 0f
         glass.scaleX = 0.93f
         glass.scaleY = 0.93f
+        backdrop.animateTo(1f, 200L)
         glass.animate().alpha(1f).scaleX(1f).scaleY(1f)
             .setDuration(300L)
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
             .start()
         return dialog
+    }
+
+/** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
+    private class BackdropTransition(private val dialog: Dialog, private val maxBlurRadius: Int) {
+        private var fraction = 0f
+        private var animator: ValueAnimator? = null
+        private var lastBlurRadius = 0
+
+        fun animateTo(target: Float, duration: Long) {
+            animator?.cancel()
+            if (!dialog.isShowing) return
+            if (!ValueAnimator.areAnimatorsEnabled()) {
+                apply(target)
+                return
+            }
+            animator = ValueAnimator.ofFloat(fraction, target).apply {
+                this.duration = duration
+                addUpdateListener { animation ->
+                    if (!dialog.isShowing) {
+                        animation.cancel()
+                    } else {
+                        apply(animation.animatedValue as Float)
+                    }
+                }
+                start()
+            }
+        }
+
+        private fun apply(value: Float) {
+            fraction = value
+            dialog.window?.apply {
+                setDimAmount(0.32f * value)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val radius = (maxBlurRadius * value).toInt()
+                    if (radius != lastBlurRadius) {
+                        setBackgroundBlurRadius(radius)
+                        lastBlurRadius = radius
+                    }
+                }
+            }
+        }
     }
 
 /** 淡出面板后关闭，避免突兀消失。 */
