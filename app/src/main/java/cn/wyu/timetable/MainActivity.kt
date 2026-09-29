@@ -87,6 +87,11 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
     }
 
+    override fun onResume() {
+        super.onResume()
+        settingsPage?.refreshLiveCapability()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_TAB, if (tab == BottomPillBar.Tab.SETTINGS) TAB_SETTINGS else TAB_TIMETABLE)

@@ -82,6 +82,14 @@ class LiveNotificationWindowTest {
     }
 
     @Test
+    fun activeClassRefreshesProgressByMinuteAndNeverMissesEnding() {
+        val window = LiveNotificationWindow.Window(start, start + 45 * minute)
+        assertEquals(start + minute, window.nextTickAt(start))
+        assertEquals(start + minute, window.nextTickAt(start + 1_000))
+        assertEquals(window.closesAt, window.nextTickAt(window.closesAt - 1_000))
+    }
+
+    @Test
     fun expiredWindowDoesNotBlockFollowingCourseBeforeCurrentClassStarts() {
         val following = start + 60 * minute
         val now = start - 10 * minute // first window just closed, class has NOT started

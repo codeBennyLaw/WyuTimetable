@@ -22,7 +22,6 @@ import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.reminder.LiveNotificationManager
-import cn.wyu.timetable.reminder.vendor.VendorDetector
 import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
@@ -494,29 +493,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
         AppCore.prefs.reminderMinutes = minutes
     }
 
+    fun refreshLiveCapability() = updateLiveCapability()
+
     private fun updateLiveCapability() {
-        val vendor = VendorDetector.detect()
-        when {
-            android.os.Build.VERSION.SDK_INT < 36 -> {
-                liveCapability.text = if (vendor.family ==
-                    cn.wyu.timetable.reminder.vendor.VendorFamily.HONOR_MAGICOS) {
-                    "荣耀 MagicOS：当前仅能显示标准通知；尚未接入荣耀灵动胶囊，无法保证上岛"
-                } else vendor.explanation
-                promotedSettingsButton.visibility = View.GONE
-            }
-            LiveNotificationManager.canPostPromotedNotifications(context) -> {
-                liveCapability.text = "Android 状态栏 Live Update 已授权；系统会按场景决定是否显示胶囊"
-                promotedSettingsButton.visibility = View.GONE
-            }
-            LiveNotificationManager.canOpenPromotedNotificationSettings(context) -> {
-                liveCapability.text = "Android 状态栏 Live Update 尚未授权；未授权时仍显示标准持续通知"
-                promotedSettingsButton.visibility = View.VISIBLE
-            }
-            else -> {
-                liveCapability.text = "系统暂未提供 Live Update 授权入口；当前使用标准持续通知"
-                promotedSettingsButton.visibility = View.GONE
-            }
-        }
+        liveCapability.text = LiveNotificationManager.liveUpdateStatus(context)
+        promotedSettingsButton.visibility = if (
+            LiveNotificationManager.supportsLiveUpdates() &&
+            !LiveNotificationManager.canPostPromotedNotifications(context) &&
+            LiveNotificationManager.canOpenPromotedNotificationSettings(context)
+        ) View.VISIBLE else View.GONE
     }
 
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */

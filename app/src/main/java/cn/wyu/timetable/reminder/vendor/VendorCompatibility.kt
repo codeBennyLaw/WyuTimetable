@@ -56,7 +56,7 @@ object VendorDetector {
         if (sdkInt >= 36) {
             return VendorCompatibility(
                 family, IntegrationTier.PUBLIC_API, osVersion,
-                "仅请求 Android 16 实时通知；${family.displayName} 的厂商胶囊未接入，系统是否提升需实机验证"
+                "有 Android 16.1 Live Updates 接口时请求系统提升；${family.displayName} 的厂商胶囊未接入，是否显示需真机验证"
             )
         }
         return when (family) {

@@ -38,8 +38,14 @@ object LiveNotificationManager {
 /** 所有厂商均以标准 Android 通知作为保底。 */
     fun vendorStatus(context: Context): String = compatibility(context).explanation
 
+    // The public promotion methods were introduced with Android 16.1. Our compile SDK is 35,
+    // so check for the actual method rather than assuming every API-36 ROM has it.
+    fun supportsLiveUpdates(): Boolean = Build.VERSION.SDK_INT >= 36 && runCatching {
+        Notification.Builder::class.java.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+    }.isSuccess
+
     fun canPostPromotedNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 36) return false
+        if (!supportsLiveUpdates()) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         return runCatching {
             manager.javaClass.getMethod("canPostPromotedNotifications")
@@ -53,7 +59,7 @@ object LiveNotificationManager {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun canOpenPromotedNotificationSettings(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 36) return false
+        if (!supportsLiveUpdates()) return false
         return promotedSettingsIntent(context).resolveActivity(context.packageManager) != null
     }
 
@@ -63,6 +69,29 @@ object LiveNotificationManager {
             context.startActivity(promotedSettingsIntent(context))
             true
         }.getOrDefault(false)
+    }
+
+    /** 查询自己发布的真实课程通知，区分已授权、已请求与系统实际提升。 */
+    fun liveUpdateStatus(context: Context): String {
+        if (!supportsLiveUpdates()) return "本机没有 Android 16.1 Live Updates 接口；只能显示普通通知"
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return "通知总开关未开启，无法显示实时通知"
+        if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前只会显示普通通知"
+        val notification = manager.activeNotifications
+            .firstOrNull { it.id == NOTIFICATION_ID && it.packageName == context.packageName }
+            ?.notification ?: return "已授权；目前没有正在显示的课程通知"
+        val flag = runCatching { Notification::class.java.getField("FLAG_PROMOTED_ONGOING").getInt(null) }
+            .getOrDefault(0)
+        if (flag != 0 && notification.flags and flag != 0) return "课程通知已被系统提升；状态栏展示还取决于设备"
+        val requested = runCatching {
+            notification.javaClass.getMethod("isRequestPromotedOngoing").invoke(notification) as Boolean
+        }.getOrDefault(false)
+        if (!requested) return "课程通知未成功请求 Live Updates；目前只显示普通通知"
+        val eligible = runCatching {
+            notification.javaClass.getMethod("hasPromotableCharacteristics").invoke(notification) as Boolean
+        }.getOrNull()
+        return if (eligible == false) "课程通知不符合系统提升条件；目前只显示普通通知"
+        else "课程通知已请求 Live Updates，但系统尚未提升；请在真机检查"
     }
 
     fun ensureChannel(context: Context) {
@@ -114,14 +143,14 @@ object LiveNotificationManager {
             phase = "距离下课"
         } else {
             if (!prefs.liveNotificationEnabled) {
-                cancel(context)
+                scheduleNextClassStart(context, courses, now)
                 return
             }
             val candidate = LiveNotificationWindow.nextCandidate(
                 courses, now, lead, duration
             ) { startEpochMillis(it) }
             if (candidate == null) {
-                cancel(context)
+                scheduleNextClassStart(context, courses, now)
                 return
             }
             next = candidate.course
@@ -132,11 +161,26 @@ object LiveNotificationManager {
         // 提前刷新时保留后续闹钟。
             if (!window.isVisible(now)) {
                 clearNotification(context)
-                LiveTickReceiver.scheduleNext(context, window)
+                val opensAt = window.nextTickAt(now) ?: return
+                val nextClass = if (prefs.liveEndNotificationEnabled) nextClassStart(courses, now) else null
+                LiveTickReceiver.scheduleAt(context, minOf(opensAt, nextClass ?: opensAt))
                 return
             }
         }
 
+        val courseStart = startEpochMillis(next) ?: return
+        if (LiveDismissReceiver.wasDismissed(context, courseStart, now)) {
+            clearNotification(context)
+            LiveTickReceiver.scheduleNext(context, window)
+            return
+        }
+        val dismiss = PendingIntent.getBroadcast(
+            context, NOTIFICATION_ID,
+            Intent(context, LiveDismissReceiver::class.java)
+                .putExtra(LiveDismissReceiver.EXTRA_START, courseStart)
+                .putExtra(LiveDismissReceiver.EXTRA_UNTIL, endEpochMillis(next) ?: window.closesAt),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val openApp = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -156,10 +200,10 @@ object LiveNotificationManager {
         val expanded = expandedView(
             context, phase, next, countdownTarget, progressMax, progress
         )
-        val notification = if (Build.VERSION.SDK_INT >= 36) {
+        val notification = if (supportsLiveUpdates()) {
             buildAndroid16Notification(
                 context, title, text, progressMax,
-                progress, countdownTarget, timeout, openApp
+                progress, countdownTarget, timeout, openApp, dismiss
             )
         } else {
             NotificationCompat.Builder(context, CHANNEL)
@@ -179,10 +223,21 @@ object LiveNotificationManager {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setTimeoutAfter(timeout)
                 .setContentIntent(openApp)
+                .setDeleteIntent(dismiss)
                 .build()
         }
         context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
         LiveTickReceiver.scheduleNext(context, window)
+    }
+
+    private fun nextClassStart(courses: List<StoredCourse>, now: Long): Long? =
+        courses.asSequence().mapNotNull { startEpochMillis(it) }
+            .filter { it > now }.minOrNull()
+
+    private fun scheduleNextClassStart(context: Context, courses: List<StoredCourse>, now: Long) {
+        clearNotification(context)
+        val next = if (AppCore.prefs.liveEndNotificationEnabled) nextClassStart(courses, now) else null
+        if (next != null) LiveTickReceiver.scheduleAt(context, next) else LiveTickReceiver.cancel(context)
     }
 
     private fun buildAndroid16Notification(
@@ -194,6 +249,7 @@ object LiveNotificationManager {
         countdownTarget: Long,
         timeout: Long,
         openApp: PendingIntent,
+        dismiss: PendingIntent? = null,
         channel: String = CHANNEL,
     ): Notification {
         val builder = Notification.Builder(context, channel)
@@ -211,17 +267,17 @@ object LiveNotificationManager {
             .setProgress(max, progress, false)
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
-        // 系统在通知发布时判定准入；即便尚未授权也要提出提升请求。
+            .setDeleteIntent(dismiss)
+        // 不设置 shortCriticalText：状态栏优先显示系统自动运行的倒计时。
         runCatching {
-            builder.javaClass.getMethod(
-                "setRequestPromotedOngoing", Boolean::class.javaPrimitiveType
-            ).invoke(builder, true)
-        }
+            builder.javaClass.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+                .invoke(builder, true)
+        }.onFailure { android.util.Log.w("WyuLiveUpdate", "无法请求系统提升，保留普通通知", it) }
         return builder.build()
     }
 
-    // 厂商胶囊没有通用 extra；仅在 Android 16+ 请求公开的 Promoted Ongoing。
-    // 目标 SDK 仍为 35，使用反射调用新 API，缺失时保留普通通知。
+    // 目标 SDK 不因通知功能而升级；compileSdk 35 下以平台公开 API 的方法名兼容 16.1。
+    // 厂商不实现系统提升能力时仍只能显示普通通知。
 
     private fun expandedView(
         context: Context,
@@ -246,21 +302,25 @@ object LiveNotificationManager {
         if (!BuildConfig.DEBUG) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return false
-        val channel = if (Build.VERSION.SDK_INT >= 26) {
+        val channel = if (live) {
+            ensureChannel(context)
+            CHANNEL
+        } else {
             manager.createNotificationChannel(NotificationChannel(
                 TEST_CHANNEL, "通知测试", NotificationManager.IMPORTANCE_LOW
             ).apply { setShowBadge(false) })
             TEST_CHANNEL
-        } else CHANNEL
+        }
         val title = if (live) "实时通知测试" else "系统通知测试"
-        val text = if (live) "这是胶囊提示测试，不包含课程数据。" else "通知已成功触发。"
+        val text = if (live) "仅用于测试通知，不能据此判定课程提醒已上岛。" else "通知已成功触发。"
         val openApp = PendingIntent.getActivity(
             context, if (live) TEST_LIVE_ID else TEST_SYSTEM_ID,
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notification = if (live && Build.VERSION.SDK_INT >= 36) {
-            buildAndroid16Notification(context, title, text, 30_000, 0, 0L, 30_000L, openApp, channel)
+        val notification = if (live && supportsLiveUpdates()) {
+            buildAndroid16Notification(context, title, text, 30_000, 0,
+                System.currentTimeMillis() + 30_000L, 30_000L, openApp, channel = channel)
         } else {
             NotificationCompat.Builder(context, channel)
                 .setSmallIcon(appIcon)

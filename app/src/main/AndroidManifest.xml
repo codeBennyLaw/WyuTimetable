@@ -40,6 +40,9 @@
             android:name=".reminder.LiveTickReceiver"
             android:exported="false" />
         <receiver
+            android:name=".reminder.LiveDismissReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".widget.MidnightWidgetReceiver"
             android:exported="false" />
         <receiver
