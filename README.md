@@ -26,7 +26,7 @@ Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑�
 
 ## 构建产物
 
-运行 `./gradlew.bat clean test assembleDebug assembleRelease`，原始产物位于 `app/build/outputs/apk/{debug,release}/`。
+运行 `./gradlew.bat clean test assembleDebug assembleRelease`，原始产物位于 `app/build/outputs/apk/{debug,release}/`。目前没有测试源码，`test` 步骤仍在命令里，但不会执行测试用例。
 
 release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystore 签名（本机只手动安装，同证书才能覆盖升级），因此 `assembleRelease` 直接产出**已签名**的 `app-release.apk`，不会再有 `app-release-unsigned.apk` 被误装（那会报 `INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。
 
@@ -41,7 +41,6 @@ release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystor
   - `reminder/` LiveNotificationManager、LiveTickReceiver
   - `widget/` WidgetData、Provider/Service、WidgetUpdater
 - `liquidglass/` vendored 玻璃库模块。
-- 图标源文件：`app/icons/wyu_favicon.ico`（`tools/make_icons.py` 重新生成 mipmap）。
 
 ## 构建
 
