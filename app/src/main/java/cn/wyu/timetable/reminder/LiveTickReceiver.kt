@@ -16,15 +16,17 @@ class LiveTickReceiver : BroadcastReceiver() {
 
         fun scheduleNext(context: Context, window: LiveNotificationWindow.Window) {
             val now = System.currentTimeMillis()
-        // 越过关闭边界时立即选择下一课程；显示期间每秒刷新进度。
-            val next = if (now >= window.opensAt && now < window.closesAt) {
-                now + 1_000L
-            } else window.nextTickAt(now) ?: now
+            // 系统 Chronometer 自行走秒；每分钟更新进度，并在关闭边界准时清理。
+            val next = window.nextTickAt(now) ?: return
+            scheduleAt(context, next)
+        }
+
+        fun scheduleAt(context: Context, atMillis: Long) {
             val pending = PendingIntent.getBroadcast(
                 context, REQUEST_CODE, Intent(context, LiveTickReceiver::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            Alarms.setExact(context, next, pending)
+            Alarms.setExact(context, atMillis, pending)
         }
 
         fun cancel(context: Context) {

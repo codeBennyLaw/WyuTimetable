@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -38,6 +39,7 @@ class MainActivity : AppCompatActivity() {
     private var timetablePage: TimetablePage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
+    private var pageTransition: android.animation.AnimatorSet? = null
     private var displayedNight = false
     private var themeAnimator: ValueAnimator? = null
     private var animatingToNight: Boolean? = null
@@ -54,22 +56,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val refreshExecutor = Executors.newSingleThreadExecutor()
+    private val widgetExecutor = Executors.newSingleThreadExecutor()
+    private val widgetQueued = AtomicBoolean(false)
+    private val widgetRequested = AtomicBoolean(false)
     private val refreshQueued = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
-    private fun scheduleDataRefresh() {
+    private fun scheduleDataRefresh(refreshTimetable: Boolean = true) {
         refreshRequested.set(true)
-        runOnUiThread { timetablePage?.refresh() }
+        scheduleWidgetRefresh()
+        if (refreshTimetable) runOnUiThread { timetablePage?.refresh() }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
             try {
                 do {
                     refreshRequested.set(false)
                     runCatching { rescheduleReminders() }
-                    runCatching { WidgetUpdater.updateAll(this) }
                     runCatching { WidgetUpdater.scheduleMidnight(this) }
                     runCatching { LiveNotificationManager.refresh(this) }
                 } while (refreshRequested.get())
@@ -80,11 +85,32 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun scheduleWidgetRefresh() {
+        widgetRequested.set(true)
+        if (!widgetQueued.compareAndSet(false, true)) return
+        widgetExecutor.execute {
+            try {
+                do {
+                    widgetRequested.set(false)
+                    runCatching { WidgetUpdater.updateAll(this) }
+                } while (widgetRequested.get())
+            } finally {
+                widgetQueued.set(false)
+                if (widgetRequested.get()) scheduleWidgetRefresh()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        settingsPage?.refreshLiveCapability()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -188,6 +214,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        AppCore.syncEngine.afterSnapshot = { dataChanged() }
         AppCore.syncEngine.afterSync = { semester ->
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
             dataChanged()
@@ -215,18 +242,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
         show(BottomPillBar.Tab.TIMETABLE)
-        scheduleDataRefresh()
     }
 
     private fun show(target: BottomPillBar.Tab) {
         val from = tab
         tab = target
         pill.select(target)
-        val previous = if (content.childCount > 0) content.getChildAt(0) else null
+        val previous = when (from) {
+            BottomPillBar.Tab.TIMETABLE -> timetablePage
+            BottomPillBar.Tab.SETTINGS -> settingsPage
+        }?.takeIf { it.parent === content } ?: if (content.childCount > 0) content.getChildAt(content.childCount - 1) else null
         val page: android.view.View = runCatching {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
                     it.onDataChanged = dataChanged
+                    it.onFirstSnapshot = { scheduleDataRefresh(refreshTimetable = false) }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
                     it.alignWithDock(bottomInset)
                     timetablePage = it
@@ -266,38 +296,51 @@ class MainActivity : AppCompatActivity() {
             Log.e("WyuTimetable", "page failed", error)
             errorView(error)
         }
-        // 当前页面已显示时不重复添加。
+        // 取消动画可能会把刚要返回的缓存页面移除，因此先取消再挂载目标页。
+        pageTransition?.cancel()
+        pageTransition = null
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        // 两页同步淡入淡出并沿底栏方向滑动。
-        if (previous != null && previous !== page) {
+        // 快速连点时统一恢复缓存页面，避免留下半透明页面。
+        for (index in 0 until content.childCount) {
+            content.getChildAt(index).apply {
+                animate().cancel()
+                alpha = 1f; scaleX = 1f; scaleY = 1f
+                translationX = 0f; translationZ = 0f; isEnabled = true
+            }
+        }
+        // 旧页立刻离开视图树；透明页面淡入会把旧页透出来，掉帧时尤其明显。
+        for (index in content.childCount - 1 downTo 0) {
+            val child = content.getChildAt(index)
+            if (child !== page) content.removeView(child)
+        }
+        content.bringChildToFront(page)
+        if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
-            val travel = Glass.dp(this, 22).toFloat()
-            page.animate().cancel()
-            page.alpha = 0f
+            val travel = Glass.dp(this, 12).toFloat()
+            page.scaleX = 1.025f; page.scaleY = 1.025f
             page.translationX = direction * travel
-            page.animate()
-                .alpha(1f).translationX(0f)
-                .setDuration(360L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(1.3f))
-                .start()
-            previous.animate().cancel()
-            previous.animate()
-                .alpha(0f).translationX(-direction * travel * 0.55f)
-                .setDuration(300L)
-                .setInterpolator(android.view.animation.AccelerateInterpolator(1.2f))
-                .withEndAction {
-                    if (previous.parent === content) content.removeView(previous)
-        // 页面会缓存后复用，切换结束后清理残留状态。
-                    previous.alpha = 1f
-                    previous.translationX = 0f
+            page.translationZ = Glass.dp(this, 8).toFloat()
+            val transition = android.animation.AnimatorSet().apply {
+                playTogether(
+                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_X, 1.025f, 1f),
+                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_Y, 1.025f, 1f),
+                    android.animation.ObjectAnimator.ofFloat(page, View.TRANSLATION_X, direction * travel, 0f)
+                )
+                duration = 220L
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            }
+            pageTransition = transition
+            transition.addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (pageTransition !== transition) return
+                    pageTransition = null
+                    page.translationZ = 0f
                 }
-                .start()
-        } else if (previous == null) {
-            page.alpha = 0f
-            page.animate().alpha(1f).setDuration(320L).start()
+            })
+            transition.start()
         }
     }
 

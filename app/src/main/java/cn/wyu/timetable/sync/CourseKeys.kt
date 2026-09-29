@@ -71,8 +71,11 @@ object CourseKeys {
         location: String,
         startTime: String,
         endTime: String,
-        periodsCsv: String
-    ): String = sha1(listOf(periodEnd, teacher, location, startTime, endTime, periodsCsv).joinToString("|"))
+        periodsCsv: String,
+        courseType: String = "",
+        isRetake: Boolean = false,
+        assessmentMethod: String = ""
+    ): String = sha1(listOf(periodEnd, teacher, location, startTime, endTime, periodsCsv, courseType, isRetake, assessmentMethod).joinToString("|"))
 
     fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))

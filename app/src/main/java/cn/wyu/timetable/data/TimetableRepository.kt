@@ -3,6 +3,7 @@ package cn.wyu.timetable.data
 import android.content.ContentValues
 import android.database.Cursor
 import cn.wyu.timetable.net.WeekMath
+import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.conflict.SemesterConflictProjection
 import cn.wyu.timetable.sync.CourseKeys
 import java.time.LocalDate
@@ -36,15 +37,55 @@ class TimetableRepository(private val db: TimetableDb) {
         semesterConflictProjection(semester).week(week).map { it.course }
 
 /** 提醒和组件使用相同的已保存课程。 */
-    fun displayedDatedCourses(fromDate: LocalDate? = null): List<StoredCourse> =
-        db.readableDatabase.query(
+    fun displayedDatedCourses(fromDate: LocalDate? = null): List<StoredCourse> {
+        val dateCache = mutableMapOf<Triple<String, Int, Int>, String>()
+        return db.readableDatabase.query(
             "courses", null, "user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
         ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
             projectionFor(source).all().map { it.course }
-        }.filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
+        }.map { completeManualSchedule(it, dateCache) }
+            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
             (fromDate == null || it.date >= fromDate.toString()) }
             .sortedWith(compareBy<StoredCourse> { it.date }.thenBy { it.startTime })
+    }
+
+    /** 老版本手动课程未记录时间和日期，读取时补齐供组件和通知使用。 */
+    private fun completeManualSchedule(
+        course: StoredCourse, dateCache: MutableMap<Triple<String, Int, Int>, String>
+    ): StoredCourse {
+        if (course.origin != StoredCourse.ORIGIN_MANUAL) return course
+        return course.copy(
+            date = course.date.ifBlank {
+                dateCache.getOrPut(Triple(course.semester, course.week, course.dayOfWeek)) {
+                    dateForWeekDay(course.semester, course.week, course.dayOfWeek)
+                }
+            },
+            startTime = course.startTime.ifBlank { sectionClock(TimetableParser.sectionStartMinutes.getOrNull(course.periodStart - 1)) },
+            endTime = course.endTime.ifBlank { sectionClock(TimetableParser.sectionEndMinutes(course.periodEnd)) }
+        )
+    }
+
+    private fun sectionClock(minutes: Int?): String = minutes?.let {
+        "%02d:%02d".format(it / 60, it % 60)
+    }.orEmpty()
+
+    /** 优先用周日期；缺一周时用同学期已知日期推算，不从用户上次浏览周猜测。 */
+    fun dateForWeekDay(semester: String, week: Int, day: Int): String {
+        if (week !in 1..WeekMath.MAX_WEEK || day !in 1..7) return ""
+        weekDates(semester, week)[day]?.takeIf { WeekMath.parseDate(it) != null }?.let { return it }
+        val datedWeek = datesByWeek(semester).entries.firstOrNull { it.value.isNotEmpty() }
+        val anchorWeek = datedWeek?.key
+        val anchorDate = datedWeek?.value?.firstOrNull { it.dayOfWeek.value == 1 }
+            ?: datedWeek?.value?.firstOrNull()
+        val fallback = if (anchorWeek != null && anchorDate != null) anchorWeek to anchorDate
+            else semesterCourses(semester).firstNotNullOfOrNull { row ->
+                WeekMath.parseDate(row.date)?.takeIf { row.week in 1..WeekMath.MAX_WEEK }
+                    ?.let { row.week to it }
+            }
+        val (knownWeek, knownDate) = fallback ?: return ""
+        return WeekMath.dateFromAnchor(week, day, knownWeek, knownDate)?.toString().orEmpty()
+    }
 
     fun hasSemesterConflicts(semester: String): Boolean =
         SemesterConflictProjection(semesterCourses(semester), stableVariant = { CourseKeys.portalVariant(it.raw) }).hasConflicts
@@ -161,6 +202,13 @@ class TimetableRepository(private val db: TimetableDb) {
             out
         }
 
+    /** 无完整教学周日期时仅查询当前学期当天课程，不扫描其他学期的所有课。 */
+    fun weekForDate(semester: String, date: String): Int? =
+        db.readableDatabase.query("courses", arrayOf("week"),
+            "semester = ? AND date = ? AND user_state != ?",
+            arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
+            .use { if (it.moveToFirst()) it.getInt(0) else null }
+
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
             "week_dates", null, "semester = ?", arrayOf(semester), null, null, "week, day"
@@ -175,6 +223,13 @@ class TimetableRepository(private val db: TimetableDb) {
         }
 
     // ----- 学期 -----
+
+    /** 首屏只读取当前学期名称，避免为了一个标签统计所有学期课程。 */
+    fun semesterLabel(semester: String): String? =
+        db.readableDatabase.query("semesters", arrayOf("label"), "code = ?",
+            arrayOf(semester), null, null, null, "1").use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
 
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
     fun semesters(): List<SemesterInfo> =
@@ -221,7 +276,9 @@ class TimetableRepository(private val db: TimetableDb) {
         put("semester", semester); put("week", week)
         put("day_of_week", dayOfWeek); put("period_start", periodStart); put("period_end", periodEnd)
         put("periods_csv", periodsCsv())
-        put("name", name); put("teacher", teacher); put("location", location)
+        put("name", name); put("course_type", courseType); put("is_retake", if (isRetake) 1 else 0)
+        put("assessment_method", assessmentMethod)
+        put("teacher", teacher); put("location", location)
         put("date", date); put("start_time", startTime); put("end_time", endTime); put("raw", raw)
         put("origin", origin); put("user_state", userState)
         put("identity_key", identityKey); put("content_hash", contentHash)
@@ -248,6 +305,9 @@ class TimetableRepository(private val db: TimetableDb) {
             periodEnd = end,
             periods = periods.ifEmpty { (start..end).toSet() },
             name = c.getString(c.getColumnIndexOrThrow("name")),
+            courseType = c.getString(c.getColumnIndexOrThrow("course_type")).orEmpty(),
+            isRetake = c.getInt(c.getColumnIndexOrThrow("is_retake")) != 0,
+            assessmentMethod = c.getString(c.getColumnIndexOrThrow("assessment_method")).orEmpty(),
             teacher = c.getString(c.getColumnIndexOrThrow("teacher")).orEmpty(),
             location = c.getString(c.getColumnIndexOrThrow("location")).orEmpty(),
             date = c.getString(c.getColumnIndexOrThrow("date")).orEmpty(),

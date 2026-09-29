@@ -34,12 +34,12 @@ class ChengfangAuthClient(private val engine: HttpEngine) {
         val code = json.optInt("code", -1)
         if (code < 0) return LoginOutcome.Failed(json.optString("message", "教务系统登录失败"))
         val menu = runCatching {
-            engine.request("POST", "$BASE/new/desktop/getMenu", referer = "$BASE/new/welcome.page")
+            engine.request("POST", "$BASE/new/desktop/getMenu", referer = "$BASE/new/welcome.page?ui=new")
         }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
         val menuCode = runCatching { JSONObject(menu.body).optInt("code", -401) }.getOrDefault(-401)
         if (menuCode == -401) return LoginOutcome.Failed("登录会话未建立，请重试")
         val name = runCatching {
-            val welcome = engine.request("GET", "$BASE/new/welcome.page")
+            val welcome = engine.request("GET", "$BASE/new/welcome.page?ui=new")
             Regex("userName\\s*:\\s*'([^']+)'").find(welcome.body)?.groupValues?.get(1).orEmpty()
         }.getOrDefault("")
         return LoginOutcome.Success(name)

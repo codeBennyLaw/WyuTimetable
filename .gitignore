@@ -4,6 +4,11 @@
 /.idea/
 /build/
 /app/build/
+**/build/
+**/.gradle/
+**/.kotlin/
+.verification/
 /captures/
 .externalNativeBuild/
 .cxx/
+/.vscode/

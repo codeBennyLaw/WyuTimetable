@@ -91,13 +91,13 @@ class CasAuthClient(private val engine: HttpEngine) {
     private fun verifySession(): LoginOutcome {
         // 认证请求始终携带欢迎页来源。
         val welcome = runCatching {
-            engine.request("GET", "https://jxgl.wyu.edu.cn/new/welcome.page", contentType = null)
+            engine.request("GET", "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new", contentType = null)
         }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
         val name = Regex("userName\\s*:\\s*'([^']+)'").find(welcome.body)?.groupValues?.get(1).orEmpty()
         val menu = runCatching {
             engine.request(
                 "POST", "https://jxgl.wyu.edu.cn/new/desktop/getMenu",
-                referer = "https://jxgl.wyu.edu.cn/new/welcome.page"
+                referer = "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new"
             )
         }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
         // 菜单接口返回 JSON 数组，不是 code 包装对象。
