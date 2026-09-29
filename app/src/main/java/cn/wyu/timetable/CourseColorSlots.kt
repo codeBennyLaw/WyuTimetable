@@ -1,21 +1,22 @@
 package cn.wyu.timetable
 
-/** 按课程名称分配颜色槽；同一周的不同课程优先占用不同颜色。 */
+/** 保留已出现课程的颜色；新课使用空槽，冲突切换不会给其他课重新上色。 */
 object CourseColorSlots {
-    fun assign(names: Collection<String>, paletteSize: Int): Map<String, Int> {
+    fun assign(names: Collection<String>, paletteSize: Int, previous: Map<String, Int> = emptyMap()): Map<String, Int> {
         require(paletteSize > 0)
         val sorted = names.distinct().sorted()
-        val occupied = BooleanArray(paletteSize)
-        val result = LinkedHashMap<String, Int>(sorted.size)
+        val occupied = previous.values.toMutableSet()
+        val result = LinkedHashMap(previous)
         sorted.forEach { name ->
+            if (name in result) return@forEach
             val initial = Math.floorMod(name.hashCode(), paletteSize)
             val slot = (0 until paletteSize).map { (initial + it) % paletteSize }
-                .firstOrNull { !occupied[it] }
+                .firstOrNull { it !in occupied }
             if (slot != null) {
-                occupied[slot] = true
+                occupied.add(slot)
                 result[name] = slot
             } else {
-                result[name] = result.size
+                result[name] = (paletteSize..Int.MAX_VALUE).first { it !in occupied }
             }
         }
         return result

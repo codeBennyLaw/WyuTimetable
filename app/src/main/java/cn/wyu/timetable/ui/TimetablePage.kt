@@ -359,7 +359,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun loadSnapshot(requestedSemester: String, requestedWeek: Int): GridSnapshot {
-        val info = repo.semesters().firstOrNull { it.code == requestedSemester }
+        val label = repo.semesterLabel(requestedSemester)
         val projection = repo.semesterConflictProjection(requestedSemester)
         fun cards(week: Int) = projection.week(week).map { displayed ->
             displayed.course.toCourse().copy(
@@ -373,7 +373,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
         return GridSnapshot(
             week = requestedWeek,
-            semesterLabel = info?.label?.ifBlank { requestedSemester } ?: requestedSemester,
+            semesterLabel = label?.ifBlank { requestedSemester } ?: requestedSemester,
             current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
             previousDates = repo.weekDates(requestedSemester, requestedWeek - 1),
             currentDates = currentDates, nextDates = repo.weekDates(requestedSemester, requestedWeek + 1),

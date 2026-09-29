@@ -224,6 +224,13 @@ class TimetableRepository(private val db: TimetableDb) {
 
     // ----- 学期 -----
 
+    /** 首屏只读取当前学期名称，避免为了一个标签统计所有学期课程。 */
+    fun semesterLabel(semester: String): String? =
+        db.readableDatabase.query("semesters", arrayOf("label"), "code = ?",
+            arrayOf(semester), null, null, null, "1").use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
     fun semesters(): List<SemesterInfo> =
         db.readableDatabase.rawQuery(

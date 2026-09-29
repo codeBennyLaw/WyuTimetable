@@ -169,7 +169,7 @@ class TimetableGridView(context: Context) : View(context) {
         val previous = courses
         finishCardTransition()
         courses = next
-        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size)
+        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlots)
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }

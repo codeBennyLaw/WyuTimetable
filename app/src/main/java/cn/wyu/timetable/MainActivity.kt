@@ -65,10 +65,10 @@ class MainActivity : AppCompatActivity() {
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
-    private fun scheduleDataRefresh() {
+    private fun scheduleDataRefresh(refreshTimetable: Boolean = true) {
         refreshRequested.set(true)
         scheduleWidgetRefresh()
-        runOnUiThread { timetablePage?.refresh() }
+        if (refreshTimetable) runOnUiThread { timetablePage?.refresh() }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
             try {
@@ -256,7 +256,7 @@ class MainActivity : AppCompatActivity() {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
                     it.onDataChanged = dataChanged
-                    it.onFirstSnapshot = { scheduleDataRefresh() }
+                    it.onFirstSnapshot = { scheduleDataRefresh(refreshTimetable = false) }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
                     it.alignWithDock(bottomInset)
                     timetablePage = it
@@ -311,55 +311,36 @@ class MainActivity : AppCompatActivity() {
                 translationX = 0f; translationZ = 0f; isEnabled = true
             }
         }
+        // 旧页立刻离开视图树；透明页面淡入会把旧页透出来，掉帧时尤其明显。
         for (index in content.childCount - 1 downTo 0) {
             val child = content.getChildAt(index)
-            if (child !== page && child !== previous) content.removeView(child)
+            if (child !== page) content.removeView(child)
         }
-        if (previous != null && previous !== page) {
+        content.bringChildToFront(page)
+        if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
-            if (!ValueAnimator.areAnimatorsEnabled()) {
-                content.removeView(previous)
-            } else {
-                val travel = Glass.dp(this, 28).toFloat()
-                content.bringChildToFront(page)
-                previous.isEnabled = false
-                page.alpha = 0f
-                page.scaleX = 1.035f; page.scaleY = 1.035f
-                page.translationX = direction * travel
-                page.translationZ = Glass.dp(this, 8).toFloat()
-                val enter = android.animation.ObjectAnimator.ofPropertyValuesHolder(page,
-                    android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 0f, 1f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1.035f, 1f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1.035f, 1f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, direction * travel, 0f))
-                val exit = android.animation.ObjectAnimator.ofPropertyValuesHolder(previous,
-                    android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.42f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 0.94f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 0.94f),
-                    android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, 0f, -direction * travel * 0.35f))
-                val transition = android.animation.AnimatorSet().apply {
-                    playTogether(enter, exit)
-                    duration = 350L
-                    interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-                }
-                pageTransition = transition
-                transition.addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        if (pageTransition !== transition) return
-                        pageTransition = null
-                        if (previous.parent === content) content.removeView(previous)
-                        previous.apply {
-                            alpha = 1f; scaleX = 1f; scaleY = 1f
-                            translationX = 0f; translationZ = 0f; isEnabled = true
-                        }
-                        page.translationZ = 0f
-                    }
-                })
-                transition.start()
+            val travel = Glass.dp(this, 12).toFloat()
+            page.scaleX = 1.025f; page.scaleY = 1.025f
+            page.translationX = direction * travel
+            page.translationZ = Glass.dp(this, 8).toFloat()
+            val transition = android.animation.AnimatorSet().apply {
+                playTogether(
+                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_X, 1.025f, 1f),
+                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_Y, 1.025f, 1f),
+                    android.animation.ObjectAnimator.ofFloat(page, View.TRANSLATION_X, direction * travel, 0f)
+                )
+                duration = 220L
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             }
-        } else if (previous == null) {
-            page.alpha = 0f
-            page.animate().alpha(1f).setDuration(320L).start()
+            pageTransition = transition
+            transition.addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (pageTransition !== transition) return
+                    pageTransition = null
+                    page.translationZ = 0f
+                }
+            })
+            transition.start()
         }
     }
 
