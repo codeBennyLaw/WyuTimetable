@@ -10,12 +10,12 @@ Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑�
 - 设置页：登录卡（验证码人工输入）、学期卡列表（单独刷新/切换、全部刷新串行队列与结果汇总）、提醒卡（10–60 分钟提前量）、胶囊提示卡（“开启上课提示”“开启下课提示”两个独立开关）、外观卡（浅色/深色/跟随系统）、数据卡。课程门数从本地未删除课程名称归一化去重，包含手动及已编辑课程，不使用接口计数或教学班数量。
 - 过渡：冲突卡片切换采用 300ms 局部交叉淡化；回本周采用 330ms 目标周滑入，多周跨度只播放一次过渡。
 - 登录：`authserver.wyu.edu.cn` CAS（AES-128-CBC，salt 取自登录页）→ 302 → `jxgl.wyu.edu.cn/new/ssoLogin?ticket=`；失败回退乘方 `/new/login`（AES-ECB，key=验证码×4）。密码以 Android Keystore(AES/GCM) 加密落库，会话过期静默重登。
-- 同步：`week.page` 建会话 → `getCalendarWeekDatas` 带 `zc=''`（教务自己「全部」周次）**一次取整学期**，每行自带 `zc` 周次表 / `ps,pe` 起止节 / `xq` 星期，本地展开成每周一行落盘；周日期由第 1 周推算。整学期约 0.5s、一次同步约 15s（旧版逐周爬 20 次）。WAF 冷却 300s；override 规则保留 edited/deleted/manual。
+- 同步：`week.page` 建会话 → `getCalendarWeekDatas` 带 `zc=''`（教务自己「全部」周次）**一次取整学期**，每行自带 `zc` 周次表 / `ps,pe` 起止节 / `xq` 星期，本地展开成每周一行落盘；周日期由第 1 周推算。同步时优先当前学期并复用日期基准计算课程日期，避免逐条查询数据库。WAF 冷却 300s；override 规则保留 edited/deleted/manual。
 - 课表网格十节逐行编号 1–10（左列不合并，每行带起始时间）；课程按接口真实节次跨度占行，两节之间以成对分隔线辅助阅读，整周不用滚动；课程卡片支持“重修”标记。
-- 课程编辑：课程弹窗支持课程类型（必修课/选修课/通识课等）和重修标记，移除“每周重复”勾选框并保留周次输入。
+- 课程编辑：课程弹窗展示教务课表返回的课程大类、考核方式和是否重修（从重修标记/选中方式读取；接口未返回时留空，不猜测）；编辑时保留原教学周和日期，不显示周次及日期输入。
 - 冲突课程：整学期检测重叠安排，同步后提示；卡片右下角 `↻` 切换，按学期保存偏好，跨周、重启仍生效。当前周没有偏好的课程时自动显示可用课程，不删除原始记录；提醒和组件使用同一选择。
-- 提醒：上课提示在课前 10–60 分钟出现，紧凑通知使用系统数字倒计时，展开后显示下一节课程、地点、距离上课时间和进度条；下课提示在课程进行中显示当前课程、地点、距离下课倒计时和实时进度条。开机/时区/时间变化以及自链式闹钟会自动刷新，无需打开 App；未获精确闹钟权限时采用系统允许的降级调度。
-- 灵动岛/胶囊兼容性：课程倒计时使用统一的持续通知、倒计时、进度和展开 RemoteViews；荣耀 MagicOS、OPPO ColorOS、小米 HyperOS 等系统可按系统版本、通知权限和厂商策略将其提升为胶囊/流体云，Android 16 额外请求 Live Update/Promoted Ongoing。应用不依赖私有 SDK 或签名权限，无法强制绕过系统准入，未被提升时仍保留标准持续通知。
+- 提醒：上课提示在课前 10–60 分钟出现，通知标题显示课程名称、内容优先显示地点及时间；展开后显示课程、完整地点、倒计时和单条进度条；下课提示在课程进行中显示当前课程、地点、距离下课倒计时和实时进度条。开机/时区/时间变化以及自链式闹钟会自动刷新，无需打开 App；未获精确闹钟权限时采用系统允许的降级调度。
+- 灵动岛/胶囊兼容性：课程倒计时使用持续通知；Android 15 及以下的展开视图仅显示一个图标（系统通知图标）与一条进度条；荣耀 MagicOS、OPPO ColorOS、小米 HyperOS 等系统可按系统版本、通知权限和厂商策略将其提升为胶囊/流体云，Android 16 请求 Promoted Ongoing 并使用系统标准布局。应用不依赖私有 SDK 或签名权限，无法强制绕过系统准入，未被提升时仍保留标准持续通知。
 - 桌面组件：本周课表（按星期分组列表）、今明两日未上课程；同步/增删改/午夜刷新。`RemoteViews` 不支持直接承载 `LiquidGlassView`，因此组件使用同一套液态玻璃颜色、圆角、描边和半透明材质回退，API 33+ 主界面仍使用库的真实折射效果。
 - 液态玻璃：vendored `:liquidglass` 模块（MIT，源自 AndroidLiquidGlassView），API 33+ 渲染，26–32 回退圆角半透明面。
 
@@ -40,11 +40,12 @@ release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystor
 
 ## 构建
 
-```bash
-./gradlew.bat clean test assembleDebug
+```powershell
+./gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-APK：`app/build/outputs/apk/debug/app-debug.apk`
+Release APK：`app/build/outputs/apk/release/app-release.apk`（已签名）。
+Debug APK：`app/build/outputs/apk/debug/app-debug.apk`。
 
 ## 说明
 

@@ -9,7 +9,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -25,6 +25,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
                 name TEXT NOT NULL,
                 course_type TEXT NOT NULL DEFAULT '',
                 is_retake INTEGER NOT NULL DEFAULT 0,
+                assessment_method TEXT NOT NULL DEFAULT '',
                 teacher TEXT NOT NULL DEFAULT '',
                 location TEXT NOT NULL DEFAULT '',
                 date TEXT NOT NULL DEFAULT '',
@@ -96,6 +97,9 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE courses ADD COLUMN course_type TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE courses ADD COLUMN is_retake INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE courses ADD COLUMN assessment_method TEXT NOT NULL DEFAULT ''")
         }
     }
 

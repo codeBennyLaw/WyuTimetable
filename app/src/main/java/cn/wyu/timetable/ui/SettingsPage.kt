@@ -595,9 +595,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
                         password.text.clear()
                         status.text = "登录成功：${outcome.displayName}"
                         logoutButton.visibility = View.VISIBLE
-                        io.execute {
-                            AppCore.syncEngine.discoverSemesters()
-                            post { rebuildSemesters() }
+                        // 首先同步当前学期，使课表尽快可见；历史学期由“全部刷新”扫描。
+                        val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
+                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                        ).first()
+                        showSemesterStatus("正在同步当前学期…")
+                        if (!AppCore.syncEngine.syncSemester(
+                                current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
+                            )) {
+                            showSemesterStatus("同步任务正在进行，请稍后刷新")
                         }
                         onDataChanged?.invoke()
                     }

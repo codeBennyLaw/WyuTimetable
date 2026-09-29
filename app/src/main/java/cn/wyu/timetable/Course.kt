@@ -21,7 +21,8 @@ data class Course(
     val conflictGroup: String = "",
     val conflictCount: Int = 0,
     val courseType: String = "",
-    val isRetake: Boolean = false
+    val isRetake: Boolean = false,
+    val assessmentMethod: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("dayOfWeek", dayOfWeek)
@@ -30,6 +31,7 @@ data class Course(
         put("name", name)
         put("courseType", courseType)
         put("isRetake", isRetake)
+        put("assessmentMethod", assessmentMethod)
         put("teacher", teacher)
         put("location", location)
         put("rawText", rawText)
@@ -67,7 +69,8 @@ data class Course(
                 conflictGroup = value.optString("conflictGroup"),
                 conflictCount = value.optInt("conflictCount"),
                 courseType = value.optString("courseType"),
-                isRetake = value.optBoolean("isRetake")
+                isRetake = value.optBoolean("isRetake"),
+                assessmentMethod = value.optString("assessmentMethod")
             )
         }
     }

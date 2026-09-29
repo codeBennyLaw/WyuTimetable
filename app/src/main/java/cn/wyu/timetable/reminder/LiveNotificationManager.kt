@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -108,14 +107,12 @@ object LiveNotificationManager {
         val next: StoredCourse
         val countdownTarget: Long
         val window: LiveNotificationWindow.Window
-        val title: String
-        val detailPrefix: String
+        val phase: String
         if (current != null) {
             next = current.first
             countdownTarget = current.third
             window = LiveNotificationWindow.Window(current.second, current.third)
-            title = "当前课程"
-            detailPrefix = "距离下课"
+            phase = "距离下课"
         } else {
             if (!prefs.liveNotificationEnabled) {
                 cancel(context)
@@ -131,8 +128,7 @@ object LiveNotificationManager {
             next = candidate.course
             countdownTarget = candidate.startMillis
             window = candidate.window
-            title = "下节课倒计时"
-            detailPrefix = "距离上课"
+            phase = "距离上课"
 
         // 提前刷新时保留后续闹钟。
             if (!window.isVisible(now)) {
@@ -148,28 +144,27 @@ object LiveNotificationManager {
         )
         // 紧凑区域显示系统倒计时，课程详情放在展开内容中。
         val text = buildString {
-            append(next.name)
-            append(" · ")
+            // 课程名已在标题显示，内容优先保证教室可见。
             append(next.location.ifBlank { "地点待定" })
             append(" · ")
             append(if (current != null) next.endTime.take(5) else next.startTime.take(5))
-            append(if (current != null) " 下课" else " 开始")
+            append(if (current != null) " 下课" else " 上课")
         }
         val timeout = (window.closesAt - System.currentTimeMillis()).coerceAtLeast(1L)
         val progressMax = (countdownTarget - window.opensAt).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val progress = (now - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
+        val title = next.name
         val expanded = expandedView(
-            context, title, next, detailPrefix, countdownTarget, progressMax, progress
+            context, phase, next, countdownTarget, progressMax, progress
         )
         val notification = if (Build.VERSION.SDK_INT >= 36) {
             buildAndroid16Notification(
                 context, title, text, progressMax,
-                progress, countdownTarget, timeout, openApp, expanded = expanded
+                progress, countdownTarget, timeout, openApp
             )
         } else {
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(appIcon)
-                .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -184,7 +179,6 @@ object LiveNotificationManager {
                 .setSubText("五邑课表 · 实时课程")
                 .addExtras(liveUpdateExtras(context))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setProgress(progressMax, progress, false)
                 .setTimeoutAfter(timeout)
                 .setContentIntent(openApp)
                 .build()
@@ -203,15 +197,11 @@ object LiveNotificationManager {
         timeout: Long,
         openApp: PendingIntent,
         channel: String = CHANNEL,
-        expanded: RemoteViews? = null
     ): Notification {
-        val manager = context.getSystemService(NotificationManager::class.java)
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(appIcon)
-            .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(Notification.DecoratedCustomViewStyle())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
@@ -224,18 +214,11 @@ object LiveNotificationManager {
             .setProgress(max, progress, false)
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
-        expanded?.let(builder::setCustomBigContentView)
-        val canPromote = runCatching {
-            manager.javaClass.getMethod("canPostPromotedNotifications")
-                .invoke(manager) as Boolean
-        }.getOrDefault(false)
-        if (canPromote) {
-            runCatching {
-                builder.javaClass.getMethod(
-                    "setRequestPromotedOngoing",
-                    Boolean::class.javaPrimitiveType
-                ).invoke(builder, true)
-            }
+        // 系统在通知发布时判定准入；即便尚未授权也要提出提升请求。
+        runCatching {
+            builder.javaClass.getMethod(
+                "setRequestPromotedOngoing", Boolean::class.javaPrimitiveType
+            ).invoke(builder, true)
         }
         return builder.build()
     }
@@ -255,21 +238,16 @@ object LiveNotificationManager {
         context: Context,
         title: String,
         course: StoredCourse,
-        detailPrefix: String,
         countdownTarget: Long,
         progressMax: Int,
         progress: Int
     ): RemoteViews = RemoteViews(context.packageName, R.layout.notification_live_expanded).apply {
-        setImageViewResource(R.id.live_icon, R.mipmap.ic_launcher)
         setTextViewText(R.id.live_phase, title)
         setTextViewText(R.id.live_course, course.name)
-        setTextViewText(
-            R.id.live_detail,
-            "${course.startTime.take(5)}-${course.endTime.take(5)} · ${course.location.ifBlank { "地点待定" }}"
-        )
+        setTextViewText(R.id.live_detail, course.location.ifBlank { "地点待定" })
         val base = SystemClock.elapsedRealtime() +
             (countdownTarget - System.currentTimeMillis()).coerceAtLeast(0L)
-        setChronometer(R.id.live_countdown, base, "$detailPrefix %s", true)
+        setChronometer(R.id.live_countdown, base, "%s", true)
         setChronometerCountDown(R.id.live_countdown, true)
         setProgressBar(R.id.live_progress, progressMax, progress, false)
     }
@@ -297,7 +275,6 @@ object LiveNotificationManager {
         } else {
             NotificationCompat.Builder(context, channel)
                 .setSmallIcon(appIcon)
-                .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher))
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(live)

@@ -85,6 +85,24 @@ class TimetableParserTest {
         val course = TimetableParser.parseBulk(rows).single()
         assertEquals("必修课", course.courseType)
         assertEquals(true, course.isRetake)
+        assertEquals("", course.assessmentMethod)
+    }
+
+    @Test
+    fun portalCategoryAssessmentAndRetakeSelectionAreIndependent() {
+        val row = JSONObject()
+            .put("kcmc", "操作系统")
+            .put("xq", 1).put("ps", 1).put("pe", 2).put("zc", "1")
+            .put("kclbmc", "专业群平台课")
+            .put("kcxzmc", "必修")
+            .put("khfsmc", "考试")
+            .put("xzfsmc", "重修报名")
+        val course = TimetableParser.parseBulk(JSONArray().put(row)).single()
+        assertEquals("专业群平台课", course.courseType)
+        assertEquals("考试", course.assessmentMethod)
+        assertEquals(true, course.isRetake)
+        row.put("xzfsmc", "预置")
+        assertEquals(false, TimetableParser.parseBulk(JSONArray().put(row)).single().isRetake)
     }
 
     @Test

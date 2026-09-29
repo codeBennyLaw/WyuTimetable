@@ -73,8 +73,9 @@ object CourseKeys {
         endTime: String,
         periodsCsv: String,
         courseType: String = "",
-        isRetake: Boolean = false
-    ): String = sha1(listOf(periodEnd, teacher, location, startTime, endTime, periodsCsv, courseType, isRetake).joinToString("|"))
+        isRetake: Boolean = false,
+        assessmentMethod: String = ""
+    ): String = sha1(listOf(periodEnd, teacher, location, startTime, endTime, periodsCsv, courseType, isRetake, assessmentMethod).joinToString("|"))
 
     fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))

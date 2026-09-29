@@ -142,7 +142,7 @@ class SyncEngine {
         // 日期和课程必须在同一事务中提交。
         val written = AppCore.db.withTransaction { _ ->
             seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            val rows = applyBulk(code, bulk, replaceLocal)
+            val rows = applyBulk(code, bulk, replaceLocal, anchor)
             AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
             rows
         }
@@ -151,7 +151,7 @@ class SyncEngine {
     }
 
     /** 在一个事务中写入整个学期，并展开为逐周课程。 */
-    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean): Int {
+    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean, anchor: LocalDate): Int {
         val repo = AppCore.courses
         require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
         require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
@@ -159,19 +159,20 @@ class SyncEngine {
         for (course in bulk) {
             for (week in course.weeks) {
                 val csv = course.periods.sorted().joinToString(",")
-                val date = repo.weekDates(semester, week)[course.dayOfWeek].orEmpty()
+                val date = anchor.plusDays(((week - 1) * 7 + course.dayOfWeek - 1).toLong()).toString()
                 val identity = CourseKeys.sourceIdentity(
                     semester, week, course.dayOfWeek, course.periodStart, course.name, course.raw
                 )
                 val hash = CourseKeys.contentHash(
                     course.periodEnd, course.teacher, course.location,
-                    course.startTime, course.endTime, csv, course.courseType, course.isRetake
+                    course.startTime, course.endTime, csv, course.courseType, course.isRetake, course.assessmentMethod
                 )
                 incoming += StoredCourse(
                     semester = semester, week = week,
                     dayOfWeek = course.dayOfWeek, periodStart = course.periodStart,
                     periodEnd = course.periodEnd, periods = course.periods,
                     name = course.name, courseType = course.courseType, isRetake = course.isRetake,
+                    assessmentMethod = course.assessmentMethod,
                     teacher = course.teacher, location = course.location,
                     date = date, startTime = course.startTime, endTime = course.endTime,
                     raw = course.raw, identityKey = identity, contentHash = hash
@@ -213,7 +214,10 @@ class SyncEngine {
         val candidates = SemesterDiscovery.candidateCodes(today)
         val withData = mutableSetOf<String>()
         val confirmedEmpty = mutableSetOf<String>()
-        candidates.forEach { code ->
+        val options = runCatching { client.fetchTimetablePageHtml(candidates.first()) }
+            .map { SemesterDiscovery.parseOptions(it).associateBy { option -> option.code } }
+            .getOrDefault(emptyMap())
+        candidates.filter { options.isEmpty() || it in options }.forEach { code ->
             if (AppCore.engine.coolingDown()) return@forEach
         // 以批量接口是否返回课程判断学期是否有课表。
             val courses = runCatching { client.fetchSemesterBulk(code) }
@@ -224,11 +228,7 @@ class SyncEngine {
                 return@forEach
             }
             withData += code
-            val label = runCatching { client.fetchTimetablePageHtml(code) }
-                .map { page ->
-                    SemesterDiscovery.parseOptions(page).firstOrNull { it.code == code }?.label.orEmpty()
-                }
-                .getOrDefault("")
+            val label = options[code]?.label.orEmpty()
             val previous = known[code]
             repo.upsertSemester(
                 SemesterInfo(

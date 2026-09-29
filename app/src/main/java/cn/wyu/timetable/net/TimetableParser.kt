@@ -16,6 +16,7 @@ fun ParsedCourse.toCourse(semester: String, week: Int): Course = Course(
     name = name,
     courseType = courseType,
     isRetake = isRetake,
+    assessmentMethod = assessmentMethod,
     teacher = teacher,
     location = location,
     rawText = raw,
@@ -41,7 +42,8 @@ data class ParsedCourse(
     val endTime: String,
     val raw: String,
     val courseType: String = "",
-    val isRetake: Boolean = false
+    val isRetake: Boolean = false,
+    val assessmentMethod: String = ""
 )
 
 /** 解析正方桌面课表数据，日期和节次字段优先。 */
@@ -169,14 +171,18 @@ object TimetableParser {
     }
 
     private fun courseType(row: JSONObject): String =
-        firstJsonText(row, "kclbmc", "kcxzmc", "kclb", "kcxz", "courseType", "course_type")
+        firstJsonText(row, "kclbmc", "kclb", "courseType", "course_type")
             .replace(Regex("\\s+"), " ").trim()
 
-    private fun isRetake(row: JSONObject, name: String): Boolean {
-        val value = firstJsonText(row, "sfcx", "cxbj", "sfck", "isRetake", "retake", "cx")
-        return value.equals("1") || value.equals("true", true) ||
-            value.contains("是") || value.contains("重修") || name.contains("重修")
+    internal fun isRetake(row: JSONObject): Boolean {
+        val flag = firstJsonText(row, "sfcx", "cxbj", "sfck", "isRetake", "retake", "cx")
+        val selection = firstJsonText(row, "xzfsmc", "xkfsmc", "xzfs", "xkfs", "selectionMethod")
+        return flag == "1" || flag.equals("true", true) || flag == "是" ||
+            flag.contains("重修") || selection.contains("重修")
     }
+
+    internal fun assessment(row: JSONObject): String =
+        firstJsonText(row, "khfsmc", "khfs", "assessmentMethod", "assessment_method")
 
     fun mapCourse(row: JSONObject?, dates: Map<Int, String>): ParsedCourse? {
         if (row == null) return null
@@ -200,7 +206,8 @@ object TimetableParser {
             teacher = row.optString("teaxms").ifBlank { row.optString("teaxm") },
             location = row.optString("jxcdmc").ifBlank { row.optString("zdjxcdmc") },
             courseType = courseType(row),
-            isRetake = isRetake(row, name),
+            isRetake = isRetake(row),
+            assessmentMethod = assessment(row),
             date = dates[day] ?: row.optString("rq").takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }.orEmpty(),
             startTime = row.optString("qssj"),
             endTime = row.optString("jssj"),
@@ -235,7 +242,8 @@ data class BulkCourse(
     val weeks: Set<Int>,
     val raw: String,
     val courseType: String = "",
-    val isRetake: Boolean = false
+    val isRetake: Boolean = false,
+    val assessmentMethod: String = ""
 ) {
     val periods: Set<Int> get() = (periodStart..periodEnd).toSet()
 }
@@ -270,11 +278,9 @@ fun TimetableParser.parseBulk(array: JSONArray, semester: String? = null): List<
             dayOfWeek = day, periodStart = start, periodEnd = end, name = name,
             teacher = text("teaxms").ifBlank { text("teaxm") },
             location = compactLocation(text("jxcdmc").ifBlank { text("zdjxcdmc") }),
-            courseType = firstJsonText(row, "kclbmc", "kcxzmc", "kclb", "kcxz", "courseType", "course_type"),
-            isRetake = firstJsonText(row, "sfcx", "cxbj", "sfck", "isRetake", "retake", "cx").let { value ->
-                value == "1" || value.equals("true", true) || value.contains("是") ||
-                    value.contains("重修") || name.contains("重修")
-            },
+            courseType = firstJsonText(row, "kclbmc", "kclb", "courseType", "course_type"),
+            isRetake = isRetake(row),
+            assessmentMethod = assessment(row),
             startTime = startTime, endTime = endTime, weeks = weeks, raw = row.toString()
         )
     }

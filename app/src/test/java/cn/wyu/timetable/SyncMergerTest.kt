@@ -35,6 +35,15 @@ class SyncMergerTest {
     }
 
     @Test
+    fun assessmentMethodIsUpdatedButUserEditsStay() {
+        val old = course(1, "a", "h1").copy(assessmentMethod = "考查")
+        val fresh = course(0, "a", "h2").copy(name = old.name, assessmentMethod = "考试")
+        assertEquals("考试", SyncMerger.merge(listOf(old), listOf(fresh)).update.single().assessmentMethod)
+        assertTrue(SyncMerger.merge(listOf(old.copy(userState = StoredCourse.STATE_EDITED)),
+            listOf(fresh)).update.isEmpty())
+    }
+
+    @Test
     fun vanishedRowsAreDeleted() {
         val existing = listOf(course(1, "a", "h1"))
         val plan = SyncMerger.merge(existing, emptyList())
