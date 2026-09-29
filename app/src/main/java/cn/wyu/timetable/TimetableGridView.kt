@@ -410,7 +410,7 @@ class TimetableGridView(context: Context) : View(context) {
         }
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
         drawCardText(canvas, course, rect, switchRect)
-        if (course.isRetake) drawRetakeBadge(canvas, rect, switchRect)
+        if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
             val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
                 switchRect.right - 2f * density, switchRect.bottom - 2f * density)
@@ -421,12 +421,12 @@ class TimetableGridView(context: Context) : View(context) {
         canvas.restoreToCount(layer)
     }
 
-    private fun drawRetakeBadge(canvas: Canvas, rect: RectF, switchRect: RectF?) {
-        val right = (switchRect?.left ?: rect.right) - 4f * density
-        val top = rect.top + 4f * density
-        val width = 28f * density
-        val height = 16f * density
-        val badge = RectF(right - width, top, right, top + height)
+    private fun drawRetakeBadge(canvas: Canvas, rect: RectF) {
+        // 冲突按钮位于右下角，不参与右上角重修标签的定位。
+        val inset = 4f * density
+        val right = rect.right - inset
+        val top = rect.top + inset
+        val badge = RectF(right - 28f * density, top, right, top + 16f * density)
         val oldColor = blockPaint.color
         blockPaint.color = android.graphics.Color.argb(150, 180, 35, 35)
         canvas.drawRoundRect(badge, 8f * density, 8f * density, blockPaint)
@@ -454,7 +454,9 @@ class TimetableGridView(context: Context) : View(context) {
             .build()
         canvas.save()
         canvas.clipRect(rect.left, rect.top, rect.right, switchRect?.top ?: rect.bottom)
-        canvas.translate(rect.left + padH, rect.top + padV)
+        // 重修标签独占顶部一行，长课程名也不会压到标签上。
+        val textTop = rect.top + if (course.isRetake) 24f * density else padV
+        canvas.translate(rect.left + padH, textTop)
         layout.draw(canvas)
         if (teacher.isNotEmpty()) {
             canvas.translate(0f, layout.height + 1.5f * density)
