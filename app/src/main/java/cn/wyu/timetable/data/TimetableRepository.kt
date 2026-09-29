@@ -62,7 +62,7 @@ class TimetableRepository(private val db: TimetableDb) {
                 }
             },
             startTime = course.startTime.ifBlank { sectionClock(TimetableParser.sectionStartMinutes.getOrNull(course.periodStart - 1)) },
-            endTime = course.endTime.ifBlank { sectionClock(TimetableParser.sectionEndMinutes(course.periodEnd)) }
+            endTime = TimetableParser.correctedManualEndTime(course.periodEnd, course.endTime)
         )
     }
 
