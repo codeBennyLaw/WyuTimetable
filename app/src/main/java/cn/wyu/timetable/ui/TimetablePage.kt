@@ -36,6 +36,8 @@ internal class EditorTapGate(private val intervalMillis: Long = 350L) {
 class TimetablePage(context: Context) : FrameLayout(context) {
 
     var onDataChanged: (() -> Unit)? = null
+    /** 首屏课表真正绘制之后才启动组件和提醒的全量读取。 */
+    var onFirstSnapshot: (() -> Unit)? = null
 
     /** 课表滚动时降低底栏玻璃强度。 */
     var onScrolling: ((Boolean) -> Unit)? = null
@@ -325,10 +327,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
             val savedWeek = prefs.lastWeek(selectedSemester)
             val initialWeek = if (savedWeek > 0) savedWeek else currentWeek(selectedSemester) ?: 1
+            val snapshot = runCatching { loadSnapshot(selectedSemester, initialWeek) }.getOrNull()
             post {
-                if (semester != selectedSemester) semester = selectedSemester
+                semester = selectedSemester
                 viewedWeek = initialWeek
-                refresh()
+                if (snapshot != null) applySnapshot(snapshot, recenter = true, animateConflict = false)
+                else refresh()
+                onFirstSnapshot?.invoke()
+                onFirstSnapshot = null
             }
         }
     }

@@ -53,6 +53,18 @@ class SemesterConflictProjectionTest {
     }
 
     @Test
+    fun weeklessCourseConflictsWithEachWeekButDifferentWeeksDoNotConflict() {
+        val recurring = row(1, 0, 1, 2, "通用课程")
+        val weekOne = row(2, 1, 1, 2, "第一周")
+        val weekTwo = row(3, 2, 1, 2, "第二周")
+        val snapshot = SemesterConflictProjection(listOf(recurring, weekOne, weekTwo))
+        assertEquals(1, snapshot.groups.size)
+        assertEquals(3, snapshot.groups.single().candidates.size)
+        assertEquals(1, snapshot.week(1).size)
+        assertEquals(1, snapshot.week(2).size)
+    }
+
+    @Test
     fun selectionSurvivesNewSnapshotAndMissingWeekDoesNotOverwritePreference() {
         val rows = listOf(
             row(1, 1, 1, 2, "A"), row(2, 1, 1, 2, "B"),

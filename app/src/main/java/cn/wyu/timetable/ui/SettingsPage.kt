@@ -498,14 +498,10 @@ class SettingsPage(context: Context) : ScrollView(context) {
         val vendor = VendorDetector.detect()
         when {
             android.os.Build.VERSION.SDK_INT < 36 -> {
-                liveCapability.text = when (vendor.family) {
-                    cn.wyu.timetable.reminder.vendor.VendorFamily.HONOR_MAGICOS,
-                    cn.wyu.timetable.reminder.vendor.VendorFamily.OPPO_COLOROS,
-                    cn.wyu.timetable.reminder.vendor.VendorFamily.XIAOMI_HYPEROS ->
-                        "${vendor.family.displayName}：已使用持续倒计时通知；系统满足条件时可提升为胶囊/流体云"
-                    else ->
-                        "${vendor.family.displayName}：使用标准持续通知；系统版本不支持 Android 状态栏 Live Update"
-                }
+                liveCapability.text = if (vendor.family ==
+                    cn.wyu.timetable.reminder.vendor.VendorFamily.HONOR_MAGICOS) {
+                    "荣耀 MagicOS：当前仅能显示标准通知；尚未接入荣耀灵动胶囊，无法保证上岛"
+                } else vendor.explanation
                 promotedSettingsButton.visibility = View.GONE
             }
             LiveNotificationManager.canPostPromotedNotifications(context) -> {

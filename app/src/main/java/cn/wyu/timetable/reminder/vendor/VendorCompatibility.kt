@@ -66,7 +66,7 @@ object VendorDetector {
             )
             else -> VendorCompatibility(
                 family, IntegrationTier.PARTNER_SDK, osVersion,
-                "${family.displayName} 可按系统策略提升标准持续通知；未满足准入时使用标准持续通知回退"
+                "${family.displayName}：仅接入标准持续通知，尚未接入厂商胶囊接口；不能保证显示胶囊"
             )
         }
     }

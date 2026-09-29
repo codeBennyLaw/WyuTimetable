@@ -17,7 +17,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
         private const val BASE_URL = "https://jxgl.wyu.edu.cn"
 
         /** 门户要求课表请求携带欢迎页来源。 */
-        const val PAGE_REFERER = "$BASE_URL/new/welcome.page"
+        const val PAGE_REFERER = "$BASE_URL/new/welcome.page?ui=new"
         private val timetableContextLock = Any()
 
 /** 数据包格式错误不能当作空课表。 */

@@ -215,7 +215,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         show(BottomPillBar.Tab.TIMETABLE)
-        scheduleDataRefresh()
     }
 
     private fun show(target: BottomPillBar.Tab) {
@@ -227,6 +226,7 @@ class MainActivity : AppCompatActivity() {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
                     it.onDataChanged = dataChanged
+                    it.onFirstSnapshot = { scheduleDataRefresh() }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
                     it.alignWithDock(bottomInset)
                     timetablePage = it
