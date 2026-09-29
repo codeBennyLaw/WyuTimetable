@@ -4,6 +4,7 @@ import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.ParsedCourse
 import cn.wyu.timetable.net.HttpEngine.SessionExpired
+import cn.wyu.timetable.net.TaskMetadata
 import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.parseBulk
 import org.json.JSONArray
@@ -80,6 +81,44 @@ class AcademicApiClient(private val engine: HttpEngine) {
             mapOf("xnxqdm" to semesterCode, "zc" to ""), referer = page)
         if (response.status !in 200..299) throw ApiException("课表请求失败，已保留本地数据")
         decodeSemesterBody(response.body, semesterCode)
+    }
+
+    /** 信息查询 → 上课任务：选中方式（重修报名）、课程大类及考核方式。 */
+    fun fetchTaskMetadata(semesterCode: String): Map<Pair<String, String>, TaskMetadata> {
+        require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
+        val find = "$base/new/student/xskcrw/find.page"
+        if (engine.request("GET", find, referer = PAGE_REFERER).status !in 200..299)
+            throw ApiException("上课任务查询页面未就绪")
+        val list = "$base/new/student/xskcrw/list.page"
+        val page = engine.request("POST", list,
+            mapOf("xnxqdm" to semesterCode, "kcdldm" to "", "kcfldm" to ""), referer = find)
+        if (page.status !in 200..299 || !page.body.contains("/new/student/xskcrw/skrwDatas"))
+            throw ApiException("上课任务列表页面未就绪")
+        val records = mutableMapOf<Pair<String, String>, TaskMetadata>()
+        val conflicted = mutableSetOf<Pair<String, String>>()
+        var offset = 0
+        do {
+            val response = engine.request("POST", "$base/new/student/xskcrw/skrwDatas",
+                mapOf("xnxqdm" to semesterCode, "page" to (offset / 100 + 1).toString(),
+                    "rows" to "100", "sort" to "kcrwdm", "order" to "asc"), referer = list)
+            if (response.status !in 200..299) throw ApiException("上课任务请求失败")
+            val json = JSONObject(response.body)
+            val batch = TaskMetadata.decode(response.body, semesterCode)
+            val rows = json.optJSONArray("rows") ?: throw ApiException("上课任务格式错误")
+            val total = json.optInt("total", -1)
+            if (total < 0 || total > 2000 || rows.length() > 100)
+                throw ApiException("上课任务分页信息无效")
+            for ((key, value) in batch) {
+                if (key in conflicted) continue
+                if (key in records && records[key] != value) conflicted += key
+                else records[key] = value
+            }
+            offset += rows.length()
+            if (offset > total) throw ApiException("上课任务分页超出总数")
+            if (rows.length() == 0 && offset < total) throw ApiException("上课任务分页不完整")
+        } while (offset < total)
+        conflicted.forEach(records::remove)
+        return records
     }
 
     /** 培养方案包含已排入学期的课程大类和考核方式；不包含个人重修记录。 */

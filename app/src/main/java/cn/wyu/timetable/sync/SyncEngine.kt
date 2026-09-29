@@ -9,6 +9,7 @@ import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
+import cn.wyu.timetable.net.withTask
 import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -32,6 +33,9 @@ class SyncEngine {
 
     /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
     var listener: Listener? = null
+
+    /** 基础课表已写入，元数据仍在后台补全。 */
+    var afterSnapshot: ((String) -> Unit)? = null
 
     /** 单学期完成回调。 */
     var afterSync: ((String) -> Unit)? = null
@@ -136,9 +140,40 @@ class SyncEngine {
         val bulk = client.fetchSemesterBulk(code)
         require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
         progress("正在获取学期周次…")
-        val firstDates = client.fetchWeekDates(code, 1)
+        // 批量课表已经打开过 week.page，日期接口直接复用上下文，避免重复 GET。
+        val firstDates = client.fetchWeekDates(code, 1,
+            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$code&zc=1")
         val anchor = requireNotNull(WeekMath.portalMonday(firstDates)) {
             "学期日期不完整，已保留本地数据"
+        }
+        // 先展示课程安排。刷新旧课表时沿用已获取的元数据，避免后台补全期间字段闪空。
+        val saved = AppCore.courses.apiRows(code)
+            .filter { it.userState == StoredCourse.STATE_UNTOUCHED }
+            .associateBy { it.identityKey }
+        val base = bulk.map { course ->
+            val key = CourseKeys.sourceIdentity(code, course.weeks.min(), course.dayOfWeek,
+                course.periodStart, course.name, course.raw)
+            val previous = saved[key]
+            course.copy(courseType = course.courseType.ifBlank { previous?.courseType.orEmpty() },
+                assessmentMethod = course.assessmentMethod.ifBlank { previous?.assessmentMethod.orEmpty() },
+                isRetake = course.isRetake || previous?.isRetake == true)
+        }
+        AppCore.db.withTransaction { _ ->
+            seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
+            applyBulk(code, base, replaceLocal, anchor)
+            AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
+        }
+        notifyHook { afterSnapshot?.invoke(code) }
+        progress("课表已显示，正在补全课程信息…")
+        // 上课任务带本人实际的选中方式，优先用它判断是否重修。
+        progress("正在获取上课任务…")
+        val tasks = try {
+            client.fetchTaskMetadata(code)
+        } catch (expired: HttpEngine.SessionExpired) {
+            throw expired
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Course tasks unavailable", error)
+            emptyMap()
         }
         // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
         progress("正在获取课程大类与考核方式…")
@@ -160,12 +195,11 @@ class SyncEngine {
             Log.w("WyuTimetable", "Grade metadata unavailable", error)
             emptyMap()
         }
-        val enriched = bulk.map { it.withPlan(plan).withGrade(grades) }
+        val enriched = base.map { it.withPlan(plan).withGrade(grades).withTask(tasks) }
         progress("正在写入课表…")
-        // 日期和课程必须在同一事务中提交。
+        // 后续只更新接口课程，不重复删除本地增删改记录。
         val written = AppCore.db.withTransaction { _ ->
-            seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            val rows = applyBulk(code, enriched, replaceLocal, anchor)
+            val rows = applyBulk(code, enriched, false, anchor)
             AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
             rows
         }

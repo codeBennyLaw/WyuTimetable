@@ -161,6 +161,13 @@ class TimetableRepository(private val db: TimetableDb) {
             out
         }
 
+    /** 无完整教学周日期时仅查询当前学期当天课程，不扫描其他学期的所有课。 */
+    fun weekForDate(semester: String, date: String): Int? =
+        db.readableDatabase.query("courses", arrayOf("week"),
+            "semester = ? AND date = ? AND user_state != ?",
+            arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
+            .use { if (it.moveToFirst()) it.getInt(0) else null }
+
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
             "week_dates", null, "semester = ?", arrayOf(semester), null, null, "week, day"

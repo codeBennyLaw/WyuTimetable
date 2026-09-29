@@ -555,10 +555,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun currentWeek(requestedSemester: String = semester): Int? {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         WeekMath.currentWeekFor(today, repo.datesByWeek(requestedSemester))?.let { return it }
-        return repo.allDatedCourses()
-            .filter { it.semester == requestedSemester && it.date == today.toString() }
-            .map { it.week }
-            .minOrNull()
+        return repo.weekForDate(requestedSemester, today.toString())
     }
 
     private fun chooseWeek() {

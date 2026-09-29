@@ -188,6 +188,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        AppCore.syncEngine.afterSnapshot = { dataChanged() }
         AppCore.syncEngine.afterSync = { semester ->
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
             dataChanged()
