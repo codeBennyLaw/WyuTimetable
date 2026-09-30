@@ -76,7 +76,7 @@ object CourseEditDialog {
             val startValue = start.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: return
             val endValue = maxOf(startValue, end.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: startValue)
             val weekValue = existing?.week ?: defaultWeek
-            val dateValue = existing?.date?.takeIf { existing.dayOfWeek == dayValue && existing.week == weekValue }
+            var dateValue = existing?.date?.takeIf { existing.dayOfWeek == dayValue && existing.week == weekValue }
                 ?: repo.dateForWeekDay(semester, weekValue, dayValue)
             val periods = (startValue..endValue).toSet()
             fun clock(minutes: Int?): String = minutes?.let {
@@ -91,6 +91,23 @@ object CourseEditDialog {
                 existing.origin == StoredCourse.ORIGIN_MANUAL ->
                     cn.wyu.timetable.net.TimetableParser.correctedManualEndTime(endValue, existing.endTime)
                 else -> existing.endTime
+            }
+            // 未同步过教学周日期时，当前正在上的手动课程仍可立即启用下课提醒。
+            if (dateValue.isBlank()) {
+                val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+                val nowMinutes = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Shanghai"))
+                    .let { it.hour * 60 + it.minute }
+                fun minutes(value: String): Int? {
+                    val parts = value.split(":")
+                    if (parts.size != 2) return null
+                    val hour = parts[0].toIntOrNull() ?: return null
+                    val minute = parts[1].toIntOrNull() ?: return null
+                    return hour * 60 + minute
+                }
+                val begin = minutes(startTime)
+                val finish = minutes(endTime)
+                if (today.dayOfWeek.value == dayValue && begin != null && finish != null &&
+                    nowMinutes in begin until finish) dateValue = today.toString()
             }
             val csv = periods.sorted().joinToString(",")
             val identity = CourseKeys.identity(

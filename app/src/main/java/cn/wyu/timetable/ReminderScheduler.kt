@@ -16,8 +16,7 @@ object ReminderScheduler {
     private const val IDS = "ids"
 
     fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int) {
-        // 兼容旧版本未登记 ID 的提醒。
-        cancelAll(context, AppCore.courses.allDatedCourses().map { it.toCourse() })
+        cancelAll(context, courses)
         courses.forEach { schedule(context, it, minutesBefore) }
     }
 

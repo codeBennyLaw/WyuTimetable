@@ -42,6 +42,61 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     /** 课表滚动时降低底栏玻璃强度。 */
     var onScrolling: ((Boolean) -> Unit)? = null
 
+    private data class BootSnapshot(val semester: String, val week: Int, val snapshot: GridSnapshot)
+
+    companion object {
+        /** 底栏高度、边距和额外留白。 */
+        private const val DOCK_BAND_DP = 74
+        private val warmExecutor = Executors.newSingleThreadExecutor()
+        @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
+
+        /** 页面创建期间并行读取本地课表；不等待网络同步。 */
+        fun prewarm() {
+            prewarmed = warmExecutor.submit<BootSnapshot> {
+                val repo = AppCore.courses
+                val prefs = AppCore.prefs
+                val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+                val year = if (today.monthValue >= 8) today.year else today.year - 1
+                val defaultSemester = "$year${if (today.monthValue in 2..7) "02" else "01"}"
+                val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
+                val savedWeek = prefs.lastWeek(semester)
+                val week = if (savedWeek > 0) savedWeek else computeCurrentWeek(repo, semester) ?: 1
+                BootSnapshot(semester, week, snapshotFor(repo, semester, week))
+            }
+        }
+
+        private fun computeCurrentWeek(repo: cn.wyu.timetable.data.TimetableRepository, semester: String): Int? {
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            return WeekMath.currentWeekFor(today, repo.datesByWeek(semester))
+                ?: repo.weekForDate(semester, today.toString())
+        }
+
+        private fun snapshotFor(
+            repo: cn.wyu.timetable.data.TimetableRepository, requestedSemester: String, requestedWeek: Int
+        ): GridSnapshot {
+            val label = repo.semesterLabel(requestedSemester)
+            val projection = repo.semesterConflictProjection(requestedSemester)
+            fun cards(week: Int) = projection.week(week).map { displayed ->
+                displayed.course.toCourse().copy(
+                    conflictGroup = displayed.groupKey,
+                    conflictCount = displayed.candidateCount
+                )
+            }
+            val currentDates = repo.weekDates(requestedSemester, requestedWeek)
+            val current = computeCurrentWeek(repo, requestedSemester)
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
+            return GridSnapshot(
+                week = requestedWeek,
+                semesterLabel = label?.ifBlank { requestedSemester } ?: requestedSemester,
+                current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
+                previousDates = repo.weekDates(requestedSemester, requestedWeek - 1),
+                currentDates = currentDates, nextDates = repo.weekDates(requestedSemester, requestedWeek + 1),
+                currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull()
+            )
+        }
+    }
+
     private val repo = AppCore.courses
     private val prefs = AppCore.prefs
     private var semester = ""
@@ -324,10 +379,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     fun enter() {
         refreshFabMaterial()
         refreshExecutor.execute {
+            val warmed = runCatching { prewarmed?.get() }.getOrNull()
+            prewarmed = null
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
             val savedWeek = prefs.lastWeek(selectedSemester)
-            val initialWeek = if (savedWeek > 0) savedWeek else currentWeek(selectedSemester) ?: 1
-            val snapshot = runCatching { loadSnapshot(selectedSemester, initialWeek) }.getOrNull()
+            val initialWeek = if (savedWeek > 0) savedWeek
+                else warmed?.takeIf { it.semester == selectedSemester }?.week ?: currentWeek(selectedSemester) ?: 1
+            val snapshot = if (warmed?.semester == selectedSemester && warmed.week == initialWeek) warmed.snapshot
+                else runCatching { loadSnapshot(selectedSemester, initialWeek) }.getOrNull()
             post {
                 semester = selectedSemester
                 viewedWeek = initialWeek
@@ -358,28 +417,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun loadSnapshot(requestedSemester: String, requestedWeek: Int): GridSnapshot {
-        val label = repo.semesterLabel(requestedSemester)
-        val projection = repo.semesterConflictProjection(requestedSemester)
-        fun cards(week: Int) = projection.week(week).map { displayed ->
-            displayed.course.toCourse().copy(
-                conflictGroup = displayed.groupKey,
-                conflictCount = displayed.candidateCount
-            )
-        }
-        val currentDates = repo.weekDates(requestedSemester, requestedWeek)
-        val current = currentWeek(requestedSemester)
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
-        return GridSnapshot(
-            week = requestedWeek,
-            semesterLabel = label?.ifBlank { requestedSemester } ?: requestedSemester,
-            current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
-            previousDates = repo.weekDates(requestedSemester, requestedWeek - 1),
-            currentDates = currentDates, nextDates = repo.weekDates(requestedSemester, requestedWeek + 1),
-            currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull()
-        )
-    }
+    private fun loadSnapshot(requestedSemester: String, requestedWeek: Int): GridSnapshot =
+        snapshotFor(repo, requestedSemester, requestedWeek)
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
         if (recenter) pager.reset()
@@ -485,12 +524,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun weekdayName(day: Int): String =
         listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.coerceIn(1, 7) - 1]
 
-    private companion object {
-    /** 底栏高度、边距和额外留白。 */
-        const val DOCK_BAND_DP = 74
-
-    }
-
     private fun returnToCurrentWeek() {
         val selectedSemester = semester
         val fromWeek = viewedWeek
@@ -552,11 +585,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     /** 获取当前教学周，缺少周日期时使用课程日期推算。 */
-    private fun currentWeek(requestedSemester: String = semester): Int? {
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        WeekMath.currentWeekFor(today, repo.datesByWeek(requestedSemester))?.let { return it }
-        return repo.weekForDate(requestedSemester, today.toString())
-    }
+    private fun currentWeek(requestedSemester: String = semester): Int? =
+        computeCurrentWeek(repo, requestedSemester)
 
     private fun chooseWeek() {
         // 未同步或空周仍需允许添加课程。

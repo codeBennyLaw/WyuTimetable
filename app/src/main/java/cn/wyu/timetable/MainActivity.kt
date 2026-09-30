@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private var animatingToNight: Boolean? = null
     private var deferredThemeTarget: Boolean? = null
     private var bottomInset = 0
+    private var resumedOnce = false
     private var notificationPermissionGranted: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
@@ -56,6 +57,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val refreshExecutor = Executors.newSingleThreadExecutor()
+    private val liveExecutor = Executors.newSingleThreadExecutor()
+    private val liveQueued = AtomicBoolean(false)
+    private val liveRequested = AtomicBoolean(false)
     private val widgetExecutor = Executors.newSingleThreadExecutor()
     private val widgetQueued = AtomicBoolean(false)
     private val widgetRequested = AtomicBoolean(false)
@@ -68,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleDataRefresh(refreshTimetable: Boolean = true) {
         refreshRequested.set(true)
         scheduleWidgetRefresh()
+        scheduleLiveRefresh()
         if (refreshTimetable) runOnUiThread { timetablePage?.refresh() }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
@@ -76,11 +81,27 @@ class MainActivity : AppCompatActivity() {
                     refreshRequested.set(false)
                     runCatching { rescheduleReminders() }
                     runCatching { WidgetUpdater.scheduleMidnight(this) }
-                    runCatching { LiveNotificationManager.refresh(this) }
                 } while (refreshRequested.get())
             } finally {
                 refreshQueued.set(false)
                 if (refreshRequested.get()) scheduleDataRefresh()
+            }
+        }
+    }
+
+    /** 实时通知不再排在整学期普通提醒和组件更新之后。 */
+    private fun scheduleLiveRefresh() {
+        liveRequested.set(true)
+        if (!liveQueued.compareAndSet(false, true)) return
+        liveExecutor.execute {
+            try {
+                do {
+                    liveRequested.set(false)
+                    runCatching { LiveNotificationManager.refresh(this) }
+                } while (liveRequested.get())
+            } finally {
+                liveQueued.set(false)
+                if (liveRequested.get()) scheduleLiveRefresh()
             }
         }
     }
@@ -111,6 +132,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         settingsPage?.refreshLiveCapability()
+        // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
+        if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
