@@ -8,6 +8,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.time.Instant
 
 /** 私有仓库 Release。凭据只用于 api.github.com，下载重定向时不转发。 */
 object ReleaseUpdates {
@@ -16,7 +17,7 @@ object ReleaseUpdates {
     private const val MAX_APK_SIZE = 100L * 1024 * 1024
 
     data class Update(val version: String, val notes: String, val assetId: Long,
-        val size: Long, val digest: String)
+        val size: Long, val digest: String, val publishedAt: Instant?)
 
     sealed interface Check {
         data class Available(val update: Update) : Check
@@ -39,8 +40,9 @@ object ReleaseUpdates {
             val size = asset.optLong("size")
             if (digest.length != 64 || !digest.all { it in "0123456789abcdefABCDEF" } ||
                 size !in 1..MAX_APK_SIZE || asset.optLong("id") <= 0) return Check.Current
+            val publishedAt = runCatching { Instant.parse(release.optString("published_at")) }.getOrNull()
             Check.Available(Update(version, release.optString("body"), asset.getLong("id"),
-                size, digest.lowercase()))
+                size, digest.lowercase(), publishedAt))
         } catch (_: Exception) { Check.Current }
     }
 

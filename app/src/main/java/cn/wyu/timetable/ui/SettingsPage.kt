@@ -436,12 +436,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
     }
 
     private fun showUpdate(update: ReleaseUpdates.Update) {
-        val notes = update.notes.trim().take(600)
-        GlassDialog.show(
-            context as android.app.Activity, "发现新版本 ${update.version}",
-            message = notes.ifBlank { "可以下载新版本了。" },
-            positive = "下载更新", onPositive = { downloadUpdate(update) }, negative = "稍后"
-        )
+        UpdatePrompt.show(context as android.app.Activity, update) { downloadUpdate(update) }
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {

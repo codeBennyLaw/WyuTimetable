@@ -22,6 +22,7 @@ import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.UpdatePrompt
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
@@ -149,14 +150,10 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (isFinishing || isDestroyed || !hasWindowFocus()) return@runOnUiThread
                         prefs.edit().putLong("last_check", now).putString("prompted", update.version).apply()
-                        GlassDialog.show(
-                            this, "发现新版本 ${update.version}",
-                            message = update.notes.trim().take(600).ifBlank { "可以下载新版本了。" },
-                            positive = "下载更新", onPositive = {
-                                show(BottomPillBar.Tab.SETTINGS)
-                                settingsPage?.downloadUpdate(update)
-                            }, negative = "稍后"
-                        )
+                        UpdatePrompt.show(this, update) {
+                            show(BottomPillBar.Tab.SETTINGS)
+                            settingsPage?.downloadUpdate(update)
+                        }
                     }
                 }
             }
