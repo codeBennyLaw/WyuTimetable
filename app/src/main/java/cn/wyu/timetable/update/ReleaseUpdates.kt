@@ -21,11 +21,10 @@ object ReleaseUpdates {
     sealed interface Check {
         data class Available(val update: Update) : Check
         data object Current : Check
-        data object Failed : Check
     }
 
     fun check(): Check {
-        if (BuildConfig.DEBUG || BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Failed
+        if (BuildConfig.DEBUG || BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Current
         return try {
             val connection = request("$API/releases/latest", "application/vnd.github+json")
             val release = try {
@@ -33,16 +32,16 @@ object ReleaseUpdates {
             } finally { connection.disconnect() }
             val version = release.optString("tag_name").removePrefix("v")
             if (!isNewer(version, BuildConfig.VERSION_NAME)) return Check.Current
-            val assets = release.optJSONArray("assets") ?: return Check.Failed
+            val assets = release.optJSONArray("assets") ?: return Check.Current
             val asset = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                .firstOrNull { it.optString("name") == "app-release.apk" } ?: return Check.Failed
+                .firstOrNull { it.optString("name") == "app-release.apk" } ?: return Check.Current
             val digest = asset.optString("digest").removePrefix("sha256:")
             val size = asset.optLong("size")
             if (digest.length != 64 || !digest.all { it in "0123456789abcdefABCDEF" } ||
-                size !in 1..MAX_APK_SIZE || asset.optLong("id") <= 0) return Check.Failed
+                size !in 1..MAX_APK_SIZE || asset.optLong("id") <= 0) return Check.Current
             Check.Available(Update(version, release.optString("body"), asset.getLong("id"),
                 size, digest.lowercase()))
-        } catch (_: Exception) { Check.Failed }
+        } catch (_: Exception) { Check.Current }
     }
 
     /** 只有明确拿到比本机高的版本，才认为有更新。 */

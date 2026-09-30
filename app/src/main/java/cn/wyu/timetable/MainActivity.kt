@@ -142,7 +142,6 @@ class MainActivity : AppCompatActivity() {
             val now = System.currentTimeMillis()
             if (now - prefs.getLong("last_check", 0L) in 0 until 6 * 60 * 60 * 1000L) return@execute
             when (val result = ReleaseUpdates.check()) {
-                ReleaseUpdates.Check.Failed -> Unit
                 ReleaseUpdates.Check.Current -> prefs.edit().putLong("last_check", now).apply()
                 is ReleaseUpdates.Check.Available -> {
                     val update = result.update

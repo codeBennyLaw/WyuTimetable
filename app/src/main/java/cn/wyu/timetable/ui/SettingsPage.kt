@@ -415,7 +415,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
     }
 
-    /** 手动检查只在 Release 生效，失败不伪装成已是最新。 */
+    /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
     private fun checkUpdates() {
         if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
         versionFooter.text = "正在检查更新…"
@@ -430,7 +430,6 @@ class SettingsPage(context: Context) : ScrollView(context) {
                     ReleaseUpdates.Check.Current -> AlertDialog.Builder(context)
                         .setMessage("当前已是最新版本")
                         .setPositiveButton("确定", null).show()
-                    ReleaseUpdates.Check.Failed -> toast("检查失败，请稍后再试")
                 }
             }
         }
