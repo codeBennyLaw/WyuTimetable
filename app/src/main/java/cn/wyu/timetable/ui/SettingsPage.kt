@@ -96,7 +96,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
         visibility = View.GONE
     }
     private val restoreLiveButton = Button(context).apply {
-        text = "恢复本节实时提醒"
+        text = "恢复本节课实时提醒"
         textSize = 13f
     }
     private val promotedSettingsButton = Button(context).apply {
@@ -181,12 +181,12 @@ class SettingsPage(context: Context) : ScrollView(context) {
             content.addView(liveCapability)
             content.addView(promotedSettingsButton)
             content.addView(exactAlarmButton)
-            content.addView(restoreLiveButton)
             content.addView(liveLeadLabel)
             content.addView(liveLeadSlider)
             content.addView(liveDurationLabel)
             content.addView(liveDurationSlider)
             content.addView(liveEndEnabled)
+            content.addView(restoreLiveButton)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
         card("外观") { card ->
