@@ -34,8 +34,10 @@ object ReleaseUpdates {
             val version = release.optString("tag_name").removePrefix("v")
             if (!isNewer(version, BuildConfig.VERSION_NAME)) return Check.Current
             val assets = release.optJSONArray("assets") ?: return Check.Current
-            val asset = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                .firstOrNull { it.optString("name") == "app-release.apk" } ?: return Check.Current
+            val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+            val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
+                ?: releaseAssets.firstOrNull { it.optString("name") == "app-release.apk" }
+                ?: return Check.Current
             val digest = asset.optString("digest").removePrefix("sha256:")
             val size = asset.optLong("size")
             if (digest.length != 64 || !digest.all { it in "0123456789abcdefABCDEF" } ||
@@ -45,6 +47,10 @@ object ReleaseUpdates {
                 size, digest.lowercase(), publishedAt))
         } catch (_: Exception) { Check.Current }
     }
+
+    /** 发布附件改名后仍接受旧版附件名，便于平滑迁移。 */
+    private fun releaseApkName(version: String) =
+        "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
     /** 只有明确拿到比本机高的版本，才认为有更新。 */
     internal fun isNewer(remote: String, local: String): Boolean {

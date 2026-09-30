@@ -22,7 +22,6 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -40,7 +39,7 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒、外观和数据。 */
-class SettingsPage(context: Context) : ScrollView(context) {
+class SettingsPage(context: Context) : AppScrollView(context) {
 
     var onSwitchToTimetable: (() -> Unit)? = null
     var onDataChanged: (() -> Unit)? = null
@@ -61,11 +60,17 @@ class SettingsPage(context: Context) : ScrollView(context) {
         textSize = 13f
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        if (!BuildConfig.DEBUG) {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { checkUpdates() }
-        }
+    }
+    private val checkUpdatesButton = TextView(context).apply {
+        text = " · 检查更新"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setPadding(Glass.dp(context, 4), 0, Glass.dp(context, 8), 0)
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        isClickable = true
+        isFocusable = true
+        contentDescription = "检查更新"
+        setOnClickListener { checkUpdates() }
     }
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
@@ -219,7 +224,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
             content.addView(restoreLiveButton)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
-        listOf(promotedSettingsButton, exactAlarmButton, restoreLiveButton).forEach(::spaceLiveAction)
+        listOf(promotedSettingsButton, exactAlarmButton).forEach(::spaceLiveAction)
         card("外观") { card ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
@@ -356,6 +361,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
 
     /** 重绘卡片和控件，不改变展开状态、焦点和滚动位置。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
         cards.forEach { card ->
@@ -376,6 +382,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
+        checkUpdatesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
         for (i in 0 until semesterBox.childCount) {
             val child = semesterBox.getChildAt(i)
@@ -388,7 +395,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        box.addView(versionFooter, LinearLayout.LayoutParams(
+        val versionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        versionRow.addView(versionFooter, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        if (!BuildConfig.DEBUG) versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -417,12 +432,14 @@ class SettingsPage(context: Context) : ScrollView(context) {
     /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
     private fun checkUpdates() {
         if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
-        versionFooter.text = "正在检查更新…"
+        checkUpdatesButton.text = " · 正在检查…"
+        checkUpdatesButton.isEnabled = false
         updateIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
-                versionFooter.text = "版本 ${BuildConfig.VERSION_NAME}"
+                checkUpdatesButton.text = " · 检查更新"
+                checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 when (result) {
                     is ReleaseUpdates.Check.Available -> showUpdate(result.update)
@@ -563,6 +580,8 @@ class SettingsPage(context: Context) : ScrollView(context) {
         heading.addView(chevron, LinearLayout.LayoutParams(Glass.dp(context, 40), Glass.dp(context, 40)))
         container.addView(heading)
         fill(content)
+        // 内容区里的控件也要保留统一间距，避免“恢复本节”和“测试”贴在一起。
+        spaceOut(content)
         container.addView(content)
         content.visibility = if (expandedByDefault) View.VISIBLE else View.GONE
         Widgets.applyTo(container)
@@ -843,7 +862,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
                 text = buildString {
                     if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门")
                     else append("未同步")
-                    if (info.lastSyncAt > 0) append(" · 上次同步 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
+                    if (info.lastSyncAt > 0) append(" · 最近刷新 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
                 }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))

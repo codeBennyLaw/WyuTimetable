@@ -27,7 +27,8 @@ class SessionManager {
         }
         if (outcome is LoginOutcome.Success) {
             val sealed = vault.encrypt(password)
-            account.save(username, outcome.displayName, sealed?.cipher, sealed?.iv)
+            if (sealed != null) account.save(username, outcome.displayName, sealed.cipher, sealed.iv)
+            // 加密失败时不能用 NULL 覆盖已有凭据。
             AppCore.persistCookies()
         }
         return outcome
@@ -51,25 +52,24 @@ class SessionManager {
     fun loggedIn(): Boolean = account.get() != null && probe()
 
     /** 检查会话，必要时使用密封密码静默登录。 */
-    fun ensureSession(): Boolean {
+    fun ensureSession(silent: Boolean = false): Boolean {
         if (probe()) return true
         val row = account.get() ?: return false
         val cipher = row.passwordCipher ?: return false
         val iv = row.passwordIv ?: return false
         val password = vault.decrypt(PasswordVault.Sealed(cipher, iv))
         if (password == null) {
-            account.clearPassword()
-            onReLoginNeeded?.invoke(row.username)
+            if (!silent) onReLoginNeeded?.invoke(row.username)
             return false
         }
         return when (login(row.username, password)) {
             is LoginOutcome.Success -> true
             is LoginOutcome.NeedCaptcha -> {
-                onReLoginNeeded?.invoke(row.username)
+                if (!silent) onReLoginNeeded?.invoke(row.username)
                 false
             }
             is LoginOutcome.Failed -> {
-                onReLoginNeeded?.invoke(row.username)
+                if (!silent) onReLoginNeeded?.invoke(row.username)
                 false
             }
         }
