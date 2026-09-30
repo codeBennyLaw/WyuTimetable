@@ -189,6 +189,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
             content.addView(restoreLiveButton)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
+        listOf(promotedSettingsButton, exactAlarmButton, restoreLiveButton).forEach(::spaceLiveAction)
         card("外观") { card ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
@@ -494,6 +495,18 @@ class SettingsPage(context: Context) : ScrollView(context) {
             text = label
             textSize = 13f
             setOnClickListener { if (BuildConfig.DEBUG) action() }
+        }
+    }
+
+    /** 胶囊提示里的操作按钮留够点击高度，和开关、滑条拉开间距。 */
+    private fun spaceLiveAction(button: Button) {
+        button.minimumHeight = Glass.dp(context, 48)
+        button.setPadding(Glass.dp(context, 16), Glass.dp(context, 12),
+            Glass.dp(context, 16), Glass.dp(context, 12))
+        (button.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+            params.topMargin = Glass.dp(context, 16)
+            params.bottomMargin = Glass.dp(context, 8)
+            button.layoutParams = params
         }
     }
 
