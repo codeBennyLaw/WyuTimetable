@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import cn.wyu.timetable.update.ReleaseUpdates
 import java.io.File
@@ -427,9 +426,10 @@ class SettingsPage(context: Context) : ScrollView(context) {
                 if (isFinishingContext()) return@post
                 when (result) {
                     is ReleaseUpdates.Check.Available -> showUpdate(result.update)
-                    ReleaseUpdates.Check.Current -> AlertDialog.Builder(context)
-                        .setMessage("当前已是最新版本")
-                        .setPositiveButton("确定", null).show()
+                    ReleaseUpdates.Check.Current -> GlassDialog.show(
+                        context as android.app.Activity, "检查更新",
+                        message = "当前已是最新版本", positive = "确定", negative = null
+                    )
                 }
             }
         }
@@ -437,37 +437,42 @@ class SettingsPage(context: Context) : ScrollView(context) {
 
     private fun showUpdate(update: ReleaseUpdates.Update) {
         val notes = update.notes.trim().take(600)
-        AlertDialog.Builder(context)
-            .setTitle("发现新版本 ${update.version}")
-            .setMessage(notes.ifBlank { "可以下载新版本了。" })
-            .setNegativeButton("稍后", null)
-            .setPositiveButton("下载更新") { _, _ -> downloadUpdate(update) }
-            .show()
+        GlassDialog.show(
+            context as android.app.Activity, "发现新版本 ${update.version}",
+            message = notes.ifBlank { "可以下载新版本了。" },
+            positive = "下载更新", onPositive = { downloadUpdate(update) }, negative = "稍后"
+        )
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            AlertDialog.Builder(context)
-                .setMessage("安装下载的更新，需要先允许本应用安装软件。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("前往设置") { _, _ ->
+            GlassDialog.show(
+                context as android.app.Activity, "安装权限",
+                message = "安装下载的更新，需要先允许本应用安装软件。",
+                positive = "前往设置", onPositive = {
                     runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:${context.packageName}"))) }
                         .onFailure { toast("无法打开安装权限设置") }
-                }.show()
+                }
+            )
             return
         }
         val cancelled = AtomicBoolean(false)
-        val progress = AlertDialog.Builder(context)
-            .setTitle("正在下载 ${update.version}")
-            .setMessage("已下载 0%")
-            .setNegativeButton("取消") { _, _ -> cancelled.set(true) }
-            .create().apply { setCancelable(false); show() }
+        val progressText = TextView(context).apply {
+            text = "已下载 0%"
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        }
+        val progress = GlassDialog.show(
+            context as android.app.Activity, "正在下载 ${update.version}",
+            content = progressText, negative = "取消",
+            onNegative = { cancelled.set(true) }, dismissOnOutside = false
+        ).apply { setCancelable(false) }
         updateIo.execute {
             val result = runCatching {
                 ReleaseUpdates.download(context, update) { percent ->
                     if (cancelled.get()) throw java.util.concurrent.CancellationException()
-                    post { if (progress.isShowing) progress.setMessage("已下载 $percent%") }
+                    post { if (progress.isShowing) progressText.text = "已下载 $percent%" }
                 }
             }
             post {

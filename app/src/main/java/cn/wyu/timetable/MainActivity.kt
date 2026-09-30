@@ -19,9 +19,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.update.ReleaseUpdates
-import androidx.appcompat.app.AlertDialog
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
@@ -149,14 +149,14 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         if (isFinishing || isDestroyed || !hasWindowFocus()) return@runOnUiThread
                         prefs.edit().putLong("last_check", now).putString("prompted", update.version).apply()
-                        AlertDialog.Builder(this)
-                            .setTitle("发现新版本 ${update.version}")
-                            .setMessage(update.notes.trim().take(600).ifBlank { "可以下载新版本了。" })
-                            .setNegativeButton("稍后", null)
-                            .setPositiveButton("下载更新") { _, _ ->
+                        GlassDialog.show(
+                            this, "发现新版本 ${update.version}",
+                            message = update.notes.trim().take(600).ifBlank { "可以下载新版本了。" },
+                            positive = "下载更新", onPositive = {
                                 show(BottomPillBar.Tab.SETTINGS)
                                 settingsPage?.downloadUpdate(update)
-                            }.show()
+                            }, negative = "稍后"
+                        )
                     }
                 }
             }
