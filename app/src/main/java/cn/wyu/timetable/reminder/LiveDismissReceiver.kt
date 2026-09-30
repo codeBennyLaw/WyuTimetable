@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** 用户主动划掉课程实时通知后，在该节课结束前不重新发布。 */
+/** 用户划掉的这次课程提醒不自动重发；可从设置页手动恢复。 */
 class LiveDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val start = intent.getLongExtra(EXTRA_START, 0L)
@@ -21,13 +21,17 @@ class LiveDismissReceiver : BroadcastReceiver() {
 
         fun wasDismissed(context: Context, start: Long, now: Long): Boolean {
             if (start <= 0L) return false
-            val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val until = preferences.getLong(start.toString(), 0L)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val until = prefs.getLong(start.toString(), 0L)
             if (until <= now) {
-                if (until != 0L) preferences.edit().remove(start.toString()).apply()
+                if (until != 0L) prefs.edit().remove(start.toString()).apply()
                 return false
             }
             return true
+        }
+
+        fun restore(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         }
     }
 }
