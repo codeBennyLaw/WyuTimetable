@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// 发布版从 Gradle 属性注入；Release APK 中可提取此只读凭据。
+val releaseToken = (providers.gradleProperty("githubReleaseToken").orNull
+    ?: System.getenv("GITHUB_RELEASE_TOKEN") ?: "").trim()
+val escapedReleaseToken = releaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
     namespace = "cn.wyu.timetable"
     compileSdk = 35
@@ -37,6 +42,7 @@ android {
 
     buildTypes {
         release {
+            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -47,6 +53,7 @@ android {
             }
         }
         debug {
+            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"\"")
             if (signingConfigs.getByName("shared").storeFile != null) {
                 signingConfig = signingConfigs.getByName("shared")
             }
