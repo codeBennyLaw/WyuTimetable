@@ -1,6 +1,17 @@
 package cn.wyu.timetable.ui
 
 import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.Gravity
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import cn.wyu.timetable.update.ReleaseUpdates
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
@@ -43,6 +54,25 @@ class SettingsPage(context: Context) : ScrollView(context) {
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
 
     private val io = Executors.newSingleThreadExecutor()
+    private val updateIo = Executors.newSingleThreadExecutor()
+    private val checkingUpdate = AtomicBoolean(false)
+    private val versionFooter = TextView(context).apply {
+        text = "版本 ${BuildConfig.VERSION_NAME}"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        if (!BuildConfig.DEBUG) {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { checkUpdates() }
+        }
+    }
+    private val githubMark = ImageView(context).apply {
+        setImageResource(R.drawable.ic_github_mark)
+        imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.on_surface_muted))
+        contentDescription = null
+    }
+
     private val rebuildGeneration = java.util.concurrent.atomic.AtomicInteger()
     private val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -219,6 +249,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
                 setOnClickListener { showLastCrash() }
             })
         }
+        addFooter()
         loginButton.setOnClickListener { startLogin() }
         logoutButton.setOnClickListener {
             AppCore.session.logout()
@@ -345,11 +376,119 @@ class SettingsPage(context: Context) : ScrollView(context) {
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
+        githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
         for (i in 0 until semesterBox.childCount) {
             val child = semesterBox.getChildAt(i)
             if (child !is ViewGroup) child.setBackgroundColor(color(R.color.grid_line))
         }
     }
+
+    private fun addFooter() {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        box.addView(versionFooter, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
+        val link = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = "GitHub 仓库"
+            setOnClickListener {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
+                    Uri.parse(ReleaseUpdates.REPOSITORY))) }.onFailure { toast("无法打开仓库链接") }
+            }
+        }
+        link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
+        link.addView(TextView(context).apply {
+            text = "GitHub 仓库 ↗"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
+        box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            Glass.dp(context, 48)))
+        column.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
+    }
+
+    /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
+    private fun checkUpdates() {
+        if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
+        versionFooter.text = "正在检查更新…"
+        updateIo.execute {
+            val result = ReleaseUpdates.check()
+            post {
+                checkingUpdate.set(false)
+                versionFooter.text = "版本 ${BuildConfig.VERSION_NAME}"
+                if (isFinishingContext()) return@post
+                when (result) {
+                    is ReleaseUpdates.Check.Available -> showUpdate(result.update)
+                    ReleaseUpdates.Check.Current -> GlassDialog.show(
+                        context as android.app.Activity, "检查更新",
+                        message = "当前已是最新版本", positive = "确定", negative = null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showUpdate(update: ReleaseUpdates.Update) {
+        UpdatePrompt.show(context as android.app.Activity, update) { downloadUpdate(update) }
+    }
+
+    fun downloadUpdate(update: ReleaseUpdates.Update) {
+        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            GlassDialog.show(
+                context as android.app.Activity, "安装权限",
+                message = "安装下载的更新，需要先允许本应用安装软件。",
+                positive = "前往设置", onPositive = {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}"))) }
+                        .onFailure { toast("无法打开安装权限设置") }
+                }
+            )
+            return
+        }
+        val cancelled = AtomicBoolean(false)
+        val progressText = TextView(context).apply {
+            text = "已下载 0%"
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        }
+        val progress = GlassDialog.show(
+            context as android.app.Activity, "正在下载 ${update.version}",
+            content = progressText, negative = "取消",
+            onNegative = { cancelled.set(true) }, dismissOnOutside = false
+        ).apply { setCancelable(false) }
+        updateIo.execute {
+            val result = runCatching {
+                ReleaseUpdates.download(context, update) { percent ->
+                    if (cancelled.get()) throw java.util.concurrent.CancellationException()
+                    post { if (progress.isShowing) progressText.text = "已下载 $percent%" }
+                }
+            }
+            post {
+                progress.dismiss()
+                if (isFinishingContext() || cancelled.get()) return@post
+                result.onSuccess(::installUpdate).onFailure { toast("下载失败，请重试") }
+            }
+        }
+    }
+
+    private fun installUpdate(file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        }.onFailure { toast("无法启动安装，请检查安装权限") }
+    }
+
+    private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 
     /** 为底部固定玻璃栏预留空间。 */
     fun alignWithDock(bottomInset: Int) {
