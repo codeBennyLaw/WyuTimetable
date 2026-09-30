@@ -35,6 +35,8 @@ object GlassDialog {
         positive: String? = null,
         onPositive: (() -> Unit)? = null,
         negative: String? = "取消",
+        onNegative: (() -> Unit)? = null,
+        dismissOnOutside: Boolean = true,
         neutral: String? = null,
         onNeutral: (() -> Unit)? = null,
         neutralColor: Int? = null
@@ -129,7 +131,7 @@ object GlassDialog {
             })
         }
         neutral?.let { action(it, false, onNeutral, neutralColor) }
-        negative?.let { action(it, false, null) }
+        negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive) }
         column.addView(buttons)
 
@@ -155,7 +157,7 @@ object GlassDialog {
 
         val outer = FrameLayout(context).apply {
     // 点击外部区域关闭弹窗。
-            setOnClickListener { closeDialog() }
+            setOnClickListener { if (dismissOnOutside) closeDialog() }
         }
     // 弹窗内部点击不向下传递。
         glass.isClickable = true

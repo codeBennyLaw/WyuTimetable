@@ -18,8 +18,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.UpdatePrompt
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
@@ -56,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    private val updateExecutor = Executors.newSingleThreadExecutor()
     private val refreshExecutor = Executors.newSingleThreadExecutor()
     private val liveExecutor = Executors.newSingleThreadExecutor()
     private val liveQueued = AtomicBoolean(false)
@@ -127,6 +131,33 @@ class MainActivity : AppCompatActivity() {
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
+        if (!BuildConfig.DEBUG && ::rootView.isInitialized) {
+            // 首屏先显示课表，联网检查延后到后台，避免拖慢启动。
+            rootView.postDelayed({ checkReleaseInBackground() }, 1500L)
+        }
+    }
+
+    private fun checkReleaseInBackground() {
+        updateExecutor.execute {
+            val prefs = getSharedPreferences("release_updates", MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            if (now - prefs.getLong("last_check", 0L) in 0 until 6 * 60 * 60 * 1000L) return@execute
+            when (val result = ReleaseUpdates.check()) {
+                ReleaseUpdates.Check.Current -> prefs.edit().putLong("last_check", now).apply()
+                is ReleaseUpdates.Check.Available -> {
+                    val update = result.update
+                    if (prefs.getString("prompted", "") == update.version) return@execute
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !hasWindowFocus()) return@runOnUiThread
+                        prefs.edit().putLong("last_check", now).putString("prompted", update.version).apply()
+                        UpdatePrompt.show(this, update) {
+                            show(BottomPillBar.Tab.SETTINGS)
+                            settingsPage?.downloadUpdate(update)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
