@@ -14,6 +14,7 @@ class LiveTickReceiver : BroadcastReceiver() {
     companion object {
         private const val BOUNDARY = 9101
         private const val PROGRESS = 9103
+        private const val PROGRESS_STEP_MS = 1_000L
 
         private fun pending(context: Context, code: Int, flags: Int) = PendingIntent.getBroadcast(
             context, code, Intent(context, LiveTickReceiver::class.java),
@@ -27,8 +28,8 @@ class LiveTickReceiver : BroadcastReceiver() {
                 cancelProgress(context)
             } else if (now < window.closesAt) {
                 scheduleAt(context, transitionAt.coerceAtLeast(now + 1))
-                // 系统倒计时自行走秒，进度不必每分钟唤醒一次设备。
-                val nextProgress = now + 5 * 60_000L
+                // Live Update 的进度值不会自行变化；每秒刷新一次通知，保证进度条与时间同步。
+                val nextProgress = now + PROGRESS_STEP_MS
                 if (nextProgress < minOf(window.closesAt, transitionAt)) {
                     pending(context, PROGRESS, PendingIntent.FLAG_UPDATE_CURRENT)?.let {
                         Alarms.setProgress(context, nextProgress, it)

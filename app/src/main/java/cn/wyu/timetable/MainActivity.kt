@@ -18,8 +18,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
@@ -127,6 +129,21 @@ class MainActivity : AppCompatActivity() {
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
+        if (savedInstanceState == null) checkScheduleInBackground()
+    }
+
+    private fun checkScheduleInBackground() {
+        Thread({
+            val changed = runCatching { ColdStartScheduleCheck.hasChanges() }
+                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }
+                .getOrDefault(false)
+            if (changed) runOnUiThread {
+                if (!isFinishing && !isDestroyed) GlassDialog.show(
+                    this, "课表有更新", message = "教务系统当前学期的课表有变化，可到设置页刷新。",
+                    positive = null, negative = null
+                )
+            }
+        }, "schedule-compare").start()
     }
 
     override fun onResume() {
@@ -243,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             dataChanged()
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
-                if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                if (!isFinishing && !isDestroyed) GlassDialog.show(
                     this, "该学期有课程冲突",
                     message = "点击课程卡片右下角可切换。",
                     positive = "知道了", negative = null
@@ -256,7 +273,7 @@ class MainActivity : AppCompatActivity() {
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                    if (!isFinishing && !isDestroyed) GlassDialog.show(
                         this, "有 ${conflicts.size} 个学期存在课程冲突",
                         message = conflicts.joinToString("\n") { labels[it] ?: it },
                         positive = "知道了", negative = null
@@ -287,7 +304,10 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 val page = settingsPage ?: SettingsPage(this).also {
-                    it.onSwitchToTimetable = { show(BottomPillBar.Tab.TIMETABLE) }
+                    it.onSwitchToTimetable = {
+                        show(BottomPillBar.Tab.TIMETABLE)
+                        timetablePage?.selectSemester(AppCore.prefs.selectedSemester)
+                    }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.requestNotificationPermission = { onGranted ->

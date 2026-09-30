@@ -116,12 +116,18 @@ class TimetableRepository(private val db: TimetableDb) {
     }
 
 /** 获取学期全部接口课程，包括删除项和编辑项。 */
-    fun apiRows(semester: String): List<StoredCourse> =
-        db.readableDatabase.query(
-            "courses", null, "semester = ? AND origin = ?",
-            arrayOf(semester, StoredCourse.ORIGIN_API),
-            null, null, null
-        ).use { it.readList() }
+    fun allRows(semester: String): List<StoredCourse> = queryRows(
+        "semester = ?", arrayOf(semester)
+    )
+
+    fun apiRows(semester: String): List<StoredCourse> = queryRows(
+        "semester = ? AND origin = ?",
+        arrayOf(semester, StoredCourse.ORIGIN_API)
+    )
+
+    private fun queryRows(selection: String, args: Array<String>): List<StoredCourse> =
+        db.readableDatabase.query("courses", null, selection, args, null, null, null)
+            .use { it.readList() }
 
     fun find(id: Long): StoredCourse? =
         db.readableDatabase.query("courses", null, "id = ?", arrayOf(id.toString()), null, null, null)

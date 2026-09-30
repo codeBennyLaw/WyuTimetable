@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import cn.wyu.timetable.AppCore
@@ -17,6 +16,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.reminder.vendor.VendorCompatibility
 import cn.wyu.timetable.reminder.vendor.VendorDetector
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -32,6 +32,7 @@ object LiveNotificationManager {
     private val appIcon = R.drawable.ic_notification
     private val zone = ZoneId.of("Asia/Shanghai")
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val courseTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     fun compatibility(context: Context): VendorCompatibility = VendorDetector.detect()
 
@@ -169,19 +170,22 @@ object LiveNotificationManager {
         }
 
         val courseStart = startEpochMillis(next) ?: return
-        if (LiveDismissReceiver.wasDismissed(context, courseStart, now)) {
+        val dismissedUntil = LiveDismissReceiver.dismissedUntil(context, courseStart, now)
+        if (dismissedUntil != null) {
             clearNotification(context)
-            // 下次课程或阶段变化时再检查，不反复打扰已经划掉通知的用户。
-            val nextBoundary = if (current != null) current.third
+            // 静默结束、开课和下课都要重新检查，不能让后一次刷新覆盖补发闹钟。
+            val phaseBoundary = if (current != null) current.third
                 else if (prefs.liveEndNotificationEnabled) countdownTarget else window.closesAt
-            LiveTickReceiver.scheduleAt(context, nextBoundary)
+            LiveTickReceiver.scheduleAt(context, minOf(dismissedUntil, phaseBoundary))
             return
         }
         val dismiss = PendingIntent.getBroadcast(
-            context, NOTIFICATION_ID,
+            context, NOTIFICATION_ID + if (current == null) 0 else 1,
             Intent(context, LiveDismissReceiver::class.java)
                 .putExtra(LiveDismissReceiver.EXTRA_START, courseStart)
-                .putExtra(LiveDismissReceiver.EXTRA_UNTIL, endEpochMillis(next) ?: window.closesAt),
+                // 课前被划掉只屏蔽到开课；不要把下课提醒一起屏蔽。
+                .putExtra(LiveDismissReceiver.EXTRA_UNTIL,
+                    if (current == null) courseStart else endEpochMillis(next) ?: window.closesAt),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
@@ -201,7 +205,7 @@ object LiveNotificationManager {
         val progress = (now - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
         val title = next.name
         val expanded = expandedView(
-            context, phase, next, countdownTarget, progressMax, progress
+            context, phase, next, progressMax, progress
         )
         val notification = if (supportsLiveUpdates()) {
             buildAndroid16Notification(
@@ -211,6 +215,7 @@ object LiveNotificationManager {
         } else {
             NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(appIcon)
+                .setColor(0xFFE04444.toInt())
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -222,7 +227,7 @@ object LiveNotificationManager {
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
-                .setSubText("五邑课表 · 实时课程")
+                .setSubText("实时课程")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setTimeoutAfter(timeout)
                 .setContentIntent(openApp)
@@ -250,7 +255,7 @@ object LiveNotificationManager {
     private fun buildAndroid16Notification(
         context: Context,
         title: String,
-        text: String,
+        text: CharSequence,
         max: Int,
         progress: Int,
         countdownTarget: Long,
@@ -261,21 +266,30 @@ object LiveNotificationManager {
     ): Notification {
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(appIcon)
+            .setColor(0xFFE04444.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
-            .setWhen(countdownTarget)
-            .setUsesChronometer(true)
-            .setChronometerCountDown(true)
             .setCategory(Notification.CATEGORY_EVENT)
-            .setSubText("五邑课表 · 实时课程")
+            .setSubText("实时课程")
             .setProgress(max, progress, false)
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
             .setDeleteIntent(dismiss)
-        // 不设置 shortCriticalText：状态栏优先显示系统自动运行的倒计时。
+        // Android 16 的 Live Update 使用 ProgressStyle；每次通知刷新都会带上新的进度值。
+        // compileSdk 35 不包含该类型，运行时仅在支持此 API 的设备上加载。
+        if (supportsLiveUpdates()) runCatching {
+            val type = Class.forName("android.app.Notification\$ProgressStyle")
+            val style = type.getConstructor().newInstance()
+            type.getMethod("setProgress", Int::class.javaPrimitiveType)
+                .invoke(style, (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
+            builder.setStyle(style as Notification.Style)
+        }.onFailure { android.util.Log.w("WyuLiveUpdate", "ProgressStyle 不可用，使用标准进度条", it) }
+        builder.setWhen(countdownTarget)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
         runCatching {
             builder.javaClass.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
                 .invoke(builder, true)
@@ -290,17 +304,22 @@ object LiveNotificationManager {
         context: Context,
         title: String,
         course: StoredCourse,
-        countdownTarget: Long,
+        progressMax: Int,
+        progress: Int
+    ): RemoteViews = expandedView(context, title, course.name,
+        course.location.ifBlank { "地点待定" }, progressMax, progress)
+
+    private fun expandedView(
+        context: Context,
+        phase: String,
+        title: String,
+        detail: String,
         progressMax: Int,
         progress: Int
     ): RemoteViews = RemoteViews(context.packageName, R.layout.notification_live_expanded).apply {
-        setTextViewText(R.id.live_phase, title)
-        setTextViewText(R.id.live_course, course.name)
-        setTextViewText(R.id.live_detail, course.location.ifBlank { "地点待定" })
-        val base = SystemClock.elapsedRealtime() +
-            (countdownTarget - System.currentTimeMillis()).coerceAtLeast(0L)
-        setChronometer(R.id.live_countdown, base, "%s", true)
-        setChronometerCountDown(R.id.live_countdown, true)
+        setTextViewText(R.id.live_phase, phase)
+        setTextViewText(R.id.live_course, title)
+        setTextViewText(R.id.live_detail, detail)
         setProgressBar(R.id.live_progress, progressMax, progress, false)
     }
 
@@ -354,23 +373,15 @@ object LiveNotificationManager {
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
     }
 
-    fun startEpochMillis(course: StoredCourse): Long? {
-        val date = runCatching { LocalDate.parse(course.date) }.getOrNull() ?: return null
-        val time = runCatching { LocalDateTime.parse("${course.date} ${course.startTime.take(5)}",
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull()
-            ?: return null
-        return time.atZone(zone).toInstant().toEpochMilli().takeIf { date.toString() == course.date }
-    }
+    fun startEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.startTime)
 
-    fun endEpochMillis(course: StoredCourse): Long? {
-        val date = runCatching { LocalDate.parse(course.date) }.getOrNull() ?: return null
-        val time = runCatching { LocalDateTime.parse("${course.date} ${course.endTime.take(5)}",
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull()
-            ?: return null
-        return time.atZone(zone).toInstant().toEpochMilli()
-            .takeIf { date.toString() == course.date }
-    }
+    fun endEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.endTime)
+
+    private fun epochMillis(course: StoredCourse, time: String): Long? = runCatching {
+        LocalDateTime.parse("${course.date} ${time.take(5)}", courseTimeFormatter)
+            .atZone(zone).toInstant().toEpochMilli()
+    }.getOrNull()
 
     fun formatTime(millis: Long): String =
-        LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(millis), zone).format(timeFormatter)
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone).format(timeFormatter)
 }

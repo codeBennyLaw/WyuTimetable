@@ -133,7 +133,17 @@ class SyncEngine {
         }
     }
 
+    private fun scheduleSnapshot(code: String): List<List<String>> =
+        AppCore.courses.allRows(code).map { row ->
+            listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
+                row.dayOfWeek.toString(), row.periodStart.toString(), row.periodEnd.toString(),
+                row.periodsCsv(), row.name, row.teacher, row.location, row.date,
+                row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod)
+        }.sortedBy { it.joinToString("\u0001") }
+
     private fun run(code: String, label: String, replaceLocal: Boolean, progress: (String) -> Unit): String {
+        val before = scheduleSnapshot(code)
+        val previousSync = AppCore.courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
         if (!AppCore.session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
         val client = AppCore.apiClient()
         progress("正在拉取整学期课表…")
@@ -161,9 +171,10 @@ class SyncEngine {
         AppCore.db.withTransaction { _ ->
             seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
             applyBulk(code, base, replaceLocal, anchor)
-            AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
         }
-        notifyHook { afterSnapshot?.invoke(code) }
+        val snapshotChanged = before != scheduleSnapshot(code)
+        // 全量替换会重新分配行 ID，即使内容未变也要刷新卡片引用。
+        if (snapshotChanged || replaceLocal) notifyHook { afterSnapshot?.invoke(code) }
         progress("课表已显示，正在补全课程信息…")
         // 上课任务带本人实际的选中方式，优先用它判断是否重修。
         progress("正在获取上课任务…")
@@ -200,10 +211,12 @@ class SyncEngine {
         // 后续只更新接口课程，不重复删除本地增删改记录。
         val written = AppCore.db.withTransaction { _ ->
             val rows = applyBulk(code, enriched, false, anchor)
-            AppCore.courses.markSemesterSynced(code, label, AppCore.courses.countVisible(code), true)
             rows
         }
         val count = AppCore.courses.countVisible(code)
+        val changed = before != scheduleSnapshot(code)
+        AppCore.courses.upsertSemester(SemesterInfo(code, label, true, count,
+            if (changed || previousSync == 0L) System.currentTimeMillis() else previousSync))
         return "同步完成：$written 课次，共 $count 门课程"
     }
 

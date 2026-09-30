@@ -224,7 +224,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(restoreLiveButton)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
-        listOf(promotedSettingsButton, exactAlarmButton, restoreLiveButton).forEach(::spaceLiveAction)
+        listOf(promotedSettingsButton, exactAlarmButton).forEach(::spaceLiveAction)
         card("外观") { card ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
@@ -580,6 +580,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         heading.addView(chevron, LinearLayout.LayoutParams(Glass.dp(context, 40), Glass.dp(context, 40)))
         container.addView(heading)
         fill(content)
+        // 内容区里的控件也要保留统一间距，避免“恢复本节”和“测试”贴在一起。
+        spaceOut(content)
         container.addView(content)
         content.visibility = if (expandedByDefault) View.VISIBLE else View.GONE
         Widgets.applyTo(container)
@@ -860,7 +862,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 text = buildString {
                     if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门")
                     else append("未同步")
-                    if (info.lastSyncAt > 0) append(" · 上次同步 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
+                    if (info.lastSyncAt > 0) append(" · 最近刷新 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
                 }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
