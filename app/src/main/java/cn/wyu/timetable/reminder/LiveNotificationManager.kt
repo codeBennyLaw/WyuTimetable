@@ -118,7 +118,7 @@ object LiveNotificationManager {
         }
         ensureChannel(context)
         val prefs = AppCore.prefs
-        val courses = AppCore.courses.displayedDatedCourses()
+        val courses = AppCore.courses.displayedDatedCourses(LocalDate.now(zone))
         val now = System.currentTimeMillis()
         val lead = prefs.liveLeadMinutes
         val duration = prefs.liveDurationMinutes
@@ -129,7 +129,7 @@ object LiveNotificationManager {
                 val start = startEpochMillis(course) ?: return@mapNotNull null
                 val end = endEpochMillis(course) ?: return@mapNotNull null
                 if (start <= now && now < end) Triple(course, start, end) else null
-            }.minByOrNull { it.second }
+            }.minWithOrNull(compareBy<Triple<StoredCourse, Long, Long>> { it.third }.thenBy { it.second })
         } else null
 
         val next: StoredCourse
@@ -161,7 +161,7 @@ object LiveNotificationManager {
         // 提前刷新时保留后续闹钟。
             if (!window.isVisible(now)) {
                 clearNotification(context)
-                val opensAt = window.nextTickAt(now) ?: return
+                val opensAt = window.opensAt
                 val nextClass = if (prefs.liveEndNotificationEnabled) nextClassStart(courses, now) else null
                 LiveTickReceiver.scheduleAt(context, minOf(opensAt, nextClass ?: opensAt))
                 return
@@ -171,7 +171,10 @@ object LiveNotificationManager {
         val courseStart = startEpochMillis(next) ?: return
         if (LiveDismissReceiver.wasDismissed(context, courseStart, now)) {
             clearNotification(context)
-            LiveTickReceiver.scheduleNext(context, window)
+            // 下次课程或阶段变化时再检查，不反复打扰已经划掉通知的用户。
+            val nextBoundary = if (current != null) current.third
+                else if (prefs.liveEndNotificationEnabled) countdownTarget else window.closesAt
+            LiveTickReceiver.scheduleAt(context, nextBoundary)
             return
         }
         val dismiss = PendingIntent.getBroadcast(
@@ -227,7 +230,11 @@ object LiveNotificationManager {
                 .build()
         }
         context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
-        LiveTickReceiver.scheduleNext(context, window)
+        // 课前展示到期由通知自身超时清理；下课提醒直接在开课时切换，
+        // 不在两个相距很近的边界连续占用 Doze 精确闹钟限额。
+        val transition = if (current == null && prefs.liveEndNotificationEnabled) countdownTarget
+            else window.closesAt
+        LiveTickReceiver.scheduleNext(context, window, transition)
     }
 
     private fun nextClassStart(courses: List<StoredCourse>, now: Long): Long? =

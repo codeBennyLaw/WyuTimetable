@@ -90,6 +90,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
+    private val exactAlarmButton = Button(context).apply {
+        text = "开启准点提醒权限"
+        textSize = 13f
+        visibility = View.GONE
+    }
+    private val restoreLiveButton = Button(context).apply {
+        text = "恢复本节课实时提醒"
+        textSize = 13f
+    }
     private val promotedSettingsButton = Button(context).apply {
         text = "开启状态栏胶囊权限"
         textSize = 13f
@@ -171,13 +180,16 @@ class SettingsPage(context: Context) : ScrollView(context) {
             content.addView(liveEnabled)
             content.addView(liveCapability)
             content.addView(promotedSettingsButton)
+            content.addView(exactAlarmButton)
             content.addView(liveLeadLabel)
             content.addView(liveLeadSlider)
             content.addView(liveDurationLabel)
             content.addView(liveDurationSlider)
             content.addView(liveEndEnabled)
+            content.addView(restoreLiveButton)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
+        listOf(promotedSettingsButton, exactAlarmButton, restoreLiveButton).forEach(::spaceLiveAction)
         card("外观") { card ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
@@ -229,6 +241,17 @@ class SettingsPage(context: Context) : ScrollView(context) {
         updateLiveCapability()
         promotedSettingsButton.setOnClickListener {
             LiveNotificationManager.openPromotedNotificationSettings(context)
+        }
+        exactAlarmButton.setOnClickListener {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    android.net.Uri.parse("package:${context.packageName}"))
+                runCatching { context.startActivity(intent) }
+            }
+        }
+        restoreLiveButton.setOnClickListener {
+            cn.wyu.timetable.reminder.LiveDismissReceiver.restore(context)
+            onDataChanged?.invoke()
         }
         reminderSlider.setOnSeekBarChangeListener(simpleSlider { updateReminderLabel() })
         // 修改提前时间时同步限制持续时长。
@@ -475,6 +498,18 @@ class SettingsPage(context: Context) : ScrollView(context) {
         }
     }
 
+    /** 胶囊提示里的操作按钮留够点击高度，和开关、滑条拉开间距。 */
+    private fun spaceLiveAction(button: Button) {
+        button.minimumHeight = Glass.dp(context, 48)
+        button.setPadding(Glass.dp(context, 16), Glass.dp(context, 12),
+            Glass.dp(context, 16), Glass.dp(context, 12))
+        (button.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
+            params.topMargin = Glass.dp(context, 16)
+            params.bottomMargin = Glass.dp(context, 8)
+            button.layoutParams = params
+        }
+    }
+
     private fun spaceOut(container: LinearLayout) {
         val gap = Glass.dp(context, 10)
         for (i in 1 until container.childCount) {
@@ -496,7 +531,11 @@ class SettingsPage(context: Context) : ScrollView(context) {
     fun refreshLiveCapability() = updateLiveCapability()
 
     private fun updateLiveCapability() {
-        liveCapability.text = LiveNotificationManager.liveUpdateStatus(context)
+        val exactAllowed = android.os.Build.VERSION.SDK_INT < 31 ||
+            context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+        liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
+            if (exactAllowed) "" else "\n未开启准点提醒权限，系统可能延迟触发。"
+        exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         promotedSettingsButton.visibility = if (
             LiveNotificationManager.supportsLiveUpdates() &&
             !LiveNotificationManager.canPostPromotedNotifications(context) &&
