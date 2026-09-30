@@ -131,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
-        if (!BuildConfig.DEBUG && ::rootView.isInitialized) {
+        if (::rootView.isInitialized) {
             // 首屏先显示课表，联网检查延后到后台，避免拖慢启动。
             rootView.postDelayed({ checkReleaseInBackground() }, 1500L)
         }

@@ -401,7 +401,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         versionRow.addView(versionFooter, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        if (!BuildConfig.DEBUG) versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
+        versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
@@ -429,13 +429,13 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
     }
 
-    /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
+    /** 手动检查与启动检查使用相同的 Release 数据。 */
     private fun checkUpdates() {
-        if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
+        if (!checkingUpdate.compareAndSet(false, true)) return
         checkUpdatesButton.text = " · 正在检查…"
         checkUpdatesButton.isEnabled = false
         updateIo.execute {
-            val result = ReleaseUpdates.check()
+            val result = ReleaseUpdates.check(testExistingRelease = BuildConfig.DEBUG)
             post {
                 checkingUpdate.set(false)
                 checkUpdatesButton.text = " · 检查更新"
@@ -457,7 +457,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {
-        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+        if (!BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26 &&
+            !context.packageManager.canRequestPackageInstalls()) {
             GlassDialog.show(
                 context as android.app.Activity, "安装权限",
                 message = "安装下载的更新，需要先允许本应用安装软件。",
@@ -490,7 +491,15 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             post {
                 progress.dismiss()
                 if (isFinishingContext() || cancelled.get()) return@post
-                result.onSuccess(::installUpdate).onFailure { toast("下载失败，请重试") }
+                result.onSuccess { file ->
+                    if (file == null) {
+                        GlassDialog.show(
+                            context as android.app.Activity, "更新测试完成",
+                            message = "更新包已下载并校验，调试版未保存文件。",
+                            positive = "确定", negative = null
+                        )
+                    } else installUpdate(file)
+                }.onFailure { toast("下载失败，请重试") }
             }
         }
     }

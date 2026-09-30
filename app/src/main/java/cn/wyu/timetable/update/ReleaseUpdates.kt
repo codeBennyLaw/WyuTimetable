@@ -24,15 +24,17 @@ object ReleaseUpdates {
         data object Current : Check
     }
 
-    fun check(): Check {
-        if (BuildConfig.DEBUG || BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Current
+    /** 手动 Debug 检查可使用现有 Release 验证流程；后台检查仍只提示新版本。 */
+    fun check(testExistingRelease: Boolean = false): Check {
+        if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Current
         return try {
             val connection = request("$API/releases/latest", "application/vnd.github+json")
             val release = try {
                 JSONObject(connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
             } finally { connection.disconnect() }
             val version = release.optString("tag_name").removePrefix("v")
-            if (!isNewer(version, BuildConfig.VERSION_NAME)) return Check.Current
+            if (!isNewer(version, BuildConfig.VERSION_NAME) &&
+                !(BuildConfig.DEBUG && testExistingRelease)) return Check.Current
             val assets = release.optJSONArray("assets") ?: return Check.Current
             val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
             val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
@@ -67,7 +69,8 @@ object ReleaseUpdates {
         } ?: false
     }
 
-    fun download(context: Context, update: Update, onProgress: (Int) -> Unit): File {
+    /** Debug 走完整下载和校验流程，但不保留安装包；Release 返回可安装文件。 */
+    fun download(context: Context, update: Update, onProgress: (Int) -> Unit): File? {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, "app-release-${update.version}.apk")
         val part = File(dir, "app-release.part.apk")
@@ -101,13 +104,14 @@ object ReleaseUpdates {
             @Suppress("DEPRECATION")
             val versionCode = if (Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
             if (info?.packageName != context.packageName || versionCode == null ||
-                versionCode <= BuildConfig.VERSION_CODE) error("安装包版本或包名不符")
+                (!BuildConfig.DEBUG && versionCode <= BuildConfig.VERSION_CODE))
+                error("安装包版本或包名不符")
+            if (BuildConfig.DEBUG) return null
             target.delete()
             if (!part.renameTo(target)) error("保存安装包失败")
             return target
-        } catch (e: Exception) {
+        } finally {
             part.delete()
-            throw e
         }
     }
 
