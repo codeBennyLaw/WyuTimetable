@@ -4,7 +4,19 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- 胶囊使用系统单色小图标；圆框和校门呼应应用徽标。 -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,3L2,8v1.5h20V8L12,3zM4,10.5h16v1.8H4zM5.2,13.3h2.2v5.1H5.2zM10.9,13.3h2.2v5.1h-2.2zM16.6,13.3h2.2v5.1h-2.2zM3,19.2h18V21H3z" />
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.4"
+        android:pathData="M12,1.8a10.2,10.2 0,1 0,0 20.4a10.2,10.2 0,1 0,0 -20.4" />
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M12,3L2,8v1.5h20V8L12,3zM4,10.5h16v1.8H4zM5.2,13.3h2.2v5.1H5.2zM10.9,13.3h2.2v5.1h-2.2zM16.6,13.3h2.2v5.1h-2.2zM3,19.2h18V21H3z" />
+    </group>
 </vector>

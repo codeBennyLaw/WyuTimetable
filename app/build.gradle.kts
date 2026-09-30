@@ -18,8 +18,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "2.6.2"
+        versionCode = 29
+        versionName = "2.6.3"
     }
 
     // 调试和发布共用签名，便于直接覆盖安装。
@@ -57,6 +57,13 @@ android {
             if (signingConfigs.getByName("shared").storeFile != null) {
                 signingConfig = signingConfigs.getByName("shared")
             }
+        }
+    }
+
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "WyuTimetable-${buildType.name}-v-${versionName.replace('.', '-')}.apk"
         }
     }
 

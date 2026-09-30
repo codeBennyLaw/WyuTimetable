@@ -9,8 +9,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import cn.wyu.timetable.ui.AppScrollView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -18,11 +18,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.reminder.LiveNotificationManager
-import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassDialog
-import cn.wyu.timetable.ui.UpdatePrompt
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
@@ -59,7 +58,6 @@ class MainActivity : AppCompatActivity() {
         else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private val updateExecutor = Executors.newSingleThreadExecutor()
     private val refreshExecutor = Executors.newSingleThreadExecutor()
     private val liveExecutor = Executors.newSingleThreadExecutor()
     private val liveQueued = AtomicBoolean(false)
@@ -131,33 +129,21 @@ class MainActivity : AppCompatActivity() {
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
-        if (!BuildConfig.DEBUG && ::rootView.isInitialized) {
-            // 首屏先显示课表，联网检查延后到后台，避免拖慢启动。
-            rootView.postDelayed({ checkReleaseInBackground() }, 1500L)
-        }
+        if (savedInstanceState == null) checkScheduleInBackground()
     }
 
-    private fun checkReleaseInBackground() {
-        updateExecutor.execute {
-            val prefs = getSharedPreferences("release_updates", MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            if (now - prefs.getLong("last_check", 0L) in 0 until 6 * 60 * 60 * 1000L) return@execute
-            when (val result = ReleaseUpdates.check()) {
-                ReleaseUpdates.Check.Current -> prefs.edit().putLong("last_check", now).apply()
-                is ReleaseUpdates.Check.Available -> {
-                    val update = result.update
-                    if (prefs.getString("prompted", "") == update.version) return@execute
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed || !hasWindowFocus()) return@runOnUiThread
-                        prefs.edit().putLong("last_check", now).putString("prompted", update.version).apply()
-                        UpdatePrompt.show(this, update) {
-                            show(BottomPillBar.Tab.SETTINGS)
-                            settingsPage?.downloadUpdate(update)
-                        }
-                    }
-                }
+    private fun checkScheduleInBackground() {
+        Thread({
+            val changed = runCatching { ColdStartScheduleCheck.hasChanges() }
+                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }
+                .getOrDefault(false)
+            if (changed) runOnUiThread {
+                if (!isFinishing && !isDestroyed) GlassDialog.show(
+                    this, "课表有更新", message = "教务系统当前学期的课表有变化，可到设置页刷新。",
+                    positive = null, negative = null
+                )
             }
-        }
+        }, "schedule-compare").start()
     }
 
     override fun onResume() {
@@ -274,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             dataChanged()
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
-                if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                if (!isFinishing && !isDestroyed) GlassDialog.show(
                     this, "该学期有课程冲突",
                     message = "点击课程卡片右下角可切换。",
                     positive = "知道了", negative = null
@@ -287,7 +273,7 @@ class MainActivity : AppCompatActivity() {
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) cn.wyu.timetable.ui.GlassDialog.show(
+                    if (!isFinishing && !isDestroyed) GlassDialog.show(
                         this, "有 ${conflicts.size} 个学期存在课程冲突",
                         message = conflicts.joinToString("\n") { labels[it] ?: it },
                         positive = "知道了", negative = null
@@ -318,7 +304,10 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 val page = settingsPage ?: SettingsPage(this).also {
-                    it.onSwitchToTimetable = { show(BottomPillBar.Tab.TIMETABLE) }
+                    it.onSwitchToTimetable = {
+                        show(BottomPillBar.Tab.TIMETABLE)
+                        timetablePage?.selectSemester(AppCore.prefs.selectedSemester)
+                    }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.requestNotificationPermission = { onGranted ->
@@ -488,7 +477,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(errorView(error))
     }
 
-    private fun errorView(error: Throwable): ScrollView = ScrollView(this).apply {
+    private fun errorView(error: Throwable): AppScrollView = AppScrollView(this).apply {
         setBackgroundColor(Color.WHITE)
         addView(TextView(this@MainActivity).apply {
             setPadding(48, 120, 48, 48)

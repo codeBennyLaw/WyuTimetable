@@ -5,6 +5,8 @@ import android.app.Dialog
 import android.content.Context
 import android.view.Gravity
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -120,7 +122,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true }
     )
-    private val fabPull by lazy { GlassMaterial.AnchoredPull(fabHolder, maxStretch = 0.20f) }
+    // 和底栏胶囊使用同一套液滴参数，长按松手会有明显的 DuangDuang 回弹。
+    private val fabPull by lazy {
+        GlassMaterial.AnchoredPull(
+            fab, maxStretch = 0.44f, pressSwell = 0.24f,
+            damping = 0.22f, kickVelocity = 0.90f
+        )
+    }
 
     private data class GridSnapshot(
         val week: Int,
@@ -141,7 +149,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
     }
-    private val gridScroll = android.widget.ScrollView(context).apply {
+    private val gridScroll = AppScrollView(context).apply {
         isFillViewport = false
         clipToPadding = false
         clipChildren = false
@@ -178,12 +186,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setOnClickListener { chooseSemester() }
     }
     private val pager = WeekPager(context)
-    private val fabHolder = FrameLayout(context)
+    private val fabHolder = FrameLayout(context).apply {
+        visibility = GONE
+        alpha = 0f
+    }
     private val fab: android.view.ViewGroup = Glass.circle(context, 60)
     private val fabLabel = TextView(context).apply {
         text = "本周"; textSize = 14f; gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.accent))
     }
+    private var fabShown = false
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
 
     init {
@@ -333,6 +345,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        gridScroll.rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
         }
@@ -398,6 +411,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
     }
 
+    /** 设置页指定学期后同步更新当前页面实例，避免仍显示原学期。 */
+    fun selectSemester(code: String) {
+        if (code.isBlank() || semester == code) return
+        semester = code
+        viewedWeek = prefs.lastWeek(code).takeIf { it > 0 } ?: 1
+        refresh()
+    }
+
     /** 刷新课表；滑动动画完成后可保持当前位置。 */
     fun refresh(recenter: Boolean = true, animateConflict: Boolean = false) {
         val requestedSemester = semester
@@ -438,7 +459,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val isCurrentWeek = viewedWeek == snapshot.currentWeek
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
-        fabHolder.visibility = if (snapshot.currentWeek != null && !isCurrentWeek) VISIBLE else GONE
+        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek)
         weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
         else "第 $viewedWeek 周 （非本周）"
         val shown = snapshot.firstDate
@@ -571,10 +592,81 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             else "第 $viewedWeek 周 （非本周）"
             val shown = headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
-            fabHolder.visibility = if (currentTeachingWeek != null && !isCurrentWeek) VISIBLE else GONE
+            setFabVisible(currentTeachingWeek != null && !isCurrentWeek)
             applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
         }
         refresh(recenter)
+    }
+
+    /** 本周按钮沿用液滴的按压、回弹手感，出现和消失不再硬切。 */
+    private fun setFabVisible(visible: Boolean, animate: Boolean = true) {
+        if (visible) {
+            if (fabShown && fabHolder.visibility == VISIBLE) return
+            fabShown = true
+            fabHolder.animate().cancel()
+            fabHolder.visibility = VISIBLE
+            if (!animate) {
+                resetFabTransform()
+                return
+            }
+            fabHolder.alpha = 0f
+            fabHolder.scaleX = 0.76f
+            fabHolder.scaleY = 0.76f
+            fabHolder.translationY = Glass.dp(context, 12).toFloat()
+            fabPull.press()
+            fabPull.pull(0f, -Glass.dp(context, 14).toFloat())
+            fabHolder.animate()
+                .alpha(1f)
+                .scaleX(1.10f)
+                .scaleY(1.10f)
+                .translationY(0f)
+                .setDuration(250L)
+                .setInterpolator(OvershootInterpolator(1.35f))
+                .withEndAction {
+                    fabHolder.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(110L)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .withEndAction { fabPull.release() }
+                        .start()
+                }
+                .start()
+            return
+        }
+        if (!fabShown && fabHolder.visibility != VISIBLE) return
+        fabShown = false
+        fabHolder.animate().cancel()
+        if (!animate) {
+            fabHolder.visibility = GONE
+            fabHolder.alpha = 1f
+            fabHolder.scaleX = 1f
+            fabHolder.scaleY = 1f
+            resetFabTransform()
+            return
+        }
+        fabPull.press()
+        fabPull.pull(0f, Glass.dp(context, 10).toFloat())
+        fabHolder.animate()
+            .alpha(0f)
+            .scaleX(0.72f)
+            .scaleY(0.72f)
+            .translationY(Glass.dp(context, 10).toFloat())
+            .setDuration(190L)
+            .setInterpolator(AccelerateDecelerateInterpolator())
+            .withEndAction {
+                fabHolder.visibility = GONE
+                resetFabTransform()
+            }
+            .start()
+    }
+
+    private fun resetFabTransform() {
+        fabHolder.alpha = 1f
+        fabHolder.scaleX = 1f
+        fabHolder.scaleY = 1f
+        fabHolder.translationY = 0f
+        fabPull.reset()
     }
 
     private fun applyTodayHighlight(currentWeek: Int?, day: Int) {
