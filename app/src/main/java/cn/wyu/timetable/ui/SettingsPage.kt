@@ -61,11 +61,17 @@ class SettingsPage(context: Context) : ScrollView(context) {
         textSize = 13f
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        if (!BuildConfig.DEBUG) {
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { checkUpdates() }
-        }
+    }
+    private val checkUpdatesButton = TextView(context).apply {
+        text = " · 检查更新"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setPadding(Glass.dp(context, 4), 0, Glass.dp(context, 8), 0)
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        isClickable = true
+        isFocusable = true
+        contentDescription = "检查更新"
+        setOnClickListener { checkUpdates() }
     }
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
@@ -376,6 +382,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
+        checkUpdatesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
         for (i in 0 until semesterBox.childCount) {
             val child = semesterBox.getChildAt(i)
@@ -388,7 +395,15 @@ class SettingsPage(context: Context) : ScrollView(context) {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        box.addView(versionFooter, LinearLayout.LayoutParams(
+        val versionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        versionRow.addView(versionFooter, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        if (!BuildConfig.DEBUG) versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -417,12 +432,14 @@ class SettingsPage(context: Context) : ScrollView(context) {
     /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
     private fun checkUpdates() {
         if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
-        versionFooter.text = "正在检查更新…"
+        checkUpdatesButton.text = " · 正在检查…"
+        checkUpdatesButton.isEnabled = false
         updateIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
-                versionFooter.text = "版本 ${BuildConfig.VERSION_NAME}"
+                checkUpdatesButton.text = " · 检查更新"
+                checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 when (result) {
                     is ReleaseUpdates.Check.Available -> showUpdate(result.update)
