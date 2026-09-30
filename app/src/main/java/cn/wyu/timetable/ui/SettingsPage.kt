@@ -22,7 +22,6 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -40,7 +39,7 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒、外观和数据。 */
-class SettingsPage(context: Context) : ScrollView(context) {
+class SettingsPage(context: Context) : AppScrollView(context) {
 
     var onSwitchToTimetable: (() -> Unit)? = null
     var onDataChanged: (() -> Unit)? = null
@@ -362,6 +361,7 @@ class SettingsPage(context: Context) : ScrollView(context) {
 
     /** 重绘卡片和控件，不改变展开状态、焦点和滚动位置。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
         cards.forEach { card ->

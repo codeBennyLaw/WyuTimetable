@@ -5,6 +5,7 @@
     <color name="dialog_surface">#A8FFFFFF</color>
     <color name="on_surface">#182734</color>
     <color name="on_surface_muted">#5A6973</color>
+    <color name="scrollbar_thumb">#80176B87</color>
     <color name="accent">#176B87</color>
     <color name="grid_line">#DCE2E6</color>
     <color name="today_highlight">#33176B87</color>

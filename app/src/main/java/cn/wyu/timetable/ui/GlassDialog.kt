@@ -85,7 +85,7 @@ object GlassDialog {
         var scroller: ScrollView? = null
         val contentView = content
         if (contentView != null) {
-            val view = ScrollView(context).apply {
+            val view = AppScrollView(context).apply {
                 addView(contentView)
                 isFillViewport = false
             }

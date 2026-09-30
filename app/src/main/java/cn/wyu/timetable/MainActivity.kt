@@ -9,8 +9,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import cn.wyu.timetable.ui.AppScrollView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -488,7 +488,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(errorView(error))
     }
 
-    private fun errorView(error: Throwable): ScrollView = ScrollView(this).apply {
+    private fun errorView(error: Throwable): AppScrollView = AppScrollView(this).apply {
         setBackgroundColor(Color.WHITE)
         addView(TextView(this@MainActivity).apply {
             setPadding(48, 120, 48, 48)

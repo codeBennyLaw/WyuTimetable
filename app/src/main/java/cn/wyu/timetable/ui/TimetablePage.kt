@@ -141,7 +141,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
     }
-    private val gridScroll = android.widget.ScrollView(context).apply {
+    private val gridScroll = AppScrollView(context).apply {
         isFillViewport = false
         clipToPadding = false
         clipChildren = false
@@ -333,6 +333,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        gridScroll.rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
         }
