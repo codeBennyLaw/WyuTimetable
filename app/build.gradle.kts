@@ -53,7 +53,7 @@ android {
             }
         }
         debug {
-            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
+            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"\"")
             if (signingConfigs.getByName("shared").storeFile != null) {
                 signingConfig = signingConfigs.getByName("shared")
             }

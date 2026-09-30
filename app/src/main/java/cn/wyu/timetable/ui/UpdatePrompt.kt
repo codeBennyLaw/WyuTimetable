@@ -3,7 +3,6 @@ package cn.wyu.timetable.ui
 import android.app.Activity
 import android.widget.TextView
 import androidx.core.content.ContextCompat
-import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.update.ReleaseUpdates
 import java.time.ZoneId
@@ -21,14 +20,11 @@ object UpdatePrompt {
             textSize = 14f
             setTextColor(ContextCompat.getColor(activity, R.color.on_surface_muted))
         }
-        val testingOldRelease = BuildConfig.DEBUG &&
-            !ReleaseUpdates.isNewer(update.version, BuildConfig.VERSION_NAME)
         GlassDialog.show(
-            activity, if (testingOldRelease) "测试更新流程" else "发现新版本",
-            message = "${if (testingOldRelease) "仓库版本" else "最新版本"}：${update.version}\n更新时间：$published",
+            activity, "发现新版本",
+            message = "最新版本：${update.version}\n更新时间：$published",
             content = notes,
-            positive = if (BuildConfig.DEBUG) "下载并校验" else "下载更新",
-            onPositive = onDownload, negative = "稍后"
+            positive = "下载更新", onPositive = onDownload, negative = "稍后"
         )
     }
 }
