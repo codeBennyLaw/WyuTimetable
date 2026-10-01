@@ -223,12 +223,11 @@ class TimetableRepository(private val db: TimetableDb) {
 
     fun weekDates(semester: String, week: Int): Map<Int, String> =
         db.readableDatabase.query(
-            "week_dates", null, "semester = ? AND week = ?",
+            "week_dates", arrayOf("day", "date"), "semester = ? AND week = ?",
             arrayOf(semester, week.toString()), null, null, "day"
         ).use { cursor ->
             val out = linkedMapOf<Int, String>()
-            while (cursor.moveToNext()) out[cursor.getInt(cursor.getColumnIndexOrThrow("day"))] =
-                cursor.getString(cursor.getColumnIndexOrThrow("date"))
+            while (cursor.moveToNext()) out[cursor.getInt(0)] = cursor.getString(1)
             out
         }
 
@@ -241,12 +240,13 @@ class TimetableRepository(private val db: TimetableDb) {
 
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
-            "week_dates", null, "semester = ?", arrayOf(semester), null, null, "week, day"
+            "week_dates", arrayOf("week", "date"), "semester = ?",
+            arrayOf(semester), null, null, "week, day"
         ).use { cursor ->
             val out = linkedMapOf<Int, MutableList<LocalDate>>()
             while (cursor.moveToNext()) {
-                val week = cursor.getInt(cursor.getColumnIndexOrThrow("week"))
-                WeekMath.parseDate(cursor.getString(cursor.getColumnIndexOrThrow("date")))
+                val week = cursor.getInt(0)
+                WeekMath.parseDate(cursor.getString(1))
                     ?.let { out.getOrPut(week) { mutableListOf() }.add(it) }
             }
             out

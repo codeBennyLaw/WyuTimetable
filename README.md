@@ -8,7 +8,7 @@ Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑�
 - 课表页：学期切换、周次记忆（上次退出时的周）、当前周标题与日期区间、非本周时右下圆形按钮回本周、本周时当天列头高亮；点空白格新增课程、点课程卡编辑/删除（手动课程与用户修改在同步时保留）。
 - 周切换动画：左右滑动时相邻两周同时可见，一周滑出一周滑入，松手后按速度/位移吸附并继续播完动画，动画结束才换数据（所以看不到跳变）。
 - 设置页：登录卡（验证码人工输入）、学期卡列表（单独刷新/切换、全部刷新串行队列与结果汇总）、提醒卡（10–60 分钟提前量）、胶囊提示卡（“开启上课提醒”“开启下课提醒”两个独立开关、恢复本节课实时提醒和准点提醒权限入口）、外观卡（浅色/深色/跟随系统）、数据卡。课程门数从本地未删除课程名称归一化去重，包含手动及已编辑课程，不使用接口计数或教学班数量。
-- 更新：设置页页脚手动检查私有仓库 Release，启动时不检查。仅高于当前版本时弹出含版本号、发布时间的更新提示。正式版下载并校验 SHA-256，再交给系统确认安装；Debug 版仅模拟下载，不保存文件。发布 APK 使用 `WyuTimetable-release-v-2-6-3.apk` 一类文件名，同时附带 `app-release.apk` 兼容旧版更新器。凭据由 `gradle.properties` 的 `githubReleaseToken` 构建注入，APK 内可被提取。GitHub 图标来自 GitHub Octicons（MIT），许可文本随包保留。
+- 更新：设置页页脚手动检查私有仓库 Release，启动时不检查。仅高于当前版本时弹出含版本号、发布时间的更新提示。正式版下载并校验 SHA-256，再交给系统确认安装；Debug 版仅模拟下载，不保存文件。发布 APK 使用 `WyuTimetable-release-v-2-6-4.apk` 一类文件名，同时附带 `app-release.apk` 兼容旧版更新器。凭据由 `gradle.properties` 的 `githubReleaseToken` 构建注入，APK 内可被提取。GitHub 图标来自 GitHub Octicons（MIT），许可文本随包保留。
 - 过渡：冲突卡片切换采用 300ms 局部交叉淡化；回本周采用 330ms 目标周滑入，多周跨度只播放一次过渡。
 - 登录：`authserver.wyu.edu.cn` CAS（AES-128-CBC，salt 取自登录页）→ 302 → `jxgl.wyu.edu.cn/new/ssoLogin?ticket=`；失败回退乘方 `/new/login`（AES-ECB，key=验证码×4）。密码以 Android Keystore(AES/GCM) 加密落库，会话过期静默重登。
 - 同步：`week.page` 建会话 → `getCalendarWeekDatas` 带 `zc=''`（教务自己「全部」周次）**一次取整学期**，每行自带 `zc` 周次表 / `ps,pe` 起止节 / `xq` 星期，本地展开成每周一行落盘；周日期由第 1 周推算。同步时优先当前学期并复用日期基准计算课程日期，避免逐条查询数据库；启动时先显示本地课表，再启动组件与提醒计算，冲突检测只比较同周课程。WAF 冷却 300s；override 规则保留 edited/deleted/manual。
@@ -31,7 +31,7 @@ Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑�
 
 VS Code 已固定使用项目的 Gradle Wrapper（8.11.1）；若编辑器仍提示 Gradle 8.9，在命令面板运行 `Java: Clean Java Language Server Workspace` 并重启语言服务器。
 
-release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystore 签名（本机只手动安装，同证书才能覆盖升级），因此 `assembleRelease` 直接产出**已签名**的 `WyuTimetable-release-v-2-6-3.apk`，不会再有 `app-release-unsigned.apk` 被误装（那会报 `INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。
+release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystore 签名（本机只手动安装，同证书才能覆盖升级），因此 `assembleRelease` 直接产出**已签名**的 `WyuTimetable-release-v-2-6-4.apk`，不会再有 `app-release-unsigned.apk` 被误装（那会报 `INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。
 
 ## 结构
 
@@ -51,8 +51,8 @@ release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystor
 ./gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK：`app/build/outputs/apk/release/WyuTimetable-release-v-2-6-3.apk`（已签名）。
-Debug APK：`app/build/outputs/apk/debug/WyuTimetable-debug-v-2-6-3.apk`。
+Release APK：`app/build/outputs/apk/release/WyuTimetable-release-v-2-6-4.apk`（已签名）。
+Debug APK：`app/build/outputs/apk/debug/WyuTimetable-debug-v-2-6-4.apk`。
 
 ## 说明
 
