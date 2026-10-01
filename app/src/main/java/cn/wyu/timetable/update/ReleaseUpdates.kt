@@ -25,7 +25,7 @@ object ReleaseUpdates {
     }
 
     fun check(): Check {
-        if (BuildConfig.DEBUG || BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Current
+        if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Current
         return try {
             val connection = request("$API/releases/latest", "application/vnd.github+json")
             val release = try {
