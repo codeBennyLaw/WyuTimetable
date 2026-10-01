@@ -16,6 +16,13 @@ data class SemesterInfo(
     val lastSyncAt: Long
 )
 
+/** 一次读取课表页当前周及左右两周的日期。 */
+data class WeekDateWindow(
+    val previous: Map<Int, String>,
+    val current: Map<Int, String>,
+    val next: Map<Int, String>
+)
+
 /** 统一管理课表读写。 */
 class TimetableRepository(private val db: TimetableDb) {
 
@@ -196,6 +203,23 @@ class TimetableRepository(private val db: TimetableDb) {
             }
         }
     }
+
+    fun weekDateWindow(semester: String, week: Int): WeekDateWindow =
+        db.readableDatabase.query(
+            "week_dates", arrayOf("week", "day", "date"), "semester = ? AND week BETWEEN ? AND ?",
+            arrayOf(semester, (week - 1).toString(), (week + 1).toString()),
+            null, null, "week, day"
+        ).use { cursor ->
+            val weeks = Array(3) { linkedMapOf<Int, String>() }
+            val weekColumn = cursor.getColumnIndexOrThrow("week")
+            val dayColumn = cursor.getColumnIndexOrThrow("day")
+            val dateColumn = cursor.getColumnIndexOrThrow("date")
+            while (cursor.moveToNext()) {
+                weeks[cursor.getInt(weekColumn) - week + 1][cursor.getInt(dayColumn)] =
+                    cursor.getString(dateColumn)
+            }
+            WeekDateWindow(weeks[0], weeks[1], weeks[2])
+        }
 
     fun weekDates(semester: String, week: Int): Map<Int, String> =
         db.readableDatabase.query(

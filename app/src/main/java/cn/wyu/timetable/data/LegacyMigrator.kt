@@ -15,8 +15,9 @@ object LegacyMigrator {
             val snapshot = legacy.getString("snapshot", null)?.let(::JSONObject)
             if (snapshot?.optInt("schemaVersion", 0) != LEGACY_SCHEMA) emptyList()
             else {
-                val array = snapshot.optJSONArray("courses")
-                (0 until (array?.length() ?: 0)).map { Course.fromJson(array.getJSONObject(it)) }
+                snapshot.optJSONArray("courses")?.let { array ->
+                    (0 until array.length()).map { Course.fromJson(array.getJSONObject(it)) }
+                }.orEmpty()
             }
         }.getOrDefault(emptyList())
         if (old.isNotEmpty()) {

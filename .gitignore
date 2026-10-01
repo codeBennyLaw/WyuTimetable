@@ -11,4 +11,5 @@
 /captures/
 .externalNativeBuild/
 .cxx/
-/.vscode/
+/.vscode/*
+!/.vscode/settings.json

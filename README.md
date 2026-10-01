@@ -29,6 +29,8 @@ Kotlin 原生 Android 课表应用：设置页内输入学号密码登录五邑�
 
 运行 `./gradlew.bat clean test assembleDebug assembleRelease`，原始产物位于 `app/build/outputs/apk/{debug,release}/`。目前没有测试源码，`test` 步骤仍在命令里，但不会执行测试用例。
 
+VS Code 已固定使用项目的 Gradle Wrapper（8.11.1）；若编辑器仍提示 Gradle 8.9，在命令面板运行 `Java: Clean Java Language Server Workspace` 并重启语言服务器。
+
 release 由 `app/build.gradle.kts` 的 `signingConfigs.shared` 用 debug keystore 签名（本机只手动安装，同证书才能覆盖升级），因此 `assembleRelease` 直接产出**已签名**的 `WyuTimetable-release-v-2-6-3.apk`，不会再有 `app-release-unsigned.apk` 被误装（那会报 `INSTALL_PARSE_FAILED_NO_CERTIFICATES`）。
 
 ## 结构
