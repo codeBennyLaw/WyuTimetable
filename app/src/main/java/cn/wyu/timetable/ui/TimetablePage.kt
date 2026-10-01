@@ -84,7 +84,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     conflictCount = displayed.candidateCount
                 )
             }
-            val currentDates = repo.weekDates(requestedSemester, requestedWeek)
+            val dateWindow = repo.weekDateWindow(requestedSemester, requestedWeek)
+            val currentDates = dateWindow.current
             val current = computeCurrentWeek(repo, requestedSemester)
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
             val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
@@ -92,8 +93,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 week = requestedWeek,
                 semesterLabel = label?.ifBlank { requestedSemester } ?: requestedSemester,
                 current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
-                previousDates = repo.weekDates(requestedSemester, requestedWeek - 1),
-                currentDates = currentDates, nextDates = repo.weekDates(requestedSemester, requestedWeek + 1),
+                previousDates = dateWindow.previous,
+                currentDates = currentDates, nextDates = dateWindow.next,
                 currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull()
             )
         }
