@@ -401,7 +401,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         versionRow.addView(versionFooter, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        if (!BuildConfig.DEBUG) versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
+        versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
@@ -429,9 +429,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
     }
 
-    /** 手动检查只在 Release 生效；未检测到新版时按当前版本提示。 */
+    /** 只有点击页脚才检查；Debug 和 Release 使用同一版本判断。 */
     private fun checkUpdates() {
-        if (BuildConfig.DEBUG || !checkingUpdate.compareAndSet(false, true)) return
+        if (!checkingUpdate.compareAndSet(false, true)) return
         checkUpdatesButton.text = " · 正在检查…"
         checkUpdatesButton.isEnabled = false
         updateIo.execute {
@@ -457,6 +457,29 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {
+        if (BuildConfig.DEBUG) {
+            // 仅模拟下载流程；不请求安装权限，也不读取或保存 APK。
+            val progressText = TextView(context).apply {
+                text = "已下载 0%"
+                textSize = 14f
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+            }
+            val progress = GlassDialog.show(
+                context as android.app.Activity, "正在下载 ${update.version}",
+                content = progressText, negative = "取消", dismissOnOutside = false
+            ).apply { setCancelable(false) }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (!progress.isShowing || isFinishingContext()) return@postDelayed
+                progressText.text = "已下载 100%"
+                progress.dismiss()
+                GlassDialog.show(
+                    context as android.app.Activity, "下载成功",
+                    message = "调试版已模拟下载完成，没有下载或保存文件。",
+                    positive = "确定", negative = null
+                )
+            }, 2_000L)
+            return
+        }
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             GlassDialog.show(
                 context as android.app.Activity, "安装权限",
