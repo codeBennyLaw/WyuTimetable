@@ -3,6 +3,7 @@ package cn.wyu.timetable.update
 import android.content.Context
 import android.os.Build
 import cn.wyu.timetable.BuildConfig
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -22,6 +23,29 @@ object ReleaseUpdates {
     sealed interface Check {
         data class Available(val update: Update) : Check
         data object Current : Check
+    }
+
+    data class ReleaseNote(val version: String, val notes: String)
+
+    /** 获取全部已发布 Release 的文字说明，按 GitHub 返回的时间倒序分页读取。 */
+    fun releaseNotes(): List<ReleaseNote> {
+        check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
+        val result = mutableListOf<ReleaseNote>()
+        var page = 1
+        while (true) {
+            val connection = request("$API/releases?per_page=100&page=$page", "application/vnd.github+json")
+            val releases = try {
+                JSONArray(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            } finally { connection.disconnect() }
+            for (index in 0 until releases.length()) {
+                val release = releases.optJSONObject(index) ?: continue
+                if (release.optBoolean("draft")) continue
+                val version = release.optString("tag_name").ifBlank { release.optString("name") }
+                result += ReleaseNote(version, release.optString("body"))
+            }
+            if (releases.length() < 100) return result
+            page++
+        }
     }
 
     fun check(): Check {
