@@ -20,6 +20,8 @@ android {
         targetSdk = 35
         versionCode = 31
         versionName = "2.6.5"
+        // 只供应用内部比较 Release 附件上传时间，不显示在界面。
+        buildConfigField("long", "BUILD_TIMESTAMP_MS", "${System.currentTimeMillis()}L")
     }
 
     // 调试和发布共用签名，便于直接覆盖安装。
