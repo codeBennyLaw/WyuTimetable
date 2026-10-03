@@ -35,7 +35,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-6-5.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-6-6.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 
