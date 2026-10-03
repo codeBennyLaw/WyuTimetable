@@ -58,6 +58,8 @@ private class WidgetFactory(
             }
             is WidgetData.Item.CourseRow -> RemoteViews(context.packageName, R.layout.widget_item_course).apply {
                 setTextViewText(R.id.widget_course_when, item.time)
+                setTextViewText(R.id.widget_course_clock, item.clockRange)
+                setViewVisibility(R.id.widget_course_clock, if (item.clockRange.isBlank()) View.GONE else View.VISIBLE)
                 setTextViewText(R.id.widget_course_name, item.name)
                 setTextViewText(R.id.widget_course_place, item.location)
                 setViewVisibility(R.id.widget_course_place, if (item.location.isBlank()) View.GONE else View.VISIBLE)
