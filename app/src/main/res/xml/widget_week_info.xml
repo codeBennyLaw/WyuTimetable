@@ -4,6 +4,8 @@
     android:minHeight="180dp"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_list"
+    android:previewImage="@drawable/widget_week_preview_image"
+    android:previewLayout="@layout/widget_week_preview"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
     android:description="@string/widget_week_desc" />

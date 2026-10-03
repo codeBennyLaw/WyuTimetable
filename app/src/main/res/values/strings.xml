@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">五邑课表</string>
-    <string name="widget_week_desc">按星期分组展示本周课表</string>
-    <string name="widget_upcoming_desc">展示今天和明天尚未开始的课程</string>
+    <string name="widget_week_name">一周课表</string>
+    <string name="widget_upcoming_name">近期课程</string>
+    <string name="widget_week_desc">本周课程，按天查看</string>
+    <string name="widget_upcoming_desc">今天与明天的课程</string>
+    <string name="widget_week_title">这周</string>
+    <string name="widget_upcoming_title">待上</string>
+    <string name="widget_week_empty">这周无课</string>
+    <string name="widget_upcoming_empty">今明无课</string>
 </resources>

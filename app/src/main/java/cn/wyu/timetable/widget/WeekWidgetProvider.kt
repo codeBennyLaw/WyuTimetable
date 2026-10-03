@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import cn.wyu.timetable.R
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** 桌面组件：按星期显示本周课程。 */
 class WeekWidgetProvider : AppWidgetProvider() {
@@ -17,7 +19,14 @@ class WeekWidgetProvider : AppWidgetProvider() {
                     data = android.net.Uri.parse("wyutimetable://widget/week/$id")
                 })
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
-                setTextViewText(R.id.widget_title, "本周课表")
+                setTextViewText(R.id.widget_empty, context.getString(R.string.widget_week_empty))
+                setTextViewText(R.id.widget_title, context.getString(R.string.widget_week_title))
+                val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+                setTextViewText(R.id.widget_meta, "${today.monthValue}.${today.dayOfMonth}")
+                val open = WidgetUpdater.openApp(context)
+                setOnClickPendingIntent(R.id.widget_header, open)
+                setOnClickPendingIntent(R.id.widget_empty, open)
+                setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
             }
             manager.updateAppWidget(id, views)
         }
