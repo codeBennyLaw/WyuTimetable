@@ -13,6 +13,7 @@ import cn.wyu.timetable.update.ReleaseUpdates
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.View
@@ -55,6 +56,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private val io = Executors.newSingleThreadExecutor()
     private val updateIo = Executors.newSingleThreadExecutor()
     private val checkingUpdate = AtomicBoolean(false)
+    private val loadingReleaseNotes = AtomicBoolean(false)
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"
         textSize = 13f
@@ -62,15 +64,24 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val checkUpdatesButton = TextView(context).apply {
-        text = " · 检查更新"
+        text = "检查更新"
         textSize = 13f
         gravity = Gravity.CENTER
-        setPadding(Glass.dp(context, 4), 0, Glass.dp(context, 8), 0)
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         isClickable = true
         isFocusable = true
         contentDescription = "检查更新"
         setOnClickListener { checkUpdates() }
+    }
+    private val releaseNotesButton = TextView(context).apply {
+        text = "更新日志"
+        textSize = 13f
+        gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        isClickable = true
+        isFocusable = true
+        contentDescription = "更新日志"
+        setOnClickListener { showReleaseNotes() }
     }
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
@@ -383,6 +394,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         colorText(column)
         checkUpdatesButton.setTextColor(color(R.color.accent))
+        releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
         for (i in 0 until semesterBox.childCount) {
             val child = semesterBox.getChildAt(i)
@@ -401,7 +413,20 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         versionRow.addView(versionFooter, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        fun separator() = TextView(context).apply {
+            text = " · "
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+            isClickable = false
+        }
+        versionRow.addView(separator(), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        versionRow.addView(separator(), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        versionRow.addView(releaseNotesButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
@@ -432,13 +457,13 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     /** 只有点击页脚才检查；Debug 和 Release 使用同一版本判断。 */
     private fun checkUpdates() {
         if (!checkingUpdate.compareAndSet(false, true)) return
-        checkUpdatesButton.text = " · 正在检查…"
+        checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
         updateIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
-                checkUpdatesButton.text = " · 检查更新"
+                checkUpdatesButton.text = "检查更新"
                 checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 when (result) {
@@ -448,6 +473,55 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                         message = "当前已是最新版本", positive = "确定", negative = null
                     )
                 }
+            }
+        }
+    }
+
+    private fun showReleaseNotes() {
+        if (!loadingReleaseNotes.compareAndSet(false, true)) return
+        releaseNotesButton.text = "加载中…"
+        releaseNotesButton.isEnabled = false
+        updateIo.execute {
+            val result = runCatching { ReleaseUpdates.releaseNotes() }
+            post {
+                loadingReleaseNotes.set(false)
+                releaseNotesButton.text = "更新日志"
+                releaseNotesButton.isEnabled = true
+                if (isFinishingContext()) return@post
+                val releases = result.getOrNull()
+                if (releases == null || releases.isEmpty()) {
+                    GlassDialog.show(
+                        context as android.app.Activity, "更新日志",
+                        message = if (releases == null) "暂时无法获取更新日志" else "暂无更新日志",
+                        positive = "确定", negative = null
+                    )
+                    return@post
+                }
+                val content = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    releases.forEachIndexed { index, release ->
+                        addView(TextView(context).apply {
+                            text = release.version
+                            textSize = 15f
+                            setTypeface(typeface, Typeface.BOLD)
+                            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+                        })
+                        addView(TextView(context).apply {
+                            text = release.notes.trim().ifBlank { "暂无文字说明" }
+                            textSize = 14f
+                            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+                        }, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            topMargin = Glass.dp(context, 5)
+                            if (index != releases.lastIndex) bottomMargin = Glass.dp(context, 18)
+                        })
+                    }
+                }
+                GlassDialog.show(
+                    context as android.app.Activity, "更新日志",
+                    content = content, positive = "关闭", negative = null
+                )
             }
         }
     }
