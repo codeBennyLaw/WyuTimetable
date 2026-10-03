@@ -55,6 +55,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     private val io = Executors.newSingleThreadExecutor()
     private val updateIo = Executors.newSingleThreadExecutor()
+    private val releaseIo = Executors.newFixedThreadPool(2)
     private val checkingUpdate = AtomicBoolean(false)
     private val loadingReleaseNotes = AtomicBoolean(false)
     private val versionFooter = TextView(context).apply {
@@ -459,7 +460,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         if (!checkingUpdate.compareAndSet(false, true)) return
         checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
-        updateIo.execute {
+        releaseIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
@@ -472,6 +473,10 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                         context as android.app.Activity, "检查更新",
                         message = "当前已是最新版本", positive = "确定", negative = null
                     )
+                    ReleaseUpdates.Check.Failed -> GlassDialog.show(
+                        context as android.app.Activity, "检查更新",
+                        message = "暂时无法检查更新，请稍后重试", positive = "确定", negative = null
+                    )
                 }
             }
         }
@@ -481,7 +486,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         if (!loadingReleaseNotes.compareAndSet(false, true)) return
         releaseNotesButton.text = "加载中…"
         releaseNotesButton.isEnabled = false
-        updateIo.execute {
+        releaseIo.execute {
             val result = runCatching { ReleaseUpdates.releaseNotes() }
             post {
                 loadingReleaseNotes.set(false)
