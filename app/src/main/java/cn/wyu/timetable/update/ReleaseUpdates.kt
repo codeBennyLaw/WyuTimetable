@@ -75,7 +75,7 @@ object ReleaseUpdates {
     }
 
     /** 每次检查都向 GitHub 确认；304 仅在服务端确认未变化后复用解析结果。 */
-    fun check(): Check {
+    fun check(context: Context): Check {
         if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank()) return Check.Failed
         return try {
             val cached = latest
@@ -88,7 +88,7 @@ object ReleaseUpdates {
                     responseEtag = cached.etag
                 } else {
                     val release = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                    result = parseLatest(release)
+                    result = parseLatest(context, release)
                     responseEtag = connection.getHeaderField("ETag")
                 }
             } finally { connection.disconnect() }
@@ -97,9 +97,8 @@ object ReleaseUpdates {
         } catch (_: Exception) { Check.Failed }
     }
 
-    private fun parseLatest(release: JSONObject): Check {
+    private fun parseLatest(context: Context, release: JSONObject): Check {
         val version = release.optString("tag_name").removePrefix("v")
-        if (!isNewer(version, BuildConfig.VERSION_NAME)) return Check.Current
         val assets = release.optJSONArray("assets") ?: return Check.Current
         val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
         val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
@@ -108,6 +107,10 @@ object ReleaseUpdates {
         val size = asset.optLong("size")
         if (digest.length != 64 || !digest.all { it in "0123456789abcdefABCDEF" } ||
             size !in 1..MAX_APK_SIZE || asset.optLong("id") <= 0) return Check.Current
+        // GitHub 不提供 APK 内的构建时间，使用该附件的上传时间；同一 APK 重新上传不应反复提示更新。
+        val uploadedAt = Instant.parse(asset.getString("created_at"))
+        if (uploadedAt.toEpochMilli() <= BuildConfig.BUILD_TIMESTAMP_MS ||
+            installedApkDigest(context).equals(digest, ignoreCase = true)) return Check.Current
         val publishedAt = runCatching { Instant.parse(release.optString("published_at")) }.getOrNull()
         return Check.Available(Update(version, release.optString("body"), asset.getLong("id"),
             size, digest.lowercase(), publishedAt))
@@ -117,19 +120,17 @@ object ReleaseUpdates {
     private fun releaseApkName(version: String) =
         "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
-    /** 只有明确拿到比本机高的版本，才认为有更新。 */
-    internal fun isNewer(remote: String, local: String): Boolean {
-        fun parse(value: String): List<Int>? {
-            val parts = value.split('.')
-            if (parts.isEmpty() || parts.size > 4 || parts.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
-            return parts.map { it.toIntOrNull() ?: return null }
+    private fun installedApkDigest(context: Context): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        File(context.applicationInfo.sourceDir).inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
         }
-        val a = parse(remote) ?: return false
-        val b = parse(local) ?: return false
-        return (0 until maxOf(a.size, b.size)).firstNotNullOfOrNull { index ->
-            val delta = a.getOrElse(index) { 0 }.compareTo(b.getOrElse(index) { 0 })
-            if (delta == 0) null else delta > 0
-        } ?: false
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     fun download(context: Context, update: Update, onProgress: (Int) -> Unit): File {
@@ -166,7 +167,7 @@ object ReleaseUpdates {
             @Suppress("DEPRECATION")
             val versionCode = if (Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
             if (info?.packageName != context.packageName || versionCode == null ||
-                versionCode <= BuildConfig.VERSION_CODE) error("安装包版本或包名不符")
+                versionCode < BuildConfig.VERSION_CODE) error("安装包版本或包名不符")
             target.delete()
             if (!part.renameTo(target)) error("保存安装包失败")
             return target

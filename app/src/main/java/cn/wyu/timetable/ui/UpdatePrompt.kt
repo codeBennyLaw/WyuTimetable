@@ -21,8 +21,8 @@ object UpdatePrompt {
             setTextColor(ContextCompat.getColor(activity, R.color.on_surface_muted))
         }
         GlassDialog.show(
-            activity, "发现新版本",
-            message = "最新版本：${update.version}\n更新时间：$published",
+            activity, "发现更新",
+            message = "可用版本：${update.version}\n更新时间：$published",
             content = notes,
             positive = "下载更新", onPositive = onDownload, negative = "稍后"
         )

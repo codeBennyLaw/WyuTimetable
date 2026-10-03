@@ -461,7 +461,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
         releaseIo.execute {
-            val result = ReleaseUpdates.check()
+            val result = ReleaseUpdates.check(context)
             post {
                 checkingUpdate.set(false)
                 checkUpdatesButton.text = "检查更新"
