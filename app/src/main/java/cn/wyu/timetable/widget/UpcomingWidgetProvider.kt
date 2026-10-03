@@ -17,7 +17,13 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                     data = android.net.Uri.parse("wyutimetable://widget/upcoming/$id")
                 })
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
-                setTextViewText(R.id.widget_title, "今明未结束课程")
+                setTextViewText(R.id.widget_empty, context.getString(R.string.widget_upcoming_empty))
+                setTextViewText(R.id.widget_title, context.getString(R.string.widget_upcoming_title))
+                setTextViewText(R.id.widget_meta, "今 · 明")
+                val open = WidgetUpdater.openApp(context)
+                setOnClickPendingIntent(R.id.widget_header, open)
+                setOnClickPendingIntent(R.id.widget_empty, open)
+                setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
             }
             manager.updateAppWidget(id, views)
         }

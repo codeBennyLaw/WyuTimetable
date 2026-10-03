@@ -8,7 +8,7 @@ import java.time.LocalDate
 object WidgetData {
     sealed class Item {
         data class Header(val label: String) : Item()
-        data class CourseRow(val text: String, val sub: String) : Item()
+        data class CourseRow(val time: String, val name: String, val location: String) : Item()
     }
 
     private val dayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -23,8 +23,9 @@ object WidgetData {
             out += Item.Header(dayNames[day - 1])
             rows.forEach { course ->
                 out += Item.CourseRow(
-                    text = "${course.periodStart}-${course.periodEnd}节 ${course.name}",
-                    sub = course.location.ifBlank { "地点待定" }
+                    time = "${course.periodStart}–${course.periodEnd}节",
+                    name = course.name,
+                    location = course.location
                 )
             }
         }
@@ -47,8 +48,9 @@ object WidgetData {
             out += Item.Header(label)
             rows.forEach { (start, _, course) ->
                 out += Item.CourseRow(
-                    text = "${LiveNotificationManager.formatTime(start)} ${course.name}",
-                    sub = course.location.ifBlank { "地点待定" }
+                    time = LiveNotificationManager.formatTime(start),
+                    name = course.name,
+                    location = course.location
                 )
             }
         }

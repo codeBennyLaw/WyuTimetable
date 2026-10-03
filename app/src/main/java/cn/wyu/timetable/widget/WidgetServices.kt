@@ -2,6 +2,7 @@ package cn.wyu.timetable.widget
 
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import cn.wyu.timetable.AppCore
@@ -24,10 +25,13 @@ private class WidgetFactory(
 
     override fun onDataSetChanged() {
         AppCore.init(context)
-        val semester = AppCore.prefs.selectedSemester
-        val courses = AppCore.courses.displayedWeekCourses(semester, currentWeek(semester))
+        val semester = AppCore.prefs.selectedSemester.ifBlank {
+            WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
+        }
         items = when (mode) {
-            Mode.WEEK -> WidgetData.groupByDay(courses)
+            Mode.WEEK -> WidgetData.groupByDay(
+                AppCore.courses.displayedWeekCourses(semester, currentWeek(semester))
+            )
             Mode.UPCOMING -> WidgetData.upcoming(
                 AppCore.courses.displayedDatedCourses(),
                 LocalDate.now(ZoneId.of("Asia/Shanghai")),
@@ -50,10 +54,14 @@ private class WidgetFactory(
         return when (item) {
             is WidgetData.Item.Header -> RemoteViews(context.packageName, R.layout.widget_item_header).apply {
                 setTextViewText(R.id.widget_header_text, item.label)
+                setOnClickFillInIntent(R.id.widget_header_text, Intent())
             }
             is WidgetData.Item.CourseRow -> RemoteViews(context.packageName, R.layout.widget_item_course).apply {
-                setTextViewText(R.id.widget_course_text, item.text)
-                setTextViewText(R.id.widget_course_sub, item.sub)
+                setTextViewText(R.id.widget_course_when, item.time)
+                setTextViewText(R.id.widget_course_name, item.name)
+                setTextViewText(R.id.widget_course_place, item.location)
+                setViewVisibility(R.id.widget_course_place, if (item.location.isBlank()) View.GONE else View.VISIBLE)
+                setOnClickFillInIntent(R.id.widget_course_root, Intent())
             }
         }
     }

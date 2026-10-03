@@ -36,7 +36,6 @@ object ReleaseUpdates {
             val assets = release.optJSONArray("assets") ?: return Check.Current
             val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
             val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
-                ?: releaseAssets.firstOrNull { it.optString("name") == "app-release.apk" }
                 ?: return Check.Current
             val digest = asset.optString("digest").removePrefix("sha256:")
             val size = asset.optLong("size")
@@ -48,7 +47,7 @@ object ReleaseUpdates {
         } catch (_: Exception) { Check.Current }
     }
 
-    /** 发布附件改名后仍接受旧版附件名，便于平滑迁移。 */
+    /** 只接受与 Release 标签版本匹配的 APK，不回退到未标版本的附件。 */
     private fun releaseApkName(version: String) =
         "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
@@ -69,7 +68,7 @@ object ReleaseUpdates {
 
     fun download(context: Context, update: Update, onProgress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val target = File(dir, "app-release-${update.version}.apk")
+        val target = File(dir, releaseApkName(update.version))
         val part = File(dir, "app-release.part.apk")
         part.delete()
         try {

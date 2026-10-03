@@ -58,8 +58,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val repo = AppCore.courses
                 val prefs = AppCore.prefs
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-                val year = if (today.monthValue >= 8) today.year else today.year - 1
-                val defaultSemester = "$year${if (today.monthValue in 2..7) "02" else "01"}"
+                val defaultSemester = WeekMath.defaultSemesterCode(today)
                 val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
                 val savedWeek = prefs.lastWeek(semester)
                 val week = if (savedWeek > 0) savedWeek else computeCurrentWeek(repo, semester) ?: 1
@@ -418,6 +417,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         semester = code
         viewedWeek = prefs.lastWeek(code).takeIf { it > 0 } ?: 1
         refresh()
+        onDataChanged?.invoke()
     }
 
     /** 刷新课表；滑动动画完成后可保持当前位置。 */
@@ -709,6 +709,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         semester = info.code
                         viewedWeek = prefs.lastWeek(semester).takeIf { it > 0 } ?: 1
                         refresh()
+                        onDataChanged?.invoke()
                     }
                 )
             }
@@ -716,8 +717,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun defaultSemesterCode(): String {
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val year = if (today.monthValue >= 8) today.year else today.year - 1
-        return "$year${if (today.monthValue in 2..7) "02" else "01"}"
+        return WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
     }
 }
