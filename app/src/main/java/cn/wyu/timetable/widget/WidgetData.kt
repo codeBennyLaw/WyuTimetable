@@ -2,16 +2,44 @@ package cn.wyu.timetable.widget
 
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.net.TimetableParser
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 /** 生成两个桌面组件共用的数据列表。 */
 object WidgetData {
     sealed class Item {
         data class Header(val label: String) : Item()
-        data class CourseRow(val text: String, val sub: String) : Item()
+        data class CourseRow(val time: String, val name: String, val location: String,
+            val clockRange: String = "") : Item()
     }
 
     private val dayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+    private val clockPattern = Regex("(\\d{1,2})[:：](\\d{2})")
+    private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    /** 起止钟点使用课程本身的时间；旧数据缺失时才按首末节课的实际下课时间补齐。 */
+    private fun courseClockRange(course: StoredCourse): String {
+        fun clock(value: String): String? {
+            val match = clockPattern.find(value) ?: return null
+            return runCatching {
+                LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt())
+                    .format(clockFormatter)
+            }.getOrNull()
+        }
+        fun sectionClock(minutes: Int?): String? = minutes?.let {
+            LocalTime.of(it / 60, it % 60).format(clockFormatter)
+        }
+        val start = clock(course.startTime)
+            ?: sectionClock(TimetableParser.sectionStartMinutes.getOrNull(course.periodStart - 1))
+        val endTime = if (course.origin == StoredCourse.ORIGIN_MANUAL) {
+            TimetableParser.correctedManualEndTime(course.periodEnd, course.endTime)
+        } else course.endTime
+        val end = clock(endTime)
+            ?: sectionClock(TimetableParser.sectionEndMinutes(course.periodEnd))
+        return if (start != null && end != null && end > start) "$start–$end" else ""
+    }
 
     /** 按星期分组本周课程。 */
     fun groupByDay(courses: List<StoredCourse>): List<Item> {
@@ -23,8 +51,10 @@ object WidgetData {
             out += Item.Header(dayNames[day - 1])
             rows.forEach { course ->
                 out += Item.CourseRow(
-                    text = "${course.periodStart}-${course.periodEnd}节 ${course.name}",
-                    sub = course.location.ifBlank { "地点待定" }
+                    time = "${course.periodStart}–${course.periodEnd}节",
+                    name = course.name,
+                    location = course.location,
+                    clockRange = courseClockRange(course)
                 )
             }
         }
@@ -47,8 +77,9 @@ object WidgetData {
             out += Item.Header(label)
             rows.forEach { (start, _, course) ->
                 out += Item.CourseRow(
-                    text = "${LiveNotificationManager.formatTime(start)} ${course.name}",
-                    sub = course.location.ifBlank { "地点待定" }
+                    time = LiveNotificationManager.formatTime(start),
+                    name = course.name,
+                    location = course.location
                 )
             }
         }

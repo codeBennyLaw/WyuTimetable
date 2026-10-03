@@ -35,9 +35,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-6-4.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
-
-私有仓库的更新检查需要构建时提供 `githubReleaseToken` Gradle 属性，或设置 `GITHUB_RELEASE_TOKEN` 环境变量。该 Token 会进入 APK，不要给它多余的仓库权限，也不要把真实值提交到仓库。更新检查只在设置页手动触发。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-6-5.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 

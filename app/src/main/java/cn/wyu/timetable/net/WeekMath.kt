@@ -7,6 +7,12 @@ object WeekMath {
     /** 学期最大教学周数。 */
     const val MAX_WEEK = 20
 
+    /** 未手动选择学期时，课表页与桌面组件使用同一个默认学期。 */
+    fun defaultSemesterCode(today: LocalDate): String {
+        val year = if (today.monthValue >= 8) today.year else today.year - 1
+        return "$year${if (today.monthValue in 2..7) "02" else "01"}"
+    }
+
     /** 从学期内已知的一天推算指定教学周的星期日期。 */
     fun dateFromAnchor(week: Int, day: Int, knownWeek: Int, knownDate: LocalDate): LocalDate? {
         if (week !in 1..MAX_WEEK || day !in 1..7 || knownWeek !in 1..MAX_WEEK) return null
