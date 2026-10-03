@@ -57,7 +57,7 @@
         android:paddingStart="10dp"
         android:paddingEnd="10dp">
         <LinearLayout
-            android:layout_width="88dp"
+            android:layout_width="76dp"
             android:layout_height="wrap_content"
             android:orientation="vertical">
             <TextView
@@ -84,6 +84,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:singleLine="true"
+                android:ellipsize="end"
                 android:text="计算机网络"
                 android:textColor="@color/on_surface"
                 android:textSize="13sp"
