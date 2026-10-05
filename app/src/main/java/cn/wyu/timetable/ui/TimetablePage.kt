@@ -3,6 +3,9 @@ package cn.wyu.timetable.ui
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -15,8 +18,11 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.WeekMath
+import cn.wyu.timetable.reminder.LiveNotificationManager
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -49,6 +55,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     companion object {
         /** 底栏高度、边距和额外留白。 */
         private const val DOCK_BAND_DP = 74
+        private const val NO_CLASS_COUNTDOWN_MILLIS = 60_000L
         private val warmExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
@@ -143,6 +150,29 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val firstDate: LocalDate?
     )
 
+    private enum class CountdownMode(val label: String) {
+        REAL("跟随真实课表"),
+        FORCE_CLASS_END("距离这次下课"),
+        FORCE_NEXT_START("距离下一次上课"),
+        FORCE_HOLIDAY("恭喜放假啦！")
+    }
+
+    private enum class CountdownKind {
+        CLASS,
+        NEXT,
+        HOLIDAY
+    }
+
+    private data class CountdownDisplay(
+        val kind: CountdownKind,
+        val remainingMillis: Long = 0L
+    )
+
+    private data class TimedCourse(
+        val startMillis: Long,
+        val endMillis: Long
+    )
+
     // 背景由 Activity 统一绘制，页面保持透明。
     private val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -197,6 +227,33 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private var fabShown = false
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
+    private val countdownLabel = TextView(context).apply {
+        textSize = 12f
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setLineSpacing(0f, 0.94f)
+        setPadding(Glass.dp(context, 8), Glass.dp(context, 6), Glass.dp(context, 8), Glass.dp(context, 6))
+        minWidth = Glass.dp(context, 116)
+        minHeight = Glass.dp(context, 48)
+        maxLines = 2
+        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        contentDescription = "课程倒计时"
+    }
+    private val countdownHandler = Handler(Looper.getMainLooper())
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            if (!countdownRunning || !isAttachedToWindow) return
+            renderCountdown()
+            val delay = (1_020L - (System.currentTimeMillis() % 1_000L)).coerceIn(120L, 1_020L)
+            countdownHandler.postDelayed(this, delay)
+        }
+    }
+    private var countdownRunning = false
+    private var countdownCourses: List<StoredCourse> = emptyList()
+    private var countdownMode = CountdownMode.REAL
+    private var noClassCountdownDeadlineMillis = 0L
+    private val countdownGeneration = AtomicLong()
 
     init {
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -220,7 +277,25 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         header.addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        headerOverlay.addView(header, LinearLayout.LayoutParams(
+        val headerShell = FrameLayout(context).apply {
+            clipChildren = false
+            addView(header, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            addView(countdownLabel, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER))
+        }
+        if (BuildConfig.DEBUG) {
+            // 调试入口只保留长按；普通点击不触发任何动作或反馈。
+            countdownLabel.setOnClickListener(null)
+            countdownLabel.isClickable = false
+            countdownLabel.isLongClickable = true
+            countdownLabel.setOnLongClickListener {
+                showCountdownDebugDialog()
+                true
+            }
+        }
+        headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         headerOverlay.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         column.addView(headerSpacer, LinearLayout.LayoutParams(
@@ -313,6 +388,201 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         Glass.bind(fab, column)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        startCountdown()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopCountdown()
+        super.onDetachedFromWindow()
+    }
+
+    /** Activity 从后台恢复时重新启动每秒倒计时。 */
+    fun onHostResume() {
+        startCountdown()
+    }
+
+    fun onHostPause() {
+        stopCountdown()
+    }
+
+    private fun startCountdown() {
+        if (countdownRunning || !isAttachedToWindow) return
+        countdownRunning = true
+        refreshCountdownCourses()
+        countdownHandler.removeCallbacks(countdownTick)
+        countdownTick.run()
+    }
+
+    private fun stopCountdown() {
+        countdownRunning = false
+        countdownHandler.removeCallbacks(countdownTick)
+    }
+
+    /** 课程改动后异步更新倒计时数据，避免每秒访问数据库。 */
+    private fun refreshCountdownCourses() {
+        val selectedSemester = semester
+        val generation = countdownGeneration.incrementAndGet()
+        if (selectedSemester.isBlank()) {
+            countdownCourses = emptyList()
+            renderCountdown()
+            return
+        }
+        refreshExecutor.execute {
+            val courses = runCatching {
+                repo.displayedDatedCourses().filter { it.semester == selectedSemester }
+            }.getOrDefault(emptyList())
+            post {
+                if (generation != countdownGeneration.get() || semester != selectedSemester) return@post
+                countdownCourses = courses
+                renderCountdown()
+            }
+        }
+    }
+
+    private fun renderCountdown() {
+        val display = countdownDisplay(System.currentTimeMillis())
+        val text = when (display.kind) {
+            CountdownKind.CLASS -> "距离这次下课：\n${formatCountdown(display.remainingMillis)}"
+            CountdownKind.NEXT -> "距离下一次上课：\n${formatCountdown(display.remainingMillis)}"
+            CountdownKind.HOLIDAY -> "恭喜放假啦！"
+        }
+        countdownLabel.text = text
+        countdownLabel.contentDescription = text.replace('\n', '，')
+        countdownLabel.setTextColor(ContextCompat.getColor(context, countdownColor(display.kind)))
+    }
+
+    private fun countdownDisplay(now: Long): CountdownDisplay = when (countdownMode) {
+        CountdownMode.REAL -> realCountdown(now)
+        CountdownMode.FORCE_CLASS_END -> classEndCountdown(now)
+        CountdownMode.FORCE_NEXT_START -> nextStartCountdown(now)
+        CountdownMode.FORCE_HOLIDAY -> CountdownDisplay(CountdownKind.HOLIDAY)
+    }
+
+    private fun timedCourses(): List<TimedCourse> = countdownCourses.mapNotNull { course ->
+        val start = LiveNotificationManager.startEpochMillis(course) ?: return@mapNotNull null
+        val end = LiveNotificationManager.endEpochMillis(course) ?: return@mapNotNull null
+        if (end <= start) null else TimedCourse(start, end)
+    }
+
+    private fun currentTimedCourse(timed: List<TimedCourse>, now: Long): TimedCourse? =
+        timed.filter { it.startMillis <= now && now < it.endMillis }
+            .minWithOrNull(compareBy<TimedCourse> { it.endMillis }.thenBy { it.startMillis })
+
+    private fun nextTimedCourse(timed: List<TimedCourse>, now: Long): TimedCourse? =
+        timed.filter { it.startMillis > now }
+            .minWithOrNull(compareBy<TimedCourse> { it.startMillis }.thenBy { it.endMillis })
+
+    private fun realCountdown(now: Long): CountdownDisplay {
+        val timed = timedCourses()
+        currentTimedCourse(timed, now)?.let {
+            return CountdownDisplay(CountdownKind.CLASS, it.endMillis - now)
+        }
+        nextTimedCourse(timed, now)?.let {
+            return CountdownDisplay(CountdownKind.NEXT, it.startMillis - now)
+        }
+        return CountdownDisplay(CountdownKind.HOLIDAY)
+    }
+
+    /** 强制显示距离正在上的课程下课；没在上课时取下一节课的下课时间。 */
+    private fun classEndCountdown(now: Long): CountdownDisplay {
+        val timed = timedCourses()
+        val target = currentTimedCourse(timed, now) ?: nextTimedCourse(timed, now)
+        return target?.let { CountdownDisplay(CountdownKind.CLASS, it.endMillis - now) }
+            ?: CountdownDisplay(CountdownKind.HOLIDAY)
+    }
+
+    /** 强制显示距离下一节课上课；没有后续课程时使用稳定的 1 分钟占位倒计时。 */
+    private fun nextStartCountdown(now: Long): CountdownDisplay {
+        val next = nextTimedCourse(timedCourses(), now)
+        if (next != null) {
+            noClassCountdownDeadlineMillis = 0L
+            return CountdownDisplay(CountdownKind.NEXT, next.startMillis - now)
+        }
+        if (noClassCountdownDeadlineMillis <= now) {
+            noClassCountdownDeadlineMillis = now + NO_CLASS_COUNTDOWN_MILLIS
+        }
+        return CountdownDisplay(CountdownKind.NEXT, noClassCountdownDeadlineMillis - now)
+    }
+
+    private fun formatCountdown(remainingMillis: Long): String {
+        val totalSeconds = ((remainingMillis.coerceAtLeast(0L) + 999L) / 1_000L)
+        val days = totalSeconds / 86_400L
+        val hours = (totalSeconds % 86_400L) / 3_600L
+        val minutes = (totalSeconds % 3_600L) / 60L
+        val seconds = totalSeconds % 60L
+        val clock = "%02d:%02d:%02d".format(hours, minutes, seconds)
+        return if (days > 0L) "${days}天$clock" else clock
+    }
+
+    private fun countdownColor(kind: CountdownKind): Int = when (kind) {
+        CountdownKind.CLASS -> R.color.countdown_live
+        CountdownKind.NEXT -> R.color.countdown_next
+        CountdownKind.HOLIDAY -> R.color.countdown_holiday
+    }
+
+    private fun setCountdownMode(mode: CountdownMode) {
+        countdownMode = mode
+        if (mode != CountdownMode.FORCE_NEXT_START) noClassCountdownDeadlineMillis = 0L
+        // 无论选择哪种调试显示，都使用真实课表数据；刷新只在后台读取，主线程仅更新文本。
+        refreshCountdownCourses()
+        renderCountdown()
+    }
+
+    /** Debug 版长按倒计时文本切换真实课表显示状态；正式版不暴露此入口。 */
+    private fun showCountdownDebugDialog() {
+        if (!BuildConfig.DEBUG) return
+        val activity = context as? Activity ?: return
+        var pending = countdownMode
+        val rows = mutableListOf<TextView>()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        fun refreshRows() {
+            rows.forEachIndexed { index, row ->
+                val mode = CountdownMode.values()[index]
+                val selected = mode == pending
+                row.setTextColor(ContextCompat.getColor(
+                    context, if (selected) R.color.accent else R.color.on_surface
+                ))
+                row.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                row.background = ContextCompat.getDrawable(
+                    context, if (selected) R.drawable.glass_button else R.drawable.glass_row
+                )
+            }
+        }
+        CountdownMode.values().forEach { mode ->
+            val row = TextView(context).apply {
+                text = mode.label
+                textSize = 15f
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = Glass.dp(context, 48)
+                setPadding(Glass.dp(context, 14), Glass.dp(context, 10), Glass.dp(context, 14), Glass.dp(context, 10))
+                setOnClickListener {
+                    pending = mode
+                    refreshRows()
+                }
+            }
+            rows += row
+            content.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = Glass.dp(context, 2) })
+        }
+        refreshRows()
+        GlassDialog.show(
+            activity,
+            "倒计时调试",
+            message = "仅 Debug 版可见，按真实课表计算并实时更新倒计时。",
+            content = content,
+            positive = "确认",
+            onPositive = { setCountdownMode(pending) },
+            negative = "取消",
+            neutral = "恢复",
+            onNeutral = { setCountdownMode(CountdownMode.REAL) }
+        )
+    }
+
     private fun ensureVerticalDragRange() {
         if (gridScroll.height == 0 || pager.height == 0) return
         val available = gridScroll.height
@@ -357,6 +627,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         dateLine.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
         fabLabel.setTextColor(color(R.color.accent))
+        countdownLabel.setTextColor(color(countdownColor(countdownDisplay(System.currentTimeMillis()).kind)))
         val night = (if (startNight) 1f - fraction else 0f) +
             (if (endNight) fraction else 0f)
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
@@ -465,6 +736,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         else "第 $viewedWeek 周 （非本周）"
         val shown = snapshot.firstDate
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+        refreshCountdownCourses()
     }
 
     private fun handleCourseTap(course: cn.wyu.timetable.Course) {
