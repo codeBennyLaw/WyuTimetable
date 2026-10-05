@@ -7,6 +7,9 @@
     <color name="on_surface_muted">#5A6973</color>
     <color name="scrollbar_thumb">#80176B87</color>
     <color name="accent">#176B87</color>
+    <color name="countdown_live">#1B754B</color>
+    <color name="countdown_next">#B3343D</color>
+    <color name="countdown_holiday">#9A6500</color>
     <color name="grid_line">#DCE2E6</color>
     <color name="today_highlight">#33176B87</color>
     <color name="course_1">#52AAD7</color>
