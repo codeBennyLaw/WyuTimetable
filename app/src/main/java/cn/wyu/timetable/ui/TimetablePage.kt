@@ -285,15 +285,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER))
         }
-        if (BuildConfig.DEBUG) {
-            // 调试入口只保留长按；普通点击不触发任何动作或反馈。
-            countdownLabel.setOnClickListener(null)
-            countdownLabel.isClickable = false
-            countdownLabel.isLongClickable = true
-            countdownLabel.setOnLongClickListener {
-                showCountdownDebugDialog()
-                true
-            }
+        // 倒计时覆盖在标题上方，必须自己消费点击事件，避免点击倒计时时误触发周数选择。
+        // Debug 版单击打开调试入口，正式版保留涟漪反馈但不执行额外操作。
+        countdownLabel.isClickable = true
+        countdownLabel.setOnClickListener {
+            if (BuildConfig.DEBUG) showCountdownDebugDialog()
+        }
+        countdownLabel.isLongClickable = true
+        countdownLabel.setOnLongClickListener {
+            if (BuildConfig.DEBUG) showCountdownDebugDialog() else false
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
