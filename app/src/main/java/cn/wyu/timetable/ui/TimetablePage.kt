@@ -293,7 +293,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         countdownLabel.isLongClickable = true
         countdownLabel.setOnLongClickListener {
-            if (BuildConfig.DEBUG) showCountdownDebugDialog() else false
+            if (BuildConfig.DEBUG) {
+                showCountdownDebugDialog()
+                true
+            } else {
+                false
+            }
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
