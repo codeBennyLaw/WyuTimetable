@@ -1,6 +1,7 @@
 package cn.wyu.timetable
 
 import android.animation.ValueAnimator
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
@@ -126,6 +127,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
@@ -148,14 +150,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        lockPortrait()
+        timetablePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
         if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
     }
 
+    override fun onPause() {
+        timetablePage?.onHostPause()
+        super.onPause()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_TAB, if (tab == BottomPillBar.Tab.SETTINGS) TAB_SETTINGS else TAB_TIMETABLE)
+    }
+
+    private fun lockPortrait() {
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
     }
 
     private fun configureSystemBars(night: Boolean = isNight(resources.configuration)) {
@@ -469,6 +484,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        lockPortrait()
         applyThemeInPlace(isNight(newConfig))
     }
 

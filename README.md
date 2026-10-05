@@ -27,6 +27,12 @@
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
 - **改完课程，桌面组件还是旧内容。** 数据变化经 `MainActivity.scheduleDataRefresh()` 分发给课表、提醒和组件；组件由 `WidgetUpdater.updateAll()` 统一刷新，避免只更新应用内卡片。
 
+## 2.7.0
+
+- 课表页显示距离下一节课的实时倒计时，并根据当前课程状态更新提示。
+- 应用从后台返回时重新检查当前日期，减少跨天后课表日期标记滞后的情况。
+- 应用固定竖屏显示，避免手机旋转时课表布局切换。
+
 ## 构建
 
 需要 JDK 17 和 Android SDK。在 Windows 下从项目根目录运行：
@@ -35,7 +41,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-6-6.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-7-0.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 
