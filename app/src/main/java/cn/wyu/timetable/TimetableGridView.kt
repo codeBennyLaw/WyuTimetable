@@ -31,9 +31,14 @@ class TimetableGridView(context: Context) : View(context) {
     private val pairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
-    /** 午间和晚间分界线，比普通节次分组线更醒目。 */
+    /** 午间、晚间用细线与文字区分，避免整行高亮遮住课程。 */
     private val sessionBoundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+    }
+    private val sessionLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 9.5f * scaledDensity
+        isFakeBoldText = true
     }
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 12.5f * scaledDensity; isFakeBoldText = true; color = android.graphics.Color.WHITE
@@ -115,8 +120,9 @@ class TimetableGridView(context: Context) : View(context) {
         gridPaint.color = ContextCompat.getColor(context, R.color.grid_line)
         pairPaint.color = ContextCompat.getColor(context, R.color.grid_line)
         pairPaint.strokeWidth = 2f * density
-        sessionBoundaryPaint.color = ContextCompat.getColor(context, R.color.accent)
-        sessionBoundaryPaint.strokeWidth = 3f * density
+        sessionBoundaryPaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
+        sessionBoundaryPaint.alpha = 128
+        sessionLabelPaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
         slotPaint.color = ContextCompat.getColor(context, R.color.on_surface)
         slotTimePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
         headerPaint.color = ContextCompat.getColor(context, R.color.accent)
@@ -142,7 +148,9 @@ class TimetableGridView(context: Context) : View(context) {
     fun retheme(color: (Int) -> Int) {
         gridPaint.color = color(R.color.grid_line)
         pairPaint.color = color(R.color.grid_line)
-        sessionBoundaryPaint.color = color(R.color.accent)
+        sessionBoundaryPaint.color = color(R.color.on_surface_muted)
+        sessionBoundaryPaint.alpha = 128
+        sessionLabelPaint.color = color(R.color.on_surface_muted)
         slotPaint.color = color(R.color.on_surface)
         slotTimePaint.color = color(R.color.on_surface_muted)
         headerPaint.color = color(R.color.accent)
@@ -341,15 +349,15 @@ class TimetableGridView(context: Context) : View(context) {
             drawCentered(canvas, section.toString(), labelWidth / 2, centerY - 13 * density, slotPaint)
             drawCentered(canvas, sectionTime(section), labelWidth / 2, centerY + 1 * density, slotTimePaint)
             drawCentered(canvas, sectionEndTime(section), labelWidth / 2, centerY + 13 * density, slotTimePaint)
-            // 每两节使用粗线分组。
-            canvas.drawLine(
-                0f, top, width.toFloat(), top,
-                when {
-                    section == 5 || section == 9 -> sessionBoundaryPaint
-                    section % 2 == 1 && section > 1 -> pairPaint
-                    else -> gridPaint
-                }
-            )
+            if (section == 5 || section == 9) {
+                drawCentered(canvas, if (section == 5) "午间" else "晚间",
+                    labelWidth / 2, top, sessionLabelPaint)
+                canvas.drawLine(labelWidth, top, width.toFloat(), top, sessionBoundaryPaint)
+            } else {
+                // 每两节课之间保留原有的节次分组线。
+                canvas.drawLine(0f, top, width.toFloat(), top,
+                    if (section % 2 == 1 && section > 1) pairPaint else gridPaint)
+            }
         }
         for (day in 0..7) {
             val x = labelWidth + day * dayWidth
