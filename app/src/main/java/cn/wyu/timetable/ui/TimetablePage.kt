@@ -289,13 +289,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER))
         }
-        // 不绑定单击动作或涟漪；Debug 版仅长按倒计时才打开调试弹窗。
+        // 倒计时不响应单击；Debug 版只保留长按调试入口。
         countdownLabel.isClickable = false
         if (BuildConfig.DEBUG) {
             countdownLabel.setOnLongClickListener {
                 showCountdownDebugDialog()
                 true
             }
+        } else {
+            // Release 版不设点击动作，但仍吞掉触摸，避免穿透到周数选择。
+            countdownLabel.setOnTouchListener { _, _ -> true }
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
