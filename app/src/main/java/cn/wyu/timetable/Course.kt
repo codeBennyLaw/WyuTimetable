@@ -21,6 +21,7 @@ data class Course(
     val conflictGroup: String = "",
     val conflictCount: Int = 0,
     val courseType: String = "",
+    val courseSequence: String = "",
     val isRetake: Boolean = false,
     val assessmentMethod: String = ""
 ) {
@@ -30,6 +31,7 @@ data class Course(
         put("periodEnd", periodEnd)
         put("name", name)
         put("courseType", courseType)
+        put("courseSequence", courseSequence)
         put("isRetake", isRetake)
         put("assessmentMethod", assessmentMethod)
         put("teacher", teacher)
@@ -69,6 +71,7 @@ data class Course(
                 conflictGroup = value.optString("conflictGroup"),
                 conflictCount = value.optInt("conflictCount"),
                 courseType = value.optString("courseType"),
+                courseSequence = value.optString("courseSequence"),
                 isRetake = value.optBoolean("isRetake"),
                 assessmentMethod = value.optString("assessmentMethod")
             )

@@ -236,7 +236,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         minWidth = Glass.dp(context, 116)
         minHeight = Glass.dp(context, 48)
         maxLines = 2
-        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        // 倒计时只用于展示；Debug 版的长按入口也不显示单击涟漪。
+        isSoundEffectsEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = "课程倒计时"
     }
@@ -274,7 +275,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         titles.addView(weekLine)
         titles.addView(dateLine)
-        header.addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // 周数的涟漪边界跟随文字内容，不让加权扩展的背景延伸到中间倒计时。
+        header.addView(titles, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val headerShell = FrameLayout(context).apply {
@@ -285,15 +289,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER))
         }
+        // 倒计时不响应单击；Debug 版只保留长按调试入口。
+        countdownLabel.isClickable = false
         if (BuildConfig.DEBUG) {
-            // 调试入口只保留长按；普通点击不触发任何动作或反馈。
-            countdownLabel.setOnClickListener(null)
-            countdownLabel.isClickable = false
-            countdownLabel.isLongClickable = true
             countdownLabel.setOnLongClickListener {
                 showCountdownDebugDialog()
                 true
             }
+        } else {
+            // Release 版不设点击动作，但仍吞掉触摸，避免穿透到周数选择。
+            countdownLabel.setOnTouchListener { _, _ -> true }
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
