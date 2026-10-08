@@ -46,6 +46,24 @@ object CourseEditDialog {
                 host.addView(this)
             }
         }
+        fun readOnlyField(label: String, value: String, host: LinearLayout = form) {
+            host.addView(TextView(context).apply {
+                text = label
+                textSize = 12f
+                setPadding(0, dp(8), 0, 0)
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+            })
+            host.addView(TextView(context).apply {
+                text = value.ifBlank { "—" }
+                textSize = 15f
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+                background = ContextCompat.getDrawable(context, R.drawable.glass_field)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                isFocusable = false
+                isClickable = false
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            })
+        }
         val name = field("课程名称", existing?.name.orEmpty())
         val teacher = field("教师", existing?.teacher.orEmpty())
         val location = field("地点", existing?.location.orEmpty())
@@ -62,6 +80,8 @@ object CourseEditDialog {
             numeric = true, host = startHost)
         val end = field("结束节次", (existing?.periodEnd ?: presetPeriod).takeIf { it > 0 }?.toString().orEmpty(),
             numeric = true, host = endHost)
+        // 课序号由教务接口提供，仅展示，不允许手动修改。
+        readOnlyField("课序号", existing?.courseSequence.orEmpty())
         val courseType = field("课程大类", existing?.courseType.orEmpty())
         val assessment = field("考核方式", existing?.assessmentMethod.orEmpty())
         val retake = CheckBox(context).apply {

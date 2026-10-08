@@ -25,6 +25,7 @@ data class StoredCourse(
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
     val courseType: String = "",
+    val courseSequence: String = "",
     val isRetake: Boolean = false,
     val assessmentMethod: String = ""
 ) {
@@ -44,6 +45,7 @@ data class StoredCourse(
         periodEnd = periodEnd,
         name = name,
         courseType = courseType,
+        courseSequence = courseSequence,
         isRetake = isRetake,
         assessmentMethod = assessmentMethod,
         teacher = teacher,

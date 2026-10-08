@@ -15,6 +15,7 @@ fun ParsedCourse.toCourse(semester: String, week: Int): Course = Course(
     periodEnd = periodEnd,
     name = name,
     courseType = courseType,
+    courseSequence = courseSequence,
     isRetake = isRetake,
     assessmentMethod = assessmentMethod,
     teacher = teacher,
@@ -42,6 +43,7 @@ data class ParsedCourse(
     val endTime: String,
     val raw: String,
     val courseType: String = "",
+    val courseSequence: String = "",
     val isRetake: Boolean = false,
     val assessmentMethod: String = ""
 )
@@ -184,6 +186,9 @@ object TimetableParser {
         firstJsonText(row, "kclbmc", "kclb", "courseType", "course_type")
             .replace(Regex("\\s+"), " ").trim()
 
+    internal fun courseSequence(row: JSONObject): String =
+        firstJsonText(row, "kxh", "kcxh", "courseSequence", "course_sequence", "kxhmc")
+
     internal fun isRetake(row: JSONObject): Boolean {
         val flag = firstJsonText(row, "sfcx", "cxbj", "sfck", "isRetake", "retake", "cx")
         val selection = firstJsonText(row, "xzfsmc", "xkfsmc", "xzfs", "xkfs", "selectionMethod")
@@ -216,6 +221,7 @@ object TimetableParser {
             teacher = row.optString("teaxms").ifBlank { row.optString("teaxm") },
             location = row.optString("jxcdmc").ifBlank { row.optString("zdjxcdmc") },
             courseType = courseType(row),
+            courseSequence = courseSequence(row),
             isRetake = isRetake(row),
             assessmentMethod = assessment(row),
             date = dates[day] ?: row.optString("rq").takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }.orEmpty(),
@@ -252,6 +258,7 @@ data class BulkCourse(
     val weeks: Set<Int>,
     val raw: String,
     val courseType: String = "",
+    val courseSequence: String = "",
     val isRetake: Boolean = false,
     val assessmentMethod: String = ""
 ) {
@@ -289,6 +296,7 @@ fun TimetableParser.parseBulk(array: JSONArray, semester: String? = null): List<
             teacher = text("teaxms").ifBlank { text("teaxm") },
             location = compactLocation(text("jxcdmc").ifBlank { text("zdjxcdmc") }),
             courseType = firstJsonText(row, "kclbmc", "kclb", "courseType", "course_type"),
+            courseSequence = courseSequence(row),
             isRetake = isRetake(row),
             assessmentMethod = assessment(row),
             startTime = startTime, endTime = endTime, weeks = weeks, raw = row.toString()
