@@ -274,7 +274,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         titles.addView(weekLine)
         titles.addView(dateLine)
-        header.addView(titles, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // 周数的涟漪边界跟随文字内容，不让加权扩展的背景延伸到中间倒计时。
+        header.addView(titles, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val headerShell = FrameLayout(context).apply {
