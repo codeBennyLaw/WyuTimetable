@@ -236,7 +236,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         minWidth = Glass.dp(context, 116)
         minHeight = Glass.dp(context, 48)
         maxLines = 2
-        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        // 倒计时只用于展示；Debug 版的长按入口也不显示单击涟漪。
+        isSoundEffectsEnabled = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription = "课程倒计时"
     }
@@ -288,19 +289,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER))
         }
-        // 倒计时覆盖在标题上方，必须自己消费点击事件，避免点击倒计时时误触发周数选择。
-        // Debug 版单击打开调试入口，正式版保留涟漪反馈但不执行额外操作。
-        countdownLabel.isClickable = true
-        countdownLabel.setOnClickListener {
-            if (BuildConfig.DEBUG) showCountdownDebugDialog()
-        }
-        countdownLabel.isLongClickable = true
-        countdownLabel.setOnLongClickListener {
-            if (BuildConfig.DEBUG) {
+        // 不绑定单击动作或涟漪；Debug 版仅长按倒计时才打开调试弹窗。
+        countdownLabel.isClickable = false
+        if (BuildConfig.DEBUG) {
+            countdownLabel.setOnLongClickListener {
                 showCountdownDebugDialog()
                 true
-            } else {
-                false
             }
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
