@@ -30,12 +30,13 @@ private class WidgetFactory(
         }
         items = when (mode) {
             Mode.WEEK -> WidgetData.groupByDay(
-                AppCore.courses.displayedWeekCourses(semester, currentWeek(semester))
+                AppCore.courses.displayedWeekCourses(semester, currentWeek(semester)),
+                AppCore.exams.all(), AppCore.courses.weekDates(semester, currentWeek(semester))
             )
             Mode.UPCOMING -> WidgetData.upcoming(
                 AppCore.courses.displayedDatedCourses(),
                 LocalDate.now(ZoneId.of("Asia/Shanghai")),
-                System.currentTimeMillis()
+                System.currentTimeMillis(), AppCore.exams.all()
             )
         }
     }

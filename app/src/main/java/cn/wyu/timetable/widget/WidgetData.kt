@@ -1,6 +1,8 @@
 package cn.wyu.timetable.widget
 
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.net.TimetableParser
 import java.time.LocalDate
@@ -42,27 +44,31 @@ object WidgetData {
     }
 
     /** 按星期分组本周课程。 */
-    fun groupByDay(courses: List<StoredCourse>): List<Item> {
+    fun groupByDay(courses: List<StoredCourse>, exams: List<Exam> = emptyList(),
+                   weekDates: Map<Int, String> = emptyMap()): List<Item> {
         val out = mutableListOf<Item>()
         (1..7).forEach { day ->
-            val rows = courses.filter { it.dayOfWeek == day }
-                .sortedBy { it.periodStart }
+            val rows = courses.filter { it.dayOfWeek == day }.map { course ->
+                course.startTime to Item.CourseRow(
+                    time = "${course.periodStart}-${course.periodEnd}节", name = course.name,
+                    location = course.location, clockRange = courseClockRange(course))
+            } + exams.filter { it.date == weekDates[day] }.map { exam ->
+                exam.startTime to Item.CourseRow(
+                    time = if (exam.deferred) "缓考" else "考试", name = exam.name,
+                    location = listOf(exam.location, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
+                        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
+                    clockRange = "${exam.startTime}-${exam.endTime}")
+            }
             if (rows.isEmpty()) return@forEach
             out += Item.Header(dayNames[day - 1])
-            rows.forEach { course ->
-                out += Item.CourseRow(
-                    time = "${course.periodStart}–${course.periodEnd}节",
-                    name = course.name,
-                    location = course.location,
-                    clockRange = courseClockRange(course)
-                )
-            }
+            out += rows.sortedBy { it.first }.map { it.second }
         }
         return out
     }
 
     /** 获取今天和明天尚未下课的课程。 */
-    fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long): List<Item> {
+    fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
+                 exams: List<Exam> = emptyList()): List<Item> {
         val out = mutableListOf<Item>()
         listOf(today to "今天", today.plusDays(1) to "明天").forEach { (date, label) ->
             val rows = courses.filter { it.date == date.toString() }
@@ -73,15 +79,21 @@ object WidgetData {
                     if (end > nowMillis) Triple(start, end, course) else null
                 }
                 .sortedBy { it.first }
-            if (rows.isEmpty()) return@forEach
-            out += Item.Header(label)
-            rows.forEach { (start, _, course) ->
-                out += Item.CourseRow(
-                    time = LiveNotificationManager.formatTime(start),
-                    name = course.name,
-                    location = course.location
-                )
+            val examRows = exams.filter { it.date == date.toString() }.mapNotNull { exam ->
+                val event = AgendaEvent.from(exam) ?: return@mapNotNull null
+                if (event.end <= nowMillis) return@mapNotNull null
+                event.start to Item.CourseRow(
+                    time = if (exam.deferred) "缓考 ${exam.startTime}" else "考试 ${exam.startTime}",
+                    name = exam.name, location = listOf(exam.location,
+                        exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
+                        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "))
             }
+            if (rows.isEmpty() && examRows.isEmpty()) return@forEach
+            out += Item.Header(label)
+            out += (rows.map { (start, _, course) ->
+                start to Item.CourseRow(time = LiveNotificationManager.formatTime(start),
+                    name = course.name, location = course.location)
+            } + examRows).sortedBy { it.first }.map { it.second }
         }
         return out
     }

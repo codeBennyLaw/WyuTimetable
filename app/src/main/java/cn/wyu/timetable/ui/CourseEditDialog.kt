@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.sync.CourseKeys
 
 /** 液态玻璃课程新增和编辑弹窗。 */
@@ -81,7 +82,11 @@ object CourseEditDialog {
         val end = field("结束节次", (existing?.periodEnd ?: presetPeriod).takeIf { it > 0 }?.toString().orEmpty(),
             numeric = true, host = endHost)
         // 课序号由教务接口提供，仅展示，不允许手动修改。
-        readOnlyField("课序号", existing?.courseSequence.orEmpty())
+        readOnlyField("课序号", existing?.let {
+            TimetableParser.courseSequenceForWeek(it.courseSequence,
+                runCatching { org.json.JSONObject(it.raw).opt("zc") }.getOrNull()
+                    ?.let(TimetableParser::parseWeekSet).orEmpty(), it.week)
+        }.orEmpty())
         val courseType = field("课程大类", existing?.courseType.orEmpty())
         val assessment = field("考核方式", existing?.assessmentMethod.orEmpty())
         val retake = CheckBox(context).apply {

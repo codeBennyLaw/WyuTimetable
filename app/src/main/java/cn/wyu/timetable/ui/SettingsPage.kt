@@ -125,8 +125,15 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private val reminderEnabled = GlassSwitch(context, "开启上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
     private val reminderLabel = TextView(context).apply { textSize = 13f }
-    private val liveEnabled = GlassSwitch(context, "开启上课提醒")
-    private val liveEndEnabled = GlassSwitch(context, "开启下课提醒")
+    private val liveEnabled = GlassSwitch(context, "上课提醒")
+    private val liveEndEnabled = GlassSwitch(context, "下课提醒")
+    private val examEnabled = GlassSwitch(context, "考试提醒")
+    private val examLeadLabel = TextView(context).apply { textSize = 13f }
+    private val examLeadSlider = GlassSeekBar(context).apply {
+        max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
+    }
+    private val examDurationLabel = TextView(context).apply { textSize = 13f }
+    private val examDurationSlider = GlassSeekBar(context).apply { max = 1 }
     private val liveLeadLabel = TextView(context).apply { textSize = 13f }
     private val liveLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
@@ -143,7 +150,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         visibility = View.GONE
     }
     private val restoreLiveButton = Button(context).apply {
-        text = "恢复本节课实时提醒"
+        text = "恢复本节课胶囊"
         textSize = 13f
     }
     private val promotedSettingsButton = Button(context).apply {
@@ -207,7 +214,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                             ?: emptyList()
                         if (result.isFailure) {
                             showSemesterStatus("扫描学期失败：${result.exceptionOrNull()?.message ?: "请检查登录状态"}")
-                        } else if (AppCore.syncEngine.syncAllSemesters(semesters, replaceLocal = true)) {
+                        } else if (AppCore.syncEngine.syncAllSemesters(semesters,
+                                replaceLocal = true, refreshExams = true)) {
                             showSemesterStatus("已发现 ${semesters.size} 个学期，准备覆盖刷新…")
                         } else {
                             showSemesterStatus("没有可刷新的学期")
@@ -234,9 +242,18 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(liveDurationSlider)
             content.addView(liveEndEnabled)
             content.addView(restoreLiveButton)
+            content.addView(examEnabled)
+            content.addView(examLeadLabel)
+            content.addView(examLeadSlider)
+            content.addView(examDurationLabel)
+            content.addView(examDurationSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
         }
         listOf(promotedSettingsButton, exactAlarmButton).forEach(::spaceLiveAction)
+        (examEnabled.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.topMargin = Glass.dp(context, 20)
+            examEnabled.layoutParams = it
+        }
         card("外观") { card ->
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
@@ -281,11 +298,16 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         reminderSlider.progress = AppCore.prefs.reminderMinutes - PrefsRepository.MIN_LEAD
         liveEnabled.isChecked = AppCore.prefs.liveNotificationEnabled
         liveEndEnabled.isChecked = AppCore.prefs.liveEndNotificationEnabled
+        examEnabled.isChecked = AppCore.prefs.liveExamNotificationEnabled
+        examLeadSlider.progress = AppCore.prefs.liveExamLeadMinutes - PrefsRepository.MIN_LEAD
+        examDurationSlider.max = AppCore.prefs.liveExamLeadMinutes - 1
+        examDurationSlider.progress = AppCore.prefs.liveExamDurationMinutes - 1
         liveLeadSlider.progress = AppCore.prefs.liveLeadMinutes - PrefsRepository.MIN_LEAD
         liveDurationSlider.max = AppCore.prefs.liveLeadMinutes - 1
         liveDurationSlider.progress = AppCore.prefs.liveDurationMinutes - 1
         updateReminderLabel()
         updateLiveLabels()
+        updateExamLabels()
         updateLiveCapability()
         promotedSettingsButton.setOnClickListener {
             LiveNotificationManager.openPromotedNotificationSettings(context)
@@ -305,6 +327,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         // 修改提前时间时同步限制持续时长。
         liveLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
         liveDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
+        examLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
+        examDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
         updateSliderAvailability()
         reminderEnabled.setOnCheckedChangeListener { button, checked ->
             if (checked && !notificationsAllowed()) {
@@ -332,6 +356,16 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 requestNotificationPermission?.invoke { liveEndEnabled.isChecked = true }
             } else {
                 AppCore.prefs.liveEndNotificationEnabled = checked
+                onDataChanged?.invoke()
+            }
+        }
+        examEnabled.setOnCheckedChangeListener { button, checked ->
+            if (checked && !notificationsAllowed()) {
+                button.isChecked = false
+                requestNotificationPermission?.invoke { examEnabled.isChecked = true }
+            } else {
+                AppCore.prefs.liveExamNotificationEnabled = checked
+                updateSliderAvailability()
                 onDataChanged?.invoke()
             }
         }
@@ -823,6 +857,20 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         val liveEnabledState = liveEnabled.isChecked
         liveLeadSlider.setSliderEnabled(liveEnabledState)
         liveDurationSlider.setSliderEnabled(liveEnabledState)
+        examLeadSlider.setSliderEnabled(examEnabled.isChecked)
+        examDurationSlider.setSliderEnabled(examEnabled.isChecked)
+    }
+
+    private fun updateExamLabels() {
+        val prefs = AppCore.prefs
+        val lead = examLeadSlider.progress + PrefsRepository.MIN_LEAD
+        prefs.liveExamLeadMinutes = lead
+        examLeadLabel.text = "考试前 $lead 分钟开始显示"
+        examDurationSlider.max = lead - 1
+        val duration = (examDurationSlider.progress + 1).coerceIn(1, lead)
+        prefs.liveExamDurationMinutes = duration
+        examDurationLabel.text = "显示 $duration 分钟后关闭" +
+            if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
     }
 
     private fun notificationsAllowed(): Boolean = android.os.Build.VERSION.SDK_INT < 33 ||
@@ -976,7 +1024,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 semesterRefreshButtons += this
                 Widgets.styleButton(this)
                 setOnClickListener {
-                    if (AppCore.syncEngine.syncSemester(info.code, info.label, replaceLocal = true)) {
+                    if (AppCore.syncEngine.syncSemester(info.code, info.label,
+                            replaceLocal = true, refreshExams = true)) {
                         showSemesterStatus("开始同步 ${info.label.ifBlank { info.code }}…")
                         updateSyncControls()
                     }
