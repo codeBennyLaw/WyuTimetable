@@ -35,11 +35,26 @@ object AgendaCountdown {
     data class Result(val label: String, val remaining: Long, val active: Boolean)
 
     fun select(events: List<AgendaEvent>, now: Long): Result? {
-        val current = events.filter { it.start <= now && it.end > now }
-            .minWithOrNull(compareByDescending<AgendaEvent> { it.exam }.thenBy { it.end })
-        if (current != null) return Result(if (current.exam) "距离考试结束" else "距离这次下课", current.end - now, true)
-        val next = events.filter { it.start > now }
-            .minWithOrNull(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam }) ?: return null
-        return Result(if (next.exam) "距离考试开始" else "距离下一次上课", next.start - now, false)
+        val current = current(events, now)
+        if (current != null) return endResult(current, now)
+        return selectNext(events, now)
     }
+
+    fun selectEnd(events: List<AgendaEvent>, now: Long): Result? =
+        (current(events, now) ?: next(events, now))?.let { endResult(it, now) }
+
+    fun selectNext(events: List<AgendaEvent>, now: Long): Result? = next(events, now)?.let {
+        Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
+    }
+
+    private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? =
+        events.filter { it.start <= now && it.end > now }
+            .minWithOrNull(compareByDescending<AgendaEvent> { it.exam }.thenBy { it.end })
+
+    private fun next(events: List<AgendaEvent>, now: Long): AgendaEvent? =
+        events.filter { it.start > now }
+            .minWithOrNull(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+
+    private fun endResult(event: AgendaEvent, now: Long): Result =
+        Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)
 }

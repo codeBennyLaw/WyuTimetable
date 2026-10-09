@@ -49,5 +49,9 @@ class ExamAgendaTest {
         assertEquals("距离考试结束", AgendaCountdown.select(listOf(course, exam), 3000)?.label)
         assertEquals("距离考试开始", AgendaCountdown.select(listOf(course.copy(start = 2000), exam), 1000)?.label)
         assertEquals("距离这次下课", AgendaCountdown.select(listOf(course, exam), 7000)?.label)
+        assertEquals("距离考试结束", AgendaCountdown.selectEnd(listOf(course, exam), 3000)?.label)
+        assertEquals(3000L, AgendaCountdown.selectEnd(listOf(course, exam), 3000)?.remaining)
+        assertEquals("距离考试开始", AgendaCountdown.selectNext(listOf(course, exam), 1000)?.label)
+        assertNull(AgendaCountdown.selectNext(listOf(course, exam), 3000))
     }
 }

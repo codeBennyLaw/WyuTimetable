@@ -50,9 +50,11 @@ class SyncEngine {
     val isRunning: Boolean get() = admission.isRunning
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
-    fun syncSemester(code: String, label: String, replaceLocal: Boolean = false): Boolean = enqueue {
+    fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
+        refreshExams: Boolean = false): Boolean = enqueue {
         try {
             val message = run(code, label, replaceLocal) { stage -> main.post { listener?.onProgress(stage) } }
+            if (refreshExams) refreshSemesterExams(code)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
@@ -67,7 +69,8 @@ class SyncEngine {
     }
 
     /** 只同步指定学期，网络和数据库操作共用一个工作线程。 */
-    fun syncAllSemesters(semesters: List<SemesterInfo>, replaceLocal: Boolean = false): Boolean {
+    fun syncAllSemesters(semesters: List<SemesterInfo>, replaceLocal: Boolean = false,
+        refreshExams: Boolean = false): Boolean {
         val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
         if (targets.isEmpty()) return false
         return enqueue {
@@ -79,10 +82,12 @@ class SyncEngine {
                 },
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
-                run(target.code, target.label, replaceLocal) { stage ->
+                val message = run(target.code, target.label, replaceLocal) { stage ->
                     val message = prefix + stage
                     main.post { listener?.onProgress(message) }
                 }
+                if (refreshExams) refreshSemesterExams(target.code)
+                message
             }
             val username = if (summary.sessionExpired) AppCore.account.get()?.username.orEmpty() else ""
             if (summary.succeeded.isNotEmpty()) notifyHook {
@@ -131,6 +136,11 @@ class SyncEngine {
         } catch (error: Exception) {
             Log.w("WyuTimetable", "Post-sync UI refresh failed", error)
         }
+    }
+
+    private fun refreshSemesterExams(code: String) {
+        val exams = AppCore.apiClient().fetchExams(code)
+        AppCore.exams.replace(code, exams)
     }
 
     private fun scheduleSnapshot(code: String): List<List<String>> =
