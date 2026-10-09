@@ -207,7 +207,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                             ?: emptyList()
                         if (result.isFailure) {
                             showSemesterStatus("扫描学期失败：${result.exceptionOrNull()?.message ?: "请检查登录状态"}")
-                        } else if (AppCore.syncEngine.syncAllSemesters(semesters, replaceLocal = true)) {
+                        } else if (AppCore.syncEngine.syncAllSemesters(semesters,
+                                replaceLocal = true, refreshExams = true)) {
                             showSemesterStatus("已发现 ${semesters.size} 个学期，准备覆盖刷新…")
                         } else {
                             showSemesterStatus("没有可刷新的学期")
@@ -976,7 +977,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 semesterRefreshButtons += this
                 Widgets.styleButton(this)
                 setOnClickListener {
-                    if (AppCore.syncEngine.syncSemester(info.code, info.label, replaceLocal = true)) {
+                    if (AppCore.syncEngine.syncSemester(info.code, info.label,
+                            replaceLocal = true, refreshExams = true)) {
                         showSemesterStatus("开始同步 ${info.label.ifBlank { info.code }}…")
                         updateSyncControls()
                     }

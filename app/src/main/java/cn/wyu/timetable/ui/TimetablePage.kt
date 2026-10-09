@@ -300,7 +300,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, Glass.dp(context, 18), Glass.dp(context, 64))
+            setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 64))
         })
         // 与底栏使用相同底部偏移。
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
@@ -544,7 +544,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         lastBottomInset = bottomInset
         fabHolder.updateLayoutParams<LayoutParams> {
             gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, Glass.dp(context, 18), bottomInset + Glass.dp(context, 10))
+            setMargins(0, 0, Glass.dp(context, 12), bottomInset + Glass.dp(context, 10))
         }
         // 在滚动内容中预留底栏区域。
         if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)

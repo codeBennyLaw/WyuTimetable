@@ -1,7 +1,8 @@
 package cn.wyu.timetable.ui
 
-import android.content.Context
 import android.app.DatePickerDialog
+import android.app.Activity
+import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -10,11 +11,12 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
@@ -27,6 +29,11 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 class AgendaPage(context: Context) : FrameLayout(context) {
+    private enum class CountdownMode(val label: String) {
+        REAL("跟随真实课表"), FORCE_CLASS_END("距离这次下课"),
+        FORCE_NEXT_START("距离下一次上课"), FORCE_HOLIDAY("恭喜放假啦！")
+    }
+
     private val zone = ZoneId.of("Asia/Shanghai")
     private val theme = ThemePalette(context)
     private val executor = Executors.newSingleThreadExecutor()
@@ -36,41 +43,81 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var day = LocalDate.now(zone)
     private var running = false
     private var nextBoundary = Long.MAX_VALUE
-    private var renderedDate = day
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
         android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
     private var toneFromNight = toneNight
-    private var downX = 0f
-    private var downY = 0f
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val countdown = text(15, R.color.countdown_next).apply {
-        minHeight = Glass.dp(context, 68)
-        gravity = Gravity.CENTER_VERTICAL
+    private var countdownMode = CountdownMode.REAL
+    private var emptyNextDeadline = 0L
+    private val countdown = text(12, R.color.countdown_next).apply {
+        minHeight = Glass.dp(context, 48)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTypeface(typeface, Typeface.BOLD)
-        setPadding(Glass.dp(context, 20), Glass.dp(context, 12), Glass.dp(context, 20), Glass.dp(context, 12))
+        maxLines = 2
+        includeFontPadding = false
+        isSoundEffectsEnabled = false
+        contentDescription = "课程与考试倒计时"
+        if (BuildConfig.DEBUG) setOnLongClickListener { showCountdownDebugDialog(); true }
     }
-    private val date = text(22, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val date = text(19, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val fabHolder = FrameLayout(context).apply { visibility = GONE }
+    private val fab = Glass.circle(context, 60)
+    private var fabShown = false
     private val today = text(14, R.color.accent).apply {
         text = "今天"
-        minWidth = Glass.dp(context, 48)
-        minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER
-        setOnClickListener { selectDay(LocalDate.now(zone)) }
-    }
-    private val previous = text(22, R.color.accent).apply {
-        text = "‹"; contentDescription = "前一天"
-        gravity = Gravity.CENTER; minWidth = Glass.dp(context, 48); minHeight = Glass.dp(context, 48)
-        setOnClickListener { selectDay(day.minusDays(1)) }
-    }
-    private val next = text(22, R.color.accent).apply {
-        text = "›"; contentDescription = "后一天"
-        gravity = Gravity.CENTER; minWidth = Glass.dp(context, 48); minHeight = Glass.dp(context, 48)
-        setOnClickListener { selectDay(day.plusDays(1)) }
     }
     private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val scroll = AppScrollView(context)
+    private val scroll = object : AppScrollView(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var swiping = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x; downY = event.y; swiping = false
+                    animate().cancel()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    if (!swiping && abs(dx) > touchSlop && abs(dx) > abs(event.y - downY) * 1.3f) {
+                        swiping = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
+                    }
+                }
+            }
+            return swiping || super.onInterceptTouchEvent(event)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!swiping) return super.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> translationX = (event.x - downX).coerceIn(-width.toFloat(), width.toFloat())
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    if (abs(dx) > maxOf(touchSlop * 5f, width * 0.16f)) {
+                        val direction = if (dx < 0f) 1L else -1L
+                        animate().translationX(if (dx < 0f) -width.toFloat() else width.toFloat())
+                            .setDuration(140L).withEndAction {
+                                selectDay(day.plusDays(direction))
+                                translationX = -direction * width.toFloat()
+                                animate().translationX(0f).setDuration(180L).start()
+                            }.start()
+                    } else animate().translationX(0f).setDuration(180L).start()
+                    swiping = false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swiping = false
+                    animate().translationX(0f).setDuration(180L).start()
+                }
+            }
+            return true
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
@@ -93,39 +140,48 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 10))
         }
-        header.addView(previous)
         header.addView(date, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         date.setOnClickListener {
             DatePickerDialog(context, { _, year, month, selected ->
                 selectDay(LocalDate.of(year, month + 1, selected))
             }, day.year, day.monthValue - 1, day.dayOfMonth).show()
         }
-        header.addView(next)
-        header.addView(today)
+        header.addView(countdown, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         column.addView(header)
-        column.addView(countdown, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         column.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        scroll.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y }
-                MotionEvent.ACTION_UP -> {
-                    val dx = event.x - downX
-                    if (abs(dx) > touchSlop * 5 && abs(dx) > abs(event.y - downY) * 1.3f) {
-                        selectDay(day.plusDays(if (dx < 0) 1 else -1))
-                        return@setOnTouchListener true
-                    }
-                }
+        val fabSize = Glass.dp(context, 60)
+        addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 10))
+        })
+        fabHolder.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize))
+        fab.addView(today, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        clipChildren = false
+        fabHolder.clipChildren = false
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
+            if (!Glass.isNight(context)) {
+                it.setTintColorRed(0.92f)
+                it.setTintColorGreen(0.95f)
+                it.setTintColorBlue(1f)
+                it.setTintAlpha(0.035f)
+                it.setSurfaceAlpha(0.60f)
             }
-            false
         }
+        AnchoredTouch.install(fab, cornerDp = 30)
+        fab.setOnClickListener { selectDay(LocalDate.now(zone)) }
+        Glass.bind(fab, column)
         render()
     }
 
     fun alignWithDock(bottomInset: Int) {
         scroll.setPadding(0, 0, 0, Glass.dp(context, 84) + bottomInset)
         scroll.clipToPadding = false
+        (fabHolder.layoutParams as? LayoutParams)?.let {
+            it.bottomMargin = bottomInset + Glass.dp(context, 10)
+            fabHolder.layoutParams = it
+        }
     }
 
     fun refresh() {
@@ -156,27 +212,95 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         render()
     }
 
+    private fun showTodayButton(show: Boolean) {
+        if (fabShown == show) return
+        fabShown = show
+        fabHolder.animate().cancel()
+        if (show) {
+            fabHolder.visibility = VISIBLE
+            fabHolder.alpha = 0f
+            fabHolder.scaleX = 0.76f
+            fabHolder.scaleY = 0.76f
+            fabHolder.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(250L).setInterpolator(OvershootInterpolator(1.35f)).start()
+        } else {
+            fabHolder.animate().alpha(0f).scaleX(0.76f).scaleY(0.76f)
+                .setDuration(190L).withEndAction { fabHolder.visibility = GONE }.start()
+        }
+    }
+
     private fun render() {
         date.text = "${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
-        today.visibility = if (day == LocalDate.now(zone)) GONE else VISIBLE
+        showTodayButton(day != LocalDate.now(zone))
         updateCountdown()
         renderList()
     }
 
     private fun updateCountdown() {
-        val selection = AgendaCountdown.select(events, System.currentTimeMillis())
-        countdown.text = if (selection == null) "暂无后续课程或考试" else {
+        val now = System.currentTimeMillis()
+        val selection = when (countdownMode) {
+            CountdownMode.REAL -> AgendaCountdown.select(events, now)
+            CountdownMode.FORCE_CLASS_END -> AgendaCountdown.selectEnd(events, now)
+            CountdownMode.FORCE_NEXT_START -> AgendaCountdown.selectNext(events, now)?.also {
+                emptyNextDeadline = 0L
+            } ?: run {
+                    if (emptyNextDeadline <= now) emptyNextDeadline = now + 60_000L
+                    AgendaCountdown.Result("距离下一次上课", emptyNextDeadline - now, false)
+                }
+            CountdownMode.FORCE_HOLIDAY -> null
+        }
+        if (countdownMode != CountdownMode.FORCE_NEXT_START) emptyNextDeadline = 0L
+        countdown.text = if (countdownMode == CountdownMode.FORCE_HOLIDAY) "恭喜放假啦！"
+        else if (selection == null) "暂无后续课程或考试" else {
             val seconds = (selection.remaining + 999) / 1_000
             val days = seconds / 86_400
             val clock = "%02d:%02d:%02d".format((seconds % 86_400) / 3_600, (seconds % 3_600) / 60, seconds % 60)
-            "${selection.label}  ${if (days > 0) "${days}天 " else ""}$clock"
+            "${selection.label}\n${if (days > 0) "${days}天 " else ""}$clock"
         }
-        countdown.tag = if (selection?.active == true) R.color.countdown_live else R.color.countdown_next
+        countdown.contentDescription = countdown.text.toString().replace('\n', '，')
+        countdown.tag = when {
+            countdownMode == CountdownMode.FORCE_HOLIDAY -> R.color.countdown_holiday
+            selection?.active == true -> R.color.countdown_live
+            else -> R.color.countdown_next
+        }
         countdown.setTextColor(theme.color(countdown.tag as Int, toneFraction, toneFromNight, toneNight))
     }
 
+    private fun showCountdownDebugDialog() {
+        if (!BuildConfig.DEBUG) return
+        val activity = context as? Activity ?: return
+        var pending = countdownMode
+        val rows = mutableListOf<TextView>()
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun refreshRows() {
+            rows.forEachIndexed { index, row ->
+                val selected = CountdownMode.values()[index] == pending
+                row.setTextColor(theme.color(if (selected) R.color.accent else R.color.on_surface,
+                    toneFraction, toneFromNight, toneNight))
+                row.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                row.setBackgroundResource(if (selected) R.drawable.glass_button else R.drawable.glass_row)
+            }
+        }
+        CountdownMode.values().forEach { mode ->
+            val row = TextView(context).apply {
+                text = mode.label
+                textSize = 15f
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = Glass.dp(context, 48)
+                setPadding(Glass.dp(context, 14), Glass.dp(context, 10), Glass.dp(context, 14), Glass.dp(context, 10))
+                setOnClickListener { pending = mode; refreshRows() }
+            }
+            rows += row
+            content.addView(row)
+        }
+        refreshRows()
+        GlassDialog.show(activity, "倒计时调试", content = content,
+            positive = "确认", onPositive = { countdownMode = pending; emptyNextDeadline = 0L; updateCountdown() },
+            negative = "取消", neutral = "恢复",
+            onNeutral = { countdownMode = CountdownMode.REAL; emptyNextDeadline = 0L; updateCountdown() })
+    }
+
     private fun renderList() {
-        renderedDate = day
         val now = System.currentTimeMillis()
         nextBoundary = events.filter { it.date == day.toString() }
             .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
@@ -240,11 +364,25 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             if (view is android.view.ViewGroup) (0 until view.childCount).forEach { recolor(view.getChildAt(it)) }
         }
         recolor(this)
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            val night = (if (fromNight) 1f - fraction else 0f) + (if (toNight) fraction else 0f)
+            it.setTintColorRed(0.92f - 0.10f * night)
+            it.setTintColorGreen(0.95f - 0.09f * night)
+            it.setTintColorBlue(1f - 0.06f * night)
+            it.setTintAlpha(0.035f + 0.055f * night)
+            it.setSurfaceAlpha(0.60f + 0.08f * night)
+        }
         scroll.rethemeScrollbar(theme.color(R.color.scrollbar_thumb, fraction, fromNight, toNight))
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); running = true; refresh(); tick.run() }
-    override fun onDetachedFromWindow() { running = false; timer.removeCallbacks(tick); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() {
+        running = false
+        timer.removeCallbacks(tick)
+        scroll.animate().cancel()
+        scroll.translationX = 0f
+        super.onDetachedFromWindow()
+    }
     fun onHostResume() { if (isAttachedToWindow) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
 }

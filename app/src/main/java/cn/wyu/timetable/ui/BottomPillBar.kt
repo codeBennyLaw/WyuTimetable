@@ -89,6 +89,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
             val label = TextView(context).apply {
                 text = when (tab) { Tab.TIMETABLE -> "课表"; Tab.AGENDA -> "日程"; Tab.SETTINGS -> "设置" }
                 textSize = 15f
+                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM)
                 gravity = Gravity.CENTER
                 isClickable = false
             }
@@ -284,7 +285,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         updateCapsuleGeometry()
     }
 
-    /** 按两个标签宽度测量底栏。 */
+    /** 按标签宽度测量底栏。 */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val height = MeasureSpec.getSize(heightMeasureSpec)
             .takeIf { MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED }
@@ -307,7 +308,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         if (width <= 0 || height <= 0) return
             // 液滴接近标签宽度，保持大液滴视觉。
         val capsuleWidth = minOf(Glass.dp(context, 78), tabWidth - Glass.dp(context, 6))
-            .coerceAtLeast(Glass.dp(context, 60))
+            .coerceAtLeast(Glass.dp(context, 44))
         val params = capsule.layoutParams
         if (params != null && params.width != capsuleWidth) {
             params.width = capsuleWidth
@@ -490,7 +491,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         const val DOCK_HEIGHT_DP = 52
 
         /** 单个标签宽度。 */
-        const val TAB_WIDTH_DP = 88
+        const val TAB_WIDTH_DP = 52
 
         /** 液滴高度。 */
         const val CAPSULE_HEIGHT_DP = 58
