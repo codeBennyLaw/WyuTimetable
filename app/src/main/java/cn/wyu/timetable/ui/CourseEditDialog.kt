@@ -82,10 +82,13 @@ object CourseEditDialog {
         val end = field("结束节次", (existing?.periodEnd ?: presetPeriod).takeIf { it > 0 }?.toString().orEmpty(),
             numeric = true, host = endHost)
         // 课序号由教务接口提供，仅展示，不允许手动修改。
-        readOnlyField("课序号", existing?.let {
-            TimetableParser.courseSequenceForWeek(it.courseSequence,
-                runCatching { org.json.JSONObject(it.raw).opt("zc") }.getOrNull()
-                    ?.let(TimetableParser::parseWeekSet).orEmpty(), it.week)
+        readOnlyField("课序号", existing?.let { course ->
+            val row = runCatching { org.json.JSONObject(course.raw) }.getOrNull()
+            val weeks = row?.opt("zc")?.let(TimetableParser::parseWeekSet).orEmpty()
+            val rawSequence = row?.let(TimetableParser::courseSequence).orEmpty()
+            if (weeks.isNotEmpty() && rawSequence.isNotBlank())
+                TimetableParser.courseSequenceForWeek(rawSequence, weeks, course.week)
+            else TimetableParser.courseSequenceForWeek(course.courseSequence, weeks, course.week)
         }.orEmpty())
         val courseType = field("课程大类", existing?.courseType.orEmpty())
         val assessment = field("考核方式", existing?.assessmentMethod.orEmpty())

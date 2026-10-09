@@ -7,8 +7,14 @@ import java.time.ZoneId
 
 data class AgendaEvent(
     val date: String, val title: String, val location: String, val start: Long, val end: Long,
-    val exam: Boolean, val deferred: Boolean = false, val seat: String = ""
+    val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
+    val swapped: Boolean = false, val retake: Boolean = false
 ) {
+    val labels: List<String> get() = listOfNotNull(
+        if (exam) "考试" else "课程",
+        "调课".takeIf { swapped }, "重修".takeIf { retake }, "缓考".takeIf { deferred }
+    )
+
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")
         private fun millis(date: String, time: String): Long? = runCatching {
@@ -19,7 +25,8 @@ data class AgendaEvent(
         fun from(course: StoredCourse): AgendaEvent? {
             val start = millis(course.date, course.startTime) ?: return null
             val end = millis(course.date, course.endTime) ?: return null
-            return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end, false) else null
+            return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end,
+                false, swapped = course.isSwapped, retake = course.isRetake) else null
         }
 
         fun from(exam: Exam): AgendaEvent? {

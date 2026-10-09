@@ -455,7 +455,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(time)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(time)
                 section.addView(text(14, tone).apply {
-                    text = "$start-$end  ${if (event.exam) if (event.deferred) "缓考" else "考试" else "课程"}"
+                    text = "$start-$end  ${event.labels.joinToString(" · ")}"
                 })
                 section.addView(text(17, R.color.on_surface).apply {
                     text = event.title

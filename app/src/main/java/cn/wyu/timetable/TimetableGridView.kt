@@ -113,6 +113,10 @@ class TimetableGridView(context: Context) : View(context) {
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
     private val days = listOf("一", "二", "三", "四", "五", "六", "日")
 
+    fun headerDayAt(x: Float): Int? = if (x >= labelWidth && x < width) {
+        ((x - labelWidth) / dayWidth).toInt().plus(1).takeIf { it in 1..7 }
+    } else null
+
     init {
         reloadColors()
     }
