@@ -491,7 +491,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         const val DOCK_HEIGHT_DP = 52
 
         /** 单个标签宽度。 */
-        const val TAB_WIDTH_DP = 68
+        const val TAB_WIDTH_DP = 72
 
         /** 液滴高度。 */
         const val CAPSULE_HEIGHT_DP = 58

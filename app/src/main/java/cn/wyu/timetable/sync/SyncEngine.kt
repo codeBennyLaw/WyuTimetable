@@ -252,7 +252,7 @@ class SyncEngine {
                     dayOfWeek = course.dayOfWeek, periodStart = course.periodStart,
                     periodEnd = course.periodEnd, periods = course.periods,
                     name = course.name, courseType = course.courseType,
-                    courseSequence = course.courseSequence, isRetake = course.isRetake,
+                    courseSequence = course.sequenceForWeek(week), isRetake = course.isRetake,
                     assessmentMethod = course.assessmentMethod,
                     teacher = course.teacher, location = course.location,
                     date = date, startTime = course.startTime, endTime = course.endTime,
