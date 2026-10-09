@@ -189,6 +189,20 @@ object TimetableParser {
     internal fun courseSequence(row: JSONObject): String =
         firstJsonText(row, "kxh", "kcxh", "courseSequence", "course_sequence", "kxhmc")
 
+    /** 批量接口的一行可能覆盖多周，按教学周取当前课次的序号。 */
+    fun courseSequenceForWeek(value: String, weeks: Set<Int>, week: Int): String {
+        val sequence = value.trim()
+        val array = if (sequence.startsWith("[")) runCatching { JSONArray(sequence) }.getOrNull() else null
+        val delimited = sequence.split(Regex("[,，、;；/]+"))
+        val parts = if (array != null) (0 until array.length()).map { array.optString(it).trim() }
+            else if (delimited.size > 1) delimited.map(String::trim)
+            else sequence.split(Regex("\\s+"))
+                .takeIf { it.size > 1 && it.all { part -> part.toIntOrNull() != null } }
+                ?: return sequence
+        val index = weeks.sorted().indexOf(week)
+        return if (index >= 0 && parts.size == weeks.size) parts[index] else ""
+    }
+
     internal fun isRetake(row: JSONObject): Boolean {
         val flag = firstJsonText(row, "sfcx", "cxbj", "sfck", "isRetake", "retake", "cx")
         val selection = firstJsonText(row, "xzfsmc", "xkfsmc", "xzfs", "xkfs", "selectionMethod")
@@ -263,6 +277,7 @@ data class BulkCourse(
     val assessmentMethod: String = ""
 ) {
     val periods: Set<Int> get() = (periodStart..periodEnd).toSet()
+    fun sequenceForWeek(week: Int): String = TimetableParser.courseSequenceForWeek(courseSequence, weeks, week)
 }
 
 /** 解析批量课表接口返回的全部课程。 */

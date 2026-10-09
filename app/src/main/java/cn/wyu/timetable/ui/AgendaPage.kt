@@ -1,6 +1,5 @@
 package cn.wyu.timetable.ui
 
-import android.app.DatePickerDialog
 import android.app.Activity
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -18,6 +17,7 @@ import android.view.animation.OvershootInterpolator
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.DatePicker
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.AppCore
@@ -77,31 +77,26 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         text = "今天"
         gravity = Gravity.CENTER
     }
+    private val title = text(19, R.color.on_surface).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER_VERTICAL
+        minHeight = Glass.dp(context, 48)
+        setOnClickListener { showDatePicker() }
+    }
+    private val header = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = Glass.dp(context, 72)
+        setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 20), Glass.dp(context, 10))
+        addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(countdown, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+    }
     private inner class DayPane : LinearLayout(context) {
-        val title = text(19, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
         val list = LinearLayout(context).apply { orientation = VERTICAL }
         val scroll = AppScrollView(context)
         init {
             orientation = VERTICAL
-            val header = LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = Glass.dp(context, 72)
-                setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 20), Glass.dp(context, 10))
-            }
-            header.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            title.setOnClickListener {
-                DatePickerDialog(context, { _, year, month, selected ->
-                    selectDay(LocalDate.of(year, month + 1, selected))
-                }, day.year, day.monthValue - 1, day.dayOfMonth).show()
-            }
-            addView(header)
             scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-        fun showCountdown() {
-            (countdown.parent as? android.view.ViewGroup)?.removeView(countdown)
-            (getChildAt(0) as LinearLayout).addView(countdown,
-                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         }
     }
     private val panes = Array(3) { DayPane() }
@@ -222,8 +217,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     init {
-        panes[1].showCountdown()
-        addView(pager, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        content.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -282,11 +279,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
-    private fun selectDay(selected: LocalDate) {
-        pager.stop()
-        day = selected
-        panes[1].scroll.scrollTo(0, 0)
-        render()
+    private fun showDatePicker() {
+        val activity = context as? Activity ?: return
+        val picker = DatePicker(context).apply { updateDate(day.year, day.monthValue - 1, day.dayOfMonth) }
+        GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
+            pager.jumpTo(LocalDate.of(picker.year, picker.month + 1, picker.dayOfMonth))
+        })
     }
 
     private fun showTodayButton(show: Boolean) {
@@ -346,6 +344,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun render() {
+        title.text = "${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending
@@ -425,7 +424,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun renderPane(pane: DayPane, selected: LocalDate) {
-        pane.title.text = "${selected.monthValue}月${selected.dayOfMonth}日 · ${selected.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
         val list = pane.list
         val now = System.currentTimeMillis()
         if (selected == day) nextBoundary = events.filter { it.date == selected.toString() }
