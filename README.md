@@ -27,6 +27,13 @@
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
 - **改完课程，桌面组件还是旧内容。** 数据变化经 `MainActivity.scheduleDataRefresh()` 分发给课表、提醒和组件；组件由 `WidgetUpdater.updateAll()` 统一刷新，避免只更新应用内卡片。
 
+## 2.8.0（待合并）
+
+- 新增日程页，按日期查看课程、考试及缓考；倒计时移至日程页，课表表头标记考试日期。
+- 冷启动比对考试安排，更新前先提示；同步失败时保留本地考试。
+- 桌面组件展示考试安排，并在考试开始和结束时刷新。
+- 解决课表页顶部周数与倒计时文字重叠的问题。
+
 ## 2.7.1
 
 - 修复左上角周数区域的点击和按下背景覆盖中间倒计时的问题。
@@ -47,7 +54,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-7-1.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-8-0.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 
