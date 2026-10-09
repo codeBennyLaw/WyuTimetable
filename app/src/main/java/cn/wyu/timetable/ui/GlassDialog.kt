@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -168,6 +169,13 @@ object GlassDialog {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(outer)
         dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_BACK) false
+            else {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
+                true
+            }
+        }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)

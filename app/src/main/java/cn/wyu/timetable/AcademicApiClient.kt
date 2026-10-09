@@ -2,9 +2,12 @@ package cn.wyu.timetable
 
 import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.ExamParser
+import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.net.ParsedCourse
 import cn.wyu.timetable.net.HttpEngine.SessionExpired
 import cn.wyu.timetable.net.TaskMetadata
+import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.parseBulk
 import org.json.JSONArray
@@ -35,6 +38,45 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     class ApiException(message: String) : Exception(message)
+
+    fun fetchExams(semester: String): List<Exam> = synchronized(timetableContextLock) {
+        require(semester.matches(Regex("20\\d{4}")))
+        val page = "$base/new/student/xsksrw/list.page"
+        val navigation = engine.request("GET", page, referer = PAGE_REFERER)
+        if (navigation.status !in 200..299) throw ApiException("考试页面未就绪，已保留本地数据")
+        val all = JSONArray()
+        var total = -1
+        for (number in 1..20) {
+            val response = engine.request("POST", "$base/new/student/xsksrw/paginateXsksrw",
+                mapOf("xnxqdm" to semester, "ksaplxdm" to "", "kslbdm" to "", "page" to number.toString(),
+                    "rows" to "100", "sort" to "zc,xq,jcdm2", "order" to "asc"), referer = page)
+            if (response.status !in 200..299) throw ApiException("考试请求失败，已保留本地数据")
+            val json = JSONObject(response.body)
+            val code = json.optString("code")
+            if (code in listOf("401", "-401")) throw SessionExpired("登录会话已失效")
+            if (json.has("code") && code !in listOf("0", "200"))
+                throw ApiException("考试接口返回错误，已保留本地数据")
+            val rows = json.optJSONArray("rows") ?: throw ApiException("考试响应格式错误，已保留本地数据")
+            val count = json.optInt("total", -1)
+            if (count < 0 || count > 2_000 || (total >= 0 && total != count))
+                throw ApiException("考试记录总数异常，已保留本地数据")
+            total = count
+            for (index in 0 until rows.length()) all.put(rows.get(index))
+            if (all.length() == total) {
+                val needsAnchor = (0 until all.length()).any { index ->
+                    val row = all.optJSONObject(index) ?: throw ApiException("考试记录格式错误")
+                    listOf("ksrq", "ksrqmc", "examDate", "ksr", "rq")
+                        .none { row.optString(it).take(10).matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+                }
+                val monday = if (needsAnchor) WeekMath.portalMonday(fetchWeekDates(semester, 1))
+                    ?: throw ApiException("学期日期不可用，已保留本地考试") else null
+                return@synchronized ExamParser.decode(
+                    JSONObject().put("rows", all).put("total", total).toString(), semester, monday)
+            }
+            if (rows.length() == 0 || all.length() > total) throw ApiException("考试数据未完整返回，已保留本地数据")
+        }
+        throw ApiException("考试分页超过限制，已保留本地数据")
+    }
 
     fun fetchWeek(semesterCode: String, week: Int): ApiResult = synchronized(timetableContextLock) {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
