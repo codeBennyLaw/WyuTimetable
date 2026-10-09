@@ -11,7 +11,6 @@ import android.view.ViewConfiguration
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
-import android.widget.DatePicker
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -84,6 +83,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val projection = repo.semesterConflictProjection(requestedSemester)
             val swaps = AppCore.daySwaps.load()
             val all = if (swaps.pairs.isNotEmpty()) projection.all() else emptyList()
+            val originalDates = mutableMapOf<Pair<Int, Int>, String>()
             fun cards(week: Int, knownDates: Map<Int, String>): List<cn.wyu.timetable.Course> {
                 if (week !in 1..WeekMath.MAX_WEEK) return emptyList()
                 if (swaps.pairs.isEmpty()) return projection.week(week).map { displayed ->
@@ -97,7 +97,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 return swaps.projectWeek(
                     all + projection.week(week).filter { it.course.week == 0 && it.course.date.isBlank() },
                     week, dates
-                ) { row -> repo.dateForWeekDay(requestedSemester, row.week, row.dayOfWeek) }
+                ) { row ->
+                    if (row.week == week) knownDates[row.dayOfWeek].orEmpty()
+                    else originalDates.getOrPut(row.week to row.dayOfWeek) {
+                        repo.dateForWeekDay(requestedSemester, row.week, row.dayOfWeek)
+                    }
+                }
                     .map { displayed -> displayed.course.toCourse().copy(
                         conflictGroup = displayed.groupKey, conflictCount = displayed.candidateCount)
                     }
@@ -472,6 +477,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val requestedWeek = viewedWeek
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
+            if (generation != refreshGeneration.get()) return@execute
             val snapshot = runCatching { loadSnapshot(requestedSemester, requestedWeek) }.getOrNull() ?: return@execute
             post {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
@@ -547,13 +553,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun showSwapPicker(source: String) {
-        val selected = LocalDate.parse(source)
-        val picker = DatePicker(context).apply {
-            updateDate(selected.year, selected.monthValue - 1, selected.dayOfMonth)
-        }
+        val picker = CalendarDatePicker(context, LocalDate.parse(source))
         showDialog(GlassDialog.show(context as Activity, "与哪一天调换课表", content = picker,
             positive = "调换", onPositive = {
-                val target = LocalDate.of(picker.year, picker.month + 1, picker.dayOfMonth).toString()
+                val target = picker.selectedDate.toString()
                 val selectedSemester = semester
                 val selectedWeek = viewedWeek
                 refreshExecutor.execute {
@@ -584,7 +587,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         else { refresh(); onDataChanged?.invoke() }
                     }
                 }
-            }))
+            }, scrollContent = false, maxHeightRatio = 0.92f))
     }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {

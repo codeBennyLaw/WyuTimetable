@@ -17,7 +17,6 @@ import android.view.animation.OvershootInterpolator
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.DatePicker
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.AppCore
@@ -45,6 +44,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val generation = AtomicLong()
     private val timer = Handler(Looper.getMainLooper())
     private var events: List<AgendaEvent> = emptyList()
+    private var eventsByDate: Map<String, List<AgendaEvent>> = emptyMap()
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var day = LocalDate.now(zone)
     private var running = false
     private var nextBoundary = Long.MAX_VALUE
@@ -260,14 +261,20 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun refresh() {
         val token = generation.incrementAndGet()
         executor.execute {
+            if (token != generation.get()) return@execute
             val snapshot = runCatching {
                 AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
                     AppCore.exams.all().mapNotNull(AgendaEvent::from)
-            }.getOrNull() ?: return@execute
+            }.getOrNull()?.sortedWith(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+                ?: return@execute
+            val byDate = snapshot.groupBy { it.date }
             post {
                 if (token == generation.get()) {
-                    events = snapshot.sortedWith(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
-                    render()
+                    if (snapshot != events) {
+                        events = snapshot
+                        eventsByDate = byDate
+                        render()
+                    }
                 }
             }
         }
@@ -281,10 +288,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun showDatePicker() {
         val activity = context as? Activity ?: return
-        val picker = DatePicker(context).apply { updateDate(day.year, day.monthValue - 1, day.dayOfMonth) }
+        val picker = CalendarDatePicker(context, day)
         GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
-            pager.jumpTo(LocalDate.of(picker.year, picker.month + 1, picker.dayOfMonth))
-        })
+            pager.jumpTo(picker.selectedDate)
+        }, scrollContent = false, maxHeightRatio = 0.92f)
     }
 
     private fun showTodayButton(show: Boolean) {
@@ -426,10 +433,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private fun renderPane(pane: DayPane, selected: LocalDate) {
         val list = pane.list
         val now = System.currentTimeMillis()
-        if (selected == day) nextBoundary = events.filter { it.date == selected.toString() }
+        val rows = eventsByDate[selected.toString()].orEmpty()
+        if (selected == day) nextBoundary = rows
             .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
         list.removeAllViews()
-        val rows = events.filter { it.date == selected.toString() }
         val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
@@ -451,9 +458,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
             section.setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
             items.forEach { event ->
-                val time = DateTimeFormatter.ofPattern("HH:mm")
-                val start = Instant.ofEpochMilli(event.start).atZone(zone).format(time)
-                val end = Instant.ofEpochMilli(event.end).atZone(zone).format(time)
+                val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
+                val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
                 section.addView(text(14, tone).apply {
                     text = "$start-$end  ${event.labels.joinToString(" · ")}"
                 })

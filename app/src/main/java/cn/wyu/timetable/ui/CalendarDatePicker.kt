@@ -1,0 +1,102 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import cn.wyu.timetable.R
+import java.time.LocalDate
+import java.time.YearMonth
+
+internal fun monthDays(month: YearMonth): List<LocalDate?> {
+    val first = month.atDay(1)
+    val offset = first.dayOfWeek.value - 1
+    return List(42) { index -> (index - offset + 1).takeIf { it in 1..month.lengthOfMonth() }
+        ?.let(month::atDay) }
+}
+
+/** Fixed-size calendar with explicit navigation; never contains a scrollable month view. */
+internal class CalendarDatePicker(context: Context, initial: LocalDate) : LinearLayout(context) {
+    var selectedDate: LocalDate = initial
+        private set
+    private var visibleMonth = YearMonth.from(initial)
+    private val dates = mutableListOf<TextView>()
+    private val selectedLabel = label(17, R.color.on_surface).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private val monthLabel = label(15, R.color.on_surface).apply { gravity = Gravity.CENTER }
+
+    init {
+        orientation = VERTICAL
+        val metrics = resources.displayMetrics
+        // Reserve room for the dialog title, actions, padding and calendar navigation.
+        val availableDp = metrics.heightPixels * 0.92f / metrics.density
+        val cellHeight = ((availableDp - 225) / 6).toInt().coerceIn(24, 44)
+        addView(selectedLabel, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 42)))
+        val navigation = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun nav(symbol: String, description: String, months: Long) {
+            navigation.addView(label(24, R.color.accent).apply {
+                text = symbol
+                contentDescription = description
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { visibleMonth = visibleMonth.plusMonths(months); updateMonth() }
+            }, LayoutParams(Glass.dp(context, 44), Glass.dp(context, 48)))
+        }
+        nav("«", "上一年", -12)
+        nav("‹", "上个月", -1)
+        navigation.addView(monthLabel, LayoutParams(0, Glass.dp(context, 48), 1f))
+        nav("›", "下个月", 1)
+        nav("»", "下一年", 12)
+        addView(navigation)
+        val weekdays = LinearLayout(context)
+        listOf("一", "二", "三", "四", "五", "六", "日").forEach { weekday ->
+            weekdays.addView(label(12, R.color.on_surface_muted).apply {
+                text = weekday; gravity = Gravity.CENTER
+            }, LayoutParams(0, Glass.dp(context, 24), 1f))
+        }
+        addView(weekdays)
+        repeat(6) { row ->
+            val line = LinearLayout(context)
+            repeat(7) { column ->
+                val cell = label(15, R.color.on_surface).apply {
+                    gravity = Gravity.CENTER
+                    isFocusable = true
+                }
+                dates += cell
+                line.addView(cell, LayoutParams(0, Glass.dp(context, cellHeight), 1f))
+            }
+            addView(line)
+        }
+        updateMonth()
+    }
+
+    private fun label(size: Int, color: Int) = TextView(context).apply {
+        textSize = size.toFloat()
+        setTextColor(ContextCompat.getColor(context, color))
+    }
+
+    private fun updateMonth() {
+        selectedLabel.text = "${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
+        monthLabel.text = "${visibleMonth.year}/${visibleMonth.monthValue}"
+        monthDays(visibleMonth).forEachIndexed { index, date ->
+            dates[index].apply {
+                text = date?.dayOfMonth?.toString().orEmpty()
+                contentDescription = date?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
+                isClickable = date != null
+                background = if (date == selectedDate) ContextCompat.getDrawable(context, R.drawable.glass_button) else null
+                setTextColor(ContextCompat.getColor(context,
+                    if (date == selectedDate) R.color.accent else R.color.on_surface))
+                setOnClickListener(if (date == null) null else View.OnClickListener {
+                    selectedDate = date
+                    updateMonth()
+                })
+            }
+        }
+    }
+}
