@@ -2,6 +2,9 @@ package cn.wyu.timetable.ui
 
 import android.app.DatePickerDialog
 import android.app.Activity
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +15,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.OvershootInterpolator
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -61,62 +66,146 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "课程与考试倒计时"
         if (BuildConfig.DEBUG) setOnLongClickListener { showCountdownDebugDialog(); true }
     }
-    private val date = text(19, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val fabHolder = FrameLayout(context).apply { visibility = GONE }
     private val fab = Glass.circle(context, 60)
+    private val fabPull by lazy {
+        GlassMaterial.AnchoredPull(fab, maxStretch = 0.44f, pressSwell = 0.24f,
+            damping = 0.22f, kickVelocity = 0.90f)
+    }
     private var fabShown = false
     private val today = text(14, R.color.accent).apply {
         text = "今天"
         gravity = Gravity.CENTER
     }
-    private val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val scroll = object : AppScrollView(context) {
+    private inner class DayPane : LinearLayout(context) {
+        val title = text(19, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+        val list = LinearLayout(context).apply { orientation = VERTICAL }
+        val scroll = AppScrollView(context)
+        init {
+            orientation = VERTICAL
+            val header = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = Glass.dp(context, 72)
+                setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 20), Glass.dp(context, 10))
+            }
+            header.addView(title, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            title.setOnClickListener {
+                DatePickerDialog(context, { _, year, month, selected ->
+                    selectDay(LocalDate.of(year, month + 1, selected))
+                }, day.year, day.monthValue - 1, day.dayOfMonth).show()
+            }
+            addView(header)
+            scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        fun showCountdown() {
+            (countdown.parent as? android.view.ViewGroup)?.removeView(countdown)
+            (getChildAt(0) as LinearLayout).addView(countdown,
+                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+    private val panes = Array(3) { DayPane() }
+    private val pager = object : FrameLayout(context) {
         private var downX = 0f
         private var downY = 0f
-        private var swiping = false
+        private var downAt = 0L
+        private var dragging = false
+        private var offset = 0f
+        private var animator: ValueAnimator? = null
+        private var target: LocalDate? = null
+
+        init { panes.forEach { addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) } }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            positionPages()
+        }
+
+        private fun positionPages() {
+            panes.forEachIndexed { index, pane -> pane.translationX = (index - 1) * width.toFloat() + offset }
+        }
 
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            if (animator?.isRunning == true) return true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.x; downY = event.y; swiping = false
-                    animate().cancel()
+                    downX = event.x; downY = event.y; downAt = event.eventTime; dragging = false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.x - downX
-                    if (!swiping && abs(dx) > touchSlop && abs(dx) > abs(event.y - downY) * 1.3f) {
-                        swiping = true
+                    if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(event.y - downY) * 1.2f) {
+                        dragging = true
                         parent?.requestDisallowInterceptTouchEvent(true)
-                        return true
                     }
                 }
             }
-            return swiping || super.onInterceptTouchEvent(event)
+            return dragging || super.onInterceptTouchEvent(event)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!swiping) return super.onTouchEvent(event)
+            if (animator?.isRunning == true) return true
             when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> translationX = (event.x - downX).coerceIn(-width.toFloat(), width.toFloat())
+                MotionEvent.ACTION_MOVE -> {
+                    offset = (event.x - downX).coerceIn(-width.toFloat(), width.toFloat())
+                    positionPages()
+                }
                 MotionEvent.ACTION_UP -> {
                     val dx = event.x - downX
-                    if (abs(dx) > maxOf(touchSlop * 5f, width * 0.16f)) {
-                        val direction = if (dx < 0f) 1L else -1L
-                        animate().translationX(if (dx < 0f) -width.toFloat() else width.toFloat())
-                            .setDuration(140L).withEndAction {
-                                selectDay(day.plusDays(direction))
-                                translationX = -direction * width.toFloat()
-                                animate().translationX(0f).setDuration(180L).start()
-                            }.start()
-                    } else animate().translationX(0f).setDuration(180L).start()
-                    swiping = false
+                    val velocity = dx / (event.eventTime - downAt).coerceAtLeast(1L) * 1000f
+                    val delta = when {
+                        dx < -width * 0.30f || velocity < -1400f -> 1
+                        dx > width * 0.30f || velocity > 1400f -> -1
+                        else -> 0
+                    }
+                    settle(delta, if (delta == 0) null else day.plusDays(delta.toLong()))
+                    dragging = false
                 }
-                MotionEvent.ACTION_CANCEL -> {
-                    swiping = false
-                    animate().translationX(0f).setDuration(180L).start()
-                }
+                MotionEvent.ACTION_CANCEL -> { settle(0, null); dragging = false }
             }
             return true
         }
+
+        fun jumpTo(selected: LocalDate) {
+            if (selected == day) return
+            animator?.cancel()
+            offset = 0f
+            positionPages()
+            val delta = if (selected > day) 1 else -1
+            target = selected
+            renderPane(panes[1 + delta], selected)
+            settle(delta, selected)
+        }
+
+        private fun settle(delta: Int, selected: LocalDate?) {
+            animator?.cancel()
+            val destination = -delta * width.toFloat()
+            animator = ValueAnimator.ofFloat(offset, destination).apply {
+                duration = if (delta == 0) 280L else 320L
+                interpolator = DecelerateInterpolator(1.5f)
+                addUpdateListener { offset = it.animatedValue as Float; positionPages() }
+                addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (cancelled) return
+                        offset = 0f
+                        if (selected != null) {
+                            day = selected
+                            target = null
+                            panes[1].scroll.scrollTo(0, 0)
+                            render()
+                        }
+                        positionPages()
+                        animator = null
+                    }
+                })
+                start()
+            }
+        }
+
+        fun stop() { animator?.cancel(); animator = null; target = null; offset = 0f; positionPages() }
+        fun isMoving() = animator?.isRunning == true || dragging
+        fun pendingDay() = target
     }
     private val tick = object : Runnable {
         override fun run() {
@@ -127,29 +216,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (day == observedToday) day = actualToday
                 observedToday = actualToday
                 render()
-            } else if (System.currentTimeMillis() >= nextBoundary) renderList()
+            } else if (System.currentTimeMillis() >= nextBoundary && !pager.isMoving()) renderList()
             timer.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
         }
     }
 
     init {
-        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 10))
-        }
-        header.addView(date, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        date.setOnClickListener {
-            DatePickerDialog(context, { _, year, month, selected ->
-                selectDay(LocalDate.of(year, month + 1, selected))
-            }, day.year, day.monthValue - 1, day.dayOfMonth).show()
-        }
-        header.addView(countdown, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        column.addView(header)
-        scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        column.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        panes[1].showCountdown()
+        addView(pager, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -159,27 +233,29 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         fab.addView(today, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         clipChildren = false
         fabHolder.clipChildren = false
-        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
-            if (!Glass.isNight(context)) {
-                it.setTintColorRed(0.92f)
-                it.setTintColorGreen(0.95f)
-                it.setTintColorBlue(1f)
-                it.setTintAlpha(0.035f)
-                it.setSurfaceAlpha(0.60f)
-            }
-        }
-        AnchoredTouch.install(fab, cornerDp = 30)
-        fab.setOnClickListener { selectDay(LocalDate.now(zone)) }
-        Glass.bind(fab, column)
+        refreshFabMaterial()
+        AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
+        fab.setOnClickListener { pager.jumpTo(LocalDate.now(zone)) }
+        Glass.bind(fab, pager)
         render()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        alignWithDock(lastBottomInset)
+    }
+
+    private var lastBottomInset = 0
     fun alignWithDock(bottomInset: Int) {
-        scroll.setPadding(0, 0, 0, Glass.dp(context, 84) + bottomInset)
-        scroll.clipToPadding = false
+        lastBottomInset = bottomInset
+        val narrow = (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) <
+            Glass.dp(context, BottomPillBar.TAB_WIDTH_DP * 3 + 2 * (60 + 12 + 8))
+        panes.forEach {
+            it.scroll.setPadding(0, 0, 0, Glass.dp(context, if (narrow) 154 else 84) + bottomInset)
+            it.scroll.clipToPadding = false
+        }
         (fabHolder.layoutParams as? LayoutParams)?.let {
-            it.bottomMargin = bottomInset + Glass.dp(context, 10)
+            it.bottomMargin = bottomInset + Glass.dp(context, if (narrow) 82 else 10)
             fabHolder.layoutParams = it
         }
     }
@@ -207,33 +283,77 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun selectDay(selected: LocalDate) {
+        pager.stop()
         day = selected
-        scroll.scrollTo(0, 0)
+        panes[1].scroll.scrollTo(0, 0)
         render()
     }
 
     private fun showTodayButton(show: Boolean) {
-        if (fabShown == show) return
-        fabShown = show
-        fabHolder.animate().cancel()
         if (show) {
+            if (fabShown && fabHolder.visibility == VISIBLE) return
+            fabShown = true
+            fabHolder.animate().cancel()
             fabHolder.visibility = VISIBLE
             fabHolder.alpha = 0f
             fabHolder.scaleX = 0.76f
             fabHolder.scaleY = 0.76f
-            fabHolder.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(250L).setInterpolator(OvershootInterpolator(1.35f)).start()
+            fabHolder.translationY = Glass.dp(context, 12).toFloat()
+            fabPull.press()
+            fabPull.pull(0f, -Glass.dp(context, 14).toFloat())
+            fabHolder.animate().alpha(1f).scaleX(1.10f).scaleY(1.10f).translationY(0f)
+                .setDuration(250L).setInterpolator(OvershootInterpolator(1.35f))
+                .withEndAction {
+                    fabHolder.animate().scaleX(1f).scaleY(1f).setDuration(110L)
+                        .setInterpolator(AccelerateDecelerateInterpolator())
+                        .withEndAction { fabPull.release() }.start()
+                }.start()
         } else {
-            fabHolder.animate().alpha(0f).scaleX(0.76f).scaleY(0.76f)
-                .setDuration(190L).withEndAction { fabHolder.visibility = GONE }.start()
+            if (!fabShown && fabHolder.visibility != VISIBLE) return
+            fabShown = false
+            fabHolder.animate().cancel()
+            fabPull.press()
+            fabPull.pull(0f, Glass.dp(context, 10).toFloat())
+            fabHolder.animate().alpha(0f).scaleX(0.72f).scaleY(0.72f)
+                .translationY(Glass.dp(context, 10).toFloat())
+                .setDuration(190L).setInterpolator(AccelerateDecelerateInterpolator())
+                .withEndAction {
+                    fabHolder.visibility = GONE
+                    fabHolder.alpha = 1f
+                    fabHolder.scaleX = 1f
+                    fabHolder.scaleY = 1f
+                    fabHolder.translationY = 0f
+                    fabPull.reset()
+                }.start()
+        }
+    }
+
+    private fun refreshFabMaterial() {
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
+            if (!Glass.isNight(context)) {
+                it.setTintColorRed(0.92f); it.setTintColorGreen(0.95f); it.setTintColorBlue(1f)
+                it.setTintAlpha(0.035f); it.setSurfaceAlpha(0.60f)
+            }
+            it.foreground = Glass.edge(context, 30, specular = false)
+        }
+    }
+
+    private fun applyFabMotion(speedDp: Float) {
+        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.ACCENT, context, speedDp)
         }
     }
 
     private fun render() {
-        date.text = "${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
+        panes.forEachIndexed { index, pane ->
+            val pending = pager.pendingDay()
+            val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending
+                else day.plusDays((index - 1).toLong())
+            renderPane(pane, dateForPane)
+        }
         showTodayButton(day != LocalDate.now(zone))
         updateCountdown()
-        renderList()
     }
 
     private fun updateCountdown() {
@@ -301,11 +421,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun renderList() {
+        panes.forEachIndexed { index, pane -> renderPane(pane, day.plusDays((index - 1).toLong())) }
+    }
+
+    private fun renderPane(pane: DayPane, selected: LocalDate) {
+        pane.title.text = "${selected.monthValue}月${selected.dayOfMonth}日 · ${selected.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
+        val list = pane.list
         val now = System.currentTimeMillis()
-        nextBoundary = events.filter { it.date == day.toString() }
+        if (selected == day) nextBoundary = events.filter { it.date == selected.toString() }
             .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
         list.removeAllViews()
-        val rows = events.filter { it.date == day.toString() }
+        val rows = events.filter { it.date == selected.toString() }
         val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
@@ -372,15 +498,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             it.setTintAlpha(0.035f + 0.055f * night)
             it.setSurfaceAlpha(0.60f + 0.08f * night)
         }
-        scroll.rethemeScrollbar(theme.color(R.color.scrollbar_thumb, fraction, fromNight, toNight))
+        panes.forEach { it.scroll.rethemeScrollbar(theme.color(R.color.scrollbar_thumb, fraction, fromNight, toNight)) }
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); running = true; refresh(); tick.run() }
     override fun onDetachedFromWindow() {
         running = false
         timer.removeCallbacks(tick)
-        scroll.animate().cancel()
-        scroll.translationX = 0f
+        pager.stop()
         super.onDetachedFromWindow()
     }
     fun onHostResume() { if (isAttachedToWindow) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }

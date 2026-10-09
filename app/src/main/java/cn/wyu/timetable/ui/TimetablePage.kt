@@ -328,7 +328,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val available = gridScroll.height
         val minimum = available + Glass.dp(context, 24)
         if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
-        val basePadding = Glass.dp(context, DOCK_BAND_DP) + lastBottomInset
+        val basePadding = Glass.dp(context, if (narrowDock) 154 else DOCK_BAND_DP) + lastBottomInset
         val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
         val desired = basePadding + extra
         if (gridContent.paddingBottom != desired) {
@@ -337,6 +337,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private var lastBottomInset = 0
+    private var narrowDock = false
 
     private fun positionWeekdayHeaders(offset: Float) {
         val w = weekdayHost.width.toFloat()
@@ -542,17 +543,25 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     /** 将按钮放到底栏同一行并对齐中心。 */
     fun alignWithDock(bottomInset: Int) {
         lastBottomInset = bottomInset
+        val narrow = (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) <
+            Glass.dp(context, BottomPillBar.TAB_WIDTH_DP * 3 + 2 * (60 + 12 + 8))
+        narrowDock = narrow
         fabHolder.updateLayoutParams<LayoutParams> {
             gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, Glass.dp(context, 12), bottomInset + Glass.dp(context, 10))
+            setMargins(0, 0, Glass.dp(context, 12), bottomInset + Glass.dp(context, if (narrow) 82 else 10))
         }
         // 在滚动内容中预留底栏区域。
         if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
-        val bottom = bottomInset + Glass.dp(context, DOCK_BAND_DP)
+        val bottom = bottomInset + Glass.dp(context, if (narrow) 154 else DOCK_BAND_DP)
         if (gridContent.paddingBottom != bottom) {
             gridContent.setPadding(0, 0, 0, bottom)
         }
         gridScroll.post { ensureVerticalDragRange() }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w != oldw) alignWithDock(lastBottomInset)
     }
 
 
