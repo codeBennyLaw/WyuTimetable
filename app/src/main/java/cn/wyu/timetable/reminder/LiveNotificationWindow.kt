@@ -25,6 +25,12 @@ object LiveNotificationWindow {
 
     data class Candidate<T>(val course: T, val startMillis: Long, val window: Window)
 
+    fun <T> visibleCandidate(candidates: Iterable<Candidate<T>>, now: Long): Candidate<T>? =
+        candidates.filter { it.window.isVisible(now) }.minByOrNull { it.startMillis }
+
+    fun <T> nextOpening(candidates: Iterable<Candidate<T>>, now: Long): Long? =
+        candidates.map { it.window.opensAt }.filter { it > now }.minOrNull()
+
     fun forClass(startMillis: Long, leadMinutes: Int, durationMinutes: Int): Window {
         val lead = leadMinutes.coerceIn(10, 60)
         val duration = durationMinutes.coerceIn(1, lead)

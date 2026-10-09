@@ -486,12 +486,12 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         super.onDetachedFromWindow()
     }
 
-    private companion object {
+    companion object {
         /** 底栏高度。 */
         const val DOCK_HEIGHT_DP = 52
 
         /** 单个标签宽度。 */
-        const val TAB_WIDTH_DP = 52
+        const val TAB_WIDTH_DP = 68
 
         /** 液滴高度。 */
         const val CAPSULE_HEIGHT_DP = 58

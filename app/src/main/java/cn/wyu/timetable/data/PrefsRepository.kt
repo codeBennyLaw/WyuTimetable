@@ -51,6 +51,23 @@ class PrefsRepository(private val db: TimetableDb) {
         get() = getBool("liveEndNotifEnabled", false)
         set(value) = putBool("liveEndNotifEnabled", value)
 
+    var liveExamNotificationEnabled: Boolean
+        get() = getBool("liveExamNotifEnabled", false)
+        set(value) = putBool("liveExamNotifEnabled", value)
+
+    var liveExamLeadMinutes: Int
+        get() = getInt("liveExamLeadMinutes", 30).coerceIn(MIN_LEAD, MAX_LEAD)
+        set(value) {
+            val duration = liveExamDurationMinutes
+            val lead = value.coerceIn(MIN_LEAD, MAX_LEAD)
+            putInt("liveExamLeadMinutes", lead)
+            putInt("liveExamDurationMinutes", duration.coerceIn(1, lead))
+        }
+
+    var liveExamDurationMinutes: Int
+        get() = getInt("liveExamDurationMinutes", 30).coerceIn(1, liveExamLeadMinutes)
+        set(value) = putInt("liveExamDurationMinutes", value.coerceIn(1, liveExamLeadMinutes))
+
     /** 上课提示提前显示的分钟数。 */
     var liveLeadMinutes: Int
         get() = getInt("liveLeadMinutes", 30).coerceIn(MIN_LEAD, MAX_LEAD)
