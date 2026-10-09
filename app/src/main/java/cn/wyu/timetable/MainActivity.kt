@@ -12,6 +12,9 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.AgendaPage
+import cn.wyu.timetable.sync.ExamChanges
+import cn.wyu.timetable.net.WeekMath
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -31,7 +34,7 @@ import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 双页外壳：课表页和设置页。 */
+/** 三页外壳：课表、日程和设置。 */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var scene: FrameLayout
@@ -40,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootView: FrameLayout
     private lateinit var statusBarScrim: android.view.View
     private var timetablePage: TimetablePage? = null
+    private var agendaPage: AgendaPage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: android.animation.AnimatorSet? = null
@@ -76,7 +80,7 @@ class MainActivity : AppCompatActivity() {
         refreshRequested.set(true)
         scheduleWidgetRefresh()
         scheduleLiveRefresh()
-        if (refreshTimetable) runOnUiThread { timetablePage?.refresh() }
+        if (refreshTimetable) runOnUiThread { timetablePage?.refresh(); agendaPage?.refresh() }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
             try {
@@ -131,7 +135,49 @@ class MainActivity : AppCompatActivity() {
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
-        if (savedInstanceState == null) checkScheduleInBackground()
+        if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
+    }
+
+    private fun checkExamsInBackground() {
+        Thread({
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (AppCore.prefs.getString("examCheckedDate") == today) return@Thread
+            val account = AppCore.account.get() ?: return@Thread
+            if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return@Thread
+            val semester = WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))
+            val remote = runCatching { AppCore.apiClient().fetchExams(semester) }
+                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull() ?: return@Thread
+            val local = AppCore.exams.forSemester(semester)
+            val changes = ExamChanges.between(local, remote)
+            val fingerprint = ExamChanges.fingerprint(remote)
+            if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) {
+                AppCore.prefs.putString("examCheckedDate", today)
+                return@Thread
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val summary = changes.summary().lines().let { lines ->
+                    lines.take(12).joinToString("\n") + if (lines.size > 12) "\n另有 ${lines.size - 12} 项变化" else ""
+                }
+                GlassDialog.show(this, "考试安排有变化", message = summary,
+                    positive = "更新", onPositive = {
+                        Thread({
+                            runCatching {
+                                AppCore.exams.replace(semester, remote)
+                                AppCore.prefs.putString("examCheckedDate", today)
+                                AppCore.prefs.putString("ignoredExams:$semester", "")
+                                dataChanged()
+                            }.onFailure { Log.e("WyuTimetable", "Exam update failed", it) }
+                        }, "exam-save").start()
+                    }, negative = "忽略", onNegative = {
+                        Thread({
+                            AppCore.prefs.putString("ignoredExams:$semester", fingerprint)
+                            AppCore.prefs.putString("examCheckedDate", today)
+                        }, "exam-ignore").start()
+                    }, dismissOnOutside = false).setCancelable(false)
+            }
+        }, "exam-compare").start()
     }
 
     private fun checkScheduleInBackground() {
@@ -151,20 +197,24 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         lockPortrait()
-        timetablePage?.onHostResume()
+        agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
         if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
     }
 
     override fun onPause() {
-        timetablePage?.onHostPause()
+        agendaPage?.onHostPause()
         super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(KEY_TAB, if (tab == BottomPillBar.Tab.SETTINGS) TAB_SETTINGS else TAB_TIMETABLE)
+        outState.putString(KEY_TAB, when (tab) {
+            BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
+            BottomPillBar.Tab.AGENDA -> TAB_AGENDA
+            else -> TAB_TIMETABLE
+        })
     }
 
     private fun lockPortrait() {
@@ -253,6 +303,7 @@ class MainActivity : AppCompatActivity() {
             pill.alignOverlays(dockMargin)
         // 按钮与底栏使用相同底部偏移。
             timetablePage?.alignWithDock(bottomInset)
+            agendaPage?.alignWithDock(bottomInset)
             settingsPage?.alignWithDock(bottomInset)
             insets
         }
@@ -305,6 +356,7 @@ class MainActivity : AppCompatActivity() {
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage
+            BottomPillBar.Tab.AGENDA -> agendaPage
             BottomPillBar.Tab.SETTINGS -> settingsPage
         }?.takeIf { it.parent === content } ?: if (content.childCount > 0) content.getChildAt(content.childCount - 1) else null
         val page: android.view.View = runCatching {
@@ -317,6 +369,8 @@ class MainActivity : AppCompatActivity() {
                     timetablePage = it
                     it.enter()
                 }
+            } else if (target == BottomPillBar.Tab.AGENDA) {
+                agendaPage ?: AgendaPage(this).also { it.alignWithDock(bottomInset); agendaPage = it }
             } else {
                 val page = settingsPage ?: SettingsPage(this).also {
                     it.onSwitchToTimetable = {
@@ -448,6 +502,7 @@ class MainActivity : AppCompatActivity() {
                     statusBarScrim.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
                     timetablePage?.retheme(fraction, startNight, targetNight)
+                    agendaPage?.retheme(fraction, startNight, targetNight)
                     settingsPage?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
@@ -513,6 +568,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             pill.refreshMaterials()
             (timetablePage)?.refresh()
+            agendaPage?.refresh()
         }
     }
 
@@ -540,13 +596,14 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Kept for API 26 back navigation")
     override fun onBackPressed() {
-        if (tab == BottomPillBar.Tab.SETTINGS) show(BottomPillBar.Tab.TIMETABLE)
+        if (tab != BottomPillBar.Tab.TIMETABLE) show(BottomPillBar.Tab.TIMETABLE)
         else super.onBackPressed()
     }
 
     private companion object {
         const val KEY_TAB = "selected_tab"
         const val TAB_SETTINGS = "settings"
+        const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"
     }
 }

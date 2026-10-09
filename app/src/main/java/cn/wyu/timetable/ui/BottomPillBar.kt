@@ -17,10 +17,10 @@ import androidx.dynamicanimation.animation.SpringForce
 import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-/** 居中的双页玻璃底栏。 */
+/** 居中的三页玻璃底栏。 */
 class BottomPillBar(context: Context) : LiquidGlassView(context) {
 
-    enum class Tab { TIMETABLE, SETTINGS }
+    enum class Tab { TIMETABLE, AGENDA, SETTINGS }
 
     var onTab: ((Tab) -> Unit)? = null
 
@@ -87,7 +87,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         initCapsule()
         Tab.values().forEach { tab ->
             val label = TextView(context).apply {
-                text = if (tab == Tab.TIMETABLE) "课表" else "设置"
+                text = when (tab) { Tab.TIMETABLE -> "课表"; Tab.AGENDA -> "日程"; Tab.SETTINGS -> "设置" }
                 textSize = 15f
                 gravity = Gravity.CENTER
                 isClickable = false

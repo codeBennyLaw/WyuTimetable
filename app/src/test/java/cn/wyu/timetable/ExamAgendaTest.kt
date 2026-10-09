@@ -1,0 +1,53 @@
+package cn.wyu.timetable
+
+import cn.wyu.timetable.data.AgendaCountdown
+import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.net.ExamParser
+import cn.wyu.timetable.sync.ExamChanges
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalDate
+
+class ExamAgendaTest {
+    private val monday = LocalDate.of(2026, 3, 2)
+
+    @Test fun derivesDateAndDeferredExamFromPortalRows() {
+        val body = """{"total":1,"rows":[{"kcmc":"高数","zc":"2","xq":"3","kssj":"15:00:00--17:00:00","kslbmc":"缓考","kscdmc":"A101"}]}"""
+        val exam = ExamParser.decode(body, "202502", monday).single()
+        assertEquals("2026-03-11", exam.date)
+        assertEquals("15:00", exam.startTime)
+        assertEquals("17:00", exam.endTime)
+        assertEquals("A101", exam.location)
+        assertTrue(exam.deferred)
+        assertEquals(exam.id, ExamParser.decode(body, "202502", monday).single().id)
+        assertNotEquals(exam.id, ExamParser.decode(body, "202602", monday).single().id)
+    }
+
+    @Test fun rejectsIncompleteOrUnknownRows() {
+        val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
+        assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }
+        val missingTime = """{"total":1,"rows":[{"kcmc":"高数","zc":2,"xq":3}]}"""
+        assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(missingTime, "202502", monday) }
+        assertThrows(IllegalArgumentException::class.java) {
+            ExamParser.decode("""{"code":-1,"total":0,"rows":[]}""", "202502")
+        }
+    }
+
+    @Test fun reportsChangesWithoutTreatingRawFormattingAsChange() {
+        val old = Exam("id", "202502", "高数", "期末考试", "2026-03-11", "15:00", "17:00", "A101")
+        val revised = old.copy(location = "A102", raw = "new")
+        assertTrue(ExamChanges.between(listOf(old), listOf(old.copy(raw = "other"))).hasChanges.not())
+        val changes = ExamChanges.between(listOf(old), listOf(revised))
+        assertEquals(listOf(revised), changes.changed)
+        assertEquals(ExamChanges.fingerprint(listOf(revised)), ExamChanges.fingerprint(listOf(revised.copy(raw = "other"))))
+    }
+
+    @Test fun examWinsDuringOverlapAndNextStart() {
+        val course = AgendaEvent("2026-03-11", "课程", "", 1000, 8000, false)
+        val exam = AgendaEvent("2026-03-11", "考试", "", 2000, 6000, true)
+        assertEquals("距离考试结束", AgendaCountdown.select(listOf(course, exam), 3000)?.label)
+        assertEquals("距离考试开始", AgendaCountdown.select(listOf(course.copy(start = 2000), exam), 1000)?.label)
+        assertEquals("距离这次下课", AgendaCountdown.select(listOf(course, exam), 7000)?.label)
+    }
+}

@@ -56,6 +56,9 @@
             android:name=".widget.MidnightWidgetReceiver"
             android:exported="false" />
         <receiver
+            android:name=".widget.ExamWidgetReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".widget.WeekWidgetProvider"
             android:label="@string/widget_week_name"
             android:exported="true">
