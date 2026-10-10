@@ -28,7 +28,11 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
     }
-    private val monthLabel = label(15, R.color.on_surface).apply { gravity = Gravity.CENTER }
+    private val monthLabel = label(15, R.color.on_surface).apply {
+        gravity = Gravity.CENTER
+        setSingleLine(true)
+        minWidth = Glass.dp(context, 68)
+    }
 
     init {
         orientation = VERTICAL

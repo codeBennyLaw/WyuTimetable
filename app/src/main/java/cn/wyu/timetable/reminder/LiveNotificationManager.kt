@@ -309,8 +309,27 @@ object LiveNotificationManager {
         if (supportsLiveUpdates()) runCatching {
             val type = Class.forName("android.app.Notification\$ProgressStyle")
             val style = type.getConstructor().newInstance()
+            val percentage = (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt().coerceIn(0, 100)
             type.getMethod("setProgress", Int::class.javaPrimitiveType)
-                .invoke(style, (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
+                .invoke(style, percentage)
+            // Android 16 的默认单色进度条信息密度很低，使用三段连续色带保留时间推进感。
+            runCatching {
+                val segmentType = Class.forName("android.app.Notification\$ProgressStyle\$Segment")
+                val segmentConstructor = segmentType.getConstructor(Int::class.javaPrimitiveType)
+                val setColor = segmentType.getMethod("setColor", Int::class.javaPrimitiveType)
+                val setSegments = type.getMethod("setProgressSegments", java.util.List::class.java)
+                val colors = if (exam) intArrayOf(0xFFC94C58.toInt(), 0xFFE97867.toInt(), 0xFFFFB85C.toInt())
+                else intArrayOf(0xFF176B87.toInt(), 0xFF3D9FC0.toInt(), 0xFF75D4E8.toInt())
+                val lengths = intArrayOf(36, 32, 32)
+                val segments = java.util.ArrayList<Any>(lengths.size)
+                lengths.forEachIndexed { index, length ->
+                    segmentConstructor.newInstance(length).also { segment ->
+                        setColor.invoke(segment, colors[index])
+                        segments += segment
+                    }
+                }
+                setSegments.invoke(style, segments)
+            }
             builder.setStyle(style as Notification.Style)
         }.onFailure { android.util.Log.w("WyuLiveUpdate", "ProgressStyle 不可用，使用标准进度条", it) }
         builder.setWhen(countdownTarget)

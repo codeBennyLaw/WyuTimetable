@@ -11,6 +11,11 @@
     <color name="countdown_next">#B3343D</color>
     <color name="countdown_holiday">#9A6500</color>
     <color name="grid_line">#DCE2E6</color>
+    <color name="live_progress_track">#1A176B87</color>
+    <color name="live_progress_track_stroke">#3D176B87</color>
+    <color name="live_progress_start">#176B87</color>
+    <color name="live_progress_end">#3D9FC0</color>
+    <color name="live_progress_stroke">#7AFFFFFF</color>
     <color name="today_highlight">#33176B87</color>
     <color name="course_1">#52AAD7</color>
     <color name="course_2">#44BE8F</color>

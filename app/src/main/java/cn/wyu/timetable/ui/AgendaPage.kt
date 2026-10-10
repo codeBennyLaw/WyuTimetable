@@ -5,6 +5,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -58,6 +59,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
+
+    private data class BadgeTone(val color: Int)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
@@ -302,6 +305,32 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
+    private fun badge(label: String): TextView {
+        val tone = when (label) {
+            "考试", "重修" -> R.color.countdown_next
+            "缓考" -> R.color.countdown_holiday
+            "调课" -> R.color.accent
+            else -> R.color.countdown_live
+        }
+        val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
+        return TextView(context).apply {
+            tag = BadgeTone(tone)
+            text = label
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            minHeight = Glass.dp(context, 22)
+            setPadding(Glass.dp(context, 7), Glass.dp(context, 2), Glass.dp(context, 7), Glass.dp(context, 2))
+            setTextColor(color)
+            background = GradientDrawable().apply {
+                cornerRadius = Glass.dp(context, 8).toFloat()
+                setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
+                setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
+            }
+        }
+    }
+
     private fun showDatePicker() {
         val activity = context as? Activity ?: return
         val picker = CalendarDatePicker(context, day)
@@ -476,9 +505,20 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             items.forEach { event ->
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
-                section.addView(text(14, tone).apply {
-                    text = "$start-$end  ${event.labels.joinToString(" · ")}"
-                })
+                val meta = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    isBaselineAligned = false
+                }
+                meta.addView(text(14, tone).apply {
+                    text = "$start-$end"
+                    includeFontPadding = false
+                }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                event.labels.forEach { label ->
+                    meta.addView(badge(label), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = Glass.dp(context, 5)
+                    })
+                }
+                section.addView(meta)
                 section.addView(text(17, R.color.on_surface).apply {
                     text = event.title
                     setTypeface(typeface, Typeface.BOLD)
@@ -500,8 +540,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         toneFromNight = fromNight
         toneNight = toNight
         fun recolor(view: View) {
-            if (view is TextView) (view.tag as? Int)?.let {
-                view.setTextColor(theme.color(it, fraction, fromNight, toNight))
+            if (view is TextView) when (val tag = view.tag) {
+                is Int -> view.setTextColor(theme.color(tag, fraction, fromNight, toNight))
+                is BadgeTone -> {
+                    val color = theme.color(tag.color, fraction, fromNight, toNight)
+                    view.setTextColor(color)
+                    (view.background as? GradientDrawable)?.apply {
+                        setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
+                        setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
+                    }
+                }
             }
             if (view is LinearLayout && view.tag is Int) {
                 val color = theme.color(view.tag as Int, fraction, fromNight, toNight)
