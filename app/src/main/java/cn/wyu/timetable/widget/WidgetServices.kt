@@ -56,7 +56,10 @@ private class WidgetFactory(
             is WidgetData.Item.Header -> RemoteViews(context.packageName, R.layout.widget_item_header).apply {
                 setTextViewText(R.id.widget_header_text, item.label)
                 setOnClickFillInIntent(R.id.widget_header_text, Intent().apply {
-                    if (item.date.isNotBlank()) putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                    if (item.date.isNotBlank()) {
+                        putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                        data = android.net.Uri.parse("wyutimetable://agenda/${item.date}")
+                    }
                 })
             }
             is WidgetData.Item.CourseRow -> RemoteViews(context.packageName, R.layout.widget_item_course).apply {
@@ -67,7 +70,10 @@ private class WidgetFactory(
                 setTextViewText(R.id.widget_course_place, item.location)
                 setViewVisibility(R.id.widget_course_place, if (item.location.isBlank()) View.GONE else View.VISIBLE)
                 setOnClickFillInIntent(R.id.widget_course_root, Intent().apply {
-                    if (item.date.isNotBlank()) putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                    if (item.date.isNotBlank()) {
+                        putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                        data = android.net.Uri.parse("wyutimetable://agenda/${item.date}")
+                    }
                 })
             }
         }

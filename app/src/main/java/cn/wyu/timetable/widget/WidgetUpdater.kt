@@ -19,7 +19,7 @@ object WidgetUpdater {
     private const val EVENT_REQUEST = 9204
     const val EXTRA_AGENDA_DATE = "cn.wyu.timetable.extra.AGENDA_DATE"
     /** 顶部和空状态可打开应用，列表项使用可填充的 PendingIntent 模板。 */
-    fun openApp(context: Context, forCollection: Boolean = false): PendingIntent {
+    fun openApp(context: Context, forCollection: Boolean = false, agendaDate: String? = null): PendingIntent {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (forCollection && android.os.Build.VERSION.SDK_INT >= 31) {
             PendingIntent.FLAG_MUTABLE
         } else {
@@ -29,6 +29,10 @@ object WidgetUpdater {
             context, if (forCollection) 9203 else 9202,
             Intent(context, cn.wyu.timetable.MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                agendaDate?.let {
+                    putExtra(EXTRA_AGENDA_DATE, it)
+                    data = android.net.Uri.parse("wyutimetable://agenda/$it")
+                }
             }, flags
         )
     }

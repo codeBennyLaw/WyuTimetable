@@ -2,6 +2,7 @@ package cn.wyu.timetable.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import org.json.JSONObject
 
 data class Exam(
     val id: String,
@@ -15,7 +16,16 @@ data class Exam(
     val seat: String = "",
     val raw: String = ""
 ) {
-    val deferred: Boolean get() = kind.contains("缓考")
+    /** 教务系统既有文字类型，也有 sfhk/isHk 等布尔字段；兼容已保存的 raw 快照。 */
+    val deferred: Boolean get() = kind.contains("缓考") || runCatching {
+        val json = JSONObject(raw)
+        json.keys().asSequence().any { key ->
+            val normalizedKey = key.lowercase()
+            val value = json.optString(key).trim().lowercase()
+            normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") &&
+                value in setOf("1", "true", "是", "y")
+        }
+    }.getOrDefault(false)
     fun description(): String = "${if (deferred) "缓考" else "考试"} · $name · $date $startTime-$endTime" +
         location.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
 
