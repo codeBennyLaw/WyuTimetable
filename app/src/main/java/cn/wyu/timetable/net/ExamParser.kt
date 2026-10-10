@@ -41,9 +41,14 @@ object ExamParser {
                 .digest("$semester|$identity".toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             val kind = row.first("kslbmc", "kslbdm", "kslxmc", "ksxsmc", "ksaplxmc", "ksaplx")
-            val deferred = row.first("sfhk", "isHk", "hk", "deferred", "defer")
-                .lowercase() in setOf("1", "true", "是", "y") ||
-                kind.contains("缓考") || row.toString().contains("缓考")
+            val deferred = row.keys().asSequence().any { key ->
+                val normalizedKey = key.lowercase().replace("_", "").replace("-", "")
+                val value = row.optString(key).trim().lowercase()
+                val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
+                    normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
+                    normalizedKey.contains("defer") || normalizedKey.contains("缓考")
+                deferredKey && value in setOf("1", "true", "是", "y", "yes", "√", "✓", "缓考", "已缓考")
+            } || kind.contains("缓考") || row.toString().contains("缓考")
             Exam(id, semester, name, if (deferred && !kind.contains("缓考")) "$kind·缓考" else kind, date,
                 start.toString(), end.toString(), row.first("kscdmc", "ksdd", "location"),
                 row.first("zwh", "seat"), row.toString())
