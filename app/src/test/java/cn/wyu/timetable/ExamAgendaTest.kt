@@ -69,6 +69,15 @@ class ExamAgendaTest {
         assertEquals("缓考", tags[next.id])
     }
 
+    @Test fun keepsIntrinsicExamTagsWhenNoCrossSemesterMatchExists() {
+        val deferred = Exam("deferred", "202601", "软件工程", "缓考",
+            "2026-08-27", "19:30", "21:30")
+        val makeup = Exam("makeup", "202601", "数据库原理", "补考",
+            "2026-08-28", "08:00", "10:00")
+        assertEquals(listOf("考试", "缓考"), AgendaEvent.from(deferred)!!.labels)
+        assertEquals(listOf("考试", "补考"), AgendaEvent.from(makeup)!!.labels)
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }

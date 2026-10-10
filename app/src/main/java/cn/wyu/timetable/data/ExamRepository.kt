@@ -24,10 +24,15 @@ data class Exam(
             val value = json.optString(key).trim().lowercase()
             val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
                 normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
-                normalizedKey.contains("defer") || normalizedKey.contains("缓考")
-            deferredKey && value in setOf("1", "true", "是", "y", "yes", "√", "✓", "缓考", "已缓考")
+                normalizedKey.contains("defer") || normalizedKey.contains("缓考") || normalizedKey.contains("hk")
+            deferredKey && value !in setOf("", "0", "false", "no", "否", "x", "✕", "×")
         }
     }.getOrDefault(false)
+    val intrinsicTag: String? get() = when {
+        kind.contains("补考") -> "补考"
+        kind.contains("缓考") -> "缓考"
+        else -> null
+    }
     fun description(): String = "${if (deferred) "缓考" else "考试"} · $name · $date $startTime-$endTime" +
         location.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
 

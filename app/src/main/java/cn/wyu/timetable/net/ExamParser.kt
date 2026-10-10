@@ -46,8 +46,8 @@ object ExamParser {
                 val value = row.optString(key).trim().lowercase()
                 val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
                     normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
-                    normalizedKey.contains("defer") || normalizedKey.contains("缓考")
-                deferredKey && value in setOf("1", "true", "是", "y", "yes", "√", "✓", "缓考", "已缓考")
+                    normalizedKey.contains("defer") || normalizedKey.contains("缓考") || normalizedKey.contains("hk")
+                deferredKey && value !in setOf("", "0", "false", "no", "否", "x", "✕", "×")
             } || kind.contains("缓考") || row.toString().contains("缓考")
             Exam(id, semester, name, if (deferred && !kind.contains("缓考")) "$kind·缓考" else kind, date,
                 start.toString(), end.toString(), row.first("kscdmc", "ksdd", "location"),
