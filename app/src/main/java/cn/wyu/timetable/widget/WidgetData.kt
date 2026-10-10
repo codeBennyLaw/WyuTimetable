@@ -60,7 +60,7 @@ object WidgetData {
                     location = listOf(exam.location, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
                         .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
                     clockRange = "${exam.startTime}-${exam.endTime}",
-                    labels = listOf("考试", tags[exam.id] ?: "缓考".takeIf { exam.deferred })
+                    labels = listOf("考试", tags[exam.id] ?: exam.intrinsicTag ?: "缓考".takeIf { exam.deferred })
                         .filterNotNull().joinToString(" · "),
                     date = exam.date)
             }

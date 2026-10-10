@@ -39,8 +39,9 @@ data class AgendaEvent(
         fun from(exam: Exam, examTag: String? = null): AgendaEvent? {
             val start = millis(exam.date, exam.startTime) ?: return null
             val end = millis(exam.date, exam.endTime) ?: return null
+            val resolvedTag = examTag ?: exam.intrinsicTag
             return if (end > start) AgendaEvent(exam.date, exam.name, exam.location, start, end,
-                true, exam.deferred, exam.seat, semester = exam.semester, examTag = examTag) else null
+                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag) else null
         }
     }
 }
