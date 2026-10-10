@@ -87,3 +87,23 @@ object AgendaCountdown {
     private fun endResult(event: AgendaEvent, now: Long): Result =
         Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)
 }
+
+/** 统一计算日程分区状态和下一次需要重绘的时间点。 */
+object AgendaTimeline {
+    const val COMPLETED = 0
+    const val ACTIVE = 1
+    const val UPCOMING = 2
+
+    fun phase(event: AgendaEvent, now: Long): Int = when {
+        event.end <= now -> COMPLETED
+        event.start <= now -> ACTIVE
+        else -> UPCOMING
+    }
+
+    fun nextBoundary(events: List<AgendaEvent>, now: Long): Long =
+        events.flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
+
+    /** Changes whenever an event moves between completed, active, and upcoming sections. */
+    fun stateKey(events: List<AgendaEvent>, now: Long): String =
+        events.joinToString("|") { "${it.start}:${it.end}:${phase(it, now)}" }
+}

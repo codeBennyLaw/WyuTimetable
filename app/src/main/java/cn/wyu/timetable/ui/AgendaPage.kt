@@ -26,6 +26,7 @@ import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.data.AgendaTimeline
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,6 +54,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var day = LocalDate.now(zone)
     private var running = false
     private var nextBoundary = Long.MAX_VALUE
+    private var renderedTimelineKey = ""
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
@@ -250,7 +252,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (day == observedToday) day = actualToday
                 observedToday = actualToday
                 render()
-            } else if (System.currentTimeMillis() >= nextBoundary && !pager.isMoving()) renderList()
+            } else if (!pager.isMoving()) {
+                val now = System.currentTimeMillis()
+                val rows = eventsByDate[day.toString()].orEmpty()
+                val key = AgendaTimeline.stateKey(rows, now)
+                if (key != renderedTimelineKey || now >= nextBoundary) renderList()
+            }
             timer.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
         }
     }
@@ -355,6 +362,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
             pager.jumpTo(picker.selectedDate)
         }, scrollContent = false, maxHeightRatio = 0.92f)
+    }
+
+    fun jumpToDate(date: LocalDate) {
+        pager.jumpTo(date)
     }
 
     private fun showTodayButton(show: Boolean) {
@@ -497,8 +508,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val list = pane.list
         val now = System.currentTimeMillis()
         val rows = eventsByDate[selected.toString()].orEmpty()
-        if (selected == day) nextBoundary = rows
-            .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
+        if (selected == day) {
+            nextBoundary = AgendaTimeline.nextBoundary(rows, now)
+            renderedTimelineKey = AgendaTimeline.stateKey(rows, now)
+        }
         list.removeAllViews()
         val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
             rows.filter { it.start > now })

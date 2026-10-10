@@ -6,10 +6,18 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import cn.wyu.timetable.R
+import cn.wyu.timetable.AppCore
+import java.time.LocalDate
+import java.time.ZoneId
 
-/** 桌面组件：显示今天和明天未开始课程。 */
+/** 桌面组件：显示未来最近一天的课程和考试。 */
 class UpcomingWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        AppCore.init(context)
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val items = WidgetData.upcoming(
+            AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all())
+        val meta = (items.firstOrNull() as? WidgetData.Item.Header)?.label ?: "放假"
         ids.forEach { id ->
             val views = RemoteViews(context.packageName, R.layout.widget_list).apply {
                 setRemoteAdapter(R.id.widget_list, Intent(context, UpcomingWidgetService::class.java).apply {
@@ -17,9 +25,9 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                     data = android.net.Uri.parse("wyutimetable://widget/upcoming/$id")
                 })
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
-                setTextViewText(R.id.widget_empty, context.getString(R.string.widget_upcoming_empty))
+                setTextViewText(R.id.widget_empty, if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty))
                 setTextViewText(R.id.widget_title, context.getString(R.string.widget_upcoming_title))
-                setTextViewText(R.id.widget_meta, "今 · 明")
+                setTextViewText(R.id.widget_meta, meta)
                 val open = WidgetUpdater.openApp(context)
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
