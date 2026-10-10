@@ -32,7 +32,7 @@
             android:paddingEnd="10dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="今 · 明"
+            android:text="近期"
             android:textColor="@color/accent"
             android:textSize="11sp" />
     </LinearLayout>

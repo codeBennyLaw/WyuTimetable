@@ -16,7 +16,8 @@ import java.time.ZonedDateTime
 /** 负责事件刷新和跨日刷新。 */
 object WidgetUpdater {
     private const val MIDNIGHT_REQUEST = 9201
-    private const val EXAM_REQUEST = 9204
+    private const val EVENT_REQUEST = 9204
+    const val EXTRA_AGENDA_DATE = "cn.wyu.timetable.extra.AGENDA_DATE"
     /** 顶部和空状态可打开应用，列表项使用可填充的 PendingIntent 模板。 */
     fun openApp(context: Context, forCollection: Boolean = false): PendingIntent {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (forCollection && android.os.Build.VERSION.SDK_INT >= 31) {
@@ -42,13 +43,14 @@ object WidgetUpdater {
     }
 
     fun scheduleExamBoundary(context: Context) {
-        val pending = PendingIntent.getBroadcast(context, EXAM_REQUEST,
+        val pending = PendingIntent.getBroadcast(context, EVENT_REQUEST,
             Intent(context, ExamWidgetReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         Alarms.cancel(context, pending)
         AppCore.init(context)
         val now = System.currentTimeMillis()
-        val next = AppCore.exams.all().mapNotNull(AgendaEvent::from)
+        val next = (AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
+            AppCore.exams.all().mapNotNull(AgendaEvent::from))
             .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: return
         Alarms.setExact(context, next, pending)
     }

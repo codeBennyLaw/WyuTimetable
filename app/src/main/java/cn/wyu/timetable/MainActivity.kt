@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 import android.animation.ValueAnimator
 import android.content.pm.ActivityInfo
+import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
@@ -141,7 +142,21 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        handleWidgetIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    private fun handleWidgetIntent(intent: Intent?) {
+        val date = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
+            ?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return
+        show(BottomPillBar.Tab.AGENDA)
+        agendaPage?.jumpToDate(date)
     }
 
     private fun checkExamsInBackground() {
