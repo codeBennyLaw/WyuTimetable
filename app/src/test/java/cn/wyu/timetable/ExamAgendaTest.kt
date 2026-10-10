@@ -32,6 +32,30 @@ class ExamAgendaTest {
         assertTrue(AgendaEvent.from(exam)?.deferred == true)
     }
 
+    @Test fun classifiesDeferredAndMakeupExamsAcrossSemesters() {
+        val deferred = Exam("deferred", "202502", "软件工程", "期末考试",
+            "2026-06-06", "08:00", "10:00")
+        val postponed = Exam("postponed", "202601", "软件工程", "期末考试",
+            "2026-08-27", "19:30", "21:30", raw = "{\"sfhk\":\"1\"}")
+        val makeup = Exam("makeup", "202502", "数据库原理", "期末考试",
+            "2026-06-07", "08:00", "10:00")
+        val laterMakeup = Exam("later-makeup", "202601", "数据库原理", "期末考试",
+            "2026-08-28", "08:00", "10:00")
+        val tags = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(deferred, postponed, makeup, laterMakeup),
+            mapOf("202502" to setOf("软件工程", "数据库原理"), "202601" to setOf("软件工程", "数据库原理"))
+        )
+        assertEquals("已缓考", tags[deferred.id])
+        assertEquals("缓考", tags[postponed.id])
+        assertNull(tags[makeup.id])
+
+        val tagsWithoutCurrentCourse = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(makeup, laterMakeup),
+            mapOf("202502" to emptySet(), "202601" to setOf("数据库原理"))
+        )
+        assertEquals("补考", tagsWithoutCurrentCourse[makeup.id])
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }
