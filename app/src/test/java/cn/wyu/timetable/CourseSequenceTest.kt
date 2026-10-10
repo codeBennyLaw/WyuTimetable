@@ -24,4 +24,13 @@ class CourseSequenceTest {
         assertEquals("", TimetableParser.courseSequenceForWeek("1,2,3", setOf(1, 2), 2))
         assertEquals("", TimetableParser.courseSequenceForWeek("1,2", emptySet(), 1))
     }
+
+    @Test fun sortsNumericSequencesBeforeMappingTeachingWeeks() {
+        val rows = JSONArray("""[{"kcmc":"高数","xq":"2","ps":"1","pe":"2","zc":"1,2,3","kxh":"1,18,2"}]""")
+        val course = TimetableParser.parseBulk(rows).single()
+        assertEquals("1", course.sequenceForWeek(1))
+        assertEquals("2", course.sequenceForWeek(2))
+        assertEquals("18", course.sequenceForWeek(3))
+        assertEquals("3-4", TimetableParser.courseSequenceForWeek("1-2,3-4", setOf(1, 2), 2))
+    }
 }

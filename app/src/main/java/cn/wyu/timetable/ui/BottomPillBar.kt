@@ -170,6 +170,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun initCapsule() {
         // 液滴使用强调玻璃材质。
         GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = CAPSULE_HEIGHT_DP / 2)
+        applyCapsuleClarity()
         runCatching {
             // 变形由下方弹簧逻辑控制。
             capsule.setElasticEnabled(false)
@@ -237,6 +238,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     fun refreshMaterials() {
         GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = DOCK_RADIUS_DP)
         GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = CAPSULE_HEIGHT_DP / 2)
+        applyCapsuleClarity()
         capsule.background = if (Glass.canGlass()) null else android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
             cornerRadius = capsuleHeight / 2f
@@ -260,8 +262,9 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
             setTintColorGreen(0.86f - 0.19f * night)
             setTintColorBlue(0.92f - 0.16f * night)
             setTintAlpha(0.035f + 0.065f * night)
-            capsule.setTintAlpha(0.10f + 0.04f * night)
-            capsule.setSurfaceAlpha(0.68f + 0.04f * night)
+            capsule.setBlurRadius(0f)
+            capsule.setTintAlpha(0.035f + 0.025f * night)
+            capsule.setSurfaceAlpha(0.42f + 0.06f * night)
         }
         if (!Glass.canGlass()) {
             (capsule.background as? android.graphics.drawable.GradientDrawable)?.setColor(
@@ -269,6 +272,16 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         }
         invalidate()
         capsule.invalidate()
+    }
+
+    /** 选中液滴只保留折射和边缘，不叠加自身背景模糊。 */
+    private fun applyCapsuleClarity() {
+        runCatching {
+            val night = Glass.isNight(context)
+            capsule.setBlurRadius(0f)
+            capsule.setSurfaceAlpha(if (night) 0.48f else 0.42f)
+            capsule.setTintAlpha(if (night) 0.06f else 0.035f)
+        }
     }
 
     /** 内容滚动时降低玻璃强度。 */

@@ -27,7 +27,8 @@ data class StoredCourse(
     val courseType: String = "",
     val courseSequence: String = "",
     val isRetake: Boolean = false,
-    val assessmentMethod: String = ""
+    val assessmentMethod: String = "",
+    val isSwapped: Boolean = false
 ) {
     companion object {
         const val ORIGIN_API = "api"

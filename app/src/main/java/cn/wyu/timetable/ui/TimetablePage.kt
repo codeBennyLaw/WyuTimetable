@@ -5,7 +5,9 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
@@ -20,6 +22,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -78,23 +81,55 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         ): GridSnapshot {
             val label = repo.semesterLabel(requestedSemester)
             val projection = repo.semesterConflictProjection(requestedSemester)
-            fun cards(week: Int) = projection.week(week).map { displayed ->
-                displayed.course.toCourse().copy(
-                    conflictGroup = displayed.groupKey,
-                    conflictCount = displayed.candidateCount
-                )
+            val swaps = AppCore.daySwaps.load()
+            val all = if (swaps.pairs.isNotEmpty()) projection.all() else emptyList()
+            val originalDates = mutableMapOf<Pair<Int, Int>, String>()
+            fun cards(week: Int, knownDates: Map<Int, String>): List<cn.wyu.timetable.Course> {
+                if (week !in 1..WeekMath.MAX_WEEK) return emptyList()
+                if (swaps.pairs.isEmpty()) return projection.week(week).map { displayed ->
+                    displayed.course.toCourse().copy(
+                        conflictGroup = displayed.groupKey,
+                        conflictCount = displayed.candidateCount
+                    )
+                }
+                val dates = knownDates.values.toSet()
+                if (dates.isEmpty()) return emptyList()
+                return swaps.projectWeek(
+                    all + projection.week(week).filter { it.course.week == 0 && it.course.date.isBlank() },
+                    week, dates
+                ) { row ->
+                    if (row.week == week) knownDates[row.dayOfWeek].orEmpty()
+                    else originalDates.getOrPut(row.week to row.dayOfWeek) {
+                        repo.dateForWeekDay(requestedSemester, row.week, row.dayOfWeek)
+                    }
+                }
+                    .map { displayed -> displayed.course.toCourse().copy(
+                        conflictGroup = displayed.groupKey, conflictCount = displayed.candidateCount)
+                    }
             }
             val dateWindow = repo.weekDateWindow(requestedSemester, requestedWeek)
-            val currentDates = dateWindow.current
+            fun datesFor(week: Int, saved: Map<Int, String>): Map<Int, String> {
+                if (week !in 1..WeekMath.MAX_WEEK) return saved
+                val monday = saved.entries.firstNotNullOfOrNull { (day, text) ->
+                    WeekMath.parseDate(text)?.minusDays((day - 1).toLong())
+                } ?: WeekMath.parseDate(repo.dateForWeekDay(requestedSemester, week, 1))
+                    ?: return saved
+                return (1..7).associateWith { saved[it] ?: monday.plusDays((it - 1).toLong()).toString() }
+            }
+            val previousDates = datesFor(requestedWeek - 1, dateWindow.previous)
+            val currentDates = datesFor(requestedWeek, dateWindow.current)
+            val nextDates = datesFor(requestedWeek + 1, dateWindow.next)
             val current = computeCurrentWeek(repo, requestedSemester)
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
             val dates = currentDates.values.mapNotNull { WeekMath.parseDate(it) }.sorted()
             return GridSnapshot(
                 week = requestedWeek,
                 semesterLabel = label?.ifBlank { requestedSemester } ?: requestedSemester,
-                current = cards(requestedWeek), previous = cards(requestedWeek - 1), next = cards(requestedWeek + 1),
-                previousDates = dateWindow.previous,
-                currentDates = currentDates, nextDates = dateWindow.next,
+                current = cards(requestedWeek, currentDates),
+                previous = cards(requestedWeek - 1, previousDates),
+                next = cards(requestedWeek + 1, nextDates),
+                previousDates = previousDates,
+                currentDates = currentDates, nextDates = nextDates,
                 currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull(),
                 examDates = AppCore.exams.forSemester(requestedSemester).map { it.date }.toSet()
             )
@@ -115,6 +150,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
     private var currentTeachingWeek: Int? = null
     private var headerDates = arrayOf<Map<Int, String>>(emptyMap(), emptyMap(), emptyMap())
+    private val headerSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var headerDownX = 0f
+    private var headerDownY = 0f
+    private var headerLongPress: Runnable? = null
+    private var headerLongPressed = false
     private val weekdayHost = FrameLayout(context).apply {
         clipChildren = true
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
@@ -254,7 +294,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             positionWeekdayHeaders(pager.currentOffset)
         }
-        weekdayHost.setOnTouchListener { _, event -> pager.handleHeaderTouch(event) }
+        weekdayHost.setOnTouchListener { _, event -> handleWeekdayTouch(event) }
         column.addView(gridScroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         gridScroll.overScrollMode = View.OVER_SCROLL_ALWAYS
@@ -437,6 +477,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val requestedWeek = viewedWeek
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
+            if (generation != refreshGeneration.get()) return@execute
             val snapshot = runCatching { loadSnapshot(requestedSemester, requestedWeek) }.getOrNull() ?: return@execute
             post {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
@@ -452,6 +493,102 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun loadSnapshot(requestedSemester: String, requestedWeek: Int): GridSnapshot =
         snapshotFor(repo, requestedSemester, requestedWeek)
+
+    private fun handleWeekdayTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                clearHeaderLongPress()
+                headerLongPressed = false
+                headerDownX = event.x
+                headerDownY = event.y
+                val day = weekdayHeaders[1].headerDayAt(event.x)
+                val date = day?.let { headerDates[1][it] }
+                if (date != null && WeekMath.parseDate(date) != null && !pager.isMoving) {
+                    val action = Runnable { if (!pager.isMoving) {
+                        headerLongPressed = true
+                        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        chooseSwapDate(date)
+                    } }
+                    headerLongPress = action
+                    weekdayHost.postDelayed(action, ViewConfiguration.getLongPressTimeout().toLong())
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (kotlin.math.hypot(event.x - headerDownX, event.y - headerDownY) > headerSlop) {
+                clearHeaderLongPress()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> clearHeaderLongPress()
+        }
+        if (headerLongPressed) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+                headerLongPressed = false
+            return true
+        }
+        return pager.handleHeaderTouch(event)
+    }
+
+    private fun clearHeaderLongPress() {
+        headerLongPress?.let(weekdayHost::removeCallbacks)
+        headerLongPress = null
+    }
+
+    override fun onDetachedFromWindow() {
+        clearHeaderLongPress()
+        super.onDetachedFromWindow()
+    }
+
+    private fun chooseSwapDate(source: String) {
+        val partner = AppCore.daySwaps.load().partner(source)
+        if (partner == null) {
+            showSwapPicker(source)
+        } else {
+            showDialog(GlassDialog.showList(context as Activity, "$source 已与 $partner 调换",
+                listOf("更换调换日期", "取消调换")) { choice ->
+                if (choice == 0) showSwapPicker(source)
+                else refreshExecutor.execute {
+                    AppCore.daySwaps.save(AppCore.daySwaps.load().remove(source))
+                    post { refresh(); onDataChanged?.invoke() }
+                }
+            })
+        }
+    }
+
+    private fun showSwapPicker(source: String) {
+        val picker = CalendarDatePicker(context, LocalDate.parse(source))
+        showDialog(GlassDialog.show(context as Activity, "与哪一天调换课表", content = picker,
+            positive = "调换", onPositive = {
+                val target = picker.selectedDate.toString()
+                val selectedSemester = semester
+                val selectedWeek = viewedWeek
+                refreshExecutor.execute {
+                    val monday = WeekMath.parseDate(repo.dateForWeekDay(selectedSemester, selectedWeek, 1))
+                    val calendarWeek = monday?.let {
+                        selectedWeek + ChronoUnit.WEEKS.between(it, LocalDate.parse(target).minusDays(
+                            (LocalDate.parse(target).dayOfWeek.value - 1).toLong())).toInt()
+                    }
+                    val targetWeek = repo.datesByWeek(selectedSemester).entries
+                        .firstOrNull { dates -> dates.value.any { it.toString() == target } }?.key
+                        ?: calendarWeek
+                    val current = AppCore.daySwaps.load()
+                    val base = current.remove(source)
+                    val error = when {
+                        target == source -> "请选择不同的日期"
+                        targetWeek == null || targetWeek !in 1..WeekMath.MAX_WEEK -> "目标日期不在当前学期的课表范围内"
+                        base.partner(target) != null -> "该日期已有调换，请先取消原有调换"
+                        else -> {
+                            if (!repo.hasDisplayedCourseOnDates(selectedSemester, setOf(source, target)))
+                                "这两天都没有课，无法调换"
+                            else null
+                        }
+                    }
+                    if (error == null) AppCore.daySwaps.save(base.add(source, target) ?: base)
+                    post {
+                        if (error != null) showDialog(GlassDialog.show(context as Activity, "无法调换", message = error,
+                            positive = "确定"))
+                        else { refresh(); onDataChanged?.invoke() }
+                    }
+                }
+            }, scrollContent = false, maxHeightRatio = 0.92f))
+    }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
         if (recenter) pager.reset()
@@ -577,14 +714,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 post { if (semester == selectedSemester) pager.reset() }
                 return@execute
             }
-            val projection = repo.semesterConflictProjection(selectedSemester)
-            val cards = projection.week(target).map { displayed ->
-                displayed.course.toCourse().copy(
-                    conflictGroup = displayed.groupKey,
-                    conflictCount = displayed.candidateCount
-                )
-            }
-            val dates = repo.weekDates(selectedSemester, target)
+            val snapshot = snapshotFor(repo, selectedSemester, target)
+            val cards = snapshot.current
+            val dates = snapshot.currentDates
             post {
                 if (semester != selectedSemester || viewedWeek != fromWeek) return@post
                 val delta = target - fromWeek

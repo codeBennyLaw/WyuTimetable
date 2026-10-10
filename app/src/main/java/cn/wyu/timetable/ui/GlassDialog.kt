@@ -40,12 +40,14 @@ object GlassDialog {
         dismissOnOutside: Boolean = true,
         neutral: String? = null,
         onNeutral: (() -> Unit)? = null,
-        neutralColor: Int? = null
+        neutralColor: Int? = null,
+        scrollContent: Boolean = true,
+        maxHeightRatio: Float = MAX_HEIGHT_RATIO
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
         val maxWidth = (metrics.widthPixels * MAX_WIDTH_RATIO).toInt()
-        val maxHeight = (metrics.heightPixels * MAX_HEIGHT_RATIO).toInt()
+        val maxHeight = (metrics.heightPixels * maxHeightRatio).toInt()
         val minWidth = Glass.dp(context, 248)
 
         val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
@@ -85,7 +87,7 @@ object GlassDialog {
         }
         var scroller: ScrollView? = null
         val contentView = content
-        if (contentView != null) {
+        if (contentView != null && scrollContent) {
             val view = AppScrollView(context).apply {
                 addView(contentView)
                 isFillViewport = false
@@ -96,6 +98,10 @@ object GlassDialog {
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = Glass.dp(context, 8)
             })
+        } else if (contentView != null) {
+            column.addView(contentView, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
         }
 
         var closing = false

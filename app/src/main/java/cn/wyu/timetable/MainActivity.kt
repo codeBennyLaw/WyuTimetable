@@ -80,7 +80,12 @@ class MainActivity : AppCompatActivity() {
         refreshRequested.set(true)
         scheduleWidgetRefresh()
         scheduleLiveRefresh()
-        if (refreshTimetable) runOnUiThread { timetablePage?.refresh(); agendaPage?.refresh() }
+        if (refreshTimetable) runOnUiThread {
+            if (::content.isInitialized) {
+                timetablePage?.takeIf { it.parent === content }?.refresh()
+                agendaPage?.takeIf { it.parent === content }?.refresh()
+            }
+        }
         if (!refreshQueued.compareAndSet(false, true)) return
         refreshExecutor.execute {
             try {
@@ -352,6 +357,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun show(target: BottomPillBar.Tab) {
         val from = tab
+        val cachedTimetable = timetablePage
         tab = target
         pill.select(target)
         val previous = when (from) {
@@ -414,6 +420,7 @@ class MainActivity : AppCompatActivity() {
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            if (from != target && page === cachedTimetable) cachedTimetable?.refresh()
         }
         // 快速连点时统一恢复缓存页面，避免留下半透明页面。
         for (index in 0 until content.childCount) {
@@ -501,9 +508,9 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     statusBarScrim.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
-                    timetablePage?.retheme(fraction, startNight, targetNight)
-                    agendaPage?.retheme(fraction, startNight, targetNight)
-                    settingsPage?.retheme(fraction, startNight, targetNight)
+                    timetablePage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
+                    agendaPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
+                    settingsPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
@@ -515,6 +522,9 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     statusBarScrim.setBackgroundColor(background)
                     displayedNight = targetNight
+                    timetablePage?.retheme(1f, startNight, targetNight)
+                    agendaPage?.retheme(1f, startNight, targetNight)
+                    settingsPage?.retheme(1f, startNight, targetNight)
                     animatingToNight = null
                     themeAnimator = null
                     configureSystemBars(targetNight)
