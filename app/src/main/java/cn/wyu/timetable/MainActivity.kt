@@ -203,14 +203,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkScheduleInBackground() {
         Thread({
-            val changed = runCatching { ColdStartScheduleCheck.hasChanges() }
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (AppCore.prefs.getString("scheduleCheckedDate") == today) return@Thread
+            val snapshot = runCatching { ColdStartScheduleCheck.compare() }
                 .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }
-                .getOrDefault(false)
-            if (changed) runOnUiThread {
-                if (!isFinishing && !isDestroyed) GlassDialog.show(
-                    this, "课表有更新", message = "教务系统当前学期的课表有变化，可到设置页刷新。",
-                    positive = null, negative = null
-                )
+                .getOrNull() ?: return@Thread
+            if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
+                AppCore.prefs.putString("scheduleCheckedDate", today)
+                return@Thread
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                GlassDialog.show(this, "课表安排有变化", message = snapshot.summary(),
+                    positive = "更新", onPositive = {
+                        AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
+                            replaceLocal = true, refreshExams = true)
+                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
+                    }, negative = "忽略", onNegative = {
+                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", snapshot.fingerprint)
+                        AppCore.prefs.putString("scheduleCheckedDate", today)
+                    }, dismissOnOutside = false).setCancelable(false)
             }
         }, "schedule-compare").start()
     }
