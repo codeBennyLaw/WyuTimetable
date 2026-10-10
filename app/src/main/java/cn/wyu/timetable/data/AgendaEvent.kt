@@ -44,7 +44,9 @@ object AgendaCountdown {
     fun select(events: List<AgendaEvent>, now: Long): Result? {
         val current = current(events, now)
         if (current != null) return endResult(current, now)
-        return selectNext(events, now)
+        return next(events, now)?.let {
+            Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
+        }
     }
 
     fun selectEnd(events: List<AgendaEvent>, now: Long): Result? =
@@ -54,13 +56,29 @@ object AgendaCountdown {
         Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
     }
 
-    private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? =
-        events.filter { it.start <= now && it.end > now }
-            .minWithOrNull(compareByDescending<AgendaEvent> { it.exam }.thenBy { it.end })
+    private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? {
+        var selected: AgendaEvent? = null
+        for (event in events) {
+            if (event.start > now || event.end <= now) continue
+            val best = selected
+            if (best == null || event.exam && !best.exam || event.exam == best.exam && event.end < best.end) {
+                selected = event
+            }
+        }
+        return selected
+    }
 
-    private fun next(events: List<AgendaEvent>, now: Long): AgendaEvent? =
-        events.filter { it.start > now }
-            .minWithOrNull(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+    private fun next(events: List<AgendaEvent>, now: Long): AgendaEvent? {
+        var selected: AgendaEvent? = null
+        for (event in events) {
+            if (event.start <= now) continue
+            val best = selected
+            if (best == null || event.start < best.start || event.start == best.start && event.exam && !best.exam) {
+                selected = event
+            }
+        }
+        return selected
+    }
 
     private fun endResult(event: AgendaEvent, now: Long): Result =
         Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)

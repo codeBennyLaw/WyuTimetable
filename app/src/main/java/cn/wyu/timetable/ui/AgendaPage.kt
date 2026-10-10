@@ -29,6 +29,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
@@ -57,6 +58,22 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
+
+    companion object {
+        private val warmExecutor = Executors.newSingleThreadExecutor()
+        @Volatile private var prewarmed: Future<List<AgendaEvent>?>? = null
+
+        /** 应用启动后在后台准备日程和倒计时所需的完整事件快照。 */
+        fun prewarm() {
+            prewarmed = warmExecutor.submit<List<AgendaEvent>?> { loadEvents() }
+        }
+
+        private fun loadEvents(): List<AgendaEvent>? = runCatching {
+            (AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
+                AppCore.exams.all().mapNotNull(AgendaEvent::from))
+                .sortedWith(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+        }.getOrNull()
+    }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
@@ -262,11 +279,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val token = generation.incrementAndGet()
         executor.execute {
             if (token != generation.get()) return@execute
-            val snapshot = runCatching {
-                AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
-                    AppCore.exams.all().mapNotNull(AgendaEvent::from)
-            }.getOrNull()?.sortedWith(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
-                ?: return@execute
+            val warmFuture = prewarmed
+            val warmed = runCatching { warmFuture?.get() }.getOrNull()
+            if (prewarmed === warmFuture) prewarmed = null
+            val snapshot = warmed ?: loadEvents() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
             post {
                 if (token == generation.get()) {
