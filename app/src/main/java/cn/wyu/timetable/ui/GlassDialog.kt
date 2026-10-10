@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -52,6 +54,8 @@ object GlassDialog {
 
         val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
         val backdrop = BackdropTransition(dialog, Glass.dp(context, 28))
+        val renderHandler = Handler(Looper.getMainLooper())
+        var realtimeRender: Runnable? = null
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -182,6 +186,10 @@ object GlassDialog {
                 true
             }
         }
+        dialog.setOnDismissListener {
+            realtimeRender?.let(renderHandler::removeCallbacks)
+            realtimeRender = null
+        }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -202,6 +210,20 @@ object GlassDialog {
         Glass.bindToScene(glass)
         glass.invalidate()
         adapt()
+        if (Glass.canGlass()) {
+            val renderer = object : Runnable {
+                override fun run() {
+                    if (!dialog.isShowing) return
+                    // LiquidGlass samples the Activity view tree during pre-draw;
+                    // keep both windows producing frames while the dialog is open.
+                    Glass.scene()?.invalidate()
+                    glass.invalidate()
+                    renderHandler.postDelayed(this, 32L)
+                }
+            }
+            realtimeRender = renderer
+            renderHandler.post(renderer)
+        }
     // 长列表限制高度并允许滚动。
         scroller?.let { view ->
             contentView?.post {
