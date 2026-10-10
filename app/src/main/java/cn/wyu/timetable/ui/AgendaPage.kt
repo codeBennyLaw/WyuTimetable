@@ -27,6 +27,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.AgendaTimeline
+import cn.wyu.timetable.data.ExamClassification
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -90,8 +91,13 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
 
         private fun loadEvents(): List<AgendaEvent>? = runCatching {
-            (AppCore.courses.displayedDatedCourses(includeConflicts = true).mapNotNull(AgendaEvent::from) +
-                AppCore.exams.all().mapNotNull(AgendaEvent::from))
+            val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
+            val exams = AppCore.exams.all()
+            val courseNames = courses.groupBy { it.semester }
+                .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
+            val tags = ExamClassification.tags(exams, courseNames)
+            (courses.mapNotNull(AgendaEvent::from) +
+                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) })
                 .sortedWith(eventOrder)
         }.getOrNull()
     }

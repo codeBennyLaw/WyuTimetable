@@ -31,7 +31,9 @@ private class WidgetFactory(
         items = when (mode) {
             Mode.WEEK -> WidgetData.groupByDay(
                 AppCore.courses.displayedWeekCourses(semester, currentWeek(semester)),
-                AppCore.exams.all(), AppCore.courses.weekDates(semester, currentWeek(semester))
+                AppCore.exams.all(), AppCore.courses.weekDates(semester, currentWeek(semester)),
+                AppCore.courses.allDatedCourses().groupBy { it.semester }
+                    .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             )
             Mode.UPCOMING -> WidgetData.upcoming(
                 AppCore.courses.displayedDatedCourses(),

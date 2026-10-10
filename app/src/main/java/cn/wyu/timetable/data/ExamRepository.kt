@@ -63,3 +63,36 @@ class ExamRepository(private val db: TimetableDb) {
         }
     }
 }
+
+/** 根据跨学期考试和对应学期课表，区分已缓考、缓考和补考。 */
+object ExamClassification {
+    private fun normalizeName(value: String): String = value
+        .replace(Regex("\\s+"), "")
+        .lowercase()
+
+    private fun semesterOrder(value: String): String = value.filter { it.isDigit() }
+
+    fun tags(exams: List<Exam>, courseNamesBySemester: Map<String, Set<String>> = emptyMap()): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        exams.groupBy { normalizeName(it.name) }.forEach { (_, group) ->
+            val ordered = group.sortedWith(compareBy<Exam> { semesterOrder(it.semester) }.thenBy { it.date }.thenBy { it.id })
+            ordered.forEach { exam ->
+                val previous = ordered.filter {
+                    semesterOrder(it.semester) < semesterOrder(exam.semester)
+                }
+                val next = ordered.filter {
+                    semesterOrder(it.semester) > semesterOrder(exam.semester)
+                }
+                when {
+                    next.any { it.deferred } -> result[exam.id] = "已缓考"
+                    exam.deferred && previous.isNotEmpty() -> result[exam.id] = "缓考"
+                    previous.any { it.deferred } -> result[exam.id] = "缓考"
+                    exam.deferred && next.isNotEmpty() -> result[exam.id] = "已缓考"
+                    next.isNotEmpty() && courseNamesBySemester[exam.semester].orEmpty()
+                        .none { normalizeName(it) == normalizeName(exam.name) } -> result[exam.id] = "补考"
+                }
+            }
+        }
+        return result
+    }
+}
