@@ -5,6 +5,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.icu.text.Collator
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -29,6 +30,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
@@ -65,6 +67,20 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var prewarmed: Future<List<AgendaEvent>?>? = null
+        private val titleCollator = Collator.getInstance(Locale.CHINA).apply {
+            strength = Collator.PRIMARY
+        }
+        private val eventOrder = Comparator<AgendaEvent> { left, right ->
+            val start = left.start.compareTo(right.start)
+            if (start != 0) return@Comparator start
+            val exam = right.exam.compareTo(left.exam)
+            if (exam != 0) return@Comparator exam
+            val first = titleCollator.compare(left.title.take(1), right.title.take(1))
+            if (first != 0) return@Comparator first
+            val title = titleCollator.compare(left.title, right.title)
+            if (title != 0) return@Comparator title
+            left.end.compareTo(right.end)
+        }
 
         /** 应用启动后在后台准备日程和倒计时所需的完整事件快照。 */
         fun prewarm() {
@@ -72,9 +88,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
 
         private fun loadEvents(): List<AgendaEvent>? = runCatching {
-            (AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
+            (AppCore.courses.displayedDatedCourses(includeConflicts = true).mapNotNull(AgendaEvent::from) +
                 AppCore.exams.all().mapNotNull(AgendaEvent::from))
-                .sortedWith(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+                .sortedWith(eventOrder)
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
@@ -98,10 +114,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         text = "今天"
         gravity = Gravity.CENTER
     }
-    private val title = text(19, R.color.on_surface).apply {
+    private val title = text(17, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
         minHeight = Glass.dp(context, 48)
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
         setOnClickListener { showDatePicker() }
     }
     private val header = LinearLayout(context).apply {
@@ -396,7 +414,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun render() {
-        title.text = "${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("EEEE", java.util.Locale.CHINA))}"
+        title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending

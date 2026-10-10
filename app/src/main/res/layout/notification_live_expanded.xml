@@ -54,7 +54,8 @@
         android:id="@+id/live_progress"
         style="?android:attr/progressBarStyleHorizontal"
         android:layout_width="match_parent"
-        android:layout_height="7dp"
-        android:layout_marginTop="10dp"
-        android:progressDrawable="@drawable/live_progress" />
+        android:layout_height="3dp"
+        android:layout_marginTop="8dp"
+        android:progressBackgroundTint="@color/grid_line"
+        android:progressTint="@color/accent" />
 </LinearLayout>

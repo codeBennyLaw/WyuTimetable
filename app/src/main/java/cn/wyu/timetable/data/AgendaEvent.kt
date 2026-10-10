@@ -10,10 +10,14 @@ data class AgendaEvent(
     val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
     val swapped: Boolean = false, val retake: Boolean = false
 ) {
-    val labels: List<String> get() = listOfNotNull(
-        if (exam) "考试" else "课程",
-        "调课".takeIf { swapped }, "重修".takeIf { retake }, "缓考".takeIf { deferred }
-    )
+    val labels: List<String> get() = buildList {
+        add(if (exam) "考试" else "课程")
+        if (!exam && location.isBlank()) add("线上")
+        if (!exam && location.contains("实验")) add("实验")
+        if (swapped) add("调课")
+        if (retake) add("重修")
+        if (deferred) add("缓考")
+    }
 
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")

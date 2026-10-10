@@ -36,7 +36,7 @@ class DaySwapTest {
         assertTrue(event.swapped)
         assertTrue(event.retake)
         assertFalse(event.exam)
-        assertEquals(listOf("课程", "调课", "重修"), event.labels)
+        assertEquals(listOf("课程", "线上", "调课", "重修"), event.labels)
         assertEquals(listOf("考试", "缓考"),
             AgendaEvent("2026-10-12", "高数", "", 1, 2, true, deferred = true).labels)
     }
