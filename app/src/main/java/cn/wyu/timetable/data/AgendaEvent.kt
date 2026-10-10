@@ -7,8 +7,18 @@ import java.time.ZoneId
 
 data class AgendaEvent(
     val date: String, val title: String, val location: String, val start: Long, val end: Long,
-    val exam: Boolean, val deferred: Boolean = false, val seat: String = ""
+    val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
+    val swapped: Boolean = false, val retake: Boolean = false
 ) {
+    val labels: List<String> get() = buildList {
+        add(if (exam) "考试" else "课程")
+        if (!exam && location.isBlank()) add("线上")
+        if (!exam && location.contains("实验")) add("实验")
+        if (swapped) add("调课")
+        if (retake) add("重修")
+        if (deferred) add("缓考")
+    }
+
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")
         private fun millis(date: String, time: String): Long? = runCatching {
@@ -19,7 +29,8 @@ data class AgendaEvent(
         fun from(course: StoredCourse): AgendaEvent? {
             val start = millis(course.date, course.startTime) ?: return null
             val end = millis(course.date, course.endTime) ?: return null
-            return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end, false) else null
+            return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end,
+                false, swapped = course.isSwapped, retake = course.isRetake) else null
         }
 
         fun from(exam: Exam): AgendaEvent? {
@@ -37,7 +48,9 @@ object AgendaCountdown {
     fun select(events: List<AgendaEvent>, now: Long): Result? {
         val current = current(events, now)
         if (current != null) return endResult(current, now)
-        return selectNext(events, now)
+        return next(events, now)?.let {
+            Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
+        }
     }
 
     fun selectEnd(events: List<AgendaEvent>, now: Long): Result? =
@@ -47,13 +60,29 @@ object AgendaCountdown {
         Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
     }
 
-    private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? =
-        events.filter { it.start <= now && it.end > now }
-            .minWithOrNull(compareByDescending<AgendaEvent> { it.exam }.thenBy { it.end })
+    private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? {
+        var selected: AgendaEvent? = null
+        for (event in events) {
+            if (event.start > now || event.end <= now) continue
+            val best = selected
+            if (best == null || event.exam && !best.exam || event.exam == best.exam && event.end < best.end) {
+                selected = event
+            }
+        }
+        return selected
+    }
 
-    private fun next(events: List<AgendaEvent>, now: Long): AgendaEvent? =
-        events.filter { it.start > now }
-            .minWithOrNull(compareBy<AgendaEvent> { it.start }.thenByDescending { it.exam })
+    private fun next(events: List<AgendaEvent>, now: Long): AgendaEvent? {
+        var selected: AgendaEvent? = null
+        for (event in events) {
+            if (event.start <= now) continue
+            val best = selected
+            if (best == null || event.start < best.start || event.start == best.start && event.exam && !best.exam) {
+                selected = event
+            }
+        }
+        return selected
+    }
 
     private fun endResult(event: AgendaEvent, now: Long): Result =
         Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)

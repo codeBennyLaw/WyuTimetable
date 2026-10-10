@@ -24,7 +24,7 @@ data class WeekDateWindow(
 )
 
 /** 统一管理课表读写。 */
-class TimetableRepository(private val db: TimetableDb) {
+class TimetableRepository(private val db: TimetableDb, private val daySwaps: DaySwapStore) {
 
     fun weekCourses(semester: String, week: Int): List<StoredCourse> =
         db.readableDatabase.query(
@@ -43,19 +43,32 @@ class TimetableRepository(private val db: TimetableDb) {
     fun displayedWeekCourses(semester: String, week: Int): List<StoredCourse> =
         semesterConflictProjection(semester).week(week).map { it.course }
 
-/** 提醒和组件使用相同的已保存课程。 */
-    fun displayedDatedCourses(fromDate: LocalDate? = null): List<StoredCourse> {
+/** 提醒和组件使用相同的已保存课程；日程可选择保留全部冲突候选。 */
+    fun displayedDatedCourses(
+        fromDate: LocalDate? = null,
+        applySwaps: Boolean = true,
+        includeConflicts: Boolean = false
+    ): List<StoredCourse> {
         val dateCache = mutableMapOf<Triple<String, Int, Int>, String>()
+        val swaps = if (applySwaps) daySwaps.load() else DaySwapPlan()
         return db.readableDatabase.query(
             "courses", null, "user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
         ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
-            projectionFor(source).all().map { it.course }
+            if (includeConflicts) source else projectionFor(source).all().map { it.course }
         }.map { completeManualSchedule(it, dateCache) }
+            .map(swaps::project)
             .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
             (fromDate == null || it.date >= fromDate.toString()) }
             .sortedWith(compareBy<StoredCourse> { it.date }.thenBy { it.startTime })
     }
+
+    fun hasDisplayedCourseOnDates(semester: String, dates: Set<String>): Boolean =
+        semesterConflictProjection(semester).all().any { displayed ->
+            val course = displayed.course
+            val date = course.date.ifBlank { dateForWeekDay(semester, course.week, course.dayOfWeek) }
+            date in dates
+        }
 
     /** 老版本手动课程未记录时间和日期，读取时补齐供组件和通知使用。 */
     private fun completeManualSchedule(

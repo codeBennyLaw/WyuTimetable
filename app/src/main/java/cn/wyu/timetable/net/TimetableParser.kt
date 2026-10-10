@@ -200,7 +200,11 @@ object TimetableParser {
                 .takeIf { it.size > 1 && it.all { part -> part.toIntOrNull() != null } }
                 ?: return sequence
         val index = weeks.sorted().indexOf(week)
-        return if (index >= 0 && parts.size == weeks.size) parts[index] else ""
+        if (index < 0 || parts.size != weeks.size) return ""
+        // The portal can return numeric sequence numbers in lexicographic order (1, 18, 2).
+        val ordered = if (parts.all { it.matches(Regex("\\d+")) }) parts.sortedBy { it.toIntOrNull() ?: Int.MAX_VALUE }
+            else parts
+        return ordered[index]
     }
 
     internal fun isRetake(row: JSONObject): Boolean {
