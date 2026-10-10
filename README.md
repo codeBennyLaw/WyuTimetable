@@ -27,12 +27,13 @@
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
 - **改完课程，桌面组件还是旧内容。** 数据变化经 `MainActivity.scheduleDataRefresh()` 分发给课表、提醒和组件；组件由 `WidgetUpdater.updateAll()` 统一刷新，避免只更新应用内卡片。
 
-## 2.8.1
+## 2.8.2
 
 - 对比不同学期的同名考试，区分“已缓考”“缓考”和“补考”；兼容教务系统独立字段标记的缓考数据。
 - 为日程标签使用不同颜色；近期日程桌面组件支持点击跳转到对应日期。
 - 系统通知新增可调节提前时间的考试提醒；上课提醒名称去除“开启”。
-- 版本号升级为 2.8.1（versionCode 36）。
+- 修复跨学期考试名称带括号、空格或其他符号时无法关联标签的问题。
+- 版本号升级为 2.8.2（versionCode 37）。
 
 ## 2.8.0
 
@@ -61,7 +62,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-8-1.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-8-2.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 

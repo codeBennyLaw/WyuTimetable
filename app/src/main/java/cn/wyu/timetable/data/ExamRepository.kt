@@ -20,10 +20,12 @@ data class Exam(
     val deferred: Boolean get() = kind.contains("缓考") || runCatching {
         val json = JSONObject(raw)
         json.keys().asSequence().any { key ->
-            val normalizedKey = key.lowercase()
+            val normalizedKey = key.lowercase().replace("_", "").replace("-", "")
             val value = json.optString(key).trim().lowercase()
-            normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") &&
-                value in setOf("1", "true", "是", "y")
+            val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
+                normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
+                normalizedKey.contains("defer") || normalizedKey.contains("缓考")
+            deferredKey && value in setOf("1", "true", "是", "y", "yes", "√", "✓", "缓考", "已缓考")
         }
     }.getOrDefault(false)
     fun description(): String = "${if (deferred) "缓考" else "考试"} · $name · $date $startTime-$endTime" +
@@ -67,7 +69,9 @@ class ExamRepository(private val db: TimetableDb) {
 /** 根据跨学期考试和对应学期课表，区分已缓考、缓考和补考。 */
 object ExamClassification {
     private fun normalizeName(value: String): String = value
+        .replace(Regex("[（(][^）)]*[）)]"), "")
         .replace(Regex("\\s+"), "")
+        .replace(Regex("[^\\p{L}\\p{N}]"), "")
         .lowercase()
 
     private fun semesterOrder(value: String): String = value.filter { it.isDigit() }

@@ -56,6 +56,19 @@ class ExamAgendaTest {
         assertEquals("补考", tagsWithoutCurrentCourse[makeup.id])
     }
 
+    @Test fun matchesExamNamesWithAttemptSuffixesAndDeferredAliases() {
+        val old = Exam("old", "202502", "软件工程（48）", "期末考试",
+            "2026-06-06", "08:00", "10:00")
+        val next = Exam("next", "202601", "软件工程(48)", "期末考试",
+            "2026-08-27", "19:30", "21:30", raw = "{\"s_f_h_k\":\"✓\"}")
+        val tags = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(old, next), mapOf("202502" to setOf("软件工程"), "202601" to setOf("软件工程"))
+        )
+        assertTrue(next.deferred)
+        assertEquals("已缓考", tags[old.id])
+        assertEquals("缓考", tags[next.id])
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }
