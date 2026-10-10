@@ -187,8 +187,9 @@ object GlassDialog {
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-    // 同时模糊 Activity 背景和玻璃表面。
+    // 先清空两类半径；弹出动画会实时更新窗口后方的模糊。
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                attributes = attributes.apply { setBlurBehindRadius(0) }
                 setBackgroundBlurRadius(0)
             }
         }
@@ -260,7 +261,7 @@ object GlassDialog {
                 if (Build.VERSION.SDK_INT >= 31) {
                     val radius = (maxBlurRadius * value).toInt()
                     if (radius != lastBlurRadius) {
-                        setBackgroundBlurRadius(radius)
+                        attributes = attributes.apply { setBlurBehindRadius(radius) }
                         lastBlurRadius = radius
                     }
                 }
