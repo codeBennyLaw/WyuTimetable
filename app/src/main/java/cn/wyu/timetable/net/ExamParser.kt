@@ -40,7 +40,11 @@ object ExamParser {
             val id = MessageDigest.getInstance("SHA-256")
                 .digest("$semester|$identity".toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
-            Exam(id, semester, name, row.first("kslbmc", "kslbdm", "kslxmc", "ksxsmc"), date,
+            val kind = row.first("kslbmc", "kslbdm", "kslxmc", "ksxsmc", "ksaplxmc", "ksaplx")
+            val deferred = row.first("sfhk", "isHk", "hk", "deferred", "defer")
+                .lowercase() in setOf("1", "true", "是", "y") ||
+                kind.contains("缓考") || row.toString().contains("缓考")
+            Exam(id, semester, name, if (deferred && !kind.contains("缓考")) "$kind·缓考" else kind, date,
                 start.toString(), end.toString(), row.first("kscdmc", "ksdd", "location"),
                 row.first("zwh", "seat"), row.toString())
         }.also { exams ->

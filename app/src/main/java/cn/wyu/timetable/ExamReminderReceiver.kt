@@ -1,0 +1,34 @@
+package cn.wyu.timetable
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+
+class ExamReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel("exam_reminder", "考试提醒", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val name = intent.getStringExtra(ReminderScheduler.EXTRA_EXAM) ?: "考试"
+        val time = intent.getStringExtra(ReminderScheduler.EXTRA_EXAM_TIME).orEmpty()
+        val location = intent.getStringExtra(ReminderScheduler.EXTRA_LOCATION).orEmpty()
+        val seat = intent.getStringExtra(ReminderScheduler.EXTRA_SEAT).orEmpty()
+        val details = listOf(time, location, seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
+            .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+        val openApp = PendingIntent.getActivity(context, name.hashCode(), Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(context, "exam_reminder")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("即将考试：$name")
+            .setContentText(details.ifBlank { "请准备考试" })
+            .setContentIntent(openApp).setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT).build()
+        manager.notify(name.hashCode(), notification)
+    }
+}

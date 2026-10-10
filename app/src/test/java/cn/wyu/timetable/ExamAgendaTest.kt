@@ -24,6 +24,14 @@ class ExamAgendaTest {
         assertNotEquals(exam.id, ExamParser.decode(body, "202602", monday).single().id)
     }
 
+    @Test fun detectsDeferredFlagWhenPortalUsesBooleanColumn() {
+        val body = """{"total":1,"rows":[{"kcmc":"软件工程","zc":"2","xq":"3","kssj":"15:00:00--17:00:00","kslbmc":"期末考试","sfhk":"1","kscdmc":"A101"}]}"""
+        val exam = ExamParser.decode(body, "202502", monday).single()
+        assertTrue(exam.deferred)
+        assertTrue(exam.kind.contains("缓考"))
+        assertTrue(AgendaEvent.from(exam)?.deferred == true)
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }

@@ -20,8 +20,11 @@ class ReminderRebootReceiver : BroadcastReceiver() {
         AppCore.init(context)
         val prefs = AppCore.prefs
         val courses = AppCore.courses.displayedDatedCourses().map { it.toCourse() }
+        val exams = AppCore.exams.all()
         if (prefs.reminderEnabled) ReminderScheduler.scheduleAll(context, courses, prefs.reminderMinutes)
         else ReminderScheduler.cancelAll(context, AppCore.courses.allDatedCourses().map { it.toCourse() })
+        if (prefs.examReminderEnabled) ReminderScheduler.scheduleExams(context, exams, prefs.examReminderMinutes)
+        else ReminderScheduler.cancelExams(context, exams)
         LiveNotificationManager.refresh(context)
         WidgetUpdater.updateAll(context)
         WidgetUpdater.scheduleMidnight(context)

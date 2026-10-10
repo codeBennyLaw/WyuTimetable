@@ -17,7 +17,9 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val items = WidgetData.upcoming(
             AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all())
-        val meta = (items.firstOrNull() as? WidgetData.Item.Header)?.label ?: "放假"
+        val header = items.firstOrNull() as? WidgetData.Item.Header
+        val meta = header?.label ?: "放假"
+        val agendaDate = header?.date
         ids.forEach { id ->
             val views = RemoteViews(context.packageName, R.layout.widget_list).apply {
                 setRemoteAdapter(R.id.widget_list, Intent(context, UpcomingWidgetService::class.java).apply {
@@ -28,7 +30,7 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                 setTextViewText(R.id.widget_empty, if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty))
                 setTextViewText(R.id.widget_title, context.getString(R.string.widget_upcoming_title))
                 setTextViewText(R.id.widget_meta, meta)
-                val open = WidgetUpdater.openApp(context)
+                val open = WidgetUpdater.openApp(context, agendaDate = agendaDate)
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
                 setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))

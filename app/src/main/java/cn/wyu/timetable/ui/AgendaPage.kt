@@ -332,10 +332,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun badge(label: String): TextView {
         val tone = when (label) {
-            "考试", "重修" -> R.color.countdown_next
+            "考试" -> R.color.countdown_next
             "缓考" -> R.color.countdown_holiday
-            "调课" -> R.color.accent
-            else -> R.color.countdown_live
+            "课程" -> R.color.accent
+            "线上" -> R.color.course_2
+            "实验" -> R.color.course_3
+            "调课" -> R.color.course_4
+            "重修" -> R.color.course_5
+            else -> R.color.course_6
         }
         val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
         return TextView(context).apply {

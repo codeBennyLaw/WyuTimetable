@@ -153,8 +153,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleWidgetIntent(intent: Intent?) {
-        val date = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
-            ?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } ?: return
+        val dateText = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
+            ?: intent?.data?.pathSegments?.lastOrNull() ?: return
+        val date = runCatching { java.time.LocalDate.parse(dateText) }.getOrNull() ?: return
         show(BottomPillBar.Tab.AGENDA)
         agendaPage?.jumpToDate(date)
     }
@@ -615,8 +616,11 @@ class MainActivity : AppCompatActivity() {
     private fun rescheduleReminders() {
         val prefs = AppCore.prefs
         val courses = AppCore.courses.displayedDatedCourses().map { it.toCourse() }
+        val exams = AppCore.exams.all()
         if (prefs.reminderEnabled) ReminderScheduler.scheduleAll(this, courses, prefs.reminderMinutes)
         else ReminderScheduler.cancelAll(this, AppCore.courses.allDatedCourses().map { it.toCourse() })
+        if (prefs.examReminderEnabled) ReminderScheduler.scheduleExams(this, exams, prefs.examReminderMinutes)
+        else ReminderScheduler.cancelExams(this, exams)
     }
 
     @Deprecated("Kept for API 26 back navigation")
