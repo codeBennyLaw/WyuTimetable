@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -312,19 +313,25 @@ object LiveNotificationManager {
             val percentage = (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt().coerceIn(0, 100)
             type.getMethod("setProgress", Int::class.javaPrimitiveType)
                 .invoke(style, percentage)
-            // Android 16 的默认单色进度条信息密度很低，使用三段连续色带保留时间推进感。
+            // Android 16 的 ProgressStyle 只接受纯色分段，使用细分色阶逼近平滑渐变。
             runCatching {
                 val segmentType = Class.forName("android.app.Notification\$ProgressStyle\$Segment")
                 val segmentConstructor = segmentType.getConstructor(Int::class.javaPrimitiveType)
                 val setColor = segmentType.getMethod("setColor", Int::class.javaPrimitiveType)
                 val setSegments = type.getMethod("setProgressSegments", java.util.List::class.java)
-                val colors = if (exam) intArrayOf(0xFFC94C58.toInt(), 0xFFE97867.toInt(), 0xFFFFB85C.toInt())
-                else intArrayOf(0xFF176B87.toInt(), 0xFF3D9FC0.toInt(), 0xFF75D4E8.toInt())
-                val lengths = intArrayOf(36, 32, 32)
-                val segments = java.util.ArrayList<Any>(lengths.size)
-                lengths.forEachIndexed { index, length ->
-                    segmentConstructor.newInstance(length).also { segment ->
-                        setColor.invoke(segment, colors[index])
+                val startColor = if (exam) 0xFFC94C58.toInt() else 0xFF176B87.toInt()
+                val endColor = if (exam) 0xFFFFB85C.toInt() else 0xFF75D4E8.toInt()
+                val segmentCount = 20
+                val segments = java.util.ArrayList<Any>(segmentCount)
+                repeat(segmentCount) { index ->
+                    val fraction = index / (segmentCount - 1f)
+                    val color = Color.rgb(
+                        (Color.red(startColor) + (Color.red(endColor) - Color.red(startColor)) * fraction).toInt(),
+                        (Color.green(startColor) + (Color.green(endColor) - Color.green(startColor)) * fraction).toInt(),
+                        (Color.blue(startColor) + (Color.blue(endColor) - Color.blue(startColor)) * fraction).toInt()
+                    )
+                    segmentConstructor.newInstance(100 / segmentCount).also { segment ->
+                        setColor.invoke(segment, color)
                         segments += segment
                     }
                 }
