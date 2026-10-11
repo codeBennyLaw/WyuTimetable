@@ -688,4 +688,3 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun onHostResume() { if (isAttachedToWindow) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
 }
-
