@@ -689,4 +689,3 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
 }
 
-
