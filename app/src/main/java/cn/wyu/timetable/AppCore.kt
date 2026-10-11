@@ -1,6 +1,7 @@
 package cn.wyu.timetable
 
 import android.content.Context
+import cn.wyu.timetable.data.ManualAgendaRepository
 import cn.wyu.timetable.data.AccountRepository
 import cn.wyu.timetable.data.DaySwapStore
 import cn.wyu.timetable.data.ExamRepository
@@ -20,6 +21,7 @@ object AppCore {
     val daySwaps: DaySwapStore by lazy { DaySwapStore(appContext) }
     val courses: TimetableRepository by lazy { TimetableRepository(db, daySwaps) }
     val exams: ExamRepository by lazy { ExamRepository(db) }
+    val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
     val account: AccountRepository by lazy { AccountRepository(db) }
     val cookieJar: CookieJar by lazy {
         CookieJar().apply { replaceAll(account.loadCookies()) }

@@ -9,7 +9,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 6
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -89,6 +89,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         """.trimIndent())
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
+        createAgendaTasks(db)
     }
 
     init {
@@ -107,6 +108,17 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
             db.execSQL("ALTER TABLE courses ADD COLUMN course_sequence TEXT NOT NULL DEFAULT ''")
         }
         if (oldVersion < 5) createExams(db)
+        if (oldVersion < 6) createAgendaTasks(db)
+    }
+
+    private fun createAgendaTasks(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE agenda_tasks(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL, date TEXT NOT NULL,
+            start_time TEXT NOT NULL, end_time TEXT NOT NULL,
+            location TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT ''
+        )""")
+        db.execSQL("CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date)")
     }
 
     private fun createExams(db: SQLiteDatabase) {

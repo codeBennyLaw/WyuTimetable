@@ -39,6 +39,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 class AgendaPage(context: Context) : FrameLayout(context) {
+    var onDataChanged: (() -> Unit)? = null
+    private var agendaEditor: android.app.Dialog? = null
     private enum class CountdownMode(val label: String) {
         REAL("跟随真实课表"), FORCE_CLASS_END("距离这次下课"),
         FORCE_NEXT_START("距离下一次上课"), FORCE_HOLIDAY("恭喜放假啦！")
@@ -97,7 +99,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             val tags = ExamClassification.tags(exams, courseNames)
             (courses.mapNotNull(AgendaEvent::from) +
-                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) })
+                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
+                AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
                 .sortedWith(eventOrder)
         }.getOrNull()
     }
@@ -112,7 +115,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         if (BuildConfig.DEBUG) setOnLongClickListener { showCountdownDebugDialog(); true }
     }
     private val fabHolder = FrameLayout(context).apply { visibility = GONE }
-    private val fab = Glass.circle(context, 60)
+    private val fab = Glass.dockButton(context)
     private val fabPull by lazy {
         GlassMaterial.AnchoredPull(fab, maxStretch = 0.44f, pressSwell = 0.24f,
             damping = 0.22f, kickVelocity = 0.90f)
@@ -121,6 +124,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val today = text(14, R.color.accent).apply {
         text = "今天"
         gravity = Gravity.CENTER
+    }
+    private val addHolder = FrameLayout(context)
+    private val addButton = Glass.dockButton(context).apply {
+        contentDescription = "新增日程"
+    }
+    private val addPull by lazy {
+        GlassMaterial.AnchoredPull(addButton, maxStretch = 0.16f, damping = 0.34f)
+    }
+    private val addLabel = text(30, R.color.accent).apply {
+        text = "+"; gravity = Gravity.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val title = text(17, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
@@ -284,7 +298,18 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         fabHolder.clipChildren = false
         refreshFabMaterial()
         AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
+        fab.contentDescription = "返回今天"
         fab.setOnClickListener { pager.jumpTo(LocalDate.now(zone)) }
+        addView(addHolder, LayoutParams(fabSize, fabSize).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 10))
+        })
+        addHolder.addView(addButton, LayoutParams(fabSize, fabSize))
+        addButton.addView(addLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addHolder.clipChildren = false
+        AnchoredTouch.install(addButton, cornerDp = 30, pull = addPull)
+        addButton.setOnClickListener { showAgendaEditor() }
+        Glass.bind(addButton, pager)
         Glass.bind(fab, pager)
         render()
     }
@@ -300,12 +325,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val narrow = (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) <
             Glass.dp(context, BottomPillBar.TAB_WIDTH_DP * 3 + 2 * (60 + 12 + 8))
         panes.forEach {
-            it.scroll.setPadding(0, 0, 0, Glass.dp(context, if (narrow) 154 else 84) + bottomInset)
+            it.scroll.setPadding(0, 0, 0, Glass.dp(context, if (narrow) 226 else 156) + bottomInset)
             it.scroll.clipToPadding = false
         }
-        (fabHolder.layoutParams as? LayoutParams)?.let {
-            it.bottomMargin = bottomInset + Glass.dp(context, if (narrow) 82 else 10)
-            fabHolder.layoutParams = it
+        listOf(fabHolder, addHolder).forEach { holder ->
+            (holder.layoutParams as? LayoutParams)?.let {
+                it.bottomMargin = bottomInset + Glass.dp(context, if (narrow) 82 else 10)
+                holder.layoutParams = it
+            }
         }
     }
 
@@ -340,6 +367,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val tone = when (label) {
             "考试" -> R.color.countdown_next
             "缓考" -> R.color.countdown_holiday
+            "日程" -> R.color.course_9
             "课程" -> R.color.accent
             "线上" -> R.color.course_2
             "实验" -> R.color.course_3
@@ -366,6 +394,24 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
+        val activity = context as? Activity ?: return
+        if (agendaEditor?.isShowing == true) return
+        agendaEditor = AgendaEditDialog.show(activity, day, existing) {
+            prewarmed = null
+            refresh()
+            onDataChanged?.invoke()
+        }
+    }
+
+    private fun editAgenda(event: AgendaEvent) {
+        val id = event.manualId ?: return
+        executor.execute {
+            val task = AppCore.agendaTasks.all().firstOrNull { it.id == id } ?: return@execute
+            post { if (isAttachedToWindow) showAgendaEditor(task) }
+        }
+    }
+
     private fun showDatePicker() {
         val activity = context as? Activity ?: return
         val picker = CalendarDatePicker(context, day)
@@ -379,6 +425,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun showTodayButton(show: Boolean) {
+        if (show != fabShown) {
+            addHolder.animate().cancel()
+            val target = if (show) -Glass.dp(context, 72).toFloat() else 0f
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                addHolder.animate().translationY(target).setDuration(300L)
+                    .setInterpolator(DecelerateInterpolator(1.5f)).start()
+            } else addHolder.translationY = target
+        }
         if (show) {
             if (fabShown && fabHolder.visibility == VISIBLE) return
             fabShown = true
@@ -418,19 +472,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun refreshFabMaterial() {
-        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
-            if (!Glass.isNight(context)) {
-                it.setTintColorRed(0.92f); it.setTintColorGreen(0.95f); it.setTintColorBlue(1f)
-                it.setTintAlpha(0.035f); it.setSurfaceAlpha(0.60f)
+        listOf(fab, addButton).forEach { button ->
+            (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+                GlassMaterial.applyDockButton(it, context)
             }
-            it.foreground = Glass.edge(context, 30, specular = false)
         }
     }
 
     private fun applyFabMotion(speedDp: Float) {
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.ACCENT, context, speedDp)
+            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speedDp)
         }
     }
 
@@ -544,6 +595,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
             section.setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
             items.forEach { event ->
+                val entry = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    if (event.manualId != null) {
+                        isFocusable = true
+                        contentDescription = "编辑日程 ${event.title}"
+                        setOnClickListener { editAgenda(event) }
+                    }
+                }
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
                 val meta = LinearLayout(context).apply {
@@ -559,15 +618,19 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         marginStart = Glass.dp(context, 5)
                     })
                 }
-                section.addView(meta)
-                section.addView(text(17, R.color.on_surface).apply {
+                entry.addView(meta)
+                entry.addView(text(17, R.color.on_surface).apply {
                     text = event.title
                     setTypeface(typeface, Typeface.BOLD)
                 })
-                if (event.location.isNotBlank() || event.seat.isNotBlank()) section.addView(text(14, R.color.on_surface_muted).apply {
+                if (event.location.isNotBlank() || event.seat.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
                     text = listOf(event.location, event.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
                         .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
                 })
+                if (event.notes.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
+                    text = event.notes
+                })
+                section.addView(entry)
                 section.addView(View(context), LinearLayout.LayoutParams(1, Glass.dp(context, 12)))
             }
             list.addView(section, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -599,21 +662,24 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             if (view is android.view.ViewGroup) (0 until view.childCount).forEach { recolor(view.getChildAt(it)) }
         }
         recolor(this)
-        (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            val night = (if (fromNight) 1f - fraction else 0f) + (if (toNight) fraction else 0f)
-            it.setTintColorRed(0.92f - 0.10f * night)
-            it.setTintColorGreen(0.95f - 0.09f * night)
-            it.setTintColorBlue(1f - 0.06f * night)
-            it.setTintAlpha(0.035f + 0.055f * night)
-            it.setSurfaceAlpha(0.60f + 0.08f * night)
+        listOf(fab, addButton).forEach { button ->
+            (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+                GlassMaterial.rethemeDockButton(it, theme.color(R.color.app_bg, fraction, fromNight, toNight),
+                    fraction, fromNight, toNight)
+            }
         }
         panes.forEach { it.scroll.rethemeScrollbar(theme.color(R.color.scrollbar_thumb, fraction, fromNight, toNight)) }
     }
 
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); running = true; refresh(); tick.run() }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        addHolder.translationY = if (fabShown) -Glass.dp(context, 72).toFloat() else 0f
+        running = true; refresh(); tick.run()
+    }
     override fun onDetachedFromWindow() {
         running = false
         timer.removeCallbacks(tick)
+        addHolder.animate().cancel()
         pager.stop()
         super.onDetachedFromWindow()
     }

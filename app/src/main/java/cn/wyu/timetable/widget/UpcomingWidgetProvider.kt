@@ -16,7 +16,7 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
         AppCore.init(context)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val items = WidgetData.upcoming(
-            AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all())
+            AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all(), AppCore.agendaTasks.all())
         val header = items.firstOrNull() as? WidgetData.Item.Header
         val meta = header?.label ?: "放假"
         val agendaDate = header?.date

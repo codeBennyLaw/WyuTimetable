@@ -206,6 +206,7 @@ public final class LiquidGlassimpl implements Impl {
         // surface itself, the margin only exists so the rim has real pixels to
         // pull in from the surroundings.
         Canvas rec = node.beginRecording(w + margin * 2, h + margin * 2);
+        rec.drawColor(config.SAMPLE_BACKGROUND_COLOR);
         // The source may live in the Activity window while the host is a Dialog
         // window. Screen coordinates keep their sampled pixels aligned across
         // independent window origins.

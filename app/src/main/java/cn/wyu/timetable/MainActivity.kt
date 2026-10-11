@@ -404,7 +404,11 @@ class MainActivity : AppCompatActivity() {
                     it.enter()
                 }
             } else if (target == BottomPillBar.Tab.AGENDA) {
-                agendaPage ?: AgendaPage(this).also { it.alignWithDock(bottomInset); agendaPage = it }
+                agendaPage ?: AgendaPage(this).also {
+                    it.onDataChanged = dataChanged
+                    it.alignWithDock(bottomInset)
+                    agendaPage = it
+                }
             } else {
                 val page = settingsPage ?: SettingsPage(this).also {
                     it.onSwitchToTimetable = {
