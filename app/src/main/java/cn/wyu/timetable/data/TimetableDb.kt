@@ -9,7 +9,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 6
+        const val DATABASE_VERSION = 7
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -109,6 +109,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         }
         if (oldVersion < 5) createExams(db)
         if (oldVersion < 6) createAgendaTasks(db)
+        if (oldVersion < 7) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
     }
 
     private fun createAgendaTasks(db: SQLiteDatabase) {
@@ -116,7 +117,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL, date TEXT NOT NULL,
             start_time TEXT NOT NULL, end_time TEXT NOT NULL,
-            location TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT ''
+            location TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', tags_csv TEXT NOT NULL DEFAULT ''
         )""")
         db.execSQL("CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date)")
     }

@@ -3,6 +3,7 @@ package cn.wyu.timetable.data
 import android.content.ContentValues
 import java.time.LocalDate
 import java.time.LocalTime
+import org.json.JSONArray
 
 /** 独立保存自建日程，刷新教务课表不会覆盖。 */
 data class ManualAgenda(
@@ -12,7 +13,7 @@ data class ManualAgenda(
     val startTime: String,
     val endTime: String,
     val location: String = "",
-    val notes: String = ""
+    val notes: String = "", val tags: List<String> = emptyList()
 ) {
     fun validationError(): String? = when {
         title.isBlank() -> "请输入日程名称"
@@ -32,7 +33,8 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         buildList {
             while (cursor.moveToNext()) add(ManualAgenda(
                 cursor.getLong(cursor.getColumnIndexOrThrow("id")), text("title"), text("date"),
-                text("start_time"), text("end_time"), text("location"), text("notes")
+                text("start_time"), text("end_time"), text("location"), text("notes"),
+                runCatching { val a = JSONArray(text("tags_csv")); (0 until a.length()).map { a.getString(it) } }.getOrDefault(emptyList())
             ))
         }
     }
@@ -42,7 +44,7 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         val values = ContentValues().apply {
             put("title", task.title.trim()); put("date", task.date)
             put("start_time", task.startTime); put("end_time", task.endTime)
-            put("location", task.location.trim()); put("notes", task.notes.trim())
+            put("location", task.location.trim()); put("notes", task.notes.trim()); put("tags_csv", JSONArray(task.tags.distinct()).toString())
         }
         return db.withTransaction { writable ->
             if (task.id > 0) {

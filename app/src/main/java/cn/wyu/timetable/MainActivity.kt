@@ -32,6 +32,7 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
+import java.util.PriorityQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -73,6 +74,10 @@ class MainActivity : AppCompatActivity() {
     private val widgetRequested = AtomicBoolean(false)
     private val refreshQueued = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
+    private data class StartupPrompt(val priority: Int, val order: Long, val show: () -> android.app.Dialog)
+    private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
+    private var startupPromptActive = false
+    private var startupPromptOrder = 0L
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
@@ -160,6 +165,23 @@ class MainActivity : AppCompatActivity() {
         agendaPage?.jumpToDate(date)
     }
 
+    private fun enqueueStartupPrompt(priority: Int, show: () -> android.app.Dialog) {
+        runOnUiThread {
+            startupPrompts += StartupPrompt(priority, startupPromptOrder++, show)
+            drainStartupPrompts()
+        }
+    }
+
+    private fun drainStartupPrompts() {
+        if (startupPromptActive || startupPrompts.isEmpty() || isFinishing || isDestroyed) return
+        startupPromptActive = true
+        val dialog = startupPrompts.remove().show()
+        dialog.setOnDismissListener {
+            startupPromptActive = false
+            drainStartupPrompts()
+        }
+    }
+
     private fun checkExamsInBackground() {
         Thread({
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
@@ -181,7 +203,7 @@ class MainActivity : AppCompatActivity() {
                 val summary = changes.summary().lines().let { lines ->
                     lines.take(12).joinToString("\n") + if (lines.size > 12) "\n另有 ${lines.size - 12} 项变化" else ""
                 }
-                GlassDialog.show(this, "考试安排有变化", message = summary,
+                enqueueStartupPrompt(100) { GlassDialog.show(this, "考试安排有变化", message = summary,
                     positive = "更新", onPositive = {
                         Thread({
                             runCatching {
@@ -196,7 +218,8 @@ class MainActivity : AppCompatActivity() {
                             AppCore.prefs.putString("ignoredExams:$semester", fingerprint)
                             AppCore.prefs.putString("examCheckedDate", today)
                         }, "exam-ignore").start()
-                    }, dismissOnOutside = false).setCancelable(false)
+                    }, dismissOnOutside = false).apply { setCancelable(false) }
+                }
             }
         }, "exam-compare").start()
     }
@@ -214,7 +237,7 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                GlassDialog.show(this, "课表安排有变化", message = snapshot.summary(),
+                enqueueStartupPrompt(80) { GlassDialog.show(this, "课表安排有变化", message = snapshot.summary(),
                     positive = "更新", onPositive = {
                         AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
                             replaceLocal = true, refreshExams = true)
@@ -222,7 +245,8 @@ class MainActivity : AppCompatActivity() {
                     }, negative = "忽略", onNegative = {
                         AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", snapshot.fingerprint)
                         AppCore.prefs.putString("scheduleCheckedDate", today)
-                    }, dismissOnOutside = false).setCancelable(false)
+                    }, dismissOnOutside = false).apply { setCancelable(false) }
+                }
             }
         }, "schedule-compare").start()
     }
