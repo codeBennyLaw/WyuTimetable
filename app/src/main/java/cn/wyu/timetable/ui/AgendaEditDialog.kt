@@ -111,7 +111,8 @@ object AgendaEditDialog {
             }
         }
         dialog = GlassDialog.show(activity, if (existing == null) "新增日程" else "编辑日程",
-            content = form, positive = "保存", dismissOnPositive = false, onPositive = {
+            content = form, dismissOnOutside = false, dismissOnBack = false,
+            positive = "保存", dismissOnPositive = false, onPositive = {
                 val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), selectedDate.toString(),
                     start, end, place.text.toString().trim(), tags = selectedTags)
                 task.validationError()?.let { error.text = it; error.visibility = View.VISIBLE }

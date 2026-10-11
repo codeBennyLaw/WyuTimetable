@@ -45,7 +45,8 @@ object GlassDialog {
         neutralColor: Int? = null,
         scrollContent: Boolean = true,
         maxHeightRatio: Float = MAX_HEIGHT_RATIO,
-        dismissOnPositive: Boolean = true
+        dismissOnPositive: Boolean = true,
+        dismissOnBack: Boolean = true
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -181,10 +182,11 @@ object GlassDialog {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(outer)
         dialog.setCanceledOnTouchOutside(false)
+        dialog.setCancelable(dismissOnBack)
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode != KeyEvent.KEYCODE_BACK) false
             else {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
+                if (dismissOnBack && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
                 true
             }
         }
