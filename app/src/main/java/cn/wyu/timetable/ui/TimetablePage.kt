@@ -357,8 +357,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         // 容器保持固定，只变形内部液滴。
         clipChildren = false
         clipToPadding = false
-        fabHolder.clipChildren = false
-        fabHolder.clipToPadding = false
         refreshFabMaterial()
         AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
         fab.setOnClickListener {
