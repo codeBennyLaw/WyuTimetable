@@ -116,6 +116,21 @@ public class LiquidGlassView extends ViewGroup {
     }
 
     @Override
+    public void draw(Canvas canvas) {
+        if (!clipChildrenToShape) {
+            super.draw(canvas);
+            return;
+        }
+        clipRect.set(0, 0, getWidth(), getHeight());
+        clipPath.reset();
+        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW);
+        int save = canvas.save();
+        canvas.clipPath(clipPath);
+        super.draw(canvas);
+        canvas.restoreToCount(save);
+    }
+
+    @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
 
         clipRect.set(0, 0, getWidth(), getHeight());
