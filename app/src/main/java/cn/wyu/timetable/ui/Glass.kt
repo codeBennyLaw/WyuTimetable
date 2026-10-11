@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import cn.wyu.timetable.R
@@ -25,6 +26,18 @@ object Glass {
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
+    /** Clip outer animation containers as well as the glass surface itself. */
+    fun clipToRoundedSurface(view: View, radiusDp: Int) {
+        val radius = dp(view.context, radiusDp).toFloat()
+        view.clipToOutline = true
+        view.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(host: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, host.width, host.height, radius)
+            }
+        }
+        view.invalidateOutline()
+    }
+
     fun surface(context: Context, cornerDp: Int = 28): ViewGroup =
         create(context) { view ->
             GlassMaterial.apply(view, GlassMaterial.Tier.BASE, context, cornerDp = cornerDp)
@@ -36,6 +49,19 @@ object Glass {
             view.foreground = edge(context, sizeDp / 2)
             view.liftAsGlass(sizeDp / 2f, 8, context.resources.displayMetrics.density)
         }
+
+    /** 圆形操作按钮沿用 Dock 的基础材质，不叠加黑色渐变阴影。 */
+    fun dockButton(context: Context): ViewGroup = create(context) { view ->
+        GlassMaterial.applyDockButton(view, context)
+        view.isFocusable = true
+        view.accessibilityDelegate = object : android.view.View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: android.view.View,
+                info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        }
+    }
 
     /** 创建控件用液滴。 */
     fun droplet(context: Context, widthDp: Int, heightDp: Int = widthDp): ViewGroup {
@@ -91,3 +117,4 @@ object Glass {
     private fun fallback(context: Context): ViewGroup =
         FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_fallback) }
 }
+

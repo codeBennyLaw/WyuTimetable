@@ -56,6 +56,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private var dragStartX = 0f
     private var downDockX = 0f
     private var dragged = false
+    private var hapticTab = 0
     private var anchorReady = false
     /** 液滴在底栏内的移动位置。 */
     private var capsuleX = 0f
@@ -389,6 +390,8 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         if (width == 0 || !isEnabled) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                hapticTab = selectedIndex
                 pressing = true
                 pressedAt = android.os.SystemClock.uptimeMillis()
                 removeCallbacks(releaseCapsule)
@@ -432,7 +435,14 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 val dy = event.rawY - downRawY
                 if (kotlin.math.hypot(dx, dy) > touchSlop) dragged = true
         // 底栏固定，液滴在内部移动；使用屏幕坐标避免缩放反馈。
-                if (dragged) followFinger(dx)
+                if (dragged) {
+                    followFinger(dx)
+                    val index = ((downTouchX + dx) / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
+                    if (index != hapticTab) {
+                        hapticTab = index
+                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                }
                 dockPull.pull(dx * 0.30f, dy)
                 capsulePull.pull(dx * 0.48f, dy * 1.12f)
                 val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
@@ -474,6 +484,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 releaseDragFeel()
                 if (tap) performClick()
+                if (released) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
                 val changed = destination != selectedIndex
                 settleTo(destination)
                 if (changed) onTab?.invoke(Tab.values()[destination])

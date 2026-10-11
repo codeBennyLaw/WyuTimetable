@@ -74,6 +74,7 @@ class SyncEngine {
         val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
         if (targets.isEmpty()) return false
         return enqueue {
+            val client = AppCore.apiClient()
             var prefix = ""
             val summary = SemesterSyncQueue.run(
                 targets,
@@ -82,7 +83,7 @@ class SyncEngine {
                 },
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
-                val message = run(target.code, target.label, replaceLocal) { stage ->
+                val message = run(target.code, target.label, replaceLocal, client) { stage ->
                     val message = prefix + stage
                     main.post { listener?.onProgress(message) }
                 }
@@ -151,11 +152,11 @@ class SyncEngine {
                 row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod)
         }.sortedBy { it.joinToString("\u0001") }
 
-    private fun run(code: String, label: String, replaceLocal: Boolean, progress: (String) -> Unit): String {
+    private fun run(code: String, label: String, replaceLocal: Boolean,
+        client: AcademicApiClient = AppCore.apiClient(), progress: (String) -> Unit): String {
         val before = scheduleSnapshot(code)
         val previousSync = AppCore.courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
         if (!AppCore.session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
-        val client = AppCore.apiClient()
         progress("正在拉取整学期课表…")
         val bulk = client.fetchSemesterBulk(code)
         require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }

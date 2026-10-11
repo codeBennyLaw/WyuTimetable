@@ -231,9 +231,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
         visibility = GONE
+        clipChildren = true
+        clipToPadding = true
+        Glass.clipToRoundedSurface(this, 30)
         alpha = 0f
     }
-    private val fab: android.view.ViewGroup = Glass.circle(context, 60)
+    private val fab: android.view.ViewGroup = Glass.dockButton(context)
     private val fabLabel = TextView(context).apply {
         text = "本周"; textSize = 14f; gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.accent))
@@ -354,11 +357,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         // 容器保持固定，只变形内部液滴。
         clipChildren = false
         clipToPadding = false
-        fabHolder.clipChildren = false
-        fabHolder.clipToPadding = false
         refreshFabMaterial()
         AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
-        fab.setOnClickListener { returnToCurrentWeek() }
+        fab.setOnClickListener {
+            fab.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            returnToCurrentWeek()
+        }
         // 绑定页面内容作为采样源，避免递归采样按钮。
         Glass.bind(fab, column)
     }
@@ -408,35 +412,20 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         dateLine.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
         fabLabel.setTextColor(color(R.color.accent))
-        val night = (if (startNight) 1f - fraction else 0f) +
-            (if (endNight) fraction else 0f)
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-        // 浅色背景使用清透液滴。
-            it.setTintColorRed(0.92f - 0.10f * night)
-            it.setTintColorGreen(0.95f - 0.09f * night)
-            it.setTintColorBlue(1f - 0.06f * night)
-            it.setTintAlpha(0.035f + 0.055f * night)
-            it.setSurfaceAlpha(0.60f + 0.08f * night)
+            GlassMaterial.rethemeDockButton(it, color(R.color.app_bg), fraction, startNight, endNight)
         }
     }
 
     private fun refreshFabMaterial() {
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 30)
-            if (!Glass.isNight(context)) {
-                it.setTintColorRed(0.92f)
-                it.setTintColorGreen(0.95f)
-                it.setTintColorBlue(1f)
-                it.setTintAlpha(0.035f)
-                it.setSurfaceAlpha(0.60f)
-            }
-            it.foreground = Glass.edge(context, 30, specular = false)
+            GlassMaterial.applyDockButton(it, context)
         }
     }
 
     private fun applyFabMotion(speedDp: Float) {
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.ACCENT, context, speedDp)
+            GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speedDp)
         }
     }
 

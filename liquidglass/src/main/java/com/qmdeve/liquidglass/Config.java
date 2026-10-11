@@ -48,6 +48,8 @@ public class Config {
     public float TINT_ALPHA, TINT_COLOR_RED, TINT_COLOR_GREEN, TINT_COLOR_BLUE;
     /** Final compositing alpha for the sampled lens surface. */
     public volatile float SURFACE_ALPHA = 1.0f;
+    /** Fill transparent source pixels before refraction; transparent by default. */
+    public int SAMPLE_BACKGROUND_COLOR = 0;
 
     public void configure(@Nullable Overrides overrides) {
         if (overrides != null) overrides.apply(this);

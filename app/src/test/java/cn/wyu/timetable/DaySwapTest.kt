@@ -41,6 +41,25 @@ class DaySwapTest {
             AgendaEvent("2026-10-12", "高数", "", 1, 2, true, deferred = true).labels)
     }
 
+    @Test fun weekWidgetGroupsSwappedCoursesByTheirEffectiveDate() {
+        val monday = "2026-10-12"
+        val sunday = "2026-10-18"
+        val row = StoredCourse(id = 1, semester = "202601", week = 1, dayOfWeek = 1,
+            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "软件工程",
+            date = monday, startTime = "08:15", endTime = "09:50")
+        val plan = DaySwapPlan().add(monday, sunday)!!
+        val projected = plan.projectWeek(listOf(ProjectedCourse(row)), 1,
+            setOf(monday, sunday)) { it.date }.map { it.course }
+        val items = cn.wyu.timetable.widget.WidgetData.groupByDay(projected)
+        assertEquals("周日", (items.first() as cn.wyu.timetable.widget.WidgetData.Item.Header).label)
+        assertEquals(sunday, (items.last() as cn.wyu.timetable.widget.WidgetData.Item.CourseRow).date)
+        assertEquals(monday, row.date)
+        val restored = plan.remove(monday).projectWeek(listOf(ProjectedCourse(row)), 1,
+            setOf(monday, sunday)) { it.date }.map { it.course }
+        assertEquals("周一", (cn.wyu.timetable.widget.WidgetData.groupByDay(restored).first()
+            as cn.wyu.timetable.widget.WidgetData.Item.Header).label)
+    }
+
     @Test fun movesCoursesAcrossWeeksAndLeavesOriginalRowsUnchanged() {
         val first = StoredCourse(id = 1, semester = "202601", week = 1, dayOfWeek = 1,
             periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "第一周", date = "2026-10-05")

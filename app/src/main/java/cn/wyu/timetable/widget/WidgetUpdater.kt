@@ -54,7 +54,8 @@ object WidgetUpdater {
         AppCore.init(context)
         val now = System.currentTimeMillis()
         val next = (AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
-            AppCore.exams.all().mapNotNull(AgendaEvent::from))
+            AppCore.exams.all().mapNotNull(AgendaEvent::from) +
+            AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
             .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: return
         Alarms.setExact(context, next, pending)
     }

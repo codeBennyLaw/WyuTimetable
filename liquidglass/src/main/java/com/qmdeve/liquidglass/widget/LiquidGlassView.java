@@ -37,6 +37,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
@@ -45,6 +46,7 @@ import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -66,6 +68,7 @@ public class LiquidGlassView extends ViewGroup {
     /** When false, child views are allowed to draw outside the surface shape. */
     private boolean clipChildrenToShape = true;
     private Config config;
+    private int sampleBackgroundColor;
     private LiquidTracker liquidTracker;
 
     // Glow effect variables
@@ -100,10 +103,31 @@ public class LiquidGlassView extends ViewGroup {
     private void init() {
         setClipToPadding(false);
         setClipChildren(false);
+        setClipToOutline(true);
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius);
+            }
+        });
         liquidTracker = new LiquidTracker(this);
 
         glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         glowPaint.setStyle(Paint.Style.FILL);
+    }
+
+    @Override
+    public void draw(Canvas canvas) {
+        if (!clipChildrenToShape) {
+            super.draw(canvas);
+            return;
+        }
+        clipRect.set(0, 0, getWidth(), getHeight());
+        clipPath.reset();
+        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW);
+        int save = canvas.save();
+        canvas.clipPath(clipPath);
+        super.draw(canvas);
+        canvas.restoreToCount(save);
     }
 
     @Override
@@ -208,6 +232,7 @@ public class LiquidGlassView extends ViewGroup {
         float maxPx = getHeight() > 0 ? getHeight() / 2f : Utils.dp2px(getResources(), 99);
         this.cornerRadius = Math.max(0, Math.min(px, maxPx));
         invalidate();
+        invalidateOutline();
         updateConfig();
     }
 
@@ -281,6 +306,12 @@ public class LiquidGlassView extends ViewGroup {
     }
 
     /** Final alpha applied after the sampled lens is rendered. */
+    /** Keep source gaps from turning into dark pixels under refraction. */
+    public void setSampleBackgroundColor(int color) {
+        sampleBackgroundColor = color;
+        updateConfig();
+    }
+
     public void setSurfaceAlpha(float alpha) {
         this.surfaceAlpha = Math.max(0f, Math.min(1f, alpha));
         updateConfig();
@@ -359,6 +390,7 @@ public class LiquidGlassView extends ViewGroup {
         if (w <= 0) w = Utils.getDeviceWidthPx(context);
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
+        config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.CORNER_RADIUS_PX = cornerRadius;
         config.REFRACTION_HEIGHT = refractionHeight;
         config.REFRACTION_OFFSET = refractionOffset;
@@ -400,6 +432,7 @@ public class LiquidGlassView extends ViewGroup {
                 if (cornerRadius > maxPx) {
                     cornerRadius = maxPx;
                 }
+                invalidateOutline();
                 rebuild();
             }
         }
@@ -419,6 +452,7 @@ public class LiquidGlassView extends ViewGroup {
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
         config = new Config();
+        config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.configure(new Config.Overrides()
                 .noFilter()
                 .contrast(0f)

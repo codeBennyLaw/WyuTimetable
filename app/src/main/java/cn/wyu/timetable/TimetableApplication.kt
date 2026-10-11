@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.ui.TimetablePage
-import cn.wyu.timetable.ui.AgendaPage
 import java.io.File
 
 class TimetableApplication : Application() {
@@ -18,8 +17,6 @@ class TimetableApplication : Application() {
             .onFailure { Log.e("WyuTimetable", "theme init failed", it) }
         runCatching { TimetablePage.prewarm() }
             .onFailure { Log.e("WyuTimetable", "prewarm failed", it) }
-        runCatching { AgendaPage.prewarm() }
-            .onFailure { Log.e("WyuTimetable", "agenda prewarm failed", it) }
     }
 
 /** 保存启动异常，便于下次查看。 */

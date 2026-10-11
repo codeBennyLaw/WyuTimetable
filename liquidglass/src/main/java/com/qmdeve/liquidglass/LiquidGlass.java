@@ -36,6 +36,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Outline;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
@@ -144,7 +146,13 @@ public class LiquidGlass extends FrameLayout {
     protected void onDraw(@NonNull Canvas canvas) {
         if (impl != null) {
             try {
+                RectF rect = new RectF(0, 0, getWidth(), getHeight());
+                Path clip = new Path();
+                clip.addRoundRect(rect, config.CORNER_RADIUS_PX, config.CORNER_RADIUS_PX, Path.Direction.CW);
+                int save = canvas.save();
+                canvas.clipPath(clip);
                 impl.draw(canvas);
+                canvas.restoreToCount(save);
             } catch (Throwable error) {
                 failSoft();
             }

@@ -39,3 +39,14 @@ fun BulkCourse.withPlan(metadata: Map<String, PlanMetadata>): BulkCourse {
     return copy(courseType = courseType.ifBlank { plan.category },
         assessmentMethod = assessmentMethod.ifBlank { plan.assessment })
 }
+
+/** 仅在同一轮刷新中复用培养方案原始响应，按目标学期独立解析。 */
+internal class PlanMetadataSnapshot(private val load: () -> String) {
+    private var body: String? = null
+
+    @Synchronized
+    fun forSemester(semester: String): Map<String, PlanMetadata> {
+        val source = body ?: load()
+        return PlanMetadata.decode(source, semester).also { body = source }
+    }
+}
