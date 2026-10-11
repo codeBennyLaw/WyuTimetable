@@ -58,7 +58,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var day = LocalDate.now(zone)
     private var running = false
     private var nextBoundary = Long.MAX_VALUE
-    private var renderedTimelineKey = ""
+    private var lastTimelineTick = System.currentTimeMillis()
+    private var contentDirty = false
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
@@ -93,10 +94,21 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             left.end.compareTo(right.end)
         }
 
-        /** 应用启动后在后台准备日程和倒计时所需的完整事件快照。 */
+        @Synchronized
+        fun discardPrewarm() {
+            prewarmed?.cancel(false)
+            prewarmed = null
+        }
+
+        /** 首屏课表显示后在后台准备日程和倒计时快照。 */
+        @Synchronized
         fun prewarm() {
+            if (prewarmed != null) return
             prewarmed = warmExecutor.submit<List<AgendaEvent>?> { loadEvents() }
         }
+
+        @Synchronized
+        private fun takePrewarm(): Future<List<AgendaEvent>?>? = prewarmed.also { prewarmed = null }
 
         private fun loadEvents(): List<AgendaEvent>? = runCatching {
             val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
@@ -165,6 +177,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private inner class DayPane : LinearLayout(context) {
         val list = LinearLayout(context).apply { orientation = VERTICAL }
         val scroll = AppScrollView(context)
+        var renderedDate: LocalDate? = null
+        var renderedRows: List<AgendaEvent> = emptyList()
+        var renderedState = ""
         init {
             orientation = VERTICAL
             scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -259,11 +274,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         if (cancelled) return
                         offset = 0f
                         if (selected != null) {
+                            // 复用已显示的相邻页，滑动完成后只补齐新进入的一页。
+                            val recycled = panes[1 - delta]
+                            panes[1 - delta] = panes[1]
+                            panes[1] = panes[1 + delta]
+                            panes[1 + delta] = recycled
                             day = selected
                             target = null
                             panes[1].scroll.scrollTo(0, 0)
                             render()
-                        }
+                        } else if (contentDirty) render()
                         positionPages()
                         setLayerType(View.LAYER_TYPE_NONE, null)
                         animator = null
@@ -292,9 +312,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 render()
             } else if (!pager.isMoving()) {
                 val now = System.currentTimeMillis()
-                val rows = eventsByDate[day.toString()].orEmpty()
-                val key = AgendaTimeline.stateKey(rows, now)
-                if (key != renderedTimelineKey || now >= nextBoundary) renderList()
+                if (contentDirty) render()
+                else if (now < lastTimelineTick || now >= nextBoundary) renderList()
+                lastTimelineTick = now
             }
             timer.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
         }
@@ -364,9 +384,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val token = generation.incrementAndGet()
         executor.execute {
             if (token != generation.get()) return@execute
-            val warmFuture = prewarmed
-            val warmed = runCatching { warmFuture?.get() }.getOrNull()
-            if (prewarmed === warmFuture) prewarmed = null
+            val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
             val snapshot = warmed ?: loadEvents() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
             post {
@@ -374,7 +392,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     if (snapshot != events) {
                         events = snapshot
                         eventsByDate = byDate
-                        render()
+                        contentDirty = true
+                        // 保留手势中的页面内容，数据到达后在过渡结束时统一刷新。
+                        if (!pager.isMoving()) render()
                     }
                 }
             }
@@ -434,7 +454,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private fun editAgenda(event: AgendaEvent) {
         val id = event.manualId ?: return
         executor.execute {
-            val task = AppCore.agendaTasks.all().firstOrNull { it.id == id } ?: return@execute
+            val task = AppCore.agendaTasks.find(id) ?: return@execute
             post { if (isAttachedToWindow) showAgendaEditor(task) }
         }
     }
@@ -512,6 +532,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun render() {
+        contentDirty = false
         title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
@@ -595,10 +616,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val list = pane.list
         val now = System.currentTimeMillis()
         val rows = eventsByDate[selected.toString()].orEmpty()
-        if (selected == day) {
-            nextBoundary = AgendaTimeline.nextBoundary(rows, now)
-            renderedTimelineKey = AgendaTimeline.stateKey(rows, now)
-        }
+        val state = AgendaTimeline.stateKey(rows, now)
+        if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
+        if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
+        pane.renderedDate = selected
+        pane.renderedRows = rows
+        pane.renderedState = state
         list.removeAllViews()
         val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
             rows.filter { it.start > now })
@@ -709,6 +732,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         pager.stop()
         super.onDetachedFromWindow()
     }
-    fun onHostResume() { if (isAttachedToWindow) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
+    fun onHostResume() { if (isAttachedToWindow && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
 }

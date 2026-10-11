@@ -18,8 +18,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 38
-        versionName = "2.8.3"
+        versionCode = 39
+        versionName = "2.9.0"
     }
 
     // 调试和发布共用签名，便于直接覆盖安装。

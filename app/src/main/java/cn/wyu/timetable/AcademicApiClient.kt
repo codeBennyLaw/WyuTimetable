@@ -16,6 +16,7 @@ import org.json.JSONObject
 /** 只读教务课表接口，认证由 SessionManager 负责。 */
 class AcademicApiClient(private val engine: HttpEngine) {
     private val base = "https://jxgl.wyu.edu.cn"
+    private val planMetadata = cn.wyu.timetable.net.PlanMetadataSnapshot(::fetchPlanMetadataBody)
 
     companion object {
         private const val BASE_URL = "https://jxgl.wyu.edu.cn"
@@ -166,6 +167,10 @@ class AcademicApiClient(private val engine: HttpEngine) {
     /** 培养方案包含已排入学期的课程大类和考核方式；不包含个人重修记录。 */
     fun fetchPlanMetadata(semesterCode: String): Map<String, cn.wyu.timetable.net.PlanMetadata> {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
+        return planMetadata.forSemester(semesterCode)
+    }
+
+    private fun fetchPlanMetadataBody(): String {
         val main = "$base/new/student/xsjxjh/main.page"
         if (engine.request("GET", main, referer = PAGE_REFERER).status !in 200..299)
             throw ApiException("培养方案页面未就绪")
@@ -179,7 +184,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
         val planId = (0 until plans.length()).mapNotNull { plans.optJSONObject(it) }
             .firstOrNull { it.optString("jhlxmc") == "培养方案" }
             ?.optString("jxjhdm")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,80}")) }
-            ?: return emptyMap()
+            ?: return "{\"rows\":[]}"
         val urlId = java.net.URLEncoder.encode(planId, "UTF-8")
         val page = "$base/new/student/xsjxjh/jxjhkc.page?jxjhdm=$urlId"
         if (engine.request("GET", page, referer = main).status !in 200..299)
@@ -190,7 +195,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
         if (response.status !in 200..299) throw ApiException("培养方案课程请求失败")
         val courses = JSONObject(response.body)
         if (courses.optInt("total", 0) > 200) throw ApiException("培养方案课程超过分页限制")
-        return cn.wyu.timetable.net.PlanMetadata.decode(response.body, semesterCode)
+        return response.body
     }
 
     /** 成绩接口中的课程大类等信息；选课期以外不能依赖已选课程接口。 */

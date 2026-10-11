@@ -92,6 +92,16 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         createAgendaTasks(db)
     }
 
+    internal val preferenceCache = PreferenceCache(load = {
+        readableDatabase.query("app_prefs", arrayOf("key", "value"), null, null, null, null, null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
+        }
+    }, save = { key, value ->
+        check(writableDatabase.insertWithOnConflict("app_prefs", null, android.content.ContentValues().apply {
+            put("key", key); put("value", value)
+        }, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { "设置保存失败" }
+    })
+
     init {
         setWriteAheadLoggingEnabled(true)
     }
