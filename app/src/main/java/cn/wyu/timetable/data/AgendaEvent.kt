@@ -9,15 +9,16 @@ data class AgendaEvent(
     val date: String, val title: String, val location: String, val start: Long, val end: Long,
     val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
     val swapped: Boolean = false, val retake: Boolean = false,
-    val semester: String = "", val examTag: String? = null
+    val semester: String = "", val examTag: String? = null,
+    val manualId: Long? = null, val notes: String = ""
 ) {
     val labels: List<String> get() = buildList {
-        add(if (exam) "考试" else "课程")
+        add(if (manualId != null) "日程" else if (exam) "考试" else "课程")
         if (exam) {
             if (examTag != null) add(examTag) else if (deferred) add("缓考")
         }
-        if (!exam && location.isBlank()) add("线上")
-        if (!exam && location.contains("实验")) add("实验")
+        if (!exam && manualId == null && location.isBlank()) add("线上")
+        if (!exam && manualId == null && location.contains("实验")) add("实验")
         if (swapped) add("调课")
         if (retake) add("重修")
     }
@@ -34,6 +35,14 @@ data class AgendaEvent(
             val end = millis(course.date, course.endTime) ?: return null
             return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end,
                 false, swapped = course.isSwapped, retake = course.isRetake) else null
+        }
+
+        fun from(task: ManualAgenda): AgendaEvent? {
+            if (task.validationError() != null) return null
+            val start = millis(task.date, task.startTime) ?: return null
+            val end = millis(task.date, task.endTime) ?: return null
+            return AgendaEvent(task.date, task.title, task.location, start, end,
+                false, manualId = task.id, notes = task.notes)
         }
 
         fun from(exam: Exam, examTag: String? = null): AgendaEvent? {
@@ -53,7 +62,7 @@ object AgendaCountdown {
         val current = current(events, now)
         if (current != null) return endResult(current, now)
         return next(events, now)?.let {
-            Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
+            Result(if (it.exam) "距离考试开始" else if (it.manualId != null) "距离下一项日程" else "距离下一次上课", it.start - now, false)
         }
     }
 
@@ -61,7 +70,7 @@ object AgendaCountdown {
         (current(events, now) ?: next(events, now))?.let { endResult(it, now) }
 
     fun selectNext(events: List<AgendaEvent>, now: Long): Result? = next(events, now)?.let {
-        Result(if (it.exam) "距离考试开始" else "距离下一次上课", it.start - now, false)
+        Result(if (it.exam) "距离考试开始" else if (it.manualId != null) "距离下一项日程" else "距离下一次上课", it.start - now, false)
     }
 
     private fun current(events: List<AgendaEvent>, now: Long): AgendaEvent? {
@@ -89,7 +98,7 @@ object AgendaCountdown {
     }
 
     private fun endResult(event: AgendaEvent, now: Long): Result =
-        Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)
+        Result(if (event.exam) "距离考试结束" else if (event.manualId != null) "距离日程结束" else "距离这次下课", event.end - now, true)
 }
 
 /** 统一计算日程分区状态和下一次需要重绘的时间点。 */

@@ -44,7 +44,8 @@ object GlassDialog {
         onNeutral: (() -> Unit)? = null,
         neutralColor: Int? = null,
         scrollContent: Boolean = true,
-        maxHeightRatio: Float = MAX_HEIGHT_RATIO
+        maxHeightRatio: Float = MAX_HEIGHT_RATIO,
+        dismissOnPositive: Boolean = true
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -121,7 +122,7 @@ object GlassDialog {
             gravity = Gravity.END
             setPadding(0, Glass.dp(context, 8), 0, 0)
         }
-        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null) {
+        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
             buttons.addView(TextView(context).apply {
                 text = label
                 textSize = 15f
@@ -132,7 +133,7 @@ object GlassDialog {
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
                     if (closing || !dialog.isShowing) return@setOnClickListener
-                    closeDialog()
+                    if (closeOnClick) closeDialog()
                     onClick?.invoke()
                 }
             }, LinearLayout.LayoutParams(
@@ -143,7 +144,7 @@ object GlassDialog {
         }
         neutral?.let { action(it, false, onNeutral, neutralColor) }
         negative?.let { action(it, false, onNegative) }
-        positive?.let { action(it, true, onPositive) }
+        positive?.let { action(it, true, onPositive, closeOnClick = dismissOnPositive) }
         column.addView(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(

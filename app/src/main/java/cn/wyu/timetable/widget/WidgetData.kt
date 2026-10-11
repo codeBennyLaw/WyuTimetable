@@ -2,6 +2,7 @@ package cn.wyu.timetable.widget
 
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.net.TimetableParser
@@ -73,12 +74,12 @@ object WidgetData {
 
     /** 获取未来最近一个仍有未结束日程的日期。 */
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
-                 exams: List<Exam> = emptyList()): List<Item> {
+                 exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList()): List<Item> {
         val courseNames = courses.groupBy { it.semester }
             .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
         val tags = ExamClassification.tags(exams, courseNames)
         val events = courses.mapNotNull(AgendaEvent::from) +
-            exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) }
+            exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } + tasks.mapNotNull(AgendaEvent::from)
         val nearestDate = events.asSequence()
             .filter { it.end > nowMillis && it.date >= today.toString() }
             .map { LocalDate.parse(it.date) }

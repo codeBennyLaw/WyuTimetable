@@ -66,6 +66,7 @@ public class LiquidGlassView extends ViewGroup {
     /** When false, child views are allowed to draw outside the surface shape. */
     private boolean clipChildrenToShape = true;
     private Config config;
+    private int sampleBackgroundColor;
     private LiquidTracker liquidTracker;
 
     // Glow effect variables
@@ -281,6 +282,12 @@ public class LiquidGlassView extends ViewGroup {
     }
 
     /** Final alpha applied after the sampled lens is rendered. */
+    /** Keep source gaps from turning into dark pixels under refraction. */
+    public void setSampleBackgroundColor(int color) {
+        sampleBackgroundColor = color;
+        updateConfig();
+    }
+
     public void setSurfaceAlpha(float alpha) {
         this.surfaceAlpha = Math.max(0f, Math.min(1f, alpha));
         updateConfig();
@@ -359,6 +366,7 @@ public class LiquidGlassView extends ViewGroup {
         if (w <= 0) w = Utils.getDeviceWidthPx(context);
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
+        config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.CORNER_RADIUS_PX = cornerRadius;
         config.REFRACTION_HEIGHT = refractionHeight;
         config.REFRACTION_OFFSET = refractionOffset;
@@ -419,6 +427,7 @@ public class LiquidGlassView extends ViewGroup {
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
         config = new Config();
+        config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.configure(new Config.Overrides()
                 .noFilter()
                 .contrast(0f)

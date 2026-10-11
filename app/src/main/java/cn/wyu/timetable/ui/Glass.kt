@@ -37,6 +37,19 @@ object Glass {
             view.liftAsGlass(sizeDp / 2f, 8, context.resources.displayMetrics.density)
         }
 
+    /** 圆形操作按钮沿用 Dock 的基础材质，不叠加黑色渐变阴影。 */
+    fun dockButton(context: Context): ViewGroup = create(context) { view ->
+        GlassMaterial.applyDockButton(view, context)
+        view.isFocusable = true
+        view.accessibilityDelegate = object : android.view.View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: android.view.View,
+                info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = android.widget.Button::class.java.name
+            }
+        }
+    }
+
     /** 创建控件用液滴。 */
     fun droplet(context: Context, widthDp: Int, heightDp: Int = widthDp): ViewGroup {
         val droplet = create(context) { view ->
