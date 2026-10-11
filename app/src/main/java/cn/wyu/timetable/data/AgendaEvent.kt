@@ -10,10 +10,11 @@ data class AgendaEvent(
     val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
     val swapped: Boolean = false, val retake: Boolean = false,
     val semester: String = "", val examTag: String? = null,
-    val manualId: Long? = null, val notes: String = ""
+    val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList()
 ) {
     val labels: List<String> get() = buildList {
         add(if (manualId != null) "日程" else if (exam) "考试" else "课程")
+        customTags.forEach { if (it.isNotBlank() && it !in this) add(it) }
         if (exam) {
             if (examTag != null) add(examTag) else if (deferred) add("缓考")
         }
@@ -42,7 +43,7 @@ data class AgendaEvent(
             val start = millis(task.date, task.startTime) ?: return null
             val end = millis(task.date, task.endTime) ?: return null
             return AgendaEvent(task.date, task.title, task.location, start, end,
-                false, manualId = task.id, notes = task.notes)
+                false, manualId = task.id, notes = task.notes, customTags = task.tags)
         }
 
         fun from(exam: Exam, examTag: String? = null): AgendaEvent? {

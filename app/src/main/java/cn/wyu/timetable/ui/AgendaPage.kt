@@ -78,8 +78,13 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         private val eventOrder = Comparator<AgendaEvent> { left, right ->
             val start = left.start.compareTo(right.start)
             if (start != 0) return@Comparator start
-            val exam = right.exam.compareTo(left.exam)
-            if (exam != 0) return@Comparator exam
+            val priority = fun(event: AgendaEvent) = when {
+                event.exam -> 0
+                event.manualId != null -> 1
+                else -> 2
+            }
+            val priorityDiff = priority(left).compareTo(priority(right))
+            if (priorityDiff != 0) return@Comparator priorityDiff
             val first = titleCollator.compare(left.title.take(1), right.title.take(1))
             if (first != 0) return@Comparator first
             val title = titleCollator.compare(left.title, right.title)
@@ -363,18 +368,18 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
-    private fun badge(label: String): TextView {
-        val tone = when (label) {
-            "考试" -> R.color.countdown_next
-            "缓考" -> R.color.countdown_holiday
-            "日程" -> R.color.course_9
-            "课程" -> R.color.accent
-            "线上" -> R.color.course_2
-            "实验" -> R.color.course_3
-            "调课" -> R.color.course_4
-            "重修" -> R.color.course_5
-            else -> R.color.course_6
-        }
+    private fun badge(label: String, used: Set<Int> = emptySet()): TextView {
+        val tones = listOf(
+            "考试" to R.color.countdown_next, "缓考" to R.color.countdown_holiday,
+            "已缓考" to R.color.course_6, "补考" to R.color.course_7,
+            "日程" to R.color.course_9, "课程" to R.color.accent,
+            "线上" to R.color.course_2, "实验" to R.color.course_3,
+            "调课" to R.color.course_4, "重修" to R.color.course_5
+        )
+        val preferred = tones.firstOrNull { it.first == label }?.second
+        val tone = preferred?.takeIf { it !in used }
+            ?: tones.map { it.second }.firstOrNull { it !in used }
+            ?: R.color.course_10
         val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
         return TextView(context).apply {
             tag = BadgeTone(tone)
@@ -393,12 +398,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
         }
     }
-
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
         val activity = context as? Activity ?: return
         if (agendaEditor?.isShowing == true) return
         agendaEditor = AgendaEditDialog.show(activity, day, existing) {
-            prewarmed = null
             refresh()
             onDataChanged?.invoke()
         }
@@ -411,7 +414,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             post { if (isAttachedToWindow) showAgendaEditor(task) }
         }
     }
-
     private fun showDatePicker() {
         val activity = context as? Activity ?: return
         val picker = CalendarDatePicker(context, day)
@@ -686,3 +688,5 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun onHostResume() { if (isAttachedToWindow) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
 }
+
+

@@ -13,7 +13,7 @@ open class AppScrollView(context: Context) : ScrollView(context, null, 0, R.styl
     private var thumb: GradientDrawable? = null
 
     init {
-        scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
+        scrollBarStyle = SCROLLBARS_INSIDE_INSET
         setScrollBarSize(Glass.dp(context, 8))
         isScrollbarFadingEnabled = true
         rethemeScrollbar(ContextCompat.getColor(context, R.color.scrollbar_thumb))

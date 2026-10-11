@@ -2,7 +2,6 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
-import android.app.TimePickerDialog
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -17,9 +16,13 @@ import java.time.LocalTime
 import java.util.Locale
 import java.util.concurrent.Executors
 
-/** 以当前浏览日期预填自建日程，保存失败或输入错误时保留表单。 */
+/** 自建日程表单：时间段、名称、地点和标签，全部使用项目玻璃控件。 */
 object AgendaEditDialog {
     private val io = Executors.newSingleThreadExecutor()
+    private val timeOptions = (0 until 24 * 4).map { minutes ->
+        "%02d:%02d".format(Locale.ROOT, minutes / 4, minutes % 4 * 15)
+    }
+    private const val TAG_PREF = "agendaTags"
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
         onSaved: () -> Unit): Dialog {
@@ -36,84 +39,86 @@ object AgendaEditDialog {
             }.also(form::addView)
         }
         val name = field("日程名称", existing?.title.orEmpty())
-        var date = existing?.date?.let(LocalDate::parse) ?: selectedDate
-        var start = existing?.startTime?.let(LocalTime::parse) ?: LocalTime.of(9, 0)
-        var end = existing?.endTime?.let(LocalTime::parse) ?: LocalTime.of(10, 0)
-        fun button(caption: String): TextView {
-            label(caption)
-            return TextView(activity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minHeight = Glass.dp(activity, 48)
-                textSize = 15f; setTextColor(activity.getColor(R.color.accent))
-                setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10),
-                    Glass.dp(activity, 14), Glass.dp(activity, 10))
-                setBackgroundResource(R.drawable.glass_button)
-                isFocusable = true
-            }.also(form::addView)
+        var start = existing?.startTime ?: "09:00"
+        var end = existing?.endTime ?: "10:00"
+        var selectedTags = existing?.tags.orEmpty()
+        fun timeText() = "$start–$end"
+        val timeButton = TextView(activity).apply {
+            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
+            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
+            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+            setBackgroundResource(R.drawable.glass_button); text = timeText()
+            contentDescription = "选择时间段"
         }
-        button("日期").apply {
-            text = date.toString()
-            setOnClickListener {
-                val picker = CalendarDatePicker(activity, date)
-                GlassDialog.show(activity, "选择日期", content = picker, positive = "确定",
-                    onPositive = { date = picker.selectedDate; text = date.toString() },
-                    scrollContent = false, maxHeightRatio = 0.92f)
-            }
-        }
-        fun format(time: LocalTime) = String.format(Locale.ROOT, "%02d:%02d", time.hour, time.minute)
-        button("开始时间").apply {
-            text = format(start)
-            setOnClickListener {
-                TimePickerDialog(activity, { _, hour, minute ->
-                    start = LocalTime.of(hour, minute); text = format(start)
-                }, start.hour, start.minute, true).show()
-            }
-        }
-        button("结束时间").apply {
-            text = format(end)
-            setOnClickListener {
-                TimePickerDialog(activity, { _, hour, minute ->
-                    end = LocalTime.of(hour, minute); text = format(end)
-                }, end.hour, end.minute, true).show()
-            }
-        }
+        label("时间段"); form.addView(timeButton)
         val place = field("地点（可选）", existing?.location.orEmpty())
-        val notes = field("备注（可选）", existing?.notes.orEmpty())
-        val error = label("").apply { visibility = View.GONE }
+        val tagsButton = TextView(activity).apply {
+            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
+            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
+            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+            setBackgroundResource(R.drawable.glass_button)
+            contentDescription = "选择标签"
+        }
+        fun refreshTags() { tagsButton.text = selectedTags.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "无标签" }
+        label("标签"); form.addView(tagsButton); refreshTags()
+        val error = label("").apply { visibility = View.GONE }; form.addView(error)
+        fun chooseTime(title: String, current: String, next: (String) -> Unit) {
+            GlassDialog.showList(activity, title, timeOptions) { index ->
+                next(timeOptions[index])
+                timeButton.text = timeText()
+            }
+        }
+        timeButton.setOnClickListener {
+            chooseTime("开始时间", start) { value ->
+                start = value
+                if (LocalTime.parse(end) <= LocalTime.parse(start)) end = timeOptions[(timeOptions.indexOf(start) + 4).coerceAtMost(timeOptions.lastIndex)]
+                timeButton.text = timeText()
+            }
+        }
+        tagsButton.setOnClickListener {
+            val saved = AppCore.prefs.getString(TAG_PREF).split("|").filter { it.isNotBlank() }.distinct()
+            val options = listOf("无标签", "新增标签") + saved
+            GlassDialog.showList(activity, "选择标签", options) { index ->
+                when (index) {
+                    0 -> selectedTags = emptyList()
+                    1 -> {
+                        val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称" }
+                        GlassDialog.show(activity, "新增标签", content = input, positive = "添加", onPositive = {
+                            val tag = input.text.toString().trim()
+                            if (tag.isNotBlank()) {
+                                val all = (saved + tag).distinct()
+                                AppCore.prefs.putString(TAG_PREF, all.joinToString("|"))
+                                selectedTags = listOf(tag); refreshTags()
+                            }
+                        })
+                    }
+                    else -> selectedTags = listOf(options[index])
+                }
+                refreshTags()
+            }
+        }
         var dialog: Dialog? = null
         var saving = false
         fun submit(task: ManualAgenda?, deleteId: Long? = null) {
-            if (saving) return
-            saving = true
+            if (saving) return; saving = true
             io.execute {
-                val result = runCatching {
-                    if (deleteId != null) AppCore.agendaTasks.delete(deleteId)
-                    else AppCore.agendaTasks.save(task!!)
-                }
+                val result = runCatching { if (deleteId != null) AppCore.agendaTasks.delete(deleteId) else AppCore.agendaTasks.save(task!!) }
                 activity.runOnUiThread {
                     saving = false
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (result.isSuccess) {
-                        dialog?.dismiss()
-                        onSaved()
-                    } else {
-                        Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
-                    }
+                    if (result.isSuccess) { dialog?.dismiss(); onSaved() }
+                    else Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
                 }
             }
         }
         dialog = GlassDialog.show(activity, if (existing == null) "新增日程" else "编辑日程",
             content = form, positive = "保存", dismissOnPositive = false, onPositive = {
-                val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), date.toString(),
-                    format(start), format(end), place.text.toString().trim(), notes.text.toString().trim())
-                val problem = task.validationError()
-                if (problem != null) {
-                    error.text = problem; error.visibility = View.VISIBLE
-                    if (task.title.isBlank()) name.error = problem
-                } else submit(task)
+                val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), selectedDate.toString(),
+                    start, end, place.text.toString().trim(), tags = selectedTags)
+                task.validationError()?.let { error.text = it; error.visibility = View.VISIBLE }
+                    ?: submit(task)
             }, neutral = if (existing == null) null else "删除", onNeutral = {
-                GlassDialog.show(activity, "删除日程？", message = "确认删除这项日程？",
-                    positive = "删除", onPositive = { submit(null, existing!!.id) })
+                GlassDialog.show(activity, "删除日程？", message = "确认删除这项日程？", positive = "删除",
+                    onPositive = { submit(null, existing!!.id) })
             })
         return requireNotNull(dialog)
     }
