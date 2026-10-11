@@ -358,7 +358,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         fabHolder.clipToPadding = false
         refreshFabMaterial()
         AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
-        fab.setOnClickListener { returnToCurrentWeek() }
+        fab.setOnClickListener {
+            fab.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            returnToCurrentWeek()
+        }
         // 绑定页面内容作为采样源，避免递归采样按钮。
         Glass.bind(fab, column)
     }

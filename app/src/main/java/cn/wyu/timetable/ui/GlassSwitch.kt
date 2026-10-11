@@ -157,6 +157,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
                 dropletMotion.onTouch(event)
             }
             MotionEvent.ACTION_UP -> {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 parent?.requestDisallowInterceptTouchEvent(false)
                 dropletMotion.onTouch(event)
                 if (verticalGesture || (!dragging && kotlin.math.abs(event.y - downY) > touchSlop)) {
