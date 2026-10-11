@@ -119,7 +119,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "课程与考试倒计时"
         if (BuildConfig.DEBUG) setOnLongClickListener { showCountdownDebugDialog(); true }
     }
-    private val fabHolder = FrameLayout(context).apply { visibility = GONE }
+    private val fabHolder = FrameLayout(context).apply {
+        visibility = GONE
+        clipChildren = true
+        clipToPadding = true
+        Glass.clipToRoundedSurface(this, 30)
+    }
     private val fab = Glass.dockButton(context)
     private val fabPull by lazy {
         GlassMaterial.AnchoredPull(fab, maxStretch = 0.44f, pressSwell = 0.24f,
