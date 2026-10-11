@@ -527,7 +527,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
             list.addView(text(15, R.color.on_surface_muted).apply {
-                text = "当天没有课程或考试"
+                text = "当天没有任务哦"
                 gravity = Gravity.CENTER
                 setPadding(0, Glass.dp(context, 80), 0, 0)
             })
