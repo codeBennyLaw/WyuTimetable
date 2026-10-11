@@ -43,6 +43,14 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedWeekCourses(semester: String, week: Int): List<StoredCourse> =
         semesterConflictProjection(semester).week(week).map { it.course }
 
+    /** 一周桌面组件使用与日程相同的前端调课投影。 */
+    fun displayedWeekCoursesWithSwaps(semester: String, week: Int): List<StoredCourse> {
+        val dates = weekDates(semester, week).values.toSet()
+        if (dates.isEmpty()) return displayedWeekCourses(semester, week)
+        return displayedDatedCourses()
+            .filter { it.semester == semester && it.date in dates }
+    }
+
 /** 提醒和组件使用相同的已保存课程；日程可选择保留全部冲突候选。 */
     fun displayedDatedCourses(
         fromDate: LocalDate? = null,
@@ -107,35 +115,14 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         return WeekMath.dateFromAnchor(week, day, knownWeek, knownDate)?.toString().orEmpty()
     }
 
-    fun hasSemesterConflicts(semester: String): Boolean =
-        SemesterConflictProjection(semesterCourses(semester), stableVariant = { CourseKeys.portalVariant(it.raw) }).hasConflicts
-
-/** 只有明确点击才写入偏好，缺少候选项时只读回退。 */
-    fun cycleConflict(semester: String, week: Int, rowId: Long, groupKey: String): Boolean {
-        val snapshot = semesterConflictProjection(semester)
-        val current = snapshot.week(week).firstOrNull {
-            it.course.id == rowId && it.groupKey == groupKey
-        } ?: return false
-        val next = snapshot.nextSelection(groupKey, week, current.course) ?: return false
-        conflictPrefs.putString(groupKey, next)
-        return true
-    }
+    // ----- 课程读写 -----
 
     private fun semesterCourses(semester: String): List<StoredCourse> =
         db.readableDatabase.query(
             "courses", null, "semester = ? AND user_state != ?",
-            arrayOf(semester, StoredCourse.STATE_DELETED), null, null, "day_of_week, period_start, id"
+            arrayOf(semester, StoredCourse.STATE_DELETED), null, null, null
         ).use { it.readList() }
 
-    private fun projectionFor(source: List<StoredCourse>): SemesterConflictProjection {
-        val variant: (StoredCourse) -> String = { CourseKeys.portalVariant(it.raw) }
-        val snapshot = SemesterConflictProjection(source, stableVariant = variant)
-        val preferences = snapshot.groups.associate { it.key to conflictPrefs.getString(it.key) }
-        return if (preferences.values.all { it.isEmpty() }) snapshot
-        else SemesterConflictProjection(source, preferences, variant)
-    }
-
-/** 获取学期全部接口课程，包括删除项和编辑项。 */
     fun allRows(semester: String): List<StoredCourse> = queryRows(
         "semester = ?", arrayOf(semester)
     )
@@ -217,53 +204,29 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         }
     }
 
-    fun weekDateWindow(semester: String, week: Int): WeekDateWindow =
-        db.readableDatabase.query(
-            "week_dates", arrayOf("week", "day", "date"), "semester = ? AND week BETWEEN ? AND ?",
-            arrayOf(semester, (week - 1).toString(), (week + 1).toString()),
-            null, null, "week, day"
-        ).use { cursor ->
-            val weeks = Array(3) { linkedMapOf<Int, String>() }
-            val weekColumn = cursor.getColumnIndexOrThrow("week")
-            val dayColumn = cursor.getColumnIndexOrThrow("day")
-            val dateColumn = cursor.getColumnIndexOrThrow("date")
-            while (cursor.moveToNext()) {
-                weeks[cursor.getInt(weekColumn) - week + 1][cursor.getInt(dayColumn)] =
-                    cursor.getString(dateColumn)
-            }
-            WeekDateWindow(weeks[0], weeks[1], weeks[2])
-        }
-
     fun weekDates(semester: String, week: Int): Map<Int, String> =
-        db.readableDatabase.query(
-            "week_dates", arrayOf("day", "date"), "semester = ? AND week = ?",
-            arrayOf(semester, week.toString()), null, null, "day"
-        ).use { cursor ->
-            val out = linkedMapOf<Int, String>()
-            while (cursor.moveToNext()) out[cursor.getInt(0)] = cursor.getString(1)
-            out
-        }
+        db.readableDatabase.query("week_dates", arrayOf("day", "date"), "semester = ? AND week = ?",
+            arrayOf(semester, week.toString()), null, null, "day").use { cursor ->
+                buildMap { while (cursor.moveToNext()) put(cursor.getInt(0), cursor.getString(1)) }
+            }
 
-    /** 无完整教学周日期时仅查询当前学期当天课程，不扫描其他学期的所有课。 */
-    fun weekForDate(semester: String, date: String): Int? =
-        db.readableDatabase.query("courses", arrayOf("week"),
-            "semester = ? AND date = ? AND user_state != ?",
-            arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
-            .use { if (it.moveToFirst()) it.getInt(0) else null }
+    fun weekDateWindow(semester: String, week: Int): WeekDateWindow = WeekDateWindow(
+        previous = weekDates(semester, week - 1),
+        current = weekDates(semester, week),
+        next = weekDates(semester, week + 1)
+    )
 
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
-        db.readableDatabase.query(
-            "week_dates", arrayOf("week", "date"), "semester = ?",
-            arrayOf(semester), null, null, "week, day"
-        ).use { cursor ->
-            val out = linkedMapOf<Int, MutableList<LocalDate>>()
-            while (cursor.moveToNext()) {
-                val week = cursor.getInt(0)
-                WeekMath.parseDate(cursor.getString(1))
-                    ?.let { out.getOrPut(week) { mutableListOf() }.add(it) }
+        db.readableDatabase.query("week_dates", arrayOf("week", "date"), "semester = ?", arrayOf(semester), null, null, "week, day")
+            .use { cursor ->
+                buildMap {
+                    while (cursor.moveToNext()) {
+                        val week = cursor.getInt(0)
+                        WeekMath.parseDate(cursor.getString(1))
+                            ?.let { getOrPut(week) { mutableListOf() }.add(it) }
+                    }
+                }
             }
-            out
-        }
 
     // ----- 学期 -----
 
@@ -305,79 +268,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         db.writableDatabase.insertWithOnConflict("semesters", null, ContentValues().apply {
             put("code", info.code); put("label", info.label)
             put("has_data", if (info.hasData) 1 else 0)
-            put("course_count", info.courseCount); put("last_sync_at", info.lastSyncAt)
+            put("last_sync_at", info.lastSyncAt)
         }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    fun markSemesterSynced(code: String, label: String, count: Int, hasData: Boolean) =
-        upsertSemester(SemesterInfo(code, label, hasData, count, System.currentTimeMillis()))
-
-    // ----- 辅助方法 -----
-
-    private fun StoredCourse.toValues(created: Long, updated: Long) = ContentValues().apply {
-        if (id > 0) put("id", id)
-        put("semester", semester); put("week", week)
-        put("day_of_week", dayOfWeek); put("period_start", periodStart); put("period_end", periodEnd)
-        put("periods_csv", periodsCsv())
-        put("name", name); put("course_type", courseType); put("course_sequence", courseSequence)
-        put("is_retake", if (isRetake) 1 else 0)
-        put("assessment_method", assessmentMethod)
-        put("teacher", teacher); put("location", location)
-        put("date", date); put("start_time", startTime); put("end_time", endTime); put("raw", raw)
-        put("origin", origin); put("user_state", userState)
-        put("identity_key", identityKey); put("content_hash", contentHash)
-        put("created_at", created); put("updated_at", updated)
-    }
-
-    private fun Cursor.readList(): List<StoredCourse> {
-        val out = mutableListOf<StoredCourse>()
-        while (moveToNext()) out += fromCursor(this)
-        return out
-    }
-
-    private fun fromCursor(c: Cursor): StoredCourse {
-        val csv = c.getString(c.getColumnIndexOrThrow("periods_csv")).orEmpty()
-        val periods = csv.split(',').mapNotNull { it.toIntOrNull() }.filter { it in 1..10 }.toSet()
-        val start = c.getInt(c.getColumnIndexOrThrow("period_start"))
-        val end = c.getInt(c.getColumnIndexOrThrow("period_end"))
-        return StoredCourse(
-            id = c.getLong(c.getColumnIndexOrThrow("id")),
-            semester = c.getString(c.getColumnIndexOrThrow("semester")),
-            week = c.getInt(c.getColumnIndexOrThrow("week")),
-            dayOfWeek = c.getInt(c.getColumnIndexOrThrow("day_of_week")),
-            periodStart = start,
-            periodEnd = end,
-            periods = periods.ifEmpty { (start..end).toSet() },
-            name = c.getString(c.getColumnIndexOrThrow("name")),
-            courseType = c.getString(c.getColumnIndexOrThrow("course_type")).orEmpty(),
-            courseSequence = c.getString(c.getColumnIndexOrThrow("course_sequence")).orEmpty(),
-            isRetake = c.getInt(c.getColumnIndexOrThrow("is_retake")) != 0,
-            assessmentMethod = c.getString(c.getColumnIndexOrThrow("assessment_method")).orEmpty(),
-            teacher = c.getString(c.getColumnIndexOrThrow("teacher")).orEmpty(),
-            location = c.getString(c.getColumnIndexOrThrow("location")).orEmpty(),
-            date = c.getString(c.getColumnIndexOrThrow("date")).orEmpty(),
-            startTime = c.getString(c.getColumnIndexOrThrow("start_time")).orEmpty(),
-            endTime = c.getString(c.getColumnIndexOrThrow("end_time")).orEmpty(),
-            raw = c.getString(c.getColumnIndexOrThrow("raw")).orEmpty(),
-            origin = c.getString(c.getColumnIndexOrThrow("origin")),
-            userState = c.getString(c.getColumnIndexOrThrow("user_state")),
-            identityKey = c.getString(c.getColumnIndexOrThrow("identity_key")).orEmpty(),
-            contentHash = c.getString(c.getColumnIndexOrThrow("content_hash")).orEmpty(),
-            createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
-            updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at"))
-        )
-    }
-
-/** 为接口课程生成身份和内容哈希。 */
-    fun keysFor(
-        semester: String, week: Int, date: String, dayOfWeek: Int,
-        periodStart: Int, periodEnd: Int, name: String, teacher: String,
-        location: String, startTime: String, endTime: String, periodsCsv: String
-    ): Pair<String, String> = CourseKeys.identity(semester, week, date, dayOfWeek, periodStart, name) to
-        CourseKeys.contentHash(periodEnd, teacher, location, startTime, endTime, periodsCsv)
-
-    fun sectionLabel(course: StoredCourse): String {
-        val periods = course.periods.ifEmpty { (course.periodStart..course.periodEnd).toSet() }.sorted()
-        return periods.joinToString("、")
     }
 }
