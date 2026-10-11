@@ -80,6 +80,10 @@ class GlassSeekBar @JvmOverloads constructor(
         })
         input.setOnTouchListener { _, event ->
             dropletMotion.onTouch(event)
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                android.view.MotionEvent.ACTION_UP -> performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
             false
         }
     }

@@ -304,7 +304,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         refreshFabMaterial()
         AnchoredTouch.install(fab, cornerDp = 30, pull = fabPull, onMotion = ::applyFabMotion)
         fab.contentDescription = "返回今天"
-        fab.setOnClickListener { pager.jumpTo(LocalDate.now(zone)) }
+        fab.setOnClickListener {
+            fab.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            pager.jumpTo(LocalDate.now(zone))
+        }
         addView(addHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
             setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 10))
@@ -313,7 +316,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         addButton.addView(addLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addHolder.clipChildren = false
         AnchoredTouch.install(addButton, cornerDp = 30, pull = addPull)
-        addButton.setOnClickListener { showAgendaEditor() }
+        addButton.setOnClickListener {
+            addButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            showAgendaEditor()
+        }
         Glass.bind(addButton, pager)
         Glass.bind(fab, pager)
         render()

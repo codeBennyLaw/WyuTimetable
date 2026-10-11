@@ -133,6 +133,7 @@ object GlassDialog {
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
                     if (closing || !dialog.isShowing) return@setOnClickListener
+                    if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
                     onClick?.invoke()
                 }
