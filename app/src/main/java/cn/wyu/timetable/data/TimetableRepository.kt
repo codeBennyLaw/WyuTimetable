@@ -299,8 +299,20 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         }
 
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
-    fun semesters(): List<SemesterInfo> =
-        db.readableDatabase.rawQuery(
+    fun semesters(): List<SemesterInfo> {
+        // 一次读取各学期课程名，避免逐学期构造整份课程对象来计数。
+        val names = db.readableDatabase.rawQuery(
+            "SELECT DISTINCT semester, name FROM courses WHERE user_state != ?",
+            arrayOf(StoredCourse.STATE_DELETED)
+        ).use { cursor ->
+            buildMap<String, MutableSet<String>> {
+                while (cursor.moveToNext()) {
+                    val name = VisibleCourseCount.normalizedName(cursor.getString(1))
+                    if (name.isNotEmpty()) getOrPut(cursor.getString(0)) { mutableSetOf() }.add(name)
+                }
+            }
+        }
+        return db.readableDatabase.rawQuery(
             "SELECT code, label, has_data, last_sync_at FROM semesters ORDER BY code DESC",
             null
         ).use { cursor ->
@@ -309,11 +321,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
                 code = cursor.getString(cursor.getColumnIndexOrThrow("code")),
                 label = cursor.getString(cursor.getColumnIndexOrThrow("label")),
                 hasData = cursor.getInt(cursor.getColumnIndexOrThrow("has_data")) == 1,
-                courseCount = countVisible(cursor.getString(cursor.getColumnIndexOrThrow("code"))),
+                courseCount = names[cursor.getString(cursor.getColumnIndexOrThrow("code"))]?.size ?: 0,
                 lastSyncAt = cursor.getLong(cursor.getColumnIndexOrThrow("last_sync_at"))
             )
             out
         }
+    }
 
     /** 返回门户确认有课表或本地仍有课程的学期。 */
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }

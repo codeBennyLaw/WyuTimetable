@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
     private fun scheduleDataRefresh(refreshTimetable: Boolean = true) {
+        if (refreshTimetable) AgendaPage.discardPrewarm()
         refreshRequested.set(true)
         scheduleWidgetRefresh()
         scheduleLiveRefresh()
@@ -421,7 +422,10 @@ class MainActivity : AppCompatActivity() {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
                     it.onDataChanged = dataChanged
-                    it.onFirstSnapshot = { scheduleDataRefresh(refreshTimetable = false) }
+                    it.onFirstSnapshot = {
+                        if (agendaPage == null) AgendaPage.prewarm()
+                        scheduleDataRefresh(refreshTimetable = false)
+                    }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
                     it.alignWithDock(bottomInset)
                     timetablePage = it

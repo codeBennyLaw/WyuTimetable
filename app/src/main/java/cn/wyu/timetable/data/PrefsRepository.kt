@@ -1,6 +1,5 @@
 package cn.wyu.timetable.data
 
-import android.content.ContentValues
 import cn.wyu.timetable.reminder.LiveNotificationWindow
 
 /** 管理数据库中的类型化设置。 */
@@ -16,15 +15,9 @@ class PrefsRepository(private val db: TimetableDb) {
         const val MAX_LEAD = 60
     }
 
-    fun getString(key: String, default: String = ""): String =
-        db.readableDatabase.query("app_prefs", null, "key = ?", arrayOf(key), null, null, null)
-            .use { if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow("value")) else default }
+    fun getString(key: String, default: String = ""): String = db.preferenceCache.get(key, default)
 
-    fun putString(key: String, value: String) {
-        db.writableDatabase.insertWithOnConflict("app_prefs", null, ContentValues().apply {
-            put("key", key); put("value", value)
-        }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
-    }
+    fun putString(key: String, value: String) = db.preferenceCache.put(key, value)
 
     fun getInt(key: String, default: Int): Int = getString(key, "").toIntOrNull() ?: default
     fun putInt(key: String, value: Int) = putString(key, value.toString())

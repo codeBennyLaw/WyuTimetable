@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import android.content.ContentValues
+import android.database.Cursor
 import java.time.LocalDate
 import java.time.LocalTime
 import org.json.JSONArray
@@ -28,9 +29,15 @@ data class ManualAgenda(
 class ManualAgendaRepository(private val db: TimetableDb) {
     fun all(): List<ManualAgenda> = db.readableDatabase.query(
         "agenda_tasks", null, null, null, null, null, "date, start_time, id"
-    ).use { cursor ->
+    ).use(::read)
+
+    fun find(id: Long): ManualAgenda? = db.readableDatabase.query(
+        "agenda_tasks", null, "id = ?", arrayOf(id.toString()), null, null, null, "1"
+    ).use { read(it).firstOrNull() }
+
+    private fun read(cursor: Cursor): List<ManualAgenda> {
         fun text(key: String): String = cursor.getString(cursor.getColumnIndexOrThrow(key)).orEmpty()
-        buildList {
+        return buildList {
             while (cursor.moveToNext()) add(ManualAgenda(
                 cursor.getLong(cursor.getColumnIndexOrThrow("id")), text("title"), text("date"),
                 text("start_time"), text("end_time"), text("location"), text("notes"),
