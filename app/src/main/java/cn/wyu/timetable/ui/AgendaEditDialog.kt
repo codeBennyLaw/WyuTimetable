@@ -61,7 +61,7 @@ object AgendaEditDialog {
         }
         fun refreshTags() { tagsButton.text = selectedTags.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "无标签" }
         label("标签"); form.addView(tagsButton); refreshTags()
-        val error = label("").apply { visibility = View.GONE }; form.addView(error)
+        val error = label("").apply { visibility = View.GONE }
         fun chooseTime(title: String, current: String, next: (String) -> Unit) {
             GlassDialog.showList(activity, title, timeOptions) { index ->
                 next(timeOptions[index])

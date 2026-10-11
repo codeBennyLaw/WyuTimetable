@@ -109,7 +109,8 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         }
         if (oldVersion < 5) createExams(db)
         if (oldVersion < 6) createAgendaTasks(db)
-        if (oldVersion < 7) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
+        // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
+        if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
     }
 
     private fun createAgendaTasks(db: SQLiteDatabase) {
