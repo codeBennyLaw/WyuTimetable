@@ -8,15 +8,18 @@ import java.time.ZoneId
 data class AgendaEvent(
     val date: String, val title: String, val location: String, val start: Long, val end: Long,
     val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
-    val swapped: Boolean = false, val retake: Boolean = false
+    val swapped: Boolean = false, val retake: Boolean = false,
+    val semester: String = "", val examTag: String? = null
 ) {
     val labels: List<String> get() = buildList {
         add(if (exam) "考试" else "课程")
+        if (exam) {
+            if (examTag != null) add(examTag) else if (deferred) add("缓考")
+        }
         if (!exam && location.isBlank()) add("线上")
         if (!exam && location.contains("实验")) add("实验")
         if (swapped) add("调课")
         if (retake) add("重修")
-        if (deferred) add("缓考")
     }
 
     companion object {
@@ -33,11 +36,12 @@ data class AgendaEvent(
                 false, swapped = course.isSwapped, retake = course.isRetake) else null
         }
 
-        fun from(exam: Exam): AgendaEvent? {
+        fun from(exam: Exam, examTag: String? = null): AgendaEvent? {
             val start = millis(exam.date, exam.startTime) ?: return null
             val end = millis(exam.date, exam.endTime) ?: return null
+            val resolvedTag = examTag ?: exam.intrinsicTag
             return if (end > start) AgendaEvent(exam.date, exam.name, exam.location, start, end,
-                true, exam.deferred, exam.seat) else null
+                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag) else null
         }
     }
 }
@@ -86,4 +90,24 @@ object AgendaCountdown {
 
     private fun endResult(event: AgendaEvent, now: Long): Result =
         Result(if (event.exam) "距离考试结束" else "距离这次下课", event.end - now, true)
+}
+
+/** 统一计算日程分区状态和下一次需要重绘的时间点。 */
+object AgendaTimeline {
+    const val COMPLETED = 0
+    const val ACTIVE = 1
+    const val UPCOMING = 2
+
+    fun phase(event: AgendaEvent, now: Long): Int = when {
+        event.end <= now -> COMPLETED
+        event.start <= now -> ACTIVE
+        else -> UPCOMING
+    }
+
+    fun nextBoundary(events: List<AgendaEvent>, now: Long): Long =
+        events.flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
+
+    /** Changes whenever an event moves between completed, active, and upcoming sections. */
+    fun stateKey(events: List<AgendaEvent>, now: Long): String =
+        events.joinToString("|") { "${it.start}:${it.end}:${phase(it, now)}" }
 }

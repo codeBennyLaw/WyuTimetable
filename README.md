@@ -15,7 +15,7 @@
 | 同步和冷启动检查 | [`sync/SyncEngine.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncEngine.kt)、[`sync/SyncMerger.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncMerger.kt)、[`sync/ColdStartScheduleCheck.kt`](app/src/main/java/cn/wyu/timetable/sync/ColdStartScheduleCheck.kt) | 写入教务课表、保留本地改课记录；冷启动在后台比对当前学期，有变化才提示，不自动覆盖。 |
 | 本地数据和账号 | [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)、[`data/TimetableRepository.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableRepository.kt)、[`data/AccountRepository.kt`](app/src/main/java/cn/wyu/timetable/data/AccountRepository.kt)、[`auth/PasswordVault.kt`](app/src/main/java/cn/wyu/timetable/auth/PasswordVault.kt) | SQLite 课程与账号读写；密码经 Android Keystore 加密后保存，用于会话失效后的静默登录。 |
 | 上下课提醒和实时通知 | [`ReminderScheduler.kt`](app/src/main/java/cn/wyu/timetable/ReminderScheduler.kt)、[`CourseReminderReceiver.kt`](app/src/main/java/cn/wyu/timetable/CourseReminderReceiver.kt)、[`reminder/LiveNotificationManager.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationManager.kt)、[`reminder/LiveNotificationWindow.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationWindow.kt)、[`reminder/LiveTickReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveTickReceiver.kt)、[`reminder/LiveDismissReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveDismissReceiver.kt) | 提醒闹钟、课前/课中通知、倒计时窗口、边界刷新和划掉后的处理；提醒开关在 [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)。通知会请求系统 Live Updates，是否显示为胶囊由系统决定。 |
-| 桌面组件 | [`widget/WeekWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/WeekWidgetProvider.kt)、[`widget/UpcomingWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/UpcomingWidgetProvider.kt)、[`widget/WidgetData.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetData.kt)、[`widget/WidgetUpdater.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | 本周课表和近期课程组件；数据改变后的统一更新从 `MainActivity.scheduleWidgetRefresh()` 触发。 |
+| 桌面组件 | [`widget/WeekWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/WeekWidgetProvider.kt)、[`widget/UpcomingWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/UpcomingWidgetProvider.kt)、[`widget/WidgetData.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetData.kt)、[`widget/WidgetUpdater.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | 本周课表和近期日程组件；数据改变后的统一更新从 `MainActivity.scheduleWidgetRefresh()` 触发。 |
 | 液态玻璃与界面动效 | [`liquidglass/`](liquidglass/)、[`ui/GlassMaterial.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassMaterial.kt)、[`ui/BottomPillBar.kt`](app/src/main/java/cn/wyu/timetable/ui/BottomPillBar.kt)、[`ui/GlassDropletMotion.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassDropletMotion.kt) | 玻璃材质、底栏液滴和“本周”按钮的按压/回弹；页面切换动画在 `MainActivity`。 |
 | 检查更新 | [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)、[`ui/UpdatePrompt.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdatePrompt.kt)、[`update/ReleaseUpdates.kt`](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) | 设置页手动检查；发现新版时显示版本和发布时间，下载后校验安装包。 |
 
@@ -27,7 +27,15 @@
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
 - **改完课程，桌面组件还是旧内容。** 数据变化经 `MainActivity.scheduleDataRefresh()` 分发给课表、提醒和组件；组件由 `WidgetUpdater.updateAll()` 统一刷新，避免只更新应用内卡片。
 
-## 2.8.0（待合并）
+## 2.8.2
+
+- 对比不同学期的同名考试，区分“已缓考”“缓考”和“补考”；兼容教务系统独立字段标记的缓考数据。
+- 为日程标签使用不同颜色；近期日程桌面组件支持点击跳转到对应日期。
+- 系统通知新增可调节提前时间的考试提醒；上课提醒名称去除“开启”。
+- 修复跨学期考试名称带括号、空格或其他符号时无法关联标签的问题。
+- 版本号升级为 2.8.2（versionCode 37）。
+
+## 2.8.0
 
 - 新增日程页，按日期查看课程、考试及缓考；倒计时移至日程页，课表表头标记考试日期。
 - 冷启动比对考试安排，更新前先提示；同步失败时保留本地考试。
@@ -54,7 +62,7 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-8-0.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
+Release APK 位于 `app/build/outputs/apk/release/WyuTimetable-release-v-2-8-2.apk`（文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)）。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
 

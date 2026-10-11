@@ -2,6 +2,7 @@ package cn.wyu.timetable.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import org.json.JSONObject
 
 data class Exam(
     val id: String,
@@ -15,7 +16,23 @@ data class Exam(
     val seat: String = "",
     val raw: String = ""
 ) {
-    val deferred: Boolean get() = kind.contains("缓考")
+    /** 教务系统既有文字类型，也有 sfhk/isHk 等布尔字段；兼容已保存的 raw 快照。 */
+    val deferred: Boolean get() = kind.contains("缓考") || runCatching {
+        val json = JSONObject(raw)
+        json.keys().asSequence().any { key ->
+            val normalizedKey = key.lowercase().replace("_", "").replace("-", "")
+            val value = json.optString(key).trim().lowercase()
+            val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
+                normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
+                normalizedKey.contains("defer") || normalizedKey.contains("缓考") || normalizedKey.contains("hk")
+            deferredKey && value !in setOf("", "0", "false", "no", "否", "x", "✕", "×")
+        }
+    }.getOrDefault(false)
+    val intrinsicTag: String? get() = when {
+        kind.contains("补考") -> "补考"
+        kind.contains("缓考") -> "缓考"
+        else -> null
+    }
     fun description(): String = "${if (deferred) "缓考" else "考试"} · $name · $date $startTime-$endTime" +
         location.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
 
@@ -51,5 +68,40 @@ class ExamRepository(private val db: TimetableDb) {
                 put("location", exam.location); put("seat", exam.seat); put("raw", exam.raw)
             })
         }
+    }
+}
+
+/** 根据跨学期考试和对应学期课表，区分已缓考、缓考和补考。 */
+object ExamClassification {
+    private fun normalizeName(value: String): String = value
+        .replace(Regex("[（(][^）)]*[）)]"), "")
+        .replace(Regex("\\s+"), "")
+        .replace(Regex("[^\\p{L}\\p{N}]"), "")
+        .lowercase()
+
+    private fun semesterOrder(value: String): String = value.filter { it.isDigit() }
+
+    fun tags(exams: List<Exam>, courseNamesBySemester: Map<String, Set<String>> = emptyMap()): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        exams.groupBy { normalizeName(it.name) }.forEach { (_, group) ->
+            val ordered = group.sortedWith(compareBy<Exam> { semesterOrder(it.semester) }.thenBy { it.date }.thenBy { it.id })
+            ordered.forEach { exam ->
+                val previous = ordered.filter {
+                    semesterOrder(it.semester) < semesterOrder(exam.semester)
+                }
+                val next = ordered.filter {
+                    semesterOrder(it.semester) > semesterOrder(exam.semester)
+                }
+                when {
+                    next.any { it.deferred } -> result[exam.id] = "已缓考"
+                    exam.deferred && previous.isNotEmpty() -> result[exam.id] = "缓考"
+                    previous.any { it.deferred } -> result[exam.id] = "缓考"
+                    exam.deferred && next.isNotEmpty() -> result[exam.id] = "已缓考"
+                    next.isNotEmpty() && courseNamesBySemester[exam.semester].orEmpty()
+                        .none { normalizeName(it) == normalizeName(exam.name) } -> result[exam.id] = "补考"
+                }
+            }
+        }
+        return result
     }
 }

@@ -24,6 +24,60 @@ class ExamAgendaTest {
         assertNotEquals(exam.id, ExamParser.decode(body, "202602", monday).single().id)
     }
 
+    @Test fun detectsDeferredFlagWhenPortalUsesBooleanColumn() {
+        val body = """{"total":1,"rows":[{"kcmc":"软件工程","zc":"2","xq":"3","kssj":"15:00:00--17:00:00","kslbmc":"期末考试","sfhk":"1","kscdmc":"A101"}]}"""
+        val exam = ExamParser.decode(body, "202502", monday).single()
+        assertTrue(exam.deferred)
+        assertTrue(exam.kind.contains("缓考"))
+        assertTrue(AgendaEvent.from(exam)?.deferred == true)
+    }
+
+    @Test fun classifiesDeferredAndMakeupExamsAcrossSemesters() {
+        val deferred = Exam("deferred", "202502", "软件工程", "期末考试",
+            "2026-06-06", "08:00", "10:00")
+        val postponed = Exam("postponed", "202601", "软件工程", "期末考试",
+            "2026-08-27", "19:30", "21:30", raw = "{\"sfhk\":\"1\"}")
+        val makeup = Exam("makeup", "202502", "数据库原理", "期末考试",
+            "2026-06-07", "08:00", "10:00")
+        val laterMakeup = Exam("later-makeup", "202601", "数据库原理", "期末考试",
+            "2026-08-28", "08:00", "10:00")
+        val tags = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(deferred, postponed, makeup, laterMakeup),
+            mapOf("202502" to setOf("软件工程", "数据库原理"), "202601" to setOf("软件工程", "数据库原理"))
+        )
+        assertEquals("已缓考", tags[deferred.id])
+        assertEquals("缓考", tags[postponed.id])
+        assertNull(tags[makeup.id])
+
+        val tagsWithoutCurrentCourse = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(makeup, laterMakeup),
+            mapOf("202502" to emptySet(), "202601" to setOf("数据库原理"))
+        )
+        assertEquals("补考", tagsWithoutCurrentCourse[makeup.id])
+    }
+
+    @Test fun matchesExamNamesWithAttemptSuffixesAndDeferredAliases() {
+        val old = Exam("old", "202502", "软件工程（48）", "期末考试",
+            "2026-06-06", "08:00", "10:00")
+        val next = Exam("next", "202601", "软件工程(48)", "期末考试",
+            "2026-08-27", "19:30", "21:30", raw = "{\"s_f_h_k\":\"✓\"}")
+        val tags = cn.wyu.timetable.data.ExamClassification.tags(
+            listOf(old, next), mapOf("202502" to setOf("软件工程"), "202601" to setOf("软件工程"))
+        )
+        assertTrue(next.deferred)
+        assertEquals("已缓考", tags[old.id])
+        assertEquals("缓考", tags[next.id])
+    }
+
+    @Test fun keepsIntrinsicExamTagsWhenNoCrossSemesterMatchExists() {
+        val deferred = Exam("deferred", "202601", "软件工程", "缓考",
+            "2026-08-27", "19:30", "21:30")
+        val makeup = Exam("makeup", "202601", "数据库原理", "补考",
+            "2026-08-28", "08:00", "10:00")
+        assertEquals(listOf("考试", "缓考"), AgendaEvent.from(deferred)!!.labels)
+        assertEquals(listOf("考试", "补考"), AgendaEvent.from(makeup)!!.labels)
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }

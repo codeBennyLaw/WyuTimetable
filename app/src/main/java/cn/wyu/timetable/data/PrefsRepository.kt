@@ -43,6 +43,14 @@ class PrefsRepository(private val db: TimetableDb) {
         get() = getInt("reminderMinutes", 15).coerceIn(10, 60)
         set(value) = putInt("reminderMinutes", value.coerceIn(10, 60))
 
+    var examReminderEnabled: Boolean
+        get() = getBool("examReminderEnabled", false)
+        set(value) = putBool("examReminderEnabled", value)
+
+    var examReminderMinutes: Int
+        get() = getInt("examReminderMinutes", 30).coerceIn(MIN_LEAD, MAX_LEAD)
+        set(value) = putInt("examReminderMinutes", value.coerceIn(MIN_LEAD, MAX_LEAD))
+
     var liveNotificationEnabled: Boolean
         get() = getBool("liveNotifEnabled", false)
         set(value) = putBool("liveNotifEnabled", value)
