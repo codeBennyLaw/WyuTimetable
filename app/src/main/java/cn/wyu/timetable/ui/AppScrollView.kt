@@ -9,11 +9,13 @@ import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
 
 /** 细窄的悬浮滚动指示条；继续使用系统滚动、惯性和自动淡出。 */
-open class AppScrollView(context: Context) : ScrollView(context, null, 0, R.style.AppScrollView) {
+open class AppScrollView(context: Context, reserveScrollbarSpace: Boolean = false) :
+    ScrollView(context, null, 0, R.style.AppScrollView) {
     private var thumb: GradientDrawable? = null
 
     init {
-        scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
+        // 页面默认保持内容宽度；弹窗单独为滚动条留出空间。
+        scrollBarStyle = if (reserveScrollbarSpace) SCROLLBARS_INSIDE_INSET else SCROLLBARS_INSIDE_OVERLAY
         setScrollBarSize(Glass.dp(context, 8))
         isScrollbarFadingEnabled = true
         rethemeScrollbar(ContextCompat.getColor(context, R.color.scrollbar_thumb))

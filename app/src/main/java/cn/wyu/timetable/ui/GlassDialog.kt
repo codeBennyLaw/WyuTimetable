@@ -44,7 +44,9 @@ object GlassDialog {
         onNeutral: (() -> Unit)? = null,
         neutralColor: Int? = null,
         scrollContent: Boolean = true,
-        maxHeightRatio: Float = MAX_HEIGHT_RATIO
+        maxHeightRatio: Float = MAX_HEIGHT_RATIO,
+        dismissOnPositive: Boolean = true,
+        dismissOnBack: Boolean = true
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -92,7 +94,7 @@ object GlassDialog {
         var scroller: ScrollView? = null
         val contentView = content
         if (contentView != null && scrollContent) {
-            val view = AppScrollView(context).apply {
+            val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 addView(contentView)
                 isFillViewport = false
             }
@@ -121,7 +123,7 @@ object GlassDialog {
             gravity = Gravity.END
             setPadding(0, Glass.dp(context, 8), 0, 0)
         }
-        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null) {
+        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
             buttons.addView(TextView(context).apply {
                 text = label
                 textSize = 15f
@@ -132,7 +134,8 @@ object GlassDialog {
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
                     if (closing || !dialog.isShowing) return@setOnClickListener
-                    closeDialog()
+                    if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (closeOnClick) closeDialog()
                     onClick?.invoke()
                 }
             }, LinearLayout.LayoutParams(
@@ -143,7 +146,7 @@ object GlassDialog {
         }
         neutral?.let { action(it, false, onNeutral, neutralColor) }
         negative?.let { action(it, false, onNegative) }
-        positive?.let { action(it, true, onPositive) }
+        positive?.let { action(it, true, onPositive, closeOnClick = dismissOnPositive) }
         column.addView(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(
@@ -179,10 +182,11 @@ object GlassDialog {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(outer)
         dialog.setCanceledOnTouchOutside(false)
+        dialog.setCancelable(dismissOnBack)
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode != KeyEvent.KEYCODE_BACK) false
             else {
-                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
+                if (dismissOnBack && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
                 true
             }
         }

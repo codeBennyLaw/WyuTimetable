@@ -126,6 +126,26 @@ object GlassMaterial {
         applyInteractiveMotion(view, tier, context, 0f)
     }
 
+    /** 与 Dock 共用颜色和透明度，按钮采样空白处使用主题底色。 */
+    fun applyDockButton(view: LiquidGlassView, context: Context) {
+        applyInteractive(view, Tier.BASE, context, cornerDp = 30)
+        view.background = null
+        view.elevation = 0f
+        view.foreground = LensReflection(context.resources.displayMetrics.density)
+        view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
+    }
+
+    fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
+        fraction: Float, startNight: Boolean, endNight: Boolean) {
+        val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
+        view.setTintColorRed(0.82f - 0.20f * night)
+        view.setTintColorGreen(0.86f - 0.19f * night)
+        view.setTintColorBlue(0.92f - 0.16f * night)
+        view.setTintAlpha(0.035f + 0.065f * night)
+        view.setSurfaceAlpha(0.86f)
+        view.setSampleBackgroundColor(backgroundColor)
+    }
+
     /** 按速度增强折射，不绘制额外边框。 */
     fun applyInteractiveMotion(view: LiquidGlassView, tier: Tier, context: Context, speedDpPerSecond: Float) {
         val budget = Budget.level(context)

@@ -43,6 +43,30 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedWeekCourses(semester: String, week: Int): List<StoredCourse> =
         semesterConflictProjection(semester).week(week).map { it.course }
 
+    /** 一周桌面组件使用与日程相同的前端调课投影。 */
+    fun displayedWeekCoursesWithSwaps(semester: String, week: Int): List<StoredCourse> {
+        val projection = semesterConflictProjection(semester)
+        val swaps = daySwaps.load()
+        if (swaps.pairs.isEmpty()) return projection.week(week).map { it.course }
+        val knownDates = weekDates(semester, week)
+        val dates = (1..7).mapNotNull { day ->
+            knownDates[day]?.takeIf { WeekMath.parseDate(it) != null }
+                ?: dateForWeekDay(semester, week, day).takeIf { it.isNotBlank() }
+        }.toSet()
+        if (dates.isEmpty()) return projection.week(week).map { it.course }
+        val dateCache = mutableMapOf<Pair<Int, Int>, String>()
+        return swaps.projectWeek(
+            projection.all() + projection.week(week).filter { it.course.week == 0 && it.course.date.isBlank() },
+            week, dates
+        ) { course ->
+            dateCache.getOrPut(course.week to course.dayOfWeek) {
+                if (course.week == week) knownDates[course.dayOfWeek].orEmpty().ifBlank {
+                    dateForWeekDay(semester, week, course.dayOfWeek)
+                } else dateForWeekDay(semester, course.week, course.dayOfWeek)
+            }
+        }.map { it.course }
+    }
+
 /** 提醒和组件使用相同的已保存课程；日程可选择保留全部冲突候选。 */
     fun displayedDatedCourses(
         fromDate: LocalDate? = null,
@@ -275,8 +299,20 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         }
 
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
-    fun semesters(): List<SemesterInfo> =
-        db.readableDatabase.rawQuery(
+    fun semesters(): List<SemesterInfo> {
+        // 一次读取各学期课程名，避免逐学期构造整份课程对象来计数。
+        val names = db.readableDatabase.rawQuery(
+            "SELECT DISTINCT semester, name FROM courses WHERE user_state != ?",
+            arrayOf(StoredCourse.STATE_DELETED)
+        ).use { cursor ->
+            buildMap<String, MutableSet<String>> {
+                while (cursor.moveToNext()) {
+                    val name = VisibleCourseCount.normalizedName(cursor.getString(1))
+                    if (name.isNotEmpty()) getOrPut(cursor.getString(0)) { mutableSetOf() }.add(name)
+                }
+            }
+        }
+        return db.readableDatabase.rawQuery(
             "SELECT code, label, has_data, last_sync_at FROM semesters ORDER BY code DESC",
             null
         ).use { cursor ->
@@ -285,11 +321,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
                 code = cursor.getString(cursor.getColumnIndexOrThrow("code")),
                 label = cursor.getString(cursor.getColumnIndexOrThrow("label")),
                 hasData = cursor.getInt(cursor.getColumnIndexOrThrow("has_data")) == 1,
-                courseCount = countVisible(cursor.getString(cursor.getColumnIndexOrThrow("code"))),
+                courseCount = names[cursor.getString(cursor.getColumnIndexOrThrow("code"))]?.size ?: 0,
                 lastSyncAt = cursor.getLong(cursor.getColumnIndexOrThrow("last_sync_at"))
             )
             out
         }
+    }
 
     /** 返回门户确认有课表或本地仍有课程的学期。 */
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }

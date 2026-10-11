@@ -9,7 +9,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 7
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -89,7 +89,18 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         """.trimIndent())
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
+        createAgendaTasks(db)
     }
+
+    internal val preferenceCache = PreferenceCache(load = {
+        readableDatabase.query("app_prefs", arrayOf("key", "value"), null, null, null, null, null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1)) }
+        }
+    }, save = { key, value ->
+        check(writableDatabase.insertWithOnConflict("app_prefs", null, android.content.ContentValues().apply {
+            put("key", key); put("value", value)
+        }, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { "设置保存失败" }
+    })
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -107,6 +118,19 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
             db.execSQL("ALTER TABLE courses ADD COLUMN course_sequence TEXT NOT NULL DEFAULT ''")
         }
         if (oldVersion < 5) createExams(db)
+        if (oldVersion < 6) createAgendaTasks(db)
+        // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
+        if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun createAgendaTasks(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE agenda_tasks(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL, date TEXT NOT NULL,
+            start_time TEXT NOT NULL, end_time TEXT NOT NULL,
+            location TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', tags_csv TEXT NOT NULL DEFAULT ''
+        )""")
+        db.execSQL("CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date)")
     }
 
     private fun createExams(db: SQLiteDatabase) {
