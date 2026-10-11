@@ -31,7 +31,9 @@ private class WidgetFactory(
         items = when (mode) {
             Mode.WEEK -> WidgetData.groupByDay(
                 AppCore.courses.displayedWeekCourses(semester, currentWeek(semester)),
-                AppCore.exams.all(), AppCore.courses.weekDates(semester, currentWeek(semester))
+                AppCore.exams.all(), AppCore.courses.weekDates(semester, currentWeek(semester)),
+                AppCore.courses.allDatedCourses().groupBy { it.semester }
+                    .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             )
             Mode.UPCOMING -> WidgetData.upcoming(
                 AppCore.courses.displayedDatedCourses(),
@@ -55,16 +57,26 @@ private class WidgetFactory(
         return when (item) {
             is WidgetData.Item.Header -> RemoteViews(context.packageName, R.layout.widget_item_header).apply {
                 setTextViewText(R.id.widget_header_text, item.label)
-                setOnClickFillInIntent(R.id.widget_header_text, Intent())
+                setOnClickFillInIntent(R.id.widget_header_text, Intent().apply {
+                    if (item.date.isNotBlank()) {
+                        putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                        data = android.net.Uri.parse("wyutimetable://agenda/${item.date}")
+                    }
+                })
             }
             is WidgetData.Item.CourseRow -> RemoteViews(context.packageName, R.layout.widget_item_course).apply {
-                setTextViewText(R.id.widget_course_when, item.time)
+                setTextViewText(R.id.widget_course_when, item.labels.ifBlank { item.time })
                 setTextViewText(R.id.widget_course_clock, item.clockRange)
                 setViewVisibility(R.id.widget_course_clock, if (item.clockRange.isBlank()) View.GONE else View.VISIBLE)
                 setTextViewText(R.id.widget_course_name, item.name)
                 setTextViewText(R.id.widget_course_place, item.location)
                 setViewVisibility(R.id.widget_course_place, if (item.location.isBlank()) View.GONE else View.VISIBLE)
-                setOnClickFillInIntent(R.id.widget_course_root, Intent())
+                setOnClickFillInIntent(R.id.widget_course_root, Intent().apply {
+                    if (item.date.isNotBlank()) {
+                        putExtra(WidgetUpdater.EXTRA_AGENDA_DATE, item.date)
+                        data = android.net.Uri.parse("wyutimetable://agenda/${item.date}")
+                    }
+                })
             }
         }
     }

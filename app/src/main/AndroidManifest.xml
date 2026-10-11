@@ -37,6 +37,9 @@
             android:name=".CourseReminderReceiver"
             android:exported="false" />
         <receiver
+            android:name=".ExamReminderReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".ReminderRebootReceiver"
             android:exported="false">
             <intent-filter>

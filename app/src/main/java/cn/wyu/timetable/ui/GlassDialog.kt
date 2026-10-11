@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -52,6 +54,8 @@ object GlassDialog {
 
         val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
         val backdrop = BackdropTransition(dialog, Glass.dp(context, 28))
+        val renderHandler = Handler(Looper.getMainLooper())
+        var realtimeRender: Runnable? = null
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -182,13 +186,18 @@ object GlassDialog {
                 true
             }
         }
+        dialog.setOnDismissListener {
+            realtimeRender?.let(renderHandler::removeCallbacks)
+            realtimeRender = null
+        }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-    // 同时模糊 Activity 背景和玻璃表面。
+    // 先清空两类半径；弹出动画会实时更新窗口后方的模糊。
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                attributes = attributes.apply { setBlurBehindRadius(0) }
                 setBackgroundBlurRadius(0)
             }
         }
@@ -201,6 +210,20 @@ object GlassDialog {
         Glass.bindToScene(glass)
         glass.invalidate()
         adapt()
+        if (Glass.canGlass()) {
+            val renderer = object : Runnable {
+                override fun run() {
+                    if (!dialog.isShowing) return
+                    // LiquidGlass samples the Activity view tree during pre-draw;
+                    // keep both windows producing frames while the dialog is open.
+                    Glass.scene()?.invalidate()
+                    glass.invalidate()
+                    renderHandler.postDelayed(this, 32L)
+                }
+            }
+            realtimeRender = renderer
+            renderHandler.post(renderer)
+        }
     // 长列表限制高度并允许滚动。
         scroller?.let { view ->
             contentView?.post {
@@ -260,7 +283,7 @@ object GlassDialog {
                 if (Build.VERSION.SDK_INT >= 31) {
                     val radius = (maxBlurRadius * value).toInt()
                     if (radius != lastBlurRadius) {
-                        setBackgroundBlurRadius(radius)
+                        attributes = attributes.apply { setBlurBehindRadius(radius) }
                         lastBlurRadius = radius
                     }
                 }

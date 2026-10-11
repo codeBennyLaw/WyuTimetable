@@ -3,7 +3,7 @@ package cn.wyu.timetable.widget
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.AgendaEvent
-import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.net.TimetableParser
 import java.time.LocalDate
 import java.time.LocalTime
@@ -12,9 +12,9 @@ import java.time.format.DateTimeFormatter
 /** 生成两个桌面组件共用的数据列表。 */
 object WidgetData {
     sealed class Item {
-        data class Header(val label: String) : Item()
+        data class Header(val label: String, val date: String = "") : Item()
         data class CourseRow(val time: String, val name: String, val location: String,
-            val clockRange: String = "") : Item()
+            val clockRange: String = "", val labels: String = "", val date: String = "") : Item()
     }
 
     private val dayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -45,19 +45,24 @@ object WidgetData {
 
     /** 按星期分组本周课程。 */
     fun groupByDay(courses: List<StoredCourse>, exams: List<Exam> = emptyList(),
-                   weekDates: Map<Int, String> = emptyMap()): List<Item> {
+                   weekDates: Map<Int, String> = emptyMap(),
+                   courseNamesBySemester: Map<String, Set<String>> = emptyMap()): List<Item> {
         val out = mutableListOf<Item>()
+        val tags = ExamClassification.tags(exams, courseNamesBySemester)
         (1..7).forEach { day ->
             val rows = courses.filter { it.dayOfWeek == day }.map { course ->
                 course.startTime to Item.CourseRow(
                     time = "${course.periodStart}-${course.periodEnd}节", name = course.name,
-                    location = course.location, clockRange = courseClockRange(course))
+                    location = course.location, clockRange = courseClockRange(course), date = course.date)
             } + exams.filter { it.date == weekDates[day] }.map { exam ->
                 exam.startTime to Item.CourseRow(
                     time = if (exam.deferred) "缓考" else "考试", name = exam.name,
                     location = listOf(exam.location, exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
                         .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
-                    clockRange = "${exam.startTime}-${exam.endTime}")
+                    clockRange = "${exam.startTime}-${exam.endTime}",
+                    labels = listOf("考试", tags[exam.id] ?: exam.intrinsicTag ?: "缓考".takeIf { exam.deferred })
+                        .filterNotNull().joinToString(" · "),
+                    date = exam.date)
             }
             if (rows.isEmpty()) return@forEach
             out += Item.Header(dayNames[day - 1])
@@ -66,35 +71,38 @@ object WidgetData {
         return out
     }
 
-    /** 获取今天和明天尚未下课的课程。 */
+    /** 获取未来最近一个仍有未结束日程的日期。 */
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
                  exams: List<Exam> = emptyList()): List<Item> {
-        val out = mutableListOf<Item>()
-        listOf(today to "今天", today.plusDays(1) to "明天").forEach { (date, label) ->
-            val rows = courses.filter { it.date == date.toString() }
-                .mapNotNull { course ->
-                    val start = LiveNotificationManager.startEpochMillis(course) ?: return@mapNotNull null
-                    val end = LiveNotificationManager.endEpochMillis(course) ?: return@mapNotNull null
-                    // 已开始但尚未下课的课程也应保留在组件中。
-                    if (end > nowMillis) Triple(start, end, course) else null
-                }
-                .sortedBy { it.first }
-            val examRows = exams.filter { it.date == date.toString() }.mapNotNull { exam ->
-                val event = AgendaEvent.from(exam) ?: return@mapNotNull null
-                if (event.end <= nowMillis) return@mapNotNull null
-                event.start to Item.CourseRow(
-                    time = if (exam.deferred) "缓考 ${exam.startTime}" else "考试 ${exam.startTime}",
-                    name = exam.name, location = listOf(exam.location,
-                        exam.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
-                        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · "))
-            }
-            if (rows.isEmpty() && examRows.isEmpty()) return@forEach
-            out += Item.Header(label)
-            out += (rows.map { (start, _, course) ->
-                start to Item.CourseRow(time = LiveNotificationManager.formatTime(start),
-                    name = course.name, location = course.location)
-            } + examRows).sortedBy { it.first }.map { it.second }
+        val courseNames = courses.groupBy { it.semester }
+            .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
+        val tags = ExamClassification.tags(exams, courseNames)
+        val events = courses.mapNotNull(AgendaEvent::from) +
+            exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) }
+        val nearestDate = events.asSequence()
+            .filter { it.end > nowMillis && it.date >= today.toString() }
+            .map { LocalDate.parse(it.date) }
+            .minOrNull() ?: return emptyList()
+        val dateText = nearestDate.toString()
+        val days = today.until(nearestDate).days
+        val label = when (days) {
+            0 -> "今天"
+            1 -> "明天"
+            2 -> "后天"
+            else -> "${days}天后"
         }
-        return out
+        val rows = events.filter { it.date == dateText && it.end > nowMillis }
+            .sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
+            .map { event ->
+                val start = java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                val end = java.time.Instant.ofEpochMilli(event.end).atZone(java.time.ZoneId.of("Asia/Shanghai"))
+                val location = listOf(event.location, event.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
+                    .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+                Item.CourseRow(
+                    time = start.format(clockFormatter), name = event.title, location = location,
+                    clockRange = "${start.format(clockFormatter)}-${end.format(clockFormatter)}",
+                    labels = event.labels.joinToString(" · "), date = dateText)
+            }
+        return listOf(Item.Header(label, dateText)) + rows
     }
 }

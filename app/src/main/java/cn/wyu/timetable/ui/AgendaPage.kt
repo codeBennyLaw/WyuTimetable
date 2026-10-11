@@ -26,6 +26,8 @@ import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.data.AgendaTimeline
+import cn.wyu.timetable.data.ExamClassification
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,6 +55,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var day = LocalDate.now(zone)
     private var running = false
     private var nextBoundary = Long.MAX_VALUE
+    private var renderedTimelineKey = ""
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
@@ -88,8 +91,13 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
 
         private fun loadEvents(): List<AgendaEvent>? = runCatching {
-            (AppCore.courses.displayedDatedCourses(includeConflicts = true).mapNotNull(AgendaEvent::from) +
-                AppCore.exams.all().mapNotNull(AgendaEvent::from))
+            val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
+            val exams = AppCore.exams.all()
+            val courseNames = courses.groupBy { it.semester }
+                .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
+            val tags = ExamClassification.tags(exams, courseNames)
+            (courses.mapNotNull(AgendaEvent::from) +
+                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) })
                 .sortedWith(eventOrder)
         }.getOrNull()
     }
@@ -250,7 +258,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (day == observedToday) day = actualToday
                 observedToday = actualToday
                 render()
-            } else if (System.currentTimeMillis() >= nextBoundary && !pager.isMoving()) renderList()
+            } else if (!pager.isMoving()) {
+                val now = System.currentTimeMillis()
+                val rows = eventsByDate[day.toString()].orEmpty()
+                val key = AgendaTimeline.stateKey(rows, now)
+                if (key != renderedTimelineKey || now >= nextBoundary) renderList()
+            }
             timer.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
         }
     }
@@ -325,10 +338,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun badge(label: String): TextView {
         val tone = when (label) {
-            "考试", "重修" -> R.color.countdown_next
+            "考试" -> R.color.countdown_next
             "缓考" -> R.color.countdown_holiday
-            "调课" -> R.color.accent
-            else -> R.color.countdown_live
+            "课程" -> R.color.accent
+            "线上" -> R.color.course_2
+            "实验" -> R.color.course_3
+            "调课" -> R.color.course_4
+            "重修" -> R.color.course_5
+            else -> R.color.course_6
         }
         val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
         return TextView(context).apply {
@@ -355,6 +372,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
             pager.jumpTo(picker.selectedDate)
         }, scrollContent = false, maxHeightRatio = 0.92f)
+    }
+
+    fun jumpToDate(date: LocalDate) {
+        pager.jumpTo(date)
     }
 
     private fun showTodayButton(show: Boolean) {
@@ -497,14 +518,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val list = pane.list
         val now = System.currentTimeMillis()
         val rows = eventsByDate[selected.toString()].orEmpty()
-        if (selected == day) nextBoundary = rows
-            .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: Long.MAX_VALUE
+        if (selected == day) {
+            nextBoundary = AgendaTimeline.nextBoundary(rows, now)
+            renderedTimelineKey = AgendaTimeline.stateKey(rows, now)
+        }
         list.removeAllViews()
         val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
             list.addView(text(15, R.color.on_surface_muted).apply {
-                text = "当天没有课程或考试"
+                text = "当天没有任务哦"
                 gravity = Gravity.CENTER
                 setPadding(0, Glass.dp(context, 80), 0, 0)
             })

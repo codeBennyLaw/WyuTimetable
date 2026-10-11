@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 import android.animation.ValueAnimator
 import android.content.pm.ActivityInfo
+import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
@@ -141,7 +142,22 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        handleWidgetIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleWidgetIntent(intent)
+    }
+
+    private fun handleWidgetIntent(intent: Intent?) {
+        val dateText = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
+            ?: intent?.data?.pathSegments?.lastOrNull() ?: return
+        val date = runCatching { java.time.LocalDate.parse(dateText) }.getOrNull() ?: return
+        show(BottomPillBar.Tab.AGENDA)
+        agendaPage?.jumpToDate(date)
     }
 
     private fun checkExamsInBackground() {
@@ -187,14 +203,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkScheduleInBackground() {
         Thread({
-            val changed = runCatching { ColdStartScheduleCheck.hasChanges() }
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (AppCore.prefs.getString("scheduleCheckedDate") == today) return@Thread
+            val snapshot = runCatching { ColdStartScheduleCheck.compare() }
                 .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }
-                .getOrDefault(false)
-            if (changed) runOnUiThread {
-                if (!isFinishing && !isDestroyed) GlassDialog.show(
-                    this, "课表有更新", message = "教务系统当前学期的课表有变化，可到设置页刷新。",
-                    positive = null, negative = null
-                )
+                .getOrNull() ?: return@Thread
+            if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
+                AppCore.prefs.putString("scheduleCheckedDate", today)
+                return@Thread
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                GlassDialog.show(this, "课表安排有变化", message = snapshot.summary(),
+                    positive = "更新", onPositive = {
+                        AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
+                            replaceLocal = true, refreshExams = true)
+                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
+                    }, negative = "忽略", onNegative = {
+                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", snapshot.fingerprint)
+                        AppCore.prefs.putString("scheduleCheckedDate", today)
+                    }, dismissOnOutside = false).setCancelable(false)
             }
         }, "schedule-compare").start()
     }
@@ -600,8 +628,11 @@ class MainActivity : AppCompatActivity() {
     private fun rescheduleReminders() {
         val prefs = AppCore.prefs
         val courses = AppCore.courses.displayedDatedCourses().map { it.toCourse() }
+        val exams = AppCore.exams.all()
         if (prefs.reminderEnabled) ReminderScheduler.scheduleAll(this, courses, prefs.reminderMinutes)
         else ReminderScheduler.cancelAll(this, AppCore.courses.allDatedCourses().map { it.toCourse() })
+        if (prefs.examReminderEnabled) ReminderScheduler.scheduleExams(this, exams, prefs.examReminderMinutes)
+        else ReminderScheduler.cancelExams(this, exams)
     }
 
     @Deprecated("Kept for API 26 back navigation")

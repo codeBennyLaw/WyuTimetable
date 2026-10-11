@@ -122,9 +122,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
     private val semesterRefreshButtons = mutableListOf<Button>()
     private var hasListedSemesters = false
-    private val reminderEnabled = GlassSwitch(context, "开启上课提醒")
+    private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
     private val reminderLabel = TextView(context).apply { textSize = 13f }
+    private val examReminderEnabled = GlassSwitch(context, "考试提醒")
+    private val examReminderSlider = GlassSeekBar(context).apply { max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD }
+    private val examReminderLabel = TextView(context).apply { textSize = 13f }
     private val liveEnabled = GlassSwitch(context, "上课提醒")
     private val liveEndEnabled = GlassSwitch(context, "下课提醒")
     private val examEnabled = GlassSwitch(context, "考试提醒")
@@ -229,6 +232,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(reminderEnabled)
             content.addView(reminderLabel)
             content.addView(reminderSlider)
+            content.addView(examReminderEnabled)
+            content.addView(examReminderLabel)
+            content.addView(examReminderSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(false) }?.let(content::addView)
         }
         notificationCard("胶囊提示", expandedByDefault = false) { content ->
@@ -296,6 +302,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         reminderEnabled.isChecked = AppCore.prefs.reminderEnabled
         reminderSlider.progress = AppCore.prefs.reminderMinutes - PrefsRepository.MIN_LEAD
+        examReminderEnabled.isChecked = AppCore.prefs.examReminderEnabled
+        examReminderSlider.progress = AppCore.prefs.examReminderMinutes - PrefsRepository.MIN_LEAD
         liveEnabled.isChecked = AppCore.prefs.liveNotificationEnabled
         liveEndEnabled.isChecked = AppCore.prefs.liveEndNotificationEnabled
         examEnabled.isChecked = AppCore.prefs.liveExamNotificationEnabled
@@ -306,6 +314,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         liveDurationSlider.max = AppCore.prefs.liveLeadMinutes - 1
         liveDurationSlider.progress = AppCore.prefs.liveDurationMinutes - 1
         updateReminderLabel()
+        updateExamReminderLabel()
         updateLiveLabels()
         updateExamLabels()
         updateLiveCapability()
@@ -324,6 +333,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             onDataChanged?.invoke()
         }
         reminderSlider.setOnSeekBarChangeListener(simpleSlider { updateReminderLabel() })
+        examReminderSlider.setOnSeekBarChangeListener(simpleSlider { updateExamReminderLabel() })
         // 修改提前时间时同步限制持续时长。
         liveLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
         liveDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
@@ -336,6 +346,16 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 requestNotificationPermission?.invoke { reminderEnabled.isChecked = true }
             } else {
                 AppCore.prefs.reminderEnabled = checked
+                updateSliderAvailability()
+                onDataChanged?.invoke()
+            }
+        }
+        examReminderEnabled.setOnCheckedChangeListener { button, checked ->
+            if (checked && !notificationsAllowed()) {
+                button.isChecked = false
+                requestNotificationPermission?.invoke { examReminderEnabled.isChecked = true }
+            } else {
+                AppCore.prefs.examReminderEnabled = checked
                 updateSliderAvailability()
                 onDataChanged?.invoke()
             }
@@ -822,6 +842,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         AppCore.prefs.reminderMinutes = minutes
     }
 
+    private fun updateExamReminderLabel() {
+        val minutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
+        examReminderLabel.text = "考试前 $minutes 分钟提醒"
+        AppCore.prefs.examReminderMinutes = minutes
+    }
+
     fun refreshLiveCapability() = updateLiveCapability()
 
     private fun updateLiveCapability() {
@@ -854,6 +880,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     private fun updateSliderAvailability() {
         reminderSlider.setSliderEnabled(reminderEnabled.isChecked)
+        examReminderSlider.setSliderEnabled(examReminderEnabled.isChecked)
         val liveEnabledState = liveEnabled.isChecked
         liveLeadSlider.setSliderEnabled(liveEnabledState)
         liveDurationSlider.setSliderEnabled(liveEnabledState)
