@@ -434,6 +434,7 @@ class MainActivity : AppCompatActivity() {
                     agendaPage = it
                 }
             } else {
+                val wasCreated = settingsPage == null
                 val page = settingsPage ?: SettingsPage(this).also {
                     it.onSwitchToTimetable = {
                         show(BottomPillBar.Tab.TIMETABLE)
@@ -463,7 +464,7 @@ class MainActivity : AppCompatActivity() {
                     settingsPage = it
                 }
                 page.alignWithDock(bottomInset)
-                page.rebuildSemesters()
+                if (wasCreated) page.rebuildSemesters()
                 page
             }
         }.getOrElse { error ->
@@ -495,16 +496,13 @@ class MainActivity : AppCompatActivity() {
         if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
             val travel = Glass.dp(this, 12).toFloat()
-            page.scaleX = 1.025f; page.scaleY = 1.025f
             page.translationX = direction * travel
             page.translationZ = Glass.dp(this, 8).toFloat()
             val transition = android.animation.AnimatorSet().apply {
                 playTogether(
-                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_X, 1.025f, 1f),
-                    android.animation.ObjectAnimator.ofFloat(page, View.SCALE_Y, 1.025f, 1f),
                     android.animation.ObjectAnimator.ofFloat(page, View.TRANSLATION_X, direction * travel, 0f)
                 )
-                duration = 220L
+                duration = 180L
                 interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             }
             pageTransition = transition

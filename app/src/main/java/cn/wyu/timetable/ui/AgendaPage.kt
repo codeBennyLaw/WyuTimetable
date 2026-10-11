@@ -239,6 +239,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
         private fun settle(delta: Int, selected: LocalDate?) {
             animator?.cancel()
+            if (delta != 0) setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            else setLayerType(View.LAYER_TYPE_NONE, null)
             val destination = -delta * width.toFloat()
             animator = ValueAnimator.ofFloat(offset, destination).apply {
                 duration = if (delta == 0) 280L else 320L
@@ -257,6 +259,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             render()
                         }
                         positionPages()
+                        setLayerType(View.LAYER_TYPE_NONE, null)
                         animator = null
                     }
                 })
@@ -264,7 +267,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
         }
 
-        fun stop() { animator?.cancel(); animator = null; target = null; offset = 0f; positionPages() }
+        fun stop() {
+            animator?.cancel(); animator = null; target = null; offset = 0f
+            setLayerType(View.LAYER_TYPE_NONE, null)
+            positionPages()
+        }
         fun isMoving() = animator?.isRunning == true || dragging
         fun pendingDay() = target
     }
