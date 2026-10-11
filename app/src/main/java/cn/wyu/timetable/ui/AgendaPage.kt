@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -419,9 +420,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
         val activity = context as? Activity ?: return
         if (agendaEditor?.isShowing == true) return
-        agendaEditor = AgendaEditDialog.show(activity, day, existing) {
-            refresh()
-            onDataChanged?.invoke()
+        try {
+            agendaEditor = AgendaEditDialog.show(activity, day, existing) {
+                refresh()
+                onDataChanged?.invoke()
+            }
+        } catch (error: Throwable) {
+            Log.e("WyuTimetable", "Agenda editor failed to open", error)
+            android.widget.Toast.makeText(context, "新增日程暂时无法打开，请重试", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
