@@ -37,6 +37,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Outline;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
@@ -45,6 +46,7 @@ import android.os.Build;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -101,6 +103,12 @@ public class LiquidGlassView extends ViewGroup {
     private void init() {
         setClipToPadding(false);
         setClipChildren(false);
+        setClipToOutline(true);
+        setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius);
+            }
+        });
         liquidTracker = new LiquidTracker(this);
 
         glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -209,6 +217,7 @@ public class LiquidGlassView extends ViewGroup {
         float maxPx = getHeight() > 0 ? getHeight() / 2f : Utils.dp2px(getResources(), 99);
         this.cornerRadius = Math.max(0, Math.min(px, maxPx));
         invalidate();
+        invalidateOutline();
         updateConfig();
     }
 
@@ -408,6 +417,7 @@ public class LiquidGlassView extends ViewGroup {
                 if (cornerRadius > maxPx) {
                     cornerRadius = maxPx;
                 }
+                invalidateOutline();
                 rebuild();
             }
         }
