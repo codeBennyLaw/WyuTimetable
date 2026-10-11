@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import cn.wyu.timetable.R
@@ -24,6 +25,18 @@ object Glass {
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
+
+    /** Clip outer animation containers as well as the glass surface itself. */
+    fun clipToRoundedSurface(view: View, radiusDp: Int) {
+        val radius = dp(view.context, radiusDp).toFloat()
+        view.clipToOutline = true
+        view.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(host: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, host.width, host.height, radius)
+            }
+        }
+        view.invalidateOutline()
+    }
 
     fun surface(context: Context, cornerDp: Int = 28): ViewGroup =
         create(context) { view ->
@@ -104,3 +117,4 @@ object Glass {
     private fun fallback(context: Context): ViewGroup =
         FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_fallback) }
 }
+

@@ -231,6 +231,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
         visibility = GONE
+        clipChildren = true
+        clipToPadding = true
+        Glass.clipToRoundedSurface(this, 30)
         alpha = 0f
     }
     private val fab: android.view.ViewGroup = Glass.dockButton(context)
