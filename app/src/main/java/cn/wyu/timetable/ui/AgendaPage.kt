@@ -53,6 +53,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val generation = AtomicLong()
     private val timer = Handler(Looper.getMainLooper())
     private var events: List<AgendaEvent> = emptyList()
+    private var teachingWeeks: Map<String, Map<Int, List<LocalDate>>> = emptyMap()
     private var eventsByDate: Map<String, List<AgendaEvent>> = emptyMap()
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var day = LocalDate.now(zone)
@@ -158,12 +159,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         text = "+"; gravity = Gravity.CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val title = text(17, R.color.on_surface).apply {
+    private val weekTitle = text(21, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
-        gravity = Gravity.CENTER_VERTICAL
-        minHeight = Glass.dp(context, 48)
+    }
+    private val dateTitle = text(13, R.color.on_surface_muted)
+    private val title = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        minimumHeight = Glass.dp(context, 48)
         background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
-        setPadding(Glass.dp(context, 8), Glass.dp(context, 6), Glass.dp(context, 8), Glass.dp(context, 6))
+        setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
+        addView(weekTitle)
+        addView(dateTitle)
         setOnClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showDatePicker()
@@ -389,9 +395,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
             val snapshot = warmed ?: loadEvents() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
+            val weeks = AppCore.courses.teachingWeeks()
             post {
                 if (token == generation.get()) {
-                    if (snapshot != events) {
+                    if (snapshot != events || weeks != teachingWeeks) {
+                        teachingWeeks = weeks
                         events = snapshot
                         eventsByDate = byDate
                         contentDirty = true
@@ -535,7 +543,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun render() {
         contentDirty = false
-        title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日\n${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
+        val week = teachingWeeks.values.firstNotNullOfOrNull {
+            cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
+        }
+        val actualToday = LocalDate.now(zone)
+        val sameWeek = day.minusDays((day.dayOfWeek.value - 1).toLong()) ==
+            actualToday.minusDays((actualToday.dayOfWeek.value - 1).toLong())
+        weekTitle.text = week?.let { "第 $it 周" + if (sameWeek) "" else "（非本周）" } ?: "非教学周"
+        dateTitle.text = day.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending

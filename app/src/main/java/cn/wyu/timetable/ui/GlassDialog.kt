@@ -249,6 +249,18 @@ object GlassDialog {
                 }
             }
         }
+        contentView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (dialog.isShowing) {
+                scroller?.let { view ->
+                    val desired = minOf(contentView.measuredHeight,
+                        (metrics.heightPixels * MAX_CONTENT_RATIO).toInt())
+                    if (desired > 0 && view.layoutParams.height != desired) {
+                        view.layoutParams = view.layoutParams.apply { height = desired }
+                    }
+                }
+                adapt()
+            }
+        }
     // 弹窗放大进入，背景保持不动。
         glass.alpha = 0f
         glass.scaleX = 0.93f

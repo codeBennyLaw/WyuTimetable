@@ -21,7 +21,13 @@ object AgendaEditDialog {
     private val timeOptions = (0 until 24 * 4).map { minutes ->
         "%02d:%02d".format(Locale.ROOT, minutes / 4, minutes % 4 * 15)
     }
-    private const val TAG_PREF = "agendaTags"
+
+    internal fun tagSurface(color: Int, activity: Activity) = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = Glass.dp(activity, 14).toFloat()
+        setColor(android.graphics.Color.argb(26, android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)))
+        setStroke(Glass.dp(activity, 1), android.graphics.Color.argb(70,
+            android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)))
+    }
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
         onSaved: () -> Unit): Dialog {
@@ -58,26 +64,27 @@ object AgendaEditDialog {
             minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
             textSize = 15f; setTextColor(activity.getColor(R.color.accent))
             setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
-            setBackgroundResource(R.drawable.glass_button)
+            setBackgroundResource(R.drawable.glass_row)
             contentDescription = "选择标签"
         }
         label("标签")
         val tagChips = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         form.addView(tagChips)
-        tagsButton.text = "选择或新增标签"
+        tagsButton.text = "＋  选择标签"
         form.addView(tagsButton)
         fun refreshTags() {
             tagChips.removeAllViews()
             selectedTags.forEach { tag ->
                 val chip = LinearLayout(activity).apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.glass_button)
+                    background = tagSurface(activity.getColor(R.color.accent), activity)
                 }
                 chip.addView(TextView(activity).apply {
                     text = tag; textSize = 14f
+                    maxWidth = (activity.resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(activity, 100)
                     setTextColor(activity.getColor(R.color.accent))
                     setPadding(Glass.dp(activity, 12), 0, 0, 0)
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 chip.addView(TextView(activity).apply {
                     text = "×"; textSize = 20f; gravity = Gravity.CENTER
                     setTextColor(activity.getColor(R.color.accent))
@@ -89,7 +96,7 @@ object AgendaEditDialog {
                     }
                 }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
                 tagChips.addView(chip, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = Glass.dp(activity, 4)
                 })
             }
@@ -106,22 +113,9 @@ object AgendaEditDialog {
             chooseTime("结束时间") { value -> end = value; endButton.text = end }
         }
         tagsButton.setOnClickListener {
-            val saved = (AppCore.prefs.getString(TAG_PREF).split("|") + selectedTags)
-                .filter { it.isNotBlank() }.distinct()
-            val options = listOf("新增标签") + saved
-            GlassDialog.showList(activity, "选择标签", options) { index ->
-                if (index == 0) {
-                    val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称" }
-                    GlassDialog.show(activity, "新增标签", content = input, positive = "添加", onPositive = {
-                        val tag = input.text.toString().trim()
-                        if (tag.isNotBlank()) {
-                            AppCore.prefs.putString(TAG_PREF, (saved + tag).distinct().joinToString("|"))
-                            selectedTags = (selectedTags + tag).distinct(); refreshTags()
-                        }
-                    })
-                } else {
-                    selectedTags = (selectedTags + options[index]).distinct(); refreshTags()
-                }
+            tagsButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
+                selectedTags = tags; refreshTags()
             }
         }
         var dialog: Dialog? = null
