@@ -12,7 +12,6 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.ManualAgenda
 import java.time.LocalDate
-import java.time.LocalTime
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -42,15 +41,18 @@ object AgendaEditDialog {
         var start = existing?.startTime ?: "09:00"
         var end = existing?.endTime ?: "10:00"
         var selectedTags = existing?.tags.orEmpty()
-        fun timeText() = "$start–$end"
-        val timeButton = TextView(activity).apply {
-            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
-            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
-            setBackgroundResource(R.drawable.glass_button); text = timeText()
-            contentDescription = "选择时间段"
+        fun timeField(caption: String, value: String): TextView {
+            label(caption)
+            return TextView(activity).apply {
+                minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
+                textSize = 15f; setTextColor(activity.getColor(R.color.accent))
+                setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+                setBackgroundResource(R.drawable.glass_button); text = value
+                contentDescription = "选择$caption"
+            }.also(form::addView)
         }
-        label("时间段"); form.addView(timeButton)
+        val startButton = timeField("开始时间", start)
+        val endButton = timeField("结束时间", end)
         val place = field("地点（可选）", existing?.location.orEmpty())
         val tagsButton = TextView(activity).apply {
             minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
@@ -59,42 +61,67 @@ object AgendaEditDialog {
             setBackgroundResource(R.drawable.glass_button)
             contentDescription = "选择标签"
         }
-        fun refreshTags() { tagsButton.text = selectedTags.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "无标签" }
-        label("标签"); form.addView(tagsButton); refreshTags()
-        val error = label("").apply { visibility = View.GONE }
-        fun chooseTime(title: String, current: String, next: (String) -> Unit) {
-            GlassDialog.showList(activity, title, timeOptions) { index ->
-                next(timeOptions[index])
-                timeButton.text = timeText()
+        label("标签")
+        val tagChips = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        form.addView(tagChips)
+        tagsButton.text = "选择或新增标签"
+        form.addView(tagsButton)
+        fun refreshTags() {
+            tagChips.removeAllViews()
+            selectedTags.forEach { tag ->
+                val chip = LinearLayout(activity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.glass_button)
+                }
+                chip.addView(TextView(activity).apply {
+                    text = tag; textSize = 14f
+                    setTextColor(activity.getColor(R.color.accent))
+                    setPadding(Glass.dp(activity, 12), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                chip.addView(TextView(activity).apply {
+                    text = "×"; textSize = 20f; gravity = Gravity.CENTER
+                    setTextColor(activity.getColor(R.color.accent))
+                    contentDescription = "删除标签 $tag"
+                    setBackgroundResource(R.drawable.glass_row)
+                    setOnClickListener {
+                        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                        selectedTags = selectedTags.filterNot { it == tag }; refreshTags()
+                    }
+                }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
+                tagChips.addView(chip, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = Glass.dp(activity, 4)
+                })
             }
         }
-        timeButton.setOnClickListener {
-            chooseTime("开始时间", start) { value ->
-                start = value
-                if (LocalTime.parse(end) <= LocalTime.parse(start)) end = timeOptions[(timeOptions.indexOf(start) + 4).coerceAtMost(timeOptions.lastIndex)]
-                timeButton.text = timeText()
-            }
+        refreshTags()
+        val error = label("").apply { visibility = View.GONE }
+        fun chooseTime(caption: String, next: (String) -> Unit) {
+            GlassDialog.showList(activity, caption, timeOptions) { index -> next(timeOptions[index]) }
+        }
+        startButton.setOnClickListener {
+            chooseTime("开始时间") { value -> start = value; startButton.text = start }
+        }
+        endButton.setOnClickListener {
+            chooseTime("结束时间") { value -> end = value; endButton.text = end }
         }
         tagsButton.setOnClickListener {
-            val saved = AppCore.prefs.getString(TAG_PREF).split("|").filter { it.isNotBlank() }.distinct()
-            val options = listOf("无标签", "新增标签") + saved
+            val saved = (AppCore.prefs.getString(TAG_PREF).split("|") + selectedTags)
+                .filter { it.isNotBlank() }.distinct()
+            val options = listOf("新增标签") + saved
             GlassDialog.showList(activity, "选择标签", options) { index ->
-                when (index) {
-                    0 -> selectedTags = emptyList()
-                    1 -> {
-                        val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称" }
-                        GlassDialog.show(activity, "新增标签", content = input, positive = "添加", onPositive = {
-                            val tag = input.text.toString().trim()
-                            if (tag.isNotBlank()) {
-                                val all = (saved + tag).distinct()
-                                AppCore.prefs.putString(TAG_PREF, all.joinToString("|"))
-                                selectedTags = listOf(tag); refreshTags()
-                            }
-                        })
-                    }
-                    else -> selectedTags = listOf(options[index])
+                if (index == 0) {
+                    val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称" }
+                    GlassDialog.show(activity, "新增标签", content = input, positive = "添加", onPositive = {
+                        val tag = input.text.toString().trim()
+                        if (tag.isNotBlank()) {
+                            AppCore.prefs.putString(TAG_PREF, (saved + tag).distinct().joinToString("|"))
+                            selectedTags = (selectedTags + tag).distinct(); refreshTags()
+                        }
+                    })
+                } else {
+                    selectedTags = (selectedTags + options[index]).distinct(); refreshTags()
                 }
-                refreshTags()
             }
         }
         var dialog: Dialog? = null
@@ -114,7 +141,7 @@ object AgendaEditDialog {
             content = form, dismissOnOutside = false, dismissOnBack = false,
             positive = "保存", dismissOnPositive = false, onPositive = {
                 val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), selectedDate.toString(),
-                    start, end, place.text.toString().trim(), tags = selectedTags)
+                    start, end, place.text.toString().trim(), notes = existing?.notes.orEmpty(), tags = selectedTags)
                 task.validationError()?.let { error.text = it; error.visibility = View.VISIBLE }
                     ?: submit(task)
             }, neutral = if (existing == null) null else "删除", onNeutral = {

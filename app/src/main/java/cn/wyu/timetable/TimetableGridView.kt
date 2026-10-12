@@ -19,7 +19,9 @@ import androidx.core.content.ContextCompat
 /** 一周课表网格，每两节课组成一张课程卡片。 */
 class TimetableGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private val scaledDensity = density * resources.configuration.fontScale
+    private fun sp(value: Float) = android.util.TypedValue.applyDimension(
+        android.util.TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
+    private val textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
     private var labelWidth = 42f * density
     private var dayWidth = 46f * density
     private var rowHeight = ROW_HEIGHT_DP * density
@@ -37,26 +39,26 @@ class TimetableGridView(context: Context) : View(context) {
         strokeWidth = 1.5f * density
     }
     private val sessionLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 9.5f * scaledDensity
+        textSize = sp(9.5f)
         isFakeBoldText = true
     }
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 12.5f * scaledDensity; isFakeBoldText = true; color = android.graphics.Color.WHITE
+        textSize = sp(12.5f); isFakeBoldText = true; color = android.graphics.Color.WHITE
     }
     private val placePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 10.5f * scaledDensity; color = android.graphics.Color.WHITE; alpha = 232
+        textSize = sp(10.5f); color = android.graphics.Color.WHITE; alpha = 232
     }
     private val slotPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 13f * scaledDensity; isFakeBoldText = true
+        textSize = sp(13f); isFakeBoldText = true
     }
     private val slotTimePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 8.5f * scaledDensity
+        textSize = sp(8.5f)
     }
     private val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 13f * scaledDensity; isFakeBoldText = true
+        textSize = sp(13f); isFakeBoldText = true
     }
     private val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 11f * scaledDensity
+        textSize = sp(11f)
     }
     private val examMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -66,12 +68,12 @@ class TimetableGridView(context: Context) : View(context) {
     }
     private val switchTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = 10f * scaledDensity
+        textSize = sp(10f)
         isFakeBoldText = true
     }
     private val retakePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = 8f * scaledDensity
+        textSize = sp(8f)
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
@@ -257,9 +259,10 @@ class TimetableGridView(context: Context) : View(context) {
             MeasureSpec.EXACTLY, MeasureSpec.AT_MOST -> MeasureSpec.getSize(widthMeasureSpec)
             else -> screenWidth
         }.coerceAtLeast((240 * density).toInt())
-        labelWidth = (40 * density).coerceAtMost(width * 0.15f)
+        labelWidth = maxOf(40 * density, slotTimePaint.measureText("00:00") + 12 * density,
+            headerPaint.measureText("节次") + 8 * density).coerceAtMost(width * 0.20f)
         dayWidth = (width - labelWidth) / 7f
-        headerHeight = if (showWeekHeader || headerOnly) 54 * density else 0f
+        headerHeight = if (showWeekHeader || headerOnly) 54 * density * textLayoutScale else 0f
         if (headerOnly) {
             setMeasuredDimension(width, headerHeight.toInt())
             return
@@ -267,9 +270,9 @@ class TimetableGridView(context: Context) : View(context) {
         val available = MeasureSpec.getSize(heightMeasureSpec)
         rowHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
             // 滚动容器未限制高度时使用固定行高。
-            ROW_HEIGHT_DP * density
+            ROW_HEIGHT_DP * density * textLayoutScale
         } else {
-            ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density)
+            ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density * textLayoutScale)
         }
         setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
     }
@@ -361,9 +364,9 @@ class TimetableGridView(context: Context) : View(context) {
             val top = headerHeight + (section - 1) * rowHeight
             val centerY = top + rowHeight / 2
             // 节次和完整时间显示在当前行内。
-            drawCentered(canvas, section.toString(), labelWidth / 2, centerY - 13 * density, slotPaint)
-            drawCentered(canvas, sectionTime(section), labelWidth / 2, centerY + 1 * density, slotTimePaint)
-            drawCentered(canvas, sectionEndTime(section), labelWidth / 2, centerY + 13 * density, slotTimePaint)
+            drawCentered(canvas, section.toString(), labelWidth / 2, centerY - 13 * density * textLayoutScale, slotPaint)
+            drawCentered(canvas, sectionTime(section), labelWidth / 2, centerY + 1 * density * textLayoutScale, slotTimePaint)
+            drawCentered(canvas, sectionEndTime(section), labelWidth / 2, centerY + 13 * density * textLayoutScale, slotTimePaint)
             if (section == 5 || section == 9) {
                 drawCentered(canvas, if (section == 5) "午间" else "晚间",
                     labelWidth / 2, top, sessionLabelPaint)
@@ -479,8 +482,8 @@ class TimetableGridView(context: Context) : View(context) {
         val nameSize = fitTextSize(course.name, textWidth, 12.5f, 9.5f)
         val teacherSize = fitTextSize(teacher, textWidth, 9.5f, 7.5f)
         val placeSize = fitTextSize(place, textWidth, 10.5f, 8.5f)
-        namePaint.textSize = nameSize * scaledDensity
-        placePaint.textSize = placeSize * scaledDensity
+        namePaint.textSize = sp(nameSize)
+        placePaint.textSize = sp(placeSize)
         val layout = StaticLayout.Builder.obtain(course.name, 0, course.name.length, namePaint, textWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
@@ -494,7 +497,7 @@ class TimetableGridView(context: Context) : View(context) {
         layout.draw(canvas)
         if (teacher.isNotEmpty()) {
             canvas.translate(0f, layout.height + 1.5f * density)
-            placePaint.textSize = teacherSize * scaledDensity
+            placePaint.textSize = sp(teacherSize)
             StaticLayout.Builder.obtain(teacher, 0, teacher.length, placePaint, textWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
@@ -507,7 +510,7 @@ class TimetableGridView(context: Context) : View(context) {
                 .setIncludePad(false)
                 .build().height + 1.5f * density
             canvas.translate(0f, (if (teacher.isEmpty()) layout.height.toFloat() else 0f) + teacherHeight + 2f * density)
-            placePaint.textSize = placeSize * scaledDensity
+            placePaint.textSize = sp(placeSize)
             StaticLayout.Builder.obtain(place, 0, place.length, placePaint, textWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
@@ -524,7 +527,7 @@ class TimetableGridView(context: Context) : View(context) {
             .map { it.value }.maxByOrNull { it.length } ?: return max
         var size = max
         while (size > min) {
-            namePaint.textSize = size * scaledDensity
+            namePaint.textSize = sp(size)
             if (namePaint.measureText(longest) <= widthPx) break
             size -= 0.5f
         }
