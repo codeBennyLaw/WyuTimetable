@@ -14,7 +14,8 @@ import java.time.ZoneId
 /** 两个组件共用的 RemoteViews 工厂。 */
 private class WidgetFactory(
     private val context: Context,
-    private val mode: Mode
+    private val mode: Mode,
+    private val snapshot: String? = null
 ) : RemoteViewsService.RemoteViewsFactory {
 
     enum class Mode { WEEK, UPCOMING }
@@ -24,6 +25,10 @@ private class WidgetFactory(
     override fun onCreate() = Unit
 
     override fun onDataSetChanged() {
+        if (mode == Mode.UPCOMING && snapshot != null) {
+            items = WidgetData.decodeSnapshot(snapshot)
+            return
+        }
         AppCore.init(context)
         val semester = AppCore.prefs.selectedSemester.ifBlank {
             WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
@@ -94,5 +99,5 @@ class WeekWidgetService : RemoteViewsService() {
 
 class UpcomingWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsService.RemoteViewsFactory =
-        WidgetFactory(applicationContext, WidgetFactory.Mode.UPCOMING)
+        WidgetFactory(applicationContext, WidgetFactory.Mode.UPCOMING, intent.getStringExtra(WidgetData.EXTRA_SNAPSHOT))
 }
