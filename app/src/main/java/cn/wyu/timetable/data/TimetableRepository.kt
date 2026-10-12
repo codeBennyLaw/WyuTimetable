@@ -275,6 +275,20 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
             .use { if (it.moveToFirst()) it.getInt(0) else null }
 
+    /** 日程标题跨学期查教学周，一次读取全部周日期。 */
+    fun teachingWeeks(): Map<String, Map<Int, List<LocalDate>>> = db.readableDatabase.query(
+        "week_dates", arrayOf("semester", "week", "date"), null, null, null, null, "semester DESC, week"
+    ).use { cursor ->
+        val semesters = linkedMapOf<String, MutableMap<Int, MutableList<LocalDate>>>()
+        while (cursor.moveToNext()) {
+            WeekMath.parseDate(cursor.getString(2))?.let { date ->
+                semesters.getOrPut(cursor.getString(0)) { linkedMapOf() }
+                    .getOrPut(cursor.getInt(1)) { mutableListOf() }.add(date)
+            }
+        }
+        semesters
+    }
+
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
             "week_dates", arrayOf("week", "date"), "semester = ?",
