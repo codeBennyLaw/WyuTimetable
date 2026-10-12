@@ -126,7 +126,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTypeface(typeface, Typeface.BOLD)
-        maxLines = 2
         includeFontPadding = false
         isSoundEffectsEnabled = false
         contentDescription = "课程与考试倒计时"
@@ -163,9 +162,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
         minHeight = Glass.dp(context, 48)
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setOnClickListener { showDatePicker() }
+        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+        setPadding(Glass.dp(context, 8), Glass.dp(context, 6), Glass.dp(context, 8), Glass.dp(context, 6))
+        setOnClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            showDatePicker()
+        }
     }
     private val header = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -533,7 +535,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun render() {
         contentDirty = false
-        title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
+        title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日\n${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending
@@ -679,7 +681,23 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (event.notes.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
                     text = event.notes
                 })
-                section.addView(entry)
+                if (event.manualId != null) {
+                    val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                    row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                    row.addView(android.widget.ImageButton(context).apply {
+                        setImageResource(R.drawable.ic_agenda_edit)
+                        imageTintList = android.content.res.ColorStateList.valueOf(
+                            theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
+                        this.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+                        contentDescription = "编辑日程"
+                        setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
+                        setOnClickListener {
+                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                            editAgenda(event)
+                        }
+                    }, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+                    section.addView(row)
+                } else section.addView(entry)
                 section.addView(View(context), LinearLayout.LayoutParams(1, Glass.dp(context, 12)))
             }
             list.addView(section, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
@@ -693,6 +711,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         toneFromNight = fromNight
         toneNight = toNight
         fun recolor(view: View) {
+            if (view is android.widget.ImageButton) view.imageTintList = android.content.res.ColorStateList.valueOf(
+                theme.color(R.color.accent, fraction, fromNight, toNight))
             if (view is TextView) when (val tag = view.tag) {
                 is Int -> view.setTextColor(theme.color(tag, fraction, fromNight, toNight))
                 is BadgeTone -> {

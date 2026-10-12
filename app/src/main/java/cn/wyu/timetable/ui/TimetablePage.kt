@@ -226,7 +226,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPadding(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 12), Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
-        setOnClickListener { chooseSemester() }
+        setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
@@ -258,16 +258,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(context, R.drawable.glass_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
-            setOnClickListener { chooseWeek() }
+            setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
         }
         titles.addView(weekLine)
         titles.addView(dateLine)
-        // 周数的涟漪边界跟随文字内容，不让加权扩展的背景延伸到中间倒计时。
+        // 两侧分别约束宽度，大字体下换行展示，避免学期标题被周次挤出。
         header.addView(titles, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val headerShell = FrameLayout(context).apply {
             clipChildren = false
             addView(header, FrameLayout.LayoutParams(

@@ -26,6 +26,8 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
 object GlassDialog {
 
+    private val openDialogs = mutableListOf<java.lang.ref.WeakReference<Dialog>>()
+
     private const val MAX_WIDTH_RATIO = 0.92f
     private const val MAX_HEIGHT_RATIO = 0.62f
     private const val MAX_CONTENT_RATIO = 0.46f
@@ -55,7 +57,10 @@ object GlassDialog {
         val minWidth = Glass.dp(context, 248)
 
         val dialog = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
-        val backdrop = BackdropTransition(dialog, Glass.dp(context, 28))
+        openDialogs.removeAll { it.get()?.isShowing != true }
+        val nested = openDialogs.any { it.get()?.ownerActivity === activity }
+        dialog.setOwnerActivity(activity)
+        val backdrop = BackdropTransition(dialog, Glass.dp(context, 28), nested)
         val renderHandler = Handler(Looper.getMainLooper())
         var realtimeRender: Runnable? = null
         val glass: ViewGroup = if (Glass.canGlass()) {
@@ -193,19 +198,21 @@ object GlassDialog {
         dialog.setOnDismissListener {
             realtimeRender?.let(renderHandler::removeCallbacks)
             realtimeRender = null
+            openDialogs.removeAll { it.get() == null || it.get() === dialog }
         }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0f)
+            setDimAmount(if (nested) 0.32f else 0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-    // 先清空两类半径；弹出动画会实时更新窗口后方的模糊。
+    // 首层从零过渡；叠层在挂载前保留模糊，避免背景短暂恢复清晰。
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                attributes = attributes.apply { setBlurBehindRadius(0) }
+                attributes = attributes.apply { setBlurBehindRadius(if (nested) Glass.dp(context, 28) else 0) }
                 setBackgroundBlurRadius(0)
             }
         }
         dialog.show()
+        openDialogs.add(java.lang.ref.WeakReference(dialog))
         dialog.window?.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT
@@ -255,13 +262,15 @@ object GlassDialog {
     }
 
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
-    private class BackdropTransition(private val dialog: Dialog, private val maxBlurRadius: Int) {
-        private var fraction = 0f
+    private class BackdropTransition(private val dialog: Dialog, private val maxBlurRadius: Int,
+        private val nested: Boolean) {
+        private var fraction = if (nested) 1f else 0f
         private var animator: ValueAnimator? = null
-        private var lastBlurRadius = 0
+        private var lastBlurRadius = if (nested) maxBlurRadius else 0
 
         fun animateTo(target: Float, duration: Long) {
             animator?.cancel()
+            if (nested) { apply(1f); return }
             if (!dialog.isShowing) return
             if (!ValueAnimator.areAnimatorsEnabled()) {
                 apply(target)
@@ -322,8 +331,8 @@ object GlassDialog {
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_row)
                 setOnClickListener {
-                    dialog?.dismiss()
                     onPick(index)
+                    dialog?.dismiss()
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
