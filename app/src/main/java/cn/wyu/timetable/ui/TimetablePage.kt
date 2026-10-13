@@ -42,6 +42,7 @@ internal class EditorTapGate(private val intervalMillis: Long = 350L) {
 class TimetablePage(context: Context) : FrameLayout(context) {
 
     var onDataChanged: (() -> Unit)? = null
+    var onOpenAgenda: ((LocalDate) -> Unit)? = null
     /** 首屏课表真正绘制之后才启动组件和提醒的全量读取。 */
     var onFirstSnapshot: (() -> Unit)? = null
 
@@ -155,6 +156,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var headerDownY = 0f
     private var headerLongPress: Runnable? = null
     private var headerLongPressed = false
+    private var headerTapDate: LocalDate? = null
     private val weekdayHost = FrameLayout(context).apply {
         clipChildren = true
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
@@ -226,7 +228,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPadding(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 12), Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
-        setOnClickListener { chooseSemester() }
+        setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
@@ -258,16 +260,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(context, R.drawable.glass_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
-            setOnClickListener { chooseWeek() }
+            setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
         }
         titles.addView(weekLine)
         titles.addView(dateLine)
-        // 周数的涟漪边界跟随文字内容，不让加权扩展的背景延伸到中间倒计时。
+        // 两侧分别约束宽度，大字体下换行展示，避免学期标题被周次挤出。
         header.addView(titles, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val headerShell = FrameLayout(context).apply {
             clipChildren = false
             addView(header, FrameLayout.LayoutParams(
@@ -492,9 +493,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 headerDownY = event.y
                 val day = weekdayHeaders[1].headerDayAt(event.x)
                 val date = day?.let { headerDates[1][it] }
+                headerTapDate = if (!pager.isMoving) date?.let(WeekMath::parseDate) else null
                 if (date != null && WeekMath.parseDate(date) != null && !pager.isMoving) {
                     val action = Runnable { if (!pager.isMoving) {
                         headerLongPressed = true
+                        headerTapDate = null
                         weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                         chooseSwapDate(date)
                     } }
@@ -504,6 +507,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             }
             MotionEvent.ACTION_MOVE -> if (kotlin.math.hypot(event.x - headerDownX, event.y - headerDownY) > headerSlop) {
                 clearHeaderLongPress()
+                headerTapDate = null
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> clearHeaderLongPress()
         }
@@ -512,6 +516,17 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 headerLongPressed = false
             return true
         }
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val date = headerTapDate
+            headerTapDate = null
+            if (date != null && !pager.isMoving) {
+                pager.handleHeaderTouch(event)
+                weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                onOpenAgenda?.invoke(date)
+                return true
+            }
+        }
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) headerTapDate = null
         return pager.handleHeaderTouch(event)
     }
 
@@ -522,6 +537,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         clearHeaderLongPress()
+        headerTapDate = null
         super.onDetachedFromWindow()
     }
 

@@ -6,7 +6,8 @@ import org.json.JSONObject
 data class TaskMetadata(
     val category: String,
     val assessment: String,
-    val isRetake: Boolean?
+    val isRetake: Boolean?,
+    val isAttendanceExempt: Boolean? = null
 ) {
     companion object {
         /** 同一学期内必须同时匹配课程任务号及教学班号。 */
@@ -37,7 +38,8 @@ data class TaskMetadata(
                 }
                 val value = TaskMetadata(
                     field("kcdlmc").ifBlank { field("kcflmc") },
-                    field("khfsmc"), retake
+                    field("khfsmc"), retake,
+                    when (field("ismt")) { "1" -> true; "0" -> false; else -> null }
                 )
                 if (key in result && result[key] != value) conflicts += key
                 else if (key !in conflicts) result[key] = value
@@ -56,5 +58,6 @@ fun BulkCourse.withTask(metadata: Map<Pair<String, String>, TaskMetadata>): Bulk
     val value = metadata[task to group] ?: return this
     return copy(courseType = value.category.ifBlank { courseType },
         assessmentMethod = value.assessment.ifBlank { assessmentMethod },
-        isRetake = value.isRetake ?: isRetake)
+        isRetake = value.isRetake ?: isRetake,
+        isAttendanceExempt = value.isAttendanceExempt ?: isAttendanceExempt)
 }

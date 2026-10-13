@@ -53,6 +53,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val generation = AtomicLong()
     private val timer = Handler(Looper.getMainLooper())
     private var events: List<AgendaEvent> = emptyList()
+    private var teachingWeeks: Map<String, Map<Int, List<LocalDate>>> = emptyMap()
     private var eventsByDate: Map<String, List<AgendaEvent>> = emptyMap()
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var day = LocalDate.now(zone)
@@ -69,7 +70,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
 
-    private data class BadgeTone(val color: Int)
+    private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
@@ -116,17 +117,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val courseNames = courses.groupBy { it.semester }
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             val tags = ExamClassification.tags(exams, courseNames)
-            (courses.mapNotNull(AgendaEvent::from) +
+            cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
                 exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
                 AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
-                .sortedWith(eventOrder)
+                .sortedWith(eventOrder))
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTypeface(typeface, Typeface.BOLD)
-        maxLines = 2
         includeFontPadding = false
         isSoundEffectsEnabled = false
         contentDescription = "课程与考试倒计时"
@@ -159,13 +159,21 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         text = "+"; gravity = Gravity.CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val title = text(17, R.color.on_surface).apply {
+    private val weekTitle = text(21, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
-        gravity = Gravity.CENTER_VERTICAL
-        minHeight = Glass.dp(context, 48)
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
-        setOnClickListener { showDatePicker() }
+    }
+    private val dateTitle = text(13, R.color.on_surface_muted)
+    private val title = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        minimumHeight = Glass.dp(context, 48)
+        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+        setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
+        addView(weekTitle)
+        addView(dateTitle)
+        setOnClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            showDatePicker()
+        }
     }
     private val header = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -175,7 +183,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         addView(countdown, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
     private inner class DayPane : LinearLayout(context) {
-        val list = LinearLayout(context).apply { orientation = VERTICAL }
+        val list = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false; clipToPadding = false }
+        val motion = AgendaListMotion(list)
         val scroll = AppScrollView(context)
         var renderedDate: LocalDate? = null
         var renderedRows: List<AgendaEvent> = emptyList()
@@ -387,9 +396,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
             val snapshot = warmed ?: loadEvents() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
+            val weeks = AppCore.courses.teachingWeeks()
             post {
                 if (token == generation.get()) {
-                    if (snapshot != events) {
+                    if (snapshot != events || weeks != teachingWeeks) {
+                        teachingWeeks = weeks
                         events = snapshot
                         eventsByDate = byDate
                         contentDirty = true
@@ -407,35 +418,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
-    private fun badge(label: String, used: Set<Int> = emptySet()): TextView {
-        val tones = listOf(
-            "考试" to R.color.countdown_next, "缓考" to R.color.countdown_holiday,
-            "已缓考" to R.color.course_6, "补考" to R.color.course_7,
-            "日程" to R.color.course_9, "课程" to R.color.accent,
-            "线上" to R.color.course_2, "实验" to R.color.course_3,
-            "调课" to R.color.course_4, "重修" to R.color.course_5
-        )
-        val preferred = tones.firstOrNull { it.first == label }?.second
-        val tone = preferred?.takeIf { it !in used }
-            ?: tones.map { it.second }.firstOrNull { it !in used }
-            ?: R.color.course_10
-        val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
-        return TextView(context).apply {
-            tag = BadgeTone(tone)
-            text = label
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            minHeight = Glass.dp(context, 22)
-            setPadding(Glass.dp(context, 7), Glass.dp(context, 2), Glass.dp(context, 7), Glass.dp(context, 2))
-            setTextColor(color)
-            background = GradientDrawable().apply {
-                cornerRadius = Glass.dp(context, 8).toFloat()
-                setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
-                setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
-            }
-        }
+    private fun badge(label: String, colors: Map<String, Int>): TextView {
+        val resource = AgendaBadge.resource(label)
+        val color = resource?.let { theme.color(it, toneFraction, toneFromNight, toneNight) } ?: colors.getValue(label)
+        return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(resource, colors.getValue(label)) }
     }
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
         val activity = context as? Activity ?: return
@@ -468,6 +454,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     fun jumpToDate(date: LocalDate) {
         pager.jumpTo(date)
+    }
+
+    /** 页面进入前准备目标日期，页面滑入时就展示正确的日程。 */
+    fun prepareDate(date: LocalDate) {
+        pager.stop()
+        day = date
+        panes[1].scroll.scrollTo(0, 0)
+        render()
     }
 
     private fun showTodayButton(show: Boolean) {
@@ -533,7 +527,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun render() {
         contentDirty = false
-        title.text = "${day.year}年${day.monthValue}月${day.dayOfMonth}日 · ${day.format(DateTimeFormatter.ofPattern("E", java.util.Locale.CHINA))}"
+        val week = teachingWeeks.values.firstNotNullOfOrNull {
+            cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
+        }
+        val weekday = day.format(DateTimeFormatter.ofPattern("E", Locale.CHINA))
+        weekTitle.text = week?.let { "第 $it 周 $weekday" } ?: "非教学周 $weekday"
+        dateTitle.text = day.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending
@@ -612,6 +611,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEachIndexed { index, pane -> renderPane(pane, day.plusDays((index - 1).toLong())) }
     }
 
+    private fun eventTransitionName(event: AgendaEvent): String = event.manualId?.let { "agenda:manual:$it" }
+        ?: event.courseId?.let { "agenda:course:${event.semester}:$it:${event.date}" }
+        ?: "agenda:event:${event.semester}:${event.start}:${event.end}:${event.title}:${event.location}:${event.exam}"
+
     private fun renderPane(pane: DayPane, selected: LocalDate) {
         val list = pane.list
         val now = System.currentTimeMillis()
@@ -619,6 +622,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val state = AgendaTimeline.stateKey(rows, now)
         if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
         if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
+        val previousRows = pane.renderedRows
+        val addedIds = rows.mapNotNull { it.manualId }.toSet() - previousRows.mapNotNull { it.manualId }.toSet()
+        val removedIds = previousRows.mapNotNull { it.manualId }.toSet() - rows.mapNotNull { it.manualId }.toSet()
+        val previousNames = previousRows.map(::eventTransitionName)
+        val names = rows.map(::eventTransitionName)
+        val reordered = previousNames != names && previousNames.toSet() == names.toSet()
+        // 缓存页面刚重新挂载时会请求布局，但旧行尺寸仍可用于过渡快照。
+        val motion = if (pane.renderedDate == selected && selected == day && list.width > 0 && list.height > 0 && isAttachedToWindow &&
+            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty() || reordered)) {
+            pane.motion.capture(rows.map(::eventTransitionName).toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
+        } else { pane.motion.finish(); null }
         pane.renderedDate = selected
         pane.renderedRows = rows
         pane.renderedState = state
@@ -627,6 +641,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
             list.addView(text(15, R.color.on_surface_muted).apply {
+                transitionName = "agenda:empty"
                 text = "当天没有任务哦"
                 gravity = Gravity.CENTER
                 setPadding(0, Glass.dp(context, 80), 0, 0)
@@ -634,7 +649,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
         groups.forEachIndexed { index, items ->
             if (items.isEmpty()) return@forEachIndexed
-            val section = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val section = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
+                transitionName = "agenda:section:$index"
+            }
             val tone = when (index) { 0 -> R.color.on_surface_muted; 1 -> R.color.countdown_live; else -> R.color.accent }
             val background = theme.color(tone, toneFraction, toneFromNight, toneNight)
             section.tag = tone
@@ -646,6 +666,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             items.forEach { event ->
                 val entry = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
+                    if (event.manualId == null) transitionName = eventTransitionName(event)
                     if (event.manualId != null) {
                         isFocusable = true
                         contentDescription = "编辑日程 ${event.title}"
@@ -654,18 +675,18 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 }
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
-                val meta = LinearLayout(context).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    isBaselineAligned = false
-                }
+                val meta = TagFlowLayout(context)
                 meta.addView(text(14, tone).apply {
                     text = "$start-$end"
                     includeFontPadding = false
-                }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                    minHeight = Glass.dp(context, 22)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setSingleLine()
+                })
+                val colors = AgendaBadge.colors(context, event.labels)
                 event.labels.forEach { label ->
-                    meta.addView(badge(label), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = Glass.dp(context, 5)
-                    })
+                    val capsule = badge(label, colors)
+                    meta.addView(capsule)
                 }
                 entry.addView(meta)
                 entry.addView(text(17, R.color.on_surface).apply {
@@ -679,24 +700,47 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (event.notes.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
                     text = event.notes
                 })
-                section.addView(entry)
+                if (event.manualId != null) {
+                    val row = LinearLayout(context).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        transitionName = eventTransitionName(event)
+                    }
+                    row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                    row.addView(android.widget.ImageButton(context).apply {
+                        setImageResource(R.drawable.ic_agenda_edit)
+                        imageTintList = android.content.res.ColorStateList.valueOf(
+                            theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
+                        this.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+                        contentDescription = "编辑日程"
+                        setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
+                        setOnClickListener {
+                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                            editAgenda(event)
+                        }
+                    }, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+                    section.addView(row)
+                } else section.addView(entry)
                 section.addView(View(context), LinearLayout.LayoutParams(1, Glass.dp(context, 12)))
             }
             list.addView(section, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
             })
         }
+        motion?.let { pane.motion.play(it, reordered = reordered) }
     }
 
     fun retheme(fraction: Float, fromNight: Boolean, toNight: Boolean) {
+        panes.forEach { it.motion.finish() }
         toneFraction = fraction
         toneFromNight = fromNight
         toneNight = toNight
         fun recolor(view: View) {
+            if (view is android.widget.ImageButton) view.imageTintList = android.content.res.ColorStateList.valueOf(
+                theme.color(R.color.accent, fraction, fromNight, toNight))
             if (view is TextView) when (val tag = view.tag) {
                 is Int -> view.setTextColor(theme.color(tag, fraction, fromNight, toNight))
                 is BadgeTone -> {
-                    val color = theme.color(tag.color, fraction, fromNight, toNight)
+                    val color = tag.resource?.let { theme.color(it, fraction, fromNight, toNight) } ?: tag.fixedColor
                     view.setTextColor(color)
                     (view.background as? GradientDrawable)?.apply {
                         setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
@@ -730,6 +774,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         timer.removeCallbacks(tick)
         addHolder.animate().cancel()
         pager.stop()
+        panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
     fun onHostResume() { if (isAttachedToWindow && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }

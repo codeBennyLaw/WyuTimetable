@@ -14,7 +14,7 @@ data class ManualAgenda(
     val startTime: String,
     val endTime: String,
     val location: String = "",
-    val notes: String = "", val tags: List<String> = emptyList()
+    val notes: String = "", val tags: List<String> = listOf("日程")
 ) {
     fun validationError(): String? = when {
         title.isBlank() -> "请输入日程名称"

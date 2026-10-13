@@ -14,7 +14,9 @@ open class AppScrollView(context: Context, reserveScrollbarSpace: Boolean = fals
     private var thumb: GradientDrawable? = null
 
     init {
-        // 页面默认保持内容宽度；弹窗单独为滚动条留出空间。
+        // 页面保留滑动但隐藏滚动条；弹窗继续显示并为滚动条留出空间。
+        isVerticalScrollBarEnabled = reserveScrollbarSpace
+        isHorizontalScrollBarEnabled = false
         scrollBarStyle = if (reserveScrollbarSpace) SCROLLBARS_INSIDE_INSET else SCROLLBARS_INSIDE_OVERLAY
         setScrollBarSize(Glass.dp(context, 8))
         isScrollbarFadingEnabled = true

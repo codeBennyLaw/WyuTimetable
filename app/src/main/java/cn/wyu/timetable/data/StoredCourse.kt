@@ -28,7 +28,11 @@ data class StoredCourse(
     val courseSequence: String = "",
     val isRetake: Boolean = false,
     val assessmentMethod: String = "",
-    val isSwapped: Boolean = false
+    val isSwapped: Boolean = false,
+    val isAttendanceExempt: Boolean? = null,
+    // 仅供前端排序的课表选择快照，不写入课程表。
+    val conflictGroup: String = "",
+    val preferredInConflict: Boolean = false
 ) {
     companion object {
         const val ORIGIN_API = "api"
