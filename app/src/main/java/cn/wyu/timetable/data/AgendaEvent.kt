@@ -11,7 +11,9 @@ data class AgendaEvent(
     val swapped: Boolean = false, val retake: Boolean = false,
     val semester: String = "", val examTag: String? = null,
     val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList(),
-    val attendanceExempt: Boolean = false
+    val attendanceExempt: Boolean = false,
+    val conflictGroup: String = "", val preferredInConflict: Boolean = false,
+    val courseId: Long? = null
 ) {
     val labels: List<String> get() = buildList {
         if (manualId == null) add(if (exam) "考试" else "课程")
@@ -40,7 +42,9 @@ data class AgendaEvent(
             val end = millis(course.date, course.endTime) ?: return null
             return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end,
                 false, swapped = course.isSwapped, retake = course.isRetake,
-                attendanceExempt = course.isAttendanceExempt == true) else null
+                attendanceExempt = course.isAttendanceExempt == true, semester = course.semester,
+                conflictGroup = course.conflictGroup, preferredInConflict = course.preferredInConflict,
+                courseId = course.id) else null
         }
 
         fun from(task: ManualAgenda): AgendaEvent? {

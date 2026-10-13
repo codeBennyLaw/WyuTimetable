@@ -24,6 +24,8 @@ class SemesterConflictProjection(
     val groups: List<ConflictGroup>
     val hasConflicts: Boolean get() = groups.isNotEmpty()
 
+    fun groupKey(row: StoredCourse): String = candidateByRow[row]?.let { groupByCandidate[it]?.key }.orEmpty()
+
     init {
         val parents = mutableMapOf<String, String>()
         fun root(key: String): String {

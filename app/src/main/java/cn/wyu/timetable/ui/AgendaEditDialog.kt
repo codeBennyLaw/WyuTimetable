@@ -79,9 +79,9 @@ object AgendaEditDialog {
         fun refreshTags() {
             tagChips.removeAllViews()
             tagChips.addView(tagsButton)
-            val tones = AgendaBadge.manualTones(selectedTags)
+            val tones = AgendaBadge.colors(activity, selectedTags)
             selectedTags.forEach { tag ->
-                tagChips.addView(AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)),
+                tagChips.addView(AgendaTagChip(activity, tag, tones.getValue(tag),
                     action = AgendaTagChip.Action.REMOVE, onAction = {
                         selectedTags = selectedTags.filterNot { it == tag }
                         refreshTags()
