@@ -373,6 +373,8 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         put("name", name); put("course_type", courseType); put("course_sequence", courseSequence)
         put("is_retake", if (isRetake) 1 else 0)
         put("assessment_method", assessmentMethod)
+        if (isAttendanceExempt == null) putNull("is_attendance_exempt")
+        else put("is_attendance_exempt", if (isAttendanceExempt) 1 else 0)
         put("teacher", teacher); put("location", location)
         put("date", date); put("start_time", startTime); put("end_time", endTime); put("raw", raw)
         put("origin", origin); put("user_state", userState)
@@ -403,6 +405,9 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             courseType = c.getString(c.getColumnIndexOrThrow("course_type")).orEmpty(),
             courseSequence = c.getString(c.getColumnIndexOrThrow("course_sequence")).orEmpty(),
             isRetake = c.getInt(c.getColumnIndexOrThrow("is_retake")) != 0,
+            isAttendanceExempt = c.getColumnIndexOrThrow("is_attendance_exempt").let {
+                if (c.isNull(it)) null else c.getInt(it) != 0
+            },
             assessmentMethod = c.getString(c.getColumnIndexOrThrow("assessment_method")).orEmpty(),
             teacher = c.getString(c.getColumnIndexOrThrow("teacher")).orEmpty(),
             location = c.getString(c.getColumnIndexOrThrow("location")).orEmpty(),
