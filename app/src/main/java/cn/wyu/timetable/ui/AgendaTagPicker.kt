@@ -20,7 +20,6 @@ internal object AgendaTagPicker {
     fun show(activity: Activity, io: Executor, selected: () -> List<String>, onSelected: (List<String>) -> Unit) {
         val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val rows = TagFlowLayout(activity)
-        val accent = activity.getColor(R.color.accent)
         var picker: Dialog? = null
         var adding: Dialog? = null
         var busy = false
@@ -30,7 +29,7 @@ internal object AgendaTagPicker {
         fun text(value: String, size: Float, color: Int) = TextView(activity).apply {
             text = value; textSize = size; setTextColor(activity.getColor(color))
         }
-        column.addView(text("点选标签，已选标签可再次点选取消", 13f, R.color.on_surface_muted).apply {
+        column.addView(text("点选切换；垃圾桶用于删除未使用标签", 12f, R.color.on_surface_muted).apply {
             setPadding(Glass.dp(activity, 4), 0, 0, Glass.dp(activity, 10))
         })
         column.addView(rows)
@@ -60,45 +59,22 @@ internal object AgendaTagPicker {
             if (tags.isEmpty()) rows.addView(text("还没有标签", 14f, R.color.on_surface_muted).apply {
                 setPadding(Glass.dp(activity, 12), Glass.dp(activity, 10), 0, Glass.dp(activity, 10))
             })
+            val tones = AgendaBadge.manualTones((selected() + tags).distinct())
             tags.forEach { tag ->
                 val checked = tag in selected()
-                val row = LinearLayout(activity).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = if (checked) AgendaEditDialog.tagSurface(accent, activity)
-                        else activity.getDrawable(R.drawable.glass_row)
-                    minimumHeight = Glass.dp(activity, 48)
-                }
-                val label = TextView(activity).apply {
-                    text = if (checked) "✓ $tag" else tag
-                    textSize = 13f
-                    maxWidth = (activity.resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(activity, 100)
-                    setTextColor(activity.getColor(if (checked) R.color.accent else R.color.on_surface))
-                    minHeight = Glass.dp(activity, 48)
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(Glass.dp(activity, 8), Glass.dp(activity, 4), Glass.dp(activity, 8), Glass.dp(activity, 4))
-                    isFocusable = true
-                    contentDescription = "${if (checked) "取消选择" else "选择"}标签 $tag"
-                    setOnClickListener {
-                        if (busy) return@setOnClickListener
-                        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                        onSelected(if (checked) selected().filterNot { it == tag } else (selected() + tag).distinct())
-                        render()
-                    }
-                }
-                val count = usage.getOrDefault(tag, 0)
-                if (count > 0) label.contentDescription = "${label.contentDescription}，$count 项日程使用"
-                row.addView(label, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                if (!checked && AgendaTags.canDelete(tag, usage, selected())) {
-                    row.addView(text("×", 22f, R.color.on_surface_muted).apply {
-                        gravity = Gravity.CENTER; setBackgroundResource(R.drawable.glass_row)
-                        contentDescription = "删除未使用标签 $tag"
-                        setOnClickListener {
-                            if (busy) return@setOnClickListener
-                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                            if (deleting?.isShowing == true) return@setOnClickListener
-                            deleting = GlassDialog.show(activity, "删除标签？", message = "确认从标签库删除“$tag”？",
-                                positive = "删除", dismissOnOutside = false, onPositive = {
+                val deletable = AgendaTags.canDelete(tag, usage, selected())
+                val chip = AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)), checked,
+                    onSelect = {
+                        if (!busy) {
+                            onSelected(if (tag in selected()) selected().filterNot { it == tag }
+                                else (selected() + tag).distinct())
+                            render()
+                        }
+                    }, action = if (!checked && deletable) AgendaTagChip.Action.DELETE else null,
+                    onAction = {
+                        if (!busy && deleting?.isShowing != true) {
+                            deleting = GlassDialog.show(activity, "删除标签？", message = "确认从标签库删除“$tag”？删除后需要重新创建。",
+                                positive = "删除标签", positiveColor = R.color.countdown_next, dismissOnOutside = false, onPositive = {
                                     if (!busy) {
                                         busy = true
                                         val selection = selected().toList()
@@ -122,9 +98,10 @@ internal object AgendaTagPicker {
                                     }
                                 })
                         }
-                    }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
-                }
-                rows.addView(row)
+                    })
+                val count = usage.getOrDefault(tag, 0)
+                if (count > 0) chip.contentDescription = "${chip.contentDescription}，$count 项日程使用，不可从标签库删除"
+                rows.addView(chip)
             }
             rows.addView(add)
         }
