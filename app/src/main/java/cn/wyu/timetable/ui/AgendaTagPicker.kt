@@ -17,7 +17,10 @@ import java.util.concurrent.Executor
 internal object AgendaTagPicker {
     private const val TAG_PREF = "agendaTags"
 
-    fun show(activity: Activity, io: Executor, selected: () -> List<String>, onSelected: (List<String>) -> Unit) {
+    fun show(activity: Activity, io: Executor, initialSelected: () -> List<String>, onSelected: (List<String>) -> Unit) {
+        var pendingTags = initialSelected().toList()
+        val selected = { pendingTags }
+        val updateSelection: (List<String>) -> Unit = { pendingTags = it }
         val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val rows = TagFlowLayout(activity)
         var picker: Dialog? = null
@@ -29,9 +32,6 @@ internal object AgendaTagPicker {
         fun text(value: String, size: Float, color: Int) = TextView(activity).apply {
             text = value; textSize = size; setTextColor(activity.getColor(color))
         }
-        column.addView(text("点选切换；垃圾桶用于删除未使用标签", 12f, R.color.on_surface_muted).apply {
-            setPadding(Glass.dp(activity, 4), 0, 0, Glass.dp(activity, 10))
-        })
         column.addView(rows)
         lateinit var render: () -> Unit
         val add = text("＋ 新增", 13f, R.color.accent).apply {
@@ -45,7 +45,7 @@ internal object AgendaTagPicker {
                 val result = runCatching {
                     val references = AgendaTags.usage(AppCore.agendaTasks.all())
                     val saved = AppCore.prefs.getString(TAG_PREF).split("|").filter { it.isNotBlank() }
-                    (saved + references.keys).distinct() to references
+                    (listOf(AgendaTags.DEFAULT) + saved + references.keys).distinct() to references
                 }
                 activity.runOnUiThread {
                     if (activity.isFinishing || activity.isDestroyed || picker?.isShowing != true) return@runOnUiThread
@@ -66,7 +66,7 @@ internal object AgendaTagPicker {
                 val chip = AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)), checked,
                     onSelect = {
                         if (!busy) {
-                            onSelected(if (tag in selected()) selected().filterNot { it == tag }
+                            updateSelection(if (tag in selected()) selected().filterNot { it == tag }
                                 else (selected() + tag).distinct())
                             render()
                         }
@@ -128,7 +128,7 @@ internal object AgendaTagPicker {
                             activity.runOnUiThread {
                                 busy = false
                                 result.onSuccess {
-                                    onSelected((selected() + tag).distinct())
+                                    updateSelection((selected() + tag).distinct())
                                     adding?.dismiss(); adding = null
                                     reload()
                                 }.onFailure { error.text = "标签保存失败，请重试"; error.visibility = View.VISIBLE }
@@ -137,7 +137,9 @@ internal object AgendaTagPicker {
                     }
                 })
         }
-        picker = GlassDialog.show(activity, "选择标签", content = column, negative = "完成")
+        picker = GlassDialog.show(activity, "选择标签", content = column,
+            negative = "取消", positive = "完成", onPositive = { onSelected(pendingTags.toList()) },
+            dismissOnOutside = false, dismissOnBack = false)
         render(); reload()
     }
 }

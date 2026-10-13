@@ -24,7 +24,7 @@ internal object AgendaBadge {
                 .firstOrNull { it !in used } ?: R.color.course_10
 
     fun manualTones(tags: List<String>): Map<String, Int> {
-        val used = mutableSetOf(tone("日程"))
+        val used = mutableSetOf<Int>()
         return tags.distinct().associateWith { label -> tone(label, used).also(used::add) }
     }
 

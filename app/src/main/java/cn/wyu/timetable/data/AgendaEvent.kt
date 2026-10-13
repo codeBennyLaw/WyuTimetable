@@ -13,7 +13,7 @@ data class AgendaEvent(
     val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList()
 ) {
     val labels: List<String> get() = buildList {
-        add(if (manualId != null) "日程" else if (exam) "考试" else "课程")
+        if (manualId == null) add(if (exam) "考试" else "课程")
         customTags.forEach { if (it.isNotBlank() && it !in this) add(it) }
         if (exam) {
             if (examTag != null) add(examTag) else if (deferred) add("缓考")

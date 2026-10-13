@@ -39,7 +39,7 @@ object AgendaEditDialog {
         val name = field("日程名称", existing?.title.orEmpty())
         var start = existing?.startTime ?: "09:00"
         var end = existing?.endTime ?: "10:00"
-        var selectedTags = existing?.tags.orEmpty()
+        var selectedTags = cn.wyu.timetable.data.AgendaTags.initialSelection(existing)
         val times = LinearLayout(activity)
         fun timeField(caption: String, value: String): TextView {
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -76,40 +76,16 @@ object AgendaEditDialog {
         val tagChips = TagFlowLayout(activity)
         form.addView(tagChips)
         tagsButton.text = "＋  选择标签"
-        val undo = TextView(activity).apply {
-            textSize = 12f; setTextColor(activity.getColor(R.color.accent))
-            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.glass_row)
-            setPadding(Glass.dp(activity, 8), 0, Glass.dp(activity, 8), 0)
-            visibility = View.GONE
-        }
-        var removedTag: Pair<String, Int>? = null
         fun refreshTags() {
             tagChips.removeAllViews()
             tagChips.addView(tagsButton)
-            if (removedTag != null) tagChips.addView(undo)
             val tones = AgendaBadge.manualTones(selectedTags)
-            selectedTags.forEachIndexed { index, tag ->
+            selectedTags.forEach { tag ->
                 tagChips.addView(AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)),
                     action = AgendaTagChip.Action.REMOVE, onAction = {
-                        removedTag = tag to index
                         selectedTags = selectedTags.filterNot { it == tag }
-                        undo.text = "撤销移除"
-                        undo.contentDescription = "撤销移除标签 $tag"
-                        undo.visibility = View.VISIBLE
                         refreshTags()
                     }))
-            }
-        }
-        undo.setOnClickListener {
-            removedTag?.let { (tag, index) ->
-                undo.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                selectedTags = selectedTags.toMutableList().apply {
-                    if (tag !in this) add(index.coerceAtMost(size), tag)
-                }
-                removedTag = null
-                undo.visibility = View.GONE
-                refreshTags()
             }
         }
         refreshTags()
@@ -127,7 +103,6 @@ object AgendaEditDialog {
             tagsButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
                 selectedTags = tags
-                removedTag = null; undo.visibility = View.GONE
                 refreshTags()
             }
         }
