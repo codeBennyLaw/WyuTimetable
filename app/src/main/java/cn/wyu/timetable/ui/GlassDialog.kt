@@ -48,7 +48,9 @@ object GlassDialog {
         scrollContent: Boolean = true,
         maxHeightRatio: Float = MAX_HEIGHT_RATIO,
         dismissOnPositive: Boolean = true,
-        dismissOnBack: Boolean = true
+        dismissOnBack: Boolean = true,
+        positiveColor: Int? = null,
+        dismissOnNeutral: Boolean = true
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -149,9 +151,9 @@ object GlassDialog {
                 marginStart = Glass.dp(context, 8)
             })
         }
-        neutral?.let { action(it, false, onNeutral, neutralColor) }
+        neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
-        positive?.let { action(it, true, onPositive, closeOnClick = dismissOnPositive) }
+        positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
         column.addView(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(

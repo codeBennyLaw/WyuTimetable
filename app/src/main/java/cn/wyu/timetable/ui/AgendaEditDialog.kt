@@ -22,13 +22,6 @@ object AgendaEditDialog {
         "%02d:%02d".format(Locale.ROOT, minutes / 4, minutes % 4 * 15)
     }
 
-    internal fun tagSurface(color: Int, activity: Activity) = android.graphics.drawable.GradientDrawable().apply {
-        cornerRadius = Glass.dp(activity, 14).toFloat()
-        setColor(android.graphics.Color.argb(26, android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)))
-        setStroke(Glass.dp(activity, 1), android.graphics.Color.argb(70,
-            android.graphics.Color.red(color), android.graphics.Color.green(color), android.graphics.Color.blue(color)))
-    }
-
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
         onSaved: () -> Unit): Dialog {
         val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -83,31 +76,40 @@ object AgendaEditDialog {
         val tagChips = TagFlowLayout(activity)
         form.addView(tagChips)
         tagsButton.text = "＋  选择标签"
+        val undo = TextView(activity).apply {
+            textSize = 12f; setTextColor(activity.getColor(R.color.accent))
+            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.glass_row)
+            setPadding(Glass.dp(activity, 8), 0, Glass.dp(activity, 8), 0)
+            visibility = View.GONE
+        }
+        var removedTag: Pair<String, Int>? = null
         fun refreshTags() {
             tagChips.removeAllViews()
             tagChips.addView(tagsButton)
-            selectedTags.forEach { tag ->
-                val chip = LinearLayout(activity).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = tagSurface(activity.getColor(R.color.accent), activity)
+            if (removedTag != null) tagChips.addView(undo)
+            val tones = AgendaBadge.manualTones(selectedTags)
+            selectedTags.forEachIndexed { index, tag ->
+                tagChips.addView(AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)),
+                    action = AgendaTagChip.Action.REMOVE, onAction = {
+                        removedTag = tag to index
+                        selectedTags = selectedTags.filterNot { it == tag }
+                        undo.text = "撤销移除"
+                        undo.contentDescription = "撤销移除标签 $tag"
+                        undo.visibility = View.VISIBLE
+                        refreshTags()
+                    }))
+            }
+        }
+        undo.setOnClickListener {
+            removedTag?.let { (tag, index) ->
+                undo.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                selectedTags = selectedTags.toMutableList().apply {
+                    if (tag !in this) add(index.coerceAtMost(size), tag)
                 }
-                chip.addView(TextView(activity).apply {
-                    text = tag; textSize = 13f
-                    maxWidth = (activity.resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(activity, 100)
-                    setTextColor(activity.getColor(R.color.accent))
-                    setPadding(Glass.dp(activity, 8), 0, 0, 0)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-                chip.addView(TextView(activity).apply {
-                    text = "×"; textSize = 20f; gravity = Gravity.CENTER
-                    setTextColor(activity.getColor(R.color.accent))
-                    contentDescription = "删除标签 $tag"
-                    setBackgroundResource(R.drawable.glass_row)
-                    setOnClickListener {
-                        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                        selectedTags = selectedTags.filterNot { it == tag }; refreshTags()
-                    }
-                }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
-                tagChips.addView(chip)
+                removedTag = null
+                undo.visibility = View.GONE
+                refreshTags()
             }
         }
         refreshTags()
@@ -124,7 +126,9 @@ object AgendaEditDialog {
         tagsButton.setOnClickListener {
             tagsButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
-                selectedTags = tags; refreshTags()
+                selectedTags = tags
+                removedTag = null; undo.visibility = View.GONE
+                refreshTags()
             }
         }
         var dialog: Dialog? = null
@@ -147,8 +151,10 @@ object AgendaEditDialog {
                     start, end, place.text.toString().trim(), notes = existing?.notes.orEmpty(), tags = selectedTags)
                 task.validationError()?.let { error.text = it; error.visibility = View.VISIBLE }
                     ?: submit(task)
-            }, neutral = if (existing == null) null else "删除", onNeutral = {
-                GlassDialog.show(activity, "删除日程？", message = "确认删除这项日程？", positive = "删除",
+            }, neutral = if (existing == null) null else "删除日程",
+            neutralColor = R.color.countdown_next, dismissOnNeutral = false, onNeutral = {
+                GlassDialog.show(activity, "删除日程？", message = "确认删除“${existing?.title}”？删除后无法恢复。", positive = "删除日程",
+                    positiveColor = R.color.countdown_next, dismissOnOutside = false,
                     onPositive = { submit(null, existing!!.id) })
             })
         return requireNotNull(dialog)

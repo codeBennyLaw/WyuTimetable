@@ -418,34 +418,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun badge(label: String, used: Set<Int> = emptySet()): TextView {
-        val tones = listOf(
-            "考试" to R.color.countdown_next, "缓考" to R.color.countdown_holiday,
-            "已缓考" to R.color.course_6, "补考" to R.color.course_7,
-            "日程" to R.color.course_9, "课程" to R.color.accent,
-            "线上" to R.color.course_2, "实验" to R.color.course_3,
-            "调课" to R.color.course_4, "重修" to R.color.course_5
-        )
-        val preferred = tones.firstOrNull { it.first == label }?.second
-        val tone = preferred?.takeIf { it !in used }
-            ?: tones.map { it.second }.firstOrNull { it !in used }
-            ?: R.color.course_10
+        val tone = AgendaBadge.tone(label, used)
         val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
-        return TextView(context).apply {
-            tag = BadgeTone(tone)
-            text = label
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            minHeight = Glass.dp(context, 22)
-            setPadding(Glass.dp(context, 7), Glass.dp(context, 2), Glass.dp(context, 7), Glass.dp(context, 2))
-            setTextColor(color)
-            background = GradientDrawable().apply {
-                cornerRadius = Glass.dp(context, 8).toFloat()
-                setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
-                setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
-            }
-        }
+        return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(tone) }
     }
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
         val activity = context as? Activity ?: return
@@ -681,8 +656,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     text = "$start-$end"
                     includeFontPadding = false
                 }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                val usedTones = mutableSetOf<Int>()
                 event.labels.forEach { label ->
-                    meta.addView(badge(label), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    val capsule = badge(label, usedTones)
+                    usedTones.add((capsule.tag as BadgeTone).color)
+                    meta.addView(capsule, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                         marginStart = Glass.dp(context, 5)
                     })
                 }
