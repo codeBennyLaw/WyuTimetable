@@ -70,7 +70,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
 
-    private data class BadgeTone(val color: Int)
+    private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
@@ -117,10 +117,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val courseNames = courses.groupBy { it.semester }
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             val tags = ExamClassification.tags(exams, courseNames)
-            (courses.mapNotNull(AgendaEvent::from) +
+            cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
                 exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
                 AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
-                .sortedWith(eventOrder)
+                .sortedWith(eventOrder))
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
@@ -183,7 +183,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         addView(countdown, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
     }
     private inner class DayPane : LinearLayout(context) {
-        val list = LinearLayout(context).apply { orientation = VERTICAL }
+        val list = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false; clipToPadding = false }
+        val motion = AgendaListMotion(list)
         val scroll = AppScrollView(context)
         var renderedDate: LocalDate? = null
         var renderedRows: List<AgendaEvent> = emptyList()
@@ -417,10 +418,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
-    private fun badge(label: String, used: Set<Int> = emptySet()): TextView {
-        val tone = AgendaBadge.tone(label, used)
-        val color = theme.color(tone, toneFraction, toneFromNight, toneNight)
-        return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(tone) }
+    private fun badge(label: String, colors: Map<String, Int>): TextView {
+        val resource = AgendaBadge.resource(label)
+        val color = resource?.let { theme.color(it, toneFraction, toneFromNight, toneNight) } ?: colors.getValue(label)
+        return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(resource, colors.getValue(label)) }
     }
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
         val activity = context as? Activity ?: return
@@ -603,6 +604,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun eventTransitionName(event: AgendaEvent): String = event.manualId?.let { "agenda:manual:$it" }
+        ?: event.courseId?.let { "agenda:course:${event.semester}:$it:${event.date}" }
         ?: "agenda:event:${event.semester}:${event.start}:${event.end}:${event.title}:${event.location}:${event.exam}"
 
     private fun renderPane(pane: DayPane, selected: LocalDate) {
@@ -615,35 +617,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val previousRows = pane.renderedRows
         val addedIds = rows.mapNotNull { it.manualId }.toSet() - previousRows.mapNotNull { it.manualId }.toSet()
         val removedIds = previousRows.mapNotNull { it.manualId }.toSet() - rows.mapNotNull { it.manualId }.toSet()
-        if (pane.renderedDate == selected && selected == day && list.isLaidOut && isAttachedToWindow &&
+        val motion = if (pane.renderedDate == selected && selected == day && list.isLaidOut && isAttachedToWindow &&
             !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty())) {
-            val bounds = android.transition.ChangeBounds().apply {
-                (0..2).forEach { addTarget("agenda:section:$it") }
-                (previousRows + rows).forEach { addTarget(eventTransitionName(it)) }
-                duration = 220L
-            }
-            android.transition.TransitionManager.beginDelayedTransition(list,
-                android.transition.TransitionSet().apply {
-                    // 先退场，再让相邻行让位，最后显示新增行，避免文字在移动期间重叠。
-                    ordering = android.transition.TransitionSet.ORDERING_SEQUENTIAL
-                    if (removedIds.isNotEmpty() || previousRows.isEmpty()) {
-                        addTransition(android.transition.Fade(android.transition.Fade.OUT).apply {
-                            removedIds.forEach { addTarget("agenda:manual:$it") }
-                            if (previousRows.isEmpty()) addTarget("agenda:empty")
-                            duration = 140L
-                        })
-                    }
-                    addTransition(bounds)
-                    if (addedIds.isNotEmpty() || rows.isEmpty()) {
-                        addTransition(android.transition.Fade(android.transition.Fade.IN).apply {
-                            addedIds.forEach { addTarget("agenda:manual:$it") }
-                            if (rows.isEmpty()) addTarget("agenda:empty")
-                            duration = 180L
-                        })
-                    }
-                    interpolator = DecelerateInterpolator(1.5f)
-                })
-        }
+            pane.motion.capture(rows.map(::eventTransitionName).toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
+        } else { pane.motion.finish(); null }
         pane.renderedDate = selected
         pane.renderedRows = rows
         pane.renderedState = state
@@ -662,6 +639,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             if (items.isEmpty()) return@forEachIndexed
             val section = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
                 transitionName = "agenda:section:$index"
             }
             val tone = when (index) { 0 -> R.color.on_surface_muted; 1 -> R.color.countdown_live; else -> R.color.accent }
@@ -692,10 +671,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     gravity = Gravity.CENTER_VERTICAL
                     setSingleLine()
                 })
-                val usedTones = mutableSetOf<Int>()
+                val colors = AgendaBadge.colors(context, event.labels)
                 event.labels.forEach { label ->
-                    val capsule = badge(label, usedTones)
-                    usedTones.add((capsule.tag as BadgeTone).color)
+                    val capsule = badge(label, colors)
                     meta.addView(capsule)
                 }
                 entry.addView(meta)
@@ -736,9 +714,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
             })
         }
+        motion?.let(pane.motion::play)
     }
 
     fun retheme(fraction: Float, fromNight: Boolean, toNight: Boolean) {
+        panes.forEach { it.motion.finish() }
         toneFraction = fraction
         toneFromNight = fromNight
         toneNight = toNight
@@ -748,7 +728,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             if (view is TextView) when (val tag = view.tag) {
                 is Int -> view.setTextColor(theme.color(tag, fraction, fromNight, toNight))
                 is BadgeTone -> {
-                    val color = theme.color(tag.color, fraction, fromNight, toNight)
+                    val color = tag.resource?.let { theme.color(it, fraction, fromNight, toNight) } ?: tag.fixedColor
                     view.setTextColor(color)
                     (view.background as? GradientDrawable)?.apply {
                         setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
@@ -782,7 +762,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         timer.removeCallbacks(tick)
         addHolder.animate().cancel()
         pager.stop()
-        panes.forEach { android.transition.TransitionManager.endTransitions(it.list) }
+        panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
     fun onHostResume() { if (isAttachedToWindow && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }

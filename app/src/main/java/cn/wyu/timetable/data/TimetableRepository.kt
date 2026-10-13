@@ -79,7 +79,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             "courses", null, "user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
         ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
-            if (includeConflicts) source else projectionFor(source).all().map { it.course }
+            val projection = projectionFor(source)
+            val displayed = projection.all()
+            if (includeConflicts) {
+                val preferred = displayed.map { it.course.id }.toSet()
+                source.map { it.copy(conflictGroup = projection.groupKey(it), preferredInConflict = it.id in preferred) }
+            } else displayed.map { it.course }
         }.map { completeManualSchedule(it, dateCache) }
             .map(swaps::project)
             .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&

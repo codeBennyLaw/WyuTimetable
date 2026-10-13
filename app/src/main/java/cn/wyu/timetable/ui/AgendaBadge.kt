@@ -7,6 +7,9 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.TextView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.data.StableTagColors
+import org.json.JSONObject
 
 /** 日程和标签弹窗共用的胶囊文字、圆角、描边和底色。 */
 internal object AgendaBadge {
@@ -19,14 +22,22 @@ internal object AgendaBadge {
         "免听" to R.color.course_8
     )
 
-    fun tone(label: String, used: Set<Int> = emptySet()): Int =
-        tones.firstOrNull { it.first == label }?.second?.takeIf { it !in used }
-            ?: (tones.map { it.second } + listOf(R.color.course_10, R.color.course_11, R.color.course_12))
-                .firstOrNull { it !in used } ?: R.color.course_10
+    fun resource(label: String): Int? = tones.firstOrNull { it.first == label }?.second
 
-    fun manualTones(tags: List<String>): Map<String, Int> {
-        val used = mutableSetOf<Int>()
-        return tags.distinct().associateWith { label -> tone(label, used).also(used::add) }
+    @Synchronized
+    fun colors(context: Context, tags: List<String>): Map<String, Int> {
+        val stored = AppCore.prefs.getString("agendaTagColors", "{}")
+        val json = runCatching { JSONObject(stored) }.getOrDefault(JSONObject())
+        val saved = json.keys().asSequence().associateWith { json.getInt(it) }
+        val theme = ThemePalette(context)
+        val reserved = tones.flatMap { (_, resource) ->
+            listOf(theme.color(resource, 1f, false, false), theme.color(resource, 1f, true, true))
+        }.toSet()
+        val library = AppCore.prefs.getString("agendaTags").split('|')
+        val assigned = StableTagColors.assign(saved,
+            (library + tags).filter { resource(it) == null }, reserved)
+        if (assigned != saved) AppCore.prefs.putString("agendaTagColors", JSONObject(assigned).toString())
+        return tags.distinct().associateWith { label -> resource(label)?.let(context::getColor) ?: assigned.getValue(label) }
     }
 
     fun surface(context: Context, color: Int) = GradientDrawable().apply {

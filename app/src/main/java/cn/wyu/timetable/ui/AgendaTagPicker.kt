@@ -59,11 +59,11 @@ internal object AgendaTagPicker {
             if (tags.isEmpty()) rows.addView(text("还没有标签", 14f, R.color.on_surface_muted).apply {
                 setPadding(Glass.dp(activity, 12), Glass.dp(activity, 10), 0, Glass.dp(activity, 10))
             })
-            val tones = AgendaBadge.manualTones((selected() + tags).distinct())
+            val tones = AgendaBadge.colors(activity, (selected() + tags).distinct())
             tags.forEach { tag ->
                 val checked = tag in selected()
                 val deletable = AgendaTags.canDelete(tag, usage, selected())
-                val chip = AgendaTagChip(activity, tag, activity.getColor(tones.getValue(tag)), checked,
+                val chip = AgendaTagChip(activity, tag, tones.getValue(tag), checked,
                     onSelect = {
                         if (!busy) {
                             updateSelection(if (tag in selected()) selected().filterNot { it == tag }
