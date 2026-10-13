@@ -10,19 +10,25 @@ data class AgendaEvent(
     val exam: Boolean, val deferred: Boolean = false, val seat: String = "",
     val swapped: Boolean = false, val retake: Boolean = false,
     val semester: String = "", val examTag: String? = null,
-    val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList()
+    val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList(),
+    val attendanceExempt: Boolean = false,
+    val conflictGroup: String = "", val preferredInConflict: Boolean = false,
+    val courseId: Long? = null
 ) {
     val labels: List<String> get() = buildList {
-        add(if (manualId != null) "日程" else if (exam) "考试" else "课程")
-        customTags.forEach { if (it.isNotBlank() && it !in this) add(it) }
+        if (manualId == null) add(if (exam) "考试" else "课程")
         if (exam) {
             if (examTag != null) add(examTag) else if (deferred) add("缓考")
         }
-        if (!exam && manualId == null && location.isBlank()) add("线上")
-        if (!exam && manualId == null && location.contains("实验")) add("实验")
+        // 先展示类型和影响安排的状态，再展示授课形式；自定义标签保留选择顺序。
         if (swapped) add("调课")
         if (retake) add("重修")
-    }
+        if (!exam && manualId == null && retake && attendanceExempt) add("免听")
+        if (!exam && manualId == null && location.isBlank()) add("线上")
+        if (!exam && manualId == null && location.contains("实验")) add("实验")
+        if (manualId != null && AgendaTags.DEFAULT in customTags) add(AgendaTags.DEFAULT)
+        addAll(customTags)
+    }.filter { it.isNotBlank() }.distinct()
 
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")
@@ -35,7 +41,10 @@ data class AgendaEvent(
             val start = millis(course.date, course.startTime) ?: return null
             val end = millis(course.date, course.endTime) ?: return null
             return if (end > start) AgendaEvent(course.date, course.name, course.location, start, end,
-                false, swapped = course.isSwapped, retake = course.isRetake) else null
+                false, swapped = course.isSwapped, retake = course.isRetake,
+                attendanceExempt = course.isAttendanceExempt == true, semester = course.semester,
+                conflictGroup = course.conflictGroup, preferredInConflict = course.preferredInConflict,
+                courseId = course.id) else null
         }
 
         fun from(task: ManualAgenda): AgendaEvent? {

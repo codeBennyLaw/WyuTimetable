@@ -278,7 +278,8 @@ data class BulkCourse(
     val courseType: String = "",
     val courseSequence: String = "",
     val isRetake: Boolean = false,
-    val assessmentMethod: String = ""
+    val assessmentMethod: String = "",
+    val isAttendanceExempt: Boolean? = null
 ) {
     val periods: Set<Int> get() = (periodStart..periodEnd).toSet()
     fun sequenceForWeek(week: Int): String = TimetableParser.courseSequenceForWeek(courseSequence, weeks, week)

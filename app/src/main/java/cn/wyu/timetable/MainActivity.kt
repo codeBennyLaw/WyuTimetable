@@ -162,8 +162,7 @@ class MainActivity : AppCompatActivity() {
         val dateText = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
             ?: intent?.data?.pathSegments?.lastOrNull() ?: return
         val date = runCatching { java.time.LocalDate.parse(dateText) }.getOrNull() ?: return
-        show(BottomPillBar.Tab.AGENDA)
-        agendaPage?.jumpToDate(date)
+        show(BottomPillBar.Tab.AGENDA, agendaDate = date)
     }
 
     private fun enqueueStartupPrompt(priority: Int, show: () -> android.app.Dialog) {
@@ -408,7 +407,7 @@ class MainActivity : AppCompatActivity() {
         show(BottomPillBar.Tab.TIMETABLE)
     }
 
-    private fun show(target: BottomPillBar.Tab) {
+    private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
         val from = tab
         val cachedTimetable = timetablePage
         tab = target
@@ -422,6 +421,7 @@ class MainActivity : AppCompatActivity() {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
                     it.onDataChanged = dataChanged
+                    it.onOpenAgenda = { date -> show(BottomPillBar.Tab.AGENDA, agendaDate = date) }
                     it.onFirstSnapshot = {
                         if (agendaPage == null) AgendaPage.prewarm()
                         scheduleDataRefresh(refreshTimetable = false)
@@ -478,6 +478,10 @@ class MainActivity : AppCompatActivity() {
         // 取消动画可能会把刚要返回的缓存页面移除，因此先取消再挂载目标页。
         pageTransition?.cancel()
         pageTransition = null
+        if (page is AgendaPage && agendaDate != null) {
+            if (page.parent === content) page.jumpToDate(agendaDate)
+            else page.prepareDate(agendaDate)
+        }
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))

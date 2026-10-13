@@ -18,6 +18,30 @@ object WidgetData {
             val clockRange: String = "", val labels: String = "", val date: String = "") : Item()
     }
 
+    const val EXTRA_SNAPSHOT = "cn.wyu.timetable.widget.AGENDA_SNAPSHOT"
+
+    fun encodeSnapshot(items: List<Item>): String = org.json.JSONArray().apply {
+        items.forEach { item -> put(org.json.JSONObject().apply {
+            when (item) {
+                is Item.Header -> { put("type", "header"); put("label", item.label); put("date", item.date) }
+                is Item.CourseRow -> {
+                    put("type", "row"); put("time", item.time); put("name", item.name)
+                    put("location", item.location); put("clock", item.clockRange)
+                    put("labels", item.labels); put("date", item.date)
+                }
+            }
+        }) }
+    }.toString()
+
+    fun decodeSnapshot(value: String): List<Item> = org.json.JSONArray(value).let { array ->
+        (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            if (row.getString("type") == "header") Item.Header(row.getString("label"), row.getString("date"))
+            else Item.CourseRow(row.getString("time"), row.getString("name"), row.getString("location"),
+                row.getString("clock"), row.getString("labels"), row.getString("date"))
+        }
+    }
+
     private val dayNames = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
     private val clockPattern = Regex("(\\d{1,2})[:：](\\d{2})")
     private val clockFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -85,11 +109,11 @@ object WidgetData {
             .map { LocalDate.parse(it.date) }
             .minOrNull() ?: return emptyList()
         val dateText = nearestDate.toString()
-        val days = today.until(nearestDate).days
+        val days = java.time.temporal.ChronoUnit.DAYS.between(today, nearestDate)
         val label = when (days) {
-            0 -> "今天"
-            1 -> "明天"
-            2 -> "后天"
+            0L -> "今天"
+            1L -> "明天"
+            2L -> "后天"
             else -> "${days}天后"
         }
         val rows = events.filter { it.date == dateText && it.end > nowMillis }

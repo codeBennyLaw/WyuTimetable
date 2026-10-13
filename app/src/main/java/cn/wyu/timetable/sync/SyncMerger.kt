@@ -45,11 +45,13 @@ object SyncMerger {
                         fresh.contentHash != row.contentHash || fresh.date != row.date ||
                             fresh.name != row.name || fresh.courseType != row.courseType ||
                             fresh.courseSequence != row.courseSequence || fresh.isRetake != row.isRetake ||
+                            fresh.isAttendanceExempt != null && fresh.isAttendanceExempt != row.isAttendanceExempt ||
                             fresh.assessmentMethod != row.assessmentMethod || key != row.identityKey -> update += row.copy(
                             name = fresh.name,
                             courseType = fresh.courseType,
                             courseSequence = fresh.courseSequence,
                             isRetake = fresh.isRetake,
+                            isAttendanceExempt = fresh.isAttendanceExempt ?: row.isAttendanceExempt,
                             assessmentMethod = fresh.assessmentMethod,
                             periodEnd = fresh.periodEnd,
                             periods = fresh.periods,

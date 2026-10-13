@@ -79,7 +79,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             "courses", null, "user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
         ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
-            if (includeConflicts) source else projectionFor(source).all().map { it.course }
+            val projection = projectionFor(source)
+            val displayed = projection.all()
+            if (includeConflicts) {
+                val preferred = displayed.map { it.course.id }.toSet()
+                source.map { it.copy(conflictGroup = projection.groupKey(it), preferredInConflict = it.id in preferred) }
+            } else displayed.map { it.course }
         }.map { completeManualSchedule(it, dateCache) }
             .map(swaps::project)
             .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
@@ -275,6 +280,20 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
             .use { if (it.moveToFirst()) it.getInt(0) else null }
 
+    /** 日程标题跨学期查教学周，一次读取全部周日期。 */
+    fun teachingWeeks(): Map<String, Map<Int, List<LocalDate>>> = db.readableDatabase.query(
+        "week_dates", arrayOf("semester", "week", "date"), null, null, null, null, "semester DESC, week"
+    ).use { cursor ->
+        val semesters = linkedMapOf<String, MutableMap<Int, MutableList<LocalDate>>>()
+        while (cursor.moveToNext()) {
+            WeekMath.parseDate(cursor.getString(2))?.let { date ->
+                semesters.getOrPut(cursor.getString(0)) { linkedMapOf() }
+                    .getOrPut(cursor.getInt(1)) { mutableListOf() }.add(date)
+            }
+        }
+        semesters
+    }
+
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
             "week_dates", arrayOf("week", "date"), "semester = ?",
@@ -359,6 +378,8 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         put("name", name); put("course_type", courseType); put("course_sequence", courseSequence)
         put("is_retake", if (isRetake) 1 else 0)
         put("assessment_method", assessmentMethod)
+        if (isAttendanceExempt == null) putNull("is_attendance_exempt")
+        else put("is_attendance_exempt", if (isAttendanceExempt) 1 else 0)
         put("teacher", teacher); put("location", location)
         put("date", date); put("start_time", startTime); put("end_time", endTime); put("raw", raw)
         put("origin", origin); put("user_state", userState)
@@ -389,6 +410,9 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             courseType = c.getString(c.getColumnIndexOrThrow("course_type")).orEmpty(),
             courseSequence = c.getString(c.getColumnIndexOrThrow("course_sequence")).orEmpty(),
             isRetake = c.getInt(c.getColumnIndexOrThrow("is_retake")) != 0,
+            isAttendanceExempt = c.getColumnIndexOrThrow("is_attendance_exempt").let {
+                if (c.isNull(it)) null else c.getInt(it) != 0
+            },
             assessmentMethod = c.getString(c.getColumnIndexOrThrow("assessment_method")).orEmpty(),
             teacher = c.getString(c.getColumnIndexOrThrow("teacher")).orEmpty(),
             location = c.getString(c.getColumnIndexOrThrow("location")).orEmpty(),
