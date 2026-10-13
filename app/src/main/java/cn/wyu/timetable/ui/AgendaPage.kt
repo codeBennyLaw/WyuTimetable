@@ -606,6 +606,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEachIndexed { index, pane -> renderPane(pane, day.plusDays((index - 1).toLong())) }
     }
 
+    private fun eventTransitionName(event: AgendaEvent): String = event.manualId?.let { "agenda:manual:$it" }
+        ?: "agenda:event:${event.semester}:${event.start}:${event.end}:${event.title}:${event.location}:${event.exam}"
+
     private fun renderPane(pane: DayPane, selected: LocalDate) {
         val list = pane.list
         val now = System.currentTimeMillis()
@@ -613,6 +616,38 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val state = AgendaTimeline.stateKey(rows, now)
         if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
         if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
+        val previousRows = pane.renderedRows
+        val addedIds = rows.mapNotNull { it.manualId }.toSet() - previousRows.mapNotNull { it.manualId }.toSet()
+        val removedIds = previousRows.mapNotNull { it.manualId }.toSet() - rows.mapNotNull { it.manualId }.toSet()
+        if (pane.renderedDate == selected && selected == day && list.isLaidOut && isAttachedToWindow &&
+            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty())) {
+            val bounds = android.transition.ChangeBounds().apply {
+                (0..2).forEach { addTarget("agenda:section:$it") }
+                (previousRows + rows).forEach { addTarget(eventTransitionName(it)) }
+                duration = 220L
+            }
+            android.transition.TransitionManager.beginDelayedTransition(list,
+                android.transition.TransitionSet().apply {
+                    // 先退场，再让相邻行让位，最后显示新增行，避免文字在移动期间重叠。
+                    ordering = android.transition.TransitionSet.ORDERING_SEQUENTIAL
+                    if (removedIds.isNotEmpty() || previousRows.isEmpty()) {
+                        addTransition(android.transition.Fade(android.transition.Fade.OUT).apply {
+                            removedIds.forEach { addTarget("agenda:manual:$it") }
+                            if (previousRows.isEmpty()) addTarget("agenda:empty")
+                            duration = 140L
+                        })
+                    }
+                    addTransition(bounds)
+                    if (addedIds.isNotEmpty() || rows.isEmpty()) {
+                        addTransition(android.transition.Fade(android.transition.Fade.IN).apply {
+                            addedIds.forEach { addTarget("agenda:manual:$it") }
+                            if (rows.isEmpty()) addTarget("agenda:empty")
+                            duration = 180L
+                        })
+                    }
+                    interpolator = DecelerateInterpolator(1.5f)
+                })
+        }
         pane.renderedDate = selected
         pane.renderedRows = rows
         pane.renderedState = state
@@ -621,6 +656,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             rows.filter { it.start > now })
         if (rows.isEmpty()) {
             list.addView(text(15, R.color.on_surface_muted).apply {
+                transitionName = "agenda:empty"
                 text = "当天没有任务哦"
                 gravity = Gravity.CENTER
                 setPadding(0, Glass.dp(context, 80), 0, 0)
@@ -628,7 +664,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
         groups.forEachIndexed { index, items ->
             if (items.isEmpty()) return@forEachIndexed
-            val section = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val section = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                transitionName = "agenda:section:$index"
+            }
             val tone = when (index) { 0 -> R.color.on_surface_muted; 1 -> R.color.countdown_live; else -> R.color.accent }
             val background = theme.color(tone, toneFraction, toneFromNight, toneNight)
             section.tag = tone
@@ -640,6 +679,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             items.forEach { event ->
                 val entry = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
+                    if (event.manualId == null) transitionName = eventTransitionName(event)
                     if (event.manualId != null) {
                         isFocusable = true
                         contentDescription = "编辑日程 ${event.title}"
@@ -677,7 +717,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     text = event.notes
                 })
                 if (event.manualId != null) {
-                    val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                    val row = LinearLayout(context).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        transitionName = eventTransitionName(event)
+                    }
                     row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                     row.addView(android.widget.ImageButton(context).apply {
                         setImageResource(R.drawable.ic_agenda_edit)
@@ -745,6 +788,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         timer.removeCallbacks(tick)
         addHolder.animate().cancel()
         pager.stop()
+        panes.forEach { android.transition.TransitionManager.endTransitions(it.list) }
         super.onDetachedFromWindow()
     }
     fun onHostResume() { if (isAttachedToWindow && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
