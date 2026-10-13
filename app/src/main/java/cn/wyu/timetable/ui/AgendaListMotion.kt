@@ -49,7 +49,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap())
     }
 
-    fun play(before: Before) {
+    fun play(before: Before, reordered: Boolean = false) {
         val token = generation
         root.doOnPreDraw {
             if (token != generation || !root.isAttachedToWindow) return@doOnPreDraw
@@ -74,7 +74,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             before.ghosts.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
             removedSurfaces.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
             cleanup = {
-                moves.forEach { (view, _, _) -> view.translationY = 0f; view.alpha = 1f }
+                moves.forEach { (view, _, _) -> view.translationX = 0f; view.translationY = 0f; view.alpha = 1f }
                 surfaces.forEach { (view, surface, _) -> view.background = surface.shape }
                 before.ghosts.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.bitmap.recycle() }
                 removedSurfaces.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.alpha = 255 }
@@ -84,6 +84,13 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                     view.translationY = offset * (1f - fraction)
                     // 位移完成大部分后再显示新文字，继续共享同一时间线。
                     if (added) view.alpha = ((fraction - 0.80f) / 0.20f).coerceIn(0f, 1f)
+                    else if (reordered && kotlin.math.abs(offset) > 1f) {
+                        // 在淡出中点交换位置，避免两行文字移动时相互穿过。
+                        view.translationY = if (fraction < 0.5f) offset else 0f
+                        view.alpha = (kotlin.math.abs(fraction - 0.5f) * 2f).coerceIn(0f, 1f)
+                        view.translationX = kotlin.math.sign(offset) * Glass.dp(root.context, 8) *
+                            kotlin.math.sin(Math.PI * fraction).toFloat()
+                    }
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
                     val (from, to) = rectangles
