@@ -456,14 +456,10 @@ class MainActivity : AppCompatActivity() {
                                 this, android.Manifest.permission.POST_NOTIFICATIONS
                             ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                             notificationPermissionGranted = {
-                                if (!LiveNotificationManager.postDebugTest(this, live)) {
-                                    android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
-                                }
+                                sendNotificationTest(live)
                             }
                             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                        } else if (!LiveNotificationManager.postDebugTest(this, live)) {
-                            android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                        } else sendNotificationTest(live)
                     }
                     settingsPage = it
                 }
@@ -657,6 +653,14 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         runCatching { unregisterReceiver(budgetReceiver) }
         super.onStop()
+    }
+
+    private fun sendNotificationTest(live: Boolean) {
+        val sent = LiveNotificationManager.postTest(this, live)
+        android.widget.Toast.makeText(this,
+            if (sent) "已发送测试通知，30 秒后自动关闭" else "通知未能发送，请检查系统通知设置",
+            android.widget.Toast.LENGTH_SHORT).show()
+        settingsPage?.postDelayed({ settingsPage?.refreshLiveCapability() }, 500L)
     }
 
     private fun rescheduleReminders() {

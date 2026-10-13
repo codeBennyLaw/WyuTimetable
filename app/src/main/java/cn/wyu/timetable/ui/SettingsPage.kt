@@ -161,6 +161,15 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         textSize = 13f
         visibility = View.GONE
     }
+    private val notificationSettingsButton = Button(context).apply {
+        text = "打开系统通知设置"
+        textSize = 13f
+        visibility = View.GONE
+    }
+    private val testLiveButton = Button(context).apply {
+        text = "发送测试倒计时"
+        textSize = 13f
+    }
     private var pendingCaptcha: CaptchaState? = null
 
     init {
@@ -253,9 +262,10 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(examLeadSlider)
             content.addView(examDurationLabel)
             content.addView(examDurationSlider)
-            debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let(content::addView)
+            content.addView(notificationSettingsButton)
+            content.addView(testLiveButton)
         }
-        listOf(promotedSettingsButton, exactAlarmButton).forEach(::spaceLiveAction)
+        listOf(promotedSettingsButton, exactAlarmButton, notificationSettingsButton, testLiveButton).forEach(::spaceLiveAction)
         (examEnabled.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
@@ -320,6 +330,15 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         updateLiveCapability()
         promotedSettingsButton.setOnClickListener {
             LiveNotificationManager.openPromotedNotificationSettings(context)
+        }
+        testLiveButton.setOnClickListener { onNotificationTest?.invoke(true) }
+        notificationSettingsButton.setOnClickListener {
+            runCatching {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "请在系统应用设置中打开五邑课表的通知", android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
         exactAlarmButton.setOnClickListener {
             if (android.os.Build.VERSION.SDK_INT >= 31) {
@@ -856,6 +875,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
             if (exactAllowed) "" else "\n未开启准点提醒权限，系统可能延迟触发。"
         exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
+        notificationSettingsButton.visibility = if (LiveNotificationManager.notificationsBlocked(context))
+            View.VISIBLE else View.GONE
         promotedSettingsButton.visibility = if (
             LiveNotificationManager.supportsLiveUpdates() &&
             !LiveNotificationManager.canPostPromotedNotifications(context) &&
