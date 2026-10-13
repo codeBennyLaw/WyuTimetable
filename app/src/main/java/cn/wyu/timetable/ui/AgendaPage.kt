@@ -549,7 +549,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val actualToday = LocalDate.now(zone)
         val sameWeek = day.minusDays((day.dayOfWeek.value - 1).toLong()) ==
             actualToday.minusDays((actualToday.dayOfWeek.value - 1).toLong())
-        weekTitle.text = week?.let { "第 $it 周" + if (sameWeek) "" else "（非本周）" } ?: "非教学周"
+        val weekday = day.format(DateTimeFormatter.ofPattern("E", Locale.CHINA))
+        weekTitle.text = week?.let { "第 $it 周 $weekday" + if (sameWeek) "" else "（非本周）" }
+            ?: "非教学周 $weekday"
         dateTitle.text = day.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()

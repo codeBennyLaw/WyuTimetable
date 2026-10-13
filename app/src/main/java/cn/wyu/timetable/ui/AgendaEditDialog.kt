@@ -47,43 +47,55 @@ object AgendaEditDialog {
         var start = existing?.startTime ?: "09:00"
         var end = existing?.endTime ?: "10:00"
         var selectedTags = existing?.tags.orEmpty()
+        val times = LinearLayout(activity)
         fun timeField(caption: String, value: String): TextView {
-            label(caption)
-            return TextView(activity).apply {
+            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(TextView(activity).apply {
+                text = caption; textSize = 13f; setTextColor(activity.getColor(R.color.on_surface_muted))
+                setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
+            })
+            val button = TextView(activity).apply {
                 minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
                 textSize = 15f; setTextColor(activity.getColor(R.color.accent))
                 setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
                 setBackgroundResource(R.drawable.glass_button); text = value
                 contentDescription = "选择$caption"
-            }.also(form::addView)
+            }
+            column.addView(button, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            times.addView(column, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (times.childCount > 0) marginStart = Glass.dp(activity, 8)
+            })
+            return button
         }
         val startButton = timeField("开始时间", start)
         val endButton = timeField("结束时间", end)
+        form.addView(times)
         val place = field("地点（可选）", existing?.location.orEmpty())
         val tagsButton = TextView(activity).apply {
             minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
-            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+            textSize = 13f; setTextColor(activity.getColor(R.color.accent))
+            setPadding(Glass.dp(activity, 8), Glass.dp(activity, 4), Glass.dp(activity, 8), Glass.dp(activity, 4))
             setBackgroundResource(R.drawable.glass_row)
             contentDescription = "选择标签"
         }
         label("标签")
-        val tagChips = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val tagChips = TagFlowLayout(activity)
         form.addView(tagChips)
         tagsButton.text = "＋  选择标签"
-        form.addView(tagsButton)
         fun refreshTags() {
             tagChips.removeAllViews()
+            tagChips.addView(tagsButton)
             selectedTags.forEach { tag ->
                 val chip = LinearLayout(activity).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     background = tagSurface(activity.getColor(R.color.accent), activity)
                 }
                 chip.addView(TextView(activity).apply {
-                    text = tag; textSize = 14f
+                    text = tag; textSize = 13f
                     maxWidth = (activity.resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(activity, 100)
                     setTextColor(activity.getColor(R.color.accent))
-                    setPadding(Glass.dp(activity, 12), 0, 0, 0)
+                    setPadding(Glass.dp(activity, 8), 0, 0, 0)
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 chip.addView(TextView(activity).apply {
                     text = "×"; textSize = 20f; gravity = Gravity.CENTER
@@ -95,10 +107,7 @@ object AgendaEditDialog {
                         selectedTags = selectedTags.filterNot { it == tag }; refreshTags()
                     }
                 }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
-                tagChips.addView(chip, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = Glass.dp(activity, 4)
-                })
+                tagChips.addView(chip)
             }
         }
         refreshTags()
