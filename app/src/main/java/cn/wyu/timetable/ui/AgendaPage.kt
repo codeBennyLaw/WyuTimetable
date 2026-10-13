@@ -456,6 +456,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         pager.jumpTo(date)
     }
 
+    /** 页面进入前准备目标日期，页面滑入时就展示正确的日程。 */
+    fun prepareDate(date: LocalDate) {
+        pager.stop()
+        day = date
+        panes[1].scroll.scrollTo(0, 0)
+        render()
+    }
+
     private fun showTodayButton(show: Boolean) {
         if (show != fabShown) {
             addHolder.animate().cancel()
@@ -617,8 +625,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val previousRows = pane.renderedRows
         val addedIds = rows.mapNotNull { it.manualId }.toSet() - previousRows.mapNotNull { it.manualId }.toSet()
         val removedIds = previousRows.mapNotNull { it.manualId }.toSet() - rows.mapNotNull { it.manualId }.toSet()
-        val motion = if (pane.renderedDate == selected && selected == day && list.isLaidOut && isAttachedToWindow &&
-            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty())) {
+        val previousNames = previousRows.map(::eventTransitionName)
+        val names = rows.map(::eventTransitionName)
+        val reordered = previousNames != names && previousNames.toSet() == names.toSet()
+        // 缓存页面刚重新挂载时会请求布局，但旧行尺寸仍可用于过渡快照。
+        val motion = if (pane.renderedDate == selected && selected == day && list.width > 0 && list.height > 0 && isAttachedToWindow &&
+            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty() || reordered)) {
             pane.motion.capture(rows.map(::eventTransitionName).toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
@@ -714,7 +726,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
             })
         }
-        motion?.let(pane.motion::play)
+        motion?.let { pane.motion.play(it, reordered = reordered) }
     }
 
     fun retheme(fraction: Float, fromNight: Boolean, toNight: Boolean) {
