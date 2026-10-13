@@ -149,7 +149,8 @@ class SyncEngine {
             listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
                 row.dayOfWeek.toString(), row.periodStart.toString(), row.periodEnd.toString(),
                 row.periodsCsv(), row.name, row.teacher, row.location, row.date,
-                row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod)
+                row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod,
+                row.isAttendanceExempt.toString())
         }.sortedBy { it.joinToString("\u0001") }
 
     private fun run(code: String, label: String, replaceLocal: Boolean,
@@ -177,7 +178,8 @@ class SyncEngine {
             val previous = saved[key]
             course.copy(courseType = course.courseType.ifBlank { previous?.courseType.orEmpty() },
                 assessmentMethod = course.assessmentMethod.ifBlank { previous?.assessmentMethod.orEmpty() },
-                isRetake = course.isRetake || previous?.isRetake == true)
+                isRetake = course.isRetake || previous?.isRetake == true,
+                isAttendanceExempt = course.isAttendanceExempt ?: previous?.isAttendanceExempt)
         }
         AppCore.db.withTransaction { _ ->
             seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
@@ -255,6 +257,7 @@ class SyncEngine {
                     name = course.name, courseType = course.courseType,
                     courseSequence = course.sequenceForWeek(week), isRetake = course.isRetake,
                     assessmentMethod = course.assessmentMethod,
+                    isAttendanceExempt = course.isAttendanceExempt,
                     teacher = course.teacher, location = course.location,
                     date = date, startTime = course.startTime, endTime = course.endTime,
                     raw = course.raw, identityKey = identity, contentHash = hash

@@ -126,7 +126,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
         decodeSemesterBody(response.body, semesterCode)
     }
 
-    /** 信息查询 → 上课任务：选中方式（重修报名）、课程大类及考核方式。 */
+    /** 信息查询 → 上课任务：选中方式（重修报名）、免听状态、课程大类及考核方式。 */
     fun fetchTaskMetadata(semesterCode: String): Map<Pair<String, String>, TaskMetadata> {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
         val find = "$base/new/student/xskcrw/find.page"

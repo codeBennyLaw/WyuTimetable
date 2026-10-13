@@ -521,12 +521,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val week = teachingWeeks.values.firstNotNullOfOrNull {
             cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
         }
-        val actualToday = LocalDate.now(zone)
-        val sameWeek = day.minusDays((day.dayOfWeek.value - 1).toLong()) ==
-            actualToday.minusDays((actualToday.dayOfWeek.value - 1).toLong())
         val weekday = day.format(DateTimeFormatter.ofPattern("E", Locale.CHINA))
-        weekTitle.text = week?.let { "第 $it 周 $weekday" + if (sameWeek) "" else "（非本周）" }
-            ?: "非教学周 $weekday"
+        weekTitle.text = week?.let { "第 $it 周 $weekday" } ?: "非教学周 $weekday"
         dateTitle.text = day.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
@@ -688,21 +684,19 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 }
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
-                val meta = LinearLayout(context).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    isBaselineAligned = false
-                }
+                val meta = TagFlowLayout(context)
                 meta.addView(text(14, tone).apply {
                     text = "$start-$end"
                     includeFontPadding = false
-                }, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                    minHeight = Glass.dp(context, 22)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setSingleLine()
+                })
                 val usedTones = mutableSetOf<Int>()
                 event.labels.forEach { label ->
                     val capsule = badge(label, usedTones)
                     usedTones.add((capsule.tag as BadgeTone).color)
-                    meta.addView(capsule, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = Glass.dp(context, 5)
-                    })
+                    meta.addView(capsule)
                 }
                 entry.addView(meta)
                 entry.addView(text(17, R.color.on_surface).apply {

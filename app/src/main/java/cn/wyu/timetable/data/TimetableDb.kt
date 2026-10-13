@@ -9,7 +9,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 7
+        const val DATABASE_VERSION = 8
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -26,6 +26,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
                 course_type TEXT NOT NULL DEFAULT '',
                 course_sequence TEXT NOT NULL DEFAULT '',
                 is_retake INTEGER NOT NULL DEFAULT 0,
+                is_attendance_exempt INTEGER,
                 assessment_method TEXT NOT NULL DEFAULT '',
                 teacher TEXT NOT NULL DEFAULT '',
                 location TEXT NOT NULL DEFAULT '',
@@ -121,6 +122,7 @@ class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, n
         if (oldVersion < 6) createAgendaTasks(db)
         // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
         if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
+        if (oldVersion < 8) db.execSQL("ALTER TABLE courses ADD COLUMN is_attendance_exempt INTEGER")
     }
 
     private fun createAgendaTasks(db: SQLiteDatabase) {

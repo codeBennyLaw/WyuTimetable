@@ -15,7 +15,8 @@ internal object AgendaBadge {
         "已缓考" to R.color.course_6, "补考" to R.color.course_7,
         "日程" to R.color.course_9, "课程" to R.color.accent,
         "线上" to R.color.course_2, "实验" to R.color.course_3,
-        "调课" to R.color.course_4, "重修" to R.color.course_5
+        "调课" to R.color.course_4, "重修" to R.color.course_5,
+        "免听" to R.color.course_8
     )
 
     fun tone(label: String, used: Set<Int> = emptySet()): Int =
@@ -36,6 +37,9 @@ internal object AgendaBadge {
 
     fun label(context: Context, value: String, color: Int) = TextView(context).apply {
         text = value; textSize = 11f
+        setSingleLine()
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        contentDescription = value
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
         includeFontPadding = false
