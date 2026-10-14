@@ -135,6 +135,7 @@ object GlassDialog {
                 text = label
                 textSize = 15f
                 gravity = Gravity.CENTER
+                minHeight = Glass.dp(context, 48)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(Glass.dp(context, 18), Glass.dp(context, 11), Glass.dp(context, 18), Glass.dp(context, 11))
                 setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
@@ -161,12 +162,31 @@ object GlassDialog {
     // 窗口铺满屏幕，保证采样坐标与 Activity 对齐。
 
         fun adapt() {
-    // 按内容列测量弹窗，避免使用玻璃视图的规格尺寸。
+            // 先按自然高度测量，长日志不能在此时耗尽底部按钮的测量空间。
             column.measure(
                 View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val width = column.measuredWidth.coerceIn(minWidth.coerceAtMost(maxWidth), maxWidth)
+            scroller?.let { view ->
+                column.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                // 标题、消息、按钮及间距保持完整，滚动正文只使用剩余高度。
+                val fixedHeight = column.measuredHeight - view.measuredHeight
+                val naturalContentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop + view.paddingBottom
+                val desired = minOf(naturalContentHeight,
+                    (metrics.heightPixels * MAX_CONTENT_RATIO).toInt(),
+                    (maxHeight - fixedHeight).coerceAtLeast(0))
+                if (view.layoutParams.height != desired) {
+                    view.layoutParams = view.layoutParams.apply { height = desired }
+                }
+            }
+            column.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST)
             )
-            val width = column.measuredWidth.coerceIn(minWidth, maxWidth)
             val height = column.measuredHeight.coerceAtMost(maxHeight)
             val params = glass.layoutParams as? FrameLayout.LayoutParams ?: return
             if (params.width != width || params.height != height) {
@@ -237,31 +257,9 @@ object GlassDialog {
             realtimeRender = renderer
             renderHandler.post(renderer)
         }
-    // 长列表限制高度并允许滚动。
-        scroller?.let { view ->
-            contentView?.post {
-                val cap = (metrics.heightPixels * MAX_CONTENT_RATIO).toInt()
-                val desired = minOf(contentView.measuredHeight, cap)
-                val params = view.layoutParams as? LinearLayout.LayoutParams ?: return@post
-                if (desired > 0 && params.height != desired) {
-                    params.height = desired
-                    view.layoutParams = params
-                    view.requestLayout()
-                    adapt()
-                }
-            }
-        }
+        contentView?.post { if (dialog.isShowing) adapt() }
         contentView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (dialog.isShowing) {
-                scroller?.let { view ->
-                    val desired = minOf(contentView.measuredHeight,
-                        (metrics.heightPixels * MAX_CONTENT_RATIO).toInt())
-                    if (desired > 0 && view.layoutParams.height != desired) {
-                        view.layoutParams = view.layoutParams.apply { height = desired }
-                    }
-                }
-                adapt()
-            }
+            if (dialog.isShowing) adapt()
         }
     // 弹窗放大进入，背景保持不动。
         glass.alpha = 0f
