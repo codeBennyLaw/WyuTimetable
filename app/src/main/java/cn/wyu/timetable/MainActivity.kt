@@ -91,8 +91,8 @@ class MainActivity : AppCompatActivity() {
         scheduleLiveRefresh()
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized) {
-                timetablePage?.takeIf { it.parent === content }?.refresh()
-                agendaPage?.takeIf { it.parent === content }?.refresh()
+                timetablePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
+                agendaPage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
             }
         }
         if (!refreshQueued.compareAndSet(false, true)) return
@@ -487,13 +487,12 @@ class MainActivity : AppCompatActivity() {
         pageTransition?.cancel()
         pageTransition = null
         if (page is AgendaPage && agendaDate != null) {
-            if (page.parent === content) page.jumpToDate(agendaDate)
+            if (from == target && page.parent === content) page.jumpToDate(agendaDate)
             else page.prepareDate(agendaDate)
         }
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            if (from != target && page === cachedTimetable) cachedTimetable?.refresh()
         }
         // 快速连点时统一恢复缓存页面，避免留下半透明页面。
         for (index in 0 until content.childCount) {
@@ -503,11 +502,14 @@ class MainActivity : AppCompatActivity() {
                 translationX = 0f; translationZ = 0f; isEnabled = true
             }
         }
-        // 旧页立刻离开视图树；透明页面淡入会把旧页透出来，掉帧时尤其明显。
+        // 页面保留挂载，避免往返切换时重建玻璃渲染器和布局；隐藏页不参与绘制。
         for (index in content.childCount - 1 downTo 0) {
             val child = content.getChildAt(index)
-            if (child !== page) content.removeView(child)
+            child.visibility = if (child === page) View.VISIBLE else View.GONE
         }
+        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume() else agendaPage?.onHostHidden()
+        if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
+        if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         content.bringChildToFront(page)
         if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
@@ -579,9 +581,9 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     statusBarScrim.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
-                    timetablePage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
-                    agendaPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
-                    settingsPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
+                    timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    agendaPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                     updateProgress.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
