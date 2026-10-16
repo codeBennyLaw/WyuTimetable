@@ -184,6 +184,7 @@ class UpdateFlowTest {
             val rim = cn.wyu.timetable.ui.Glass.dp(context, 14).toFloat()
             assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
             assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
+            assertEquals(0f, config.BLUR_RADIUS, 0f)
             val down = android.os.SystemClock.uptimeMillis()
             val x = dock.width * 0.82f
             val y = dock.height / 2f
@@ -202,7 +203,7 @@ class UpdateFlowTest {
             dock.retheme(1f, false, true)
             assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
             assertEquals(0.84f, config.SURFACE_ALPHA, 0.0001f)
-            assertTrue(config.BLUR_RADIUS <= 0.02f)
+            assertEquals(0f, config.BLUR_RADIUS, 0f)
             dock.retheme(1f, true, cn.wyu.timetable.ui.Glass.isNight(context))
         }
     }

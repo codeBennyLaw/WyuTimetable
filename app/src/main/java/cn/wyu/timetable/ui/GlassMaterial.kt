@@ -129,6 +129,7 @@ object GlassMaterial {
     /** 与 Dock 共用颜色和透明度，按钮采样空白处使用主题底色。 */
     fun applyDockButton(view: LiquidGlassView, context: Context) {
         applyInteractive(view, Tier.BASE, context, cornerDp = 30)
+        view.setBlurRadius(0f)
         view.background = null
         view.elevation = 0f
         view.foreground = LensReflection(context.resources.displayMetrics.density)
@@ -182,13 +183,23 @@ object GlassMaterial {
         }
     }
 
-    /** 围绕固定中心做阻尼拉伸，不改变布局位置。 */
+    /** 同一浮动平面内的位移和形变，可交给多层组件共同应用。 */
+    data class PullFrame(
+        val offsetX: Float = 0f,
+        val offsetY: Float = 0f,
+        val scaleX: Float = 1f,
+        val scaleY: Float = 1f
+    )
+
+    /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
     class AnchoredPull(
         private val view: View,
         private val maxStretch: Float = 0.22f,
         private val pressSwell: Float = 0.07f,
         damping: Float = 0.42f,
-        private val kickVelocity: Float = 0f
+        private val kickVelocity: Float = 0f,
+        private val maxDragDp: Float = 0f,
+        private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
         private var x = 0f
@@ -253,6 +264,27 @@ object GlassMaterial {
 
         private fun render() {
             val magnitude = hypot(x, y)
+            if (maxDragDp > 0f) {
+                // 光学表面和内容整体跟手，不引入剪切或透视，避免两端翘动。
+                val bounded = magnitude.coerceAtMost(1.1f)
+                val nx = if (magnitude > 0.001f) x / magnitude else 0f
+                val ny = if (magnitude > 0.001f) y / magnitude else 0f
+                val stretch = bounded * maxStretch
+                val base = 1f + swell.coerceIn(-0.06f, 0.14f) - stretch * 0.28f
+                val frame = PullFrame(
+                    nx * bounded * maxDragDp * density,
+                    ny * bounded * maxDragDp * density,
+                    base + stretch * nx * nx + abs(travel) * 0.25f,
+                    base + stretch * ny * ny - abs(travel) * 0.08f
+                )
+                if (onFrame != null) onFrame.invoke(frame) else {
+                    view.translationX = frame.offsetX
+                    view.translationY = frame.offsetY
+                    view.scaleX = frame.scaleX
+                    view.scaleY = frame.scaleY
+                }
+                return
+            }
             val amount = magnitude.coerceAtMost(1.15f) * maxStretch
             val nx = if (magnitude > 0.001f) x / magnitude else 0f
             val ny = if (magnitude > 0.001f) y / magnitude else 0f

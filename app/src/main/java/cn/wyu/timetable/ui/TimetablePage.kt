@@ -166,11 +166,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true }
     )
-    // 和底栏胶囊使用同一套液滴参数，长按松手会有明显的 DuangDuang 回弹。
+    // 和底栏液滴一样，整体轻微跟手并柔和回弹。
     private val fabPull by lazy {
         GlassMaterial.AnchoredPull(
-            fab, maxStretch = 0.44f, pressSwell = 0.24f,
-            damping = 0.22f, kickVelocity = 0.90f
+            fab, maxStretch = 0.06f, pressSwell = 0.085f,
+            damping = 0.58f, maxDragDp = 6f
         )
     }
 
@@ -233,9 +233,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
         visibility = GONE
-        clipChildren = true
-        clipToPadding = true
-        Glass.clipToRoundedSurface(this, 30)
+        clipChildren = false
+        clipToPadding = false
         alpha = 0f
     }
     private val fab: android.view.ViewGroup = Glass.dockButton(context)
