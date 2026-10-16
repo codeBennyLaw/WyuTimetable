@@ -50,7 +50,8 @@ object GlassDialog {
         dismissOnPositive: Boolean = true,
         dismissOnBack: Boolean = true,
         positiveColor: Int? = null,
-        dismissOnNeutral: Boolean = true
+        dismissOnNeutral: Boolean = true,
+        onDismissed: (() -> Unit)? = null
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -221,6 +222,7 @@ object GlassDialog {
             realtimeRender?.let(renderHandler::removeCallbacks)
             realtimeRender = null
             openDialogs.removeAll { it.get() == null || it.get() === dialog }
+            onDismissed?.invoke()
         }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)

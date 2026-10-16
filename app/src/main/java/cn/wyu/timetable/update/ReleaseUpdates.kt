@@ -135,8 +135,8 @@ object ReleaseUpdates {
     fun download(context: Context, update: Update, onProgress: (Int) -> Unit): File {
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, releaseApkName(update.version))
-        val part = File(dir, "app-release.part.apk")
-        part.delete()
+        // 取消后立即重试时，旧连接可能仍在退出，临时文件必须互相隔离。
+        val part = File.createTempFile("app-release-", ".part.apk", dir)
         try {
             val response = request("$API/releases/assets/${update.assetId}", "application/octet-stream")
             try {
@@ -167,6 +167,7 @@ object ReleaseUpdates {
             val versionCode = if (Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
             if (info?.packageName != context.packageName || versionCode == null ||
                 versionCode <= BuildConfig.VERSION_CODE) error("安装包版本或包名不符")
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             target.delete()
             if (!part.renameTo(target)) error("保存安装包失败")
             return target

@@ -58,6 +58,11 @@ public class LiquidGlass extends FrameLayout {
     private ViewGroup target;
     private boolean listenerAdded = false;
     private final Config config;
+    private float outlineRadius = Float.NaN;
+    private final RectF clipRect = new RectF();
+    private final Path clipPath = new Path();
+    private int clipWidth = -1, clipHeight = -1;
+    private float clipRadius = Float.NaN;
 
     private static class PreDrawListener implements ViewTreeObserver.OnPreDrawListener {
         private final WeakReference<LiquidGlass> liquidGlassRef;
@@ -69,7 +74,8 @@ public class LiquidGlass extends FrameLayout {
         @Override
         public boolean onPreDraw() {
             LiquidGlass liquidGlass = liquidGlassRef.get();
-            if (liquidGlass != null && liquidGlass.impl != null) {
+            if (liquidGlass != null && liquidGlass.impl != null && liquidGlass.isShown()
+                    && liquidGlass.getWindowVisibility() == VISIBLE) {
                 try {
                     liquidGlass.impl.onPreDraw();
                 } catch (Throwable error) {
@@ -98,13 +104,14 @@ public class LiquidGlass extends FrameLayout {
 
     public LiquidGlass(Context c, Config config) {
         super(c);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         this.config = config;
         init();
     }
 
     public void init(ViewGroup target) {
+        if (this.target == target && impl != null) return;
         if (this.target != null) removePreDrawListener();
+        if (impl != null) { impl.dispose(); impl = null; }
 
         this.target = target;
 
@@ -138,7 +145,8 @@ public class LiquidGlass extends FrameLayout {
 
     private void init() {
         setWillNotDraw(false);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
+        // The window is hardware accelerated and the effect has its own
+        // RenderNode. An extra view layer would rasterize the live surface again.
         updateOutlineProvider();
     }
 
@@ -146,11 +154,14 @@ public class LiquidGlass extends FrameLayout {
     protected void onDraw(@NonNull Canvas canvas) {
         if (impl != null) {
             try {
-                RectF rect = new RectF(0, 0, getWidth(), getHeight());
-                Path clip = new Path();
-                clip.addRoundRect(rect, config.CORNER_RADIUS_PX, config.CORNER_RADIUS_PX, Path.Direction.CW);
+                if (clipWidth != getWidth() || clipHeight != getHeight() || clipRadius != config.CORNER_RADIUS_PX) {
+                    clipWidth = getWidth(); clipHeight = getHeight(); clipRadius = config.CORNER_RADIUS_PX;
+                    clipRect.set(0, 0, clipWidth, clipHeight);
+                    clipPath.rewind();
+                    clipPath.addRoundRect(clipRect, clipRadius, clipRadius, Path.Direction.CW);
+                }
                 int save = canvas.save();
-                canvas.clipPath(clip);
+                canvas.clipPath(clipPath);
                 impl.draw(canvas);
                 canvas.restoreToCount(save);
             } catch (Throwable error) {
@@ -160,18 +171,15 @@ public class LiquidGlass extends FrameLayout {
     }
 
     public void updateParameters() {
-        if (impl != null) {
-            try {
-                impl.onPreDraw();
-                invalidate();
-            } catch (Throwable error) {
-                failSoft();
-            }
-        }
+        // Setters can change several uniforms in one animation frame. Sample
+        // once in pre-draw after all parameters and page positions are final.
+        invalidate();
         updateOutlineProvider();
     }
 
     private void updateOutlineProvider() {
+        if (outlineRadius == config.CORNER_RADIUS_PX) return;
+        outlineRadius = config.CORNER_RADIUS_PX;
         if (config.CORNER_RADIUS_PX > 0) {
             setOutlineProvider(new RoundRectOutlineProvider(config.CORNER_RADIUS_PX));
             setClipToOutline(true);
@@ -191,19 +199,21 @@ public class LiquidGlass extends FrameLayout {
                 failSoft();
             }
         }
+        outlineRadius = Float.NaN;
         updateOutlineProvider();
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        addPreDrawListener();
+        if (impl == null && target != null) init(target);
+        else addPreDrawListener();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         removePreDrawListener();
-        if (impl != null) impl.dispose();
+        if (impl != null) { impl.dispose(); impl = null; }
         super.onDetachedFromWindow();
     }
 
