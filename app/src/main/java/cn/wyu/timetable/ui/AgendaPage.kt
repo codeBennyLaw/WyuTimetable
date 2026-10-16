@@ -269,8 +269,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
         private fun settle(delta: Int, selected: LocalDate?) {
             animator?.cancel()
-            if (delta != 0) setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            else setLayerType(View.LAYER_TYPE_NONE, null)
+            // 平移页面的 RenderNode；整段分页器每帧都在变化，无需额外栅格化为纹理。
             val destination = -delta * width.toFloat()
             animator = ValueAnimator.ofFloat(offset, destination).apply {
                 duration = if (delta == 0) 280L else 320L
@@ -294,7 +293,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             render()
                         } else if (contentDirty) render()
                         positionPages()
-                        setLayerType(View.LAYER_TYPE_NONE, null)
                         animator = null
                     }
                 })
@@ -304,7 +302,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
         fun stop() {
             animator?.cancel(); animator = null; target = null; offset = 0f
-            setLayerType(View.LAYER_TYPE_NONE, null)
             positionPages()
         }
         fun isMoving() = animator?.isRunning == true || dragging
@@ -405,7 +402,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         eventsByDate = byDate
                         contentDirty = true
                         // 保留手势中的页面内容，数据到达后在过渡结束时统一刷新。
-                        if (!pager.isMoving()) render()
+                        if (isShown && !pager.isMoving()) render()
                     }
                 }
             }
@@ -777,6 +774,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
-    fun onHostResume() { if (isAttachedToWindow && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
+    fun onHostResume() { if (isAttachedToWindow && isShown && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
+    fun onHostHidden() {
+        onHostPause()
+        addHolder.animate().cancel()
+        pager.stop()
+        panes.forEach { it.motion.finish() }
+    }
 }

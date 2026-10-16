@@ -18,8 +18,9 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "2.9.2"
+        versionCode = 42
+        versionName = "2.10.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // 调试和发布共用签名，便于直接覆盖安装。
@@ -75,6 +76,8 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation("androidx.core:core-ktx:1.15.0")

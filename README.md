@@ -18,7 +18,7 @@
 | 上下课提醒和实时通知 | [`ReminderScheduler.kt`](app/src/main/java/cn/wyu/timetable/ReminderScheduler.kt)、[`CourseReminderReceiver.kt`](app/src/main/java/cn/wyu/timetable/CourseReminderReceiver.kt)、[`reminder/LiveNotificationManager.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationManager.kt)、[`reminder/LiveNotificationWindow.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationWindow.kt)、[`reminder/LiveTickReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveTickReceiver.kt)、[`reminder/LiveDismissReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveDismissReceiver.kt) | 提醒闹钟、课前/课中通知、倒计时窗口、边界刷新和划掉后的处理；提醒开关在 [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)。通知会请求系统 Live Updates，是否显示为胶囊由系统决定。 |
 | 桌面组件 | [`widget/WeekWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/WeekWidgetProvider.kt)、[`widget/UpcomingWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/UpcomingWidgetProvider.kt)、[`widget/WidgetData.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetData.kt)、[`widget/WidgetUpdater.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | 本周课表和近期日程组件；数据改变后的统一更新从 `MainActivity.scheduleWidgetRefresh()` 触发。 |
 | 液态玻璃与界面动效 | [`liquidglass/`](liquidglass/)、[`ui/GlassMaterial.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassMaterial.kt)、[`ui/BottomPillBar.kt`](app/src/main/java/cn/wyu/timetable/ui/BottomPillBar.kt)、[`ui/GlassDropletMotion.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassDropletMotion.kt) | 玻璃材质、底栏液滴和“本周”按钮的按压/回弹；页面切换动画在 `MainActivity`。 |
-| 检查更新 | [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)、[`ui/UpdatePrompt.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdatePrompt.kt)、[`update/ReleaseUpdates.kt`](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) | 设置页手动检查；发现新版时显示版本和发布时间，下载后校验安装包。 |
+| 检查更新 | [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)、[`ui/UpdatePrompt.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdatePrompt.kt)、[`ui/UpdateProgressOverlay.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdateProgressOverlay.kt)、[`update/UpdateDownloadService.kt`](app/src/main/java/cn/wyu/timetable/update/UpdateDownloadService.kt)、[`update/ReleaseUpdates.kt`](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) | 设置页手动检查；点击下载后关闭弹窗，后台下载并在底栏上方以低模糊的实时液态玻璃浮窗显示精简进度，校验完成后进入系统安装。切页和暂时离开应用不打断下载，安装权限允许后继续安装。 |
 
 ## 开发时遇到的几个问题
 
@@ -26,8 +26,9 @@
 - **整学期同步慢，课程详情又不全。** `AcademicApiClient.fetchSemesterBulk()` 批量取课表；`SyncEngine` 先落库展示基本安排，再从上课任务补重修状态，并结合培养方案、成绩信息尽量补齐课程大类和考核方式。接口没给出的字段不会凭空补。`SyncMerger` 留住手动加课、编辑和删除记录，同步时不把这些操作冲掉；课表内容无变化时也避免多余的列表刷新。
 - **切换冲突课，别的课也换颜色。** 冲突选择交给 `SemesterConflictProjection` 和 `TimetableRepository` 管，`CourseColorSlots.assign()` 保留已分配的颜色，新出现的课程再找空槽。这样换掉冲突位置的一门课，不会让周围卡片一起重新上色。
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
+- **Android 16 有实时通知能力，却只收到普通通知。** `LiveUpdatePlatform` 按实际接口和系统资格检查适配初版及后续提升规则，不再仅用 16.1 的请求方法判断支持情况。普通倒计时使用系统文字和进度条布局；设置页会区分通知总开关与渠道关闭，并可发送 30 秒测试倒计时。厂商原子岛、超级岛仍取决于系统支持及厂商准入。
 - **改完课程，桌面组件还是旧内容。** 数据变化经 `MainActivity.scheduleDataRefresh()` 分发给课表、提醒和组件；组件由 `WidgetUpdater.updateAll()` 统一刷新，避免只更新应用内卡片。
-- **打开页面和切换日期时不够顺滑。** 启动先预读首屏课表，课表首屏完成后再准备日程；日程切换复用相邻页面，数据变化在滑动结束后统一重绘；设置和学期统计也合并了重复的本地读取。全部刷新时，培养方案响应在同一轮同步中复用，但每个学期仍单独解析。
+- **打开页面和切换日期时不够顺滑。** 启动先预读首屏课表，课表首屏完成后再准备日程；标签页保留已挂载的页面及玻璃渲染器，隐藏页暂停计时和采样。玻璃参数集中到每帧绘制前更新，复用圆角路径及课程文字排版，去除效果节点外重复的纹理缓存层，保留完整实时折射、色散、模糊和液滴动效。日程切换复用相邻页面，数据变化在滑动结束后统一重绘；设置和学期统计也合并了重复的本地读取。全部刷新时，培养方案响应在同一轮同步中复用，但每个学期仍单独解析。
 - **自建日程容易因误触丢失输入。** 新增和编辑日程使用项目玻璃弹窗；点击外部或按返回键不会直接关闭表单，必须使用“保存”或“取消”。
 
 ## 构建

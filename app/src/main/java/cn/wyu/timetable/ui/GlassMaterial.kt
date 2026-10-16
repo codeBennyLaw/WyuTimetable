@@ -135,6 +135,30 @@ object GlassMaterial {
         view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
     }
 
+    /** 下载浮窗沿用 Dock 液滴的折射和色散，仅增加轻微模糊。 */
+    fun applyUpdateProgress(view: LiquidGlassView, context: Context) {
+        applyInteractive(view, Tier.ACCENT, context, cornerDp = 24)
+        applyDockDropletRefraction(view, context)
+        view.setBlurRadius(1.6f)
+        view.background = null
+        view.foreground = LensReflection(context.resources.displayMetrics.density)
+        view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
+    }
+
+    /** Dock 液滴与进度浮窗共用更宽的折射边，拖动时在该强度上继续增强。 */
+    fun applyDockDropletRefraction(view: LiquidGlassView, context: Context, speedDpPerSecond: Float = 0f) {
+        val boost = (speedDpPerSecond / 2600f).coerceIn(0f, 1f)
+        view.setRefractionHeight(Glass.dp(context, 14).toFloat())
+        view.setRefractionOffset(Glass.dp(context, 60 + (boost * 16).toInt()).toFloat())
+        view.setDispersion(0.44f + boost * 0.12f)
+    }
+
+    /** 提高折射层的占比，避免背景原图把折射稀释；着色仍保持清透。 */
+    fun rethemeDockDroplet(view: LiquidGlassView, nightFraction: Float) {
+        view.setTintAlpha(0.035f + 0.025f * nightFraction)
+        view.setSurfaceAlpha(0.78f + 0.06f * nightFraction)
+    }
+
     fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
         fraction: Float, startNight: Boolean, endNight: Boolean) {
         val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)

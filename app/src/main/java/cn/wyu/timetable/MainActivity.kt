@@ -30,6 +30,7 @@ import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
+import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var content: FrameLayout
     private lateinit var pill: BottomPillBar
     private lateinit var rootView: FrameLayout
+    private lateinit var updateProgress: UpdateProgressOverlay
     private lateinit var statusBarScrim: android.view.View
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
@@ -89,8 +91,8 @@ class MainActivity : AppCompatActivity() {
         scheduleLiveRefresh()
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized) {
-                timetablePage?.takeIf { it.parent === content }?.refresh()
-                agendaPage?.takeIf { it.parent === content }?.refresh()
+                timetablePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
+                agendaPage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
             }
         }
         if (!refreshQueued.compareAndSet(false, true)) return
@@ -256,11 +258,13 @@ class MainActivity : AppCompatActivity() {
         lockPortrait()
         agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
+        if (::updateProgress.isInitialized) updateProgress.resume()
         // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
         if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
     }
 
     override fun onPause() {
+        if (::updateProgress.isInitialized) updateProgress.pause()
         agendaPage?.onHostPause()
         super.onPause()
     }
@@ -348,11 +352,19 @@ class MainActivity : AppCompatActivity() {
         })
         // 液滴和文字作为兄弟层放在底栏上方，避免溢出被裁剪。
         pill.attachOverlays(root, Glass.dp(this, 14))
+        updateProgress = UpdateProgressOverlay(this)
+        root.addView(updateProgress, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM).apply {
+            leftMargin = Glass.dp(this@MainActivity, 24)
+            rightMargin = Glass.dp(this@MainActivity, 24)
+        })
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             content.setPadding(0, bars.top, 0, 0)
             statusBarScrim.updateLayoutParams<FrameLayout.LayoutParams> { height = bars.top }
             bottomInset = bars.bottom
+            updateProgress.align(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             val dockMargin = bottomInset + Glass.dp(this@MainActivity, 14)
             pill.updateLayoutParams<FrameLayout.LayoutParams> {
                 bottomMargin = dockMargin
@@ -368,6 +380,7 @@ class MainActivity : AppCompatActivity() {
         Glass.setScene(scene)
         // 底栏采样页面，液滴采样已绘制底栏，避免循环依赖。
         pill.bindContent(scene, dockScene)
+        updateProgress.bindContent(scene)
         pill.onTab = { show(it) }
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {
@@ -456,14 +469,10 @@ class MainActivity : AppCompatActivity() {
                                 this, android.Manifest.permission.POST_NOTIFICATIONS
                             ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                             notificationPermissionGranted = {
-                                if (!LiveNotificationManager.postDebugTest(this, live)) {
-                                    android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
-                                }
+                                sendNotificationTest(live)
                             }
                             notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                        } else if (!LiveNotificationManager.postDebugTest(this, live)) {
-                            android.widget.Toast.makeText(this, "通知未能发送", android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                        } else sendNotificationTest(live)
                     }
                     settingsPage = it
                 }
@@ -479,13 +488,12 @@ class MainActivity : AppCompatActivity() {
         pageTransition?.cancel()
         pageTransition = null
         if (page is AgendaPage && agendaDate != null) {
-            if (page.parent === content) page.jumpToDate(agendaDate)
+            if (from == target && page.parent === content) page.jumpToDate(agendaDate)
             else page.prepareDate(agendaDate)
         }
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-            if (from != target && page === cachedTimetable) cachedTimetable?.refresh()
         }
         // 快速连点时统一恢复缓存页面，避免留下半透明页面。
         for (index in 0 until content.childCount) {
@@ -495,11 +503,14 @@ class MainActivity : AppCompatActivity() {
                 translationX = 0f; translationZ = 0f; isEnabled = true
             }
         }
-        // 旧页立刻离开视图树；透明页面淡入会把旧页透出来，掉帧时尤其明显。
+        // 页面保留挂载，避免往返切换时重建玻璃渲染器和布局；隐藏页不参与绘制。
         for (index in content.childCount - 1 downTo 0) {
             val child = content.getChildAt(index)
-            if (child !== page) content.removeView(child)
+            child.visibility = if (child === page) View.VISIBLE else View.GONE
         }
+        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume() else agendaPage?.onHostHidden()
+        if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
+        if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         content.bringChildToFront(page)
         if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
             val direction = if (target.ordinal >= from.ordinal) 1 else -1
@@ -554,6 +565,7 @@ class MainActivity : AppCompatActivity() {
             content.setBackgroundColor(background)
             statusBarScrim.setBackgroundColor(background)
             configureSystemBars(targetNight)
+            updateProgress.retheme(1f, targetNight, targetNight)
             return
         }
         val startNight = displayedNight
@@ -570,10 +582,11 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     statusBarScrim.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
-                    timetablePage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
-                    agendaPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
-                    settingsPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
+                    timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    agendaPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
+                    updateProgress.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -657,6 +670,14 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         runCatching { unregisterReceiver(budgetReceiver) }
         super.onStop()
+    }
+
+    private fun sendNotificationTest(live: Boolean) {
+        val sent = LiveNotificationManager.postTest(this, live)
+        android.widget.Toast.makeText(this,
+            if (sent) "已发送测试通知，30 秒后自动关闭" else "通知未能发送，请检查系统通知设置",
+            android.widget.Toast.LENGTH_SHORT).show()
+        settingsPage?.postDelayed({ settingsPage?.refreshLiveCapability() }, 500L)
     }
 
     private fun rescheduleReminders() {

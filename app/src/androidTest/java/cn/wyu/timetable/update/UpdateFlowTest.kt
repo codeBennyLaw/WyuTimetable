@@ -1,0 +1,320 @@
+package cn.wyu.timetable.update
+
+import android.app.Dialog
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import android.widget.FrameLayout
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.GlassDialog
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.lang.ref.WeakReference
+
+/** 覆盖实际按钮、窗口关闭、服务生命周期和跨页进度恢复。 */
+@RunWith(AndroidJUnit4::class)
+class UpdateFlowTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private lateinit var activity: MainActivity
+    private val saved = mutableMapOf<String, String>()
+
+    @Before fun setUp() {
+        main {
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+                AppCore.prefs.putString(it, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString())
+            }
+            UpdateDownloads.cancel(context)
+            UpdateDownloads.dismiss(context)
+        }
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main { show(BottomPillBar.Tab.SETTINGS) }
+    }
+
+    @After fun tearDown() {
+        main {
+            dialog()?.dismiss()
+            UpdateDownloads.cancel(context)
+            UpdateDownloads.dismiss(context)
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+            activity.finish()
+        }
+    }
+
+    @Test fun noUpdateChoiceShowsCurrentVersionWithoutStartingDownload() {
+        clickCheck()
+        main { assertNotNull(text(dialog()!!.window!!.decorView, "模拟有更新")) }
+        clickDialog("模拟无更新")
+        await { dialog()?.window?.decorView?.let { text(it, "当前已是最新版本") } != null }
+        main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
+    }
+
+    @Test fun downloadingClosesPromptSurvivesPageAndBackgroundAndCanBeCancelled() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        main {
+            assertNull("进度不再使用模态窗口", dialog())
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            val overlay = field(activity, "updateProgress") as FrameLayout
+            val surface = field(overlay, "surface") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            assertEquals(overlay.width, surface.width)
+            assertEquals(overlay.height, surface.height)
+            assertTrue(overlay.height in cn.wyu.timetable.ui.Glass.dp(context, 48)..cn.wyu.timetable.ui.Glass.dp(context, 80))
+            assertSame(field(activity, "scene"), field(surface, "customSource"))
+            assertNull(surface.background)
+            val renderer = field(surface, "glass")!!
+            assertNotNull(field(renderer, "impl"))
+            val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
+            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat(), config.REFRACTION_OFFSET, 0f)
+            assertEquals(cn.wyu.timetable.ui.Glass.dp(context, 14).toFloat(), config.REFRACTION_HEIGHT, 0f)
+            assertEquals(1.6f, config.BLUR_RADIUS, 0f)
+            assertEquals(0.44f, config.DISPERSION, 0f)
+            assertTrue(config.SURFACE_ALPHA >= 0.78f)
+            show(BottomPillBar.Tab.TIMETABLE)
+            assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
+            activity.moveTaskToBack(true)
+        }
+        val previous = UpdateDownloads.state.progress
+        Thread.sleep(600L)
+        main { assertTrue(UpdateDownloads.state.progress > previous) }
+        context.startActivity(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        main { UpdateDownloads.cancel(context) }
+        Thread.sleep(350L)
+        main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
+    }
+
+    @Test fun repeatedStartReusesDownloadAndFinishesWithoutSavingApk() {
+        val directory = java.io.File(context.cacheDir, "updates")
+        val before = directory.list()?.toSet().orEmpty()
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        val selected = UpdateDownloads.state.update!!
+        main {
+            val previous = UpdateDownloads.state.progress
+            UpdateDownloads.start(context, selected)
+            assertEquals(previous, UpdateDownloads.state.progress)
+        }
+        await(9_000L) { UpdateDownloads.state.stage == UpdateDownloads.Stage.COMPLETE }
+        main {
+            assertEquals(100, UpdateDownloads.state.progress)
+            assertNull(UpdateDownloads.state.file)
+            assertNotNull(text(activity.window.decorView, "下载完成"))
+        }
+        assertEquals(before, directory.list()?.toSet().orEmpty())
+    }
+
+    @Test fun immediateRetryAndActivityRecreationKeepTheNewDownload() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        val selected = UpdateDownloads.state.update!!
+        main {
+            UpdateDownloads.cancel(context)
+            UpdateDownloads.start(context, selected)
+        }
+        await { UpdateDownloads.state.progress > 0 }
+        val old = activity
+        main { activity.recreate() }
+        await {
+            val resumed = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== old }
+            if (resumed != null) activity = resumed
+            resumed != null
+        }
+        main {
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
+        }
+    }
+
+    @Test fun tabSwitchKeepsPagesAndGlassAttachedAndPausesHiddenAgenda() {
+        main { show(BottomPillBar.Tab.AGENDA) }
+        Thread.sleep(350L)
+        main {
+            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.AgendaPage
+            val host = agenda.parent
+            val button = field(agenda, "addButton") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            val renderer = field(button, "glass")
+            assertNotNull(renderer)
+            assertTrue(button.isHardwareAccelerated)
+            val effect = field(renderer!!, "impl")!!
+            val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
+            val refraction = config.REFRACTION_OFFSET
+            val dispersion = config.DISPERSION
+            val blur = config.BLUR_RADIUS
+            assertTrue(config.REFRACTION_HEIGHT > 0f)
+            assertTrue(dispersion > 0f)
+            assertNotNull(field(effect, "liquidShader"))
+            show(BottomPillBar.Tab.SETTINGS)
+            assertTrue(agenda.isAttachedToWindow)
+            assertFalse(agenda.isShown)
+            assertEquals(false, field(agenda, "running"))
+            show(BottomPillBar.Tab.TIMETABLE)
+            show(BottomPillBar.Tab.AGENDA)
+            assertSame(host, agenda.parent)
+            assertSame(renderer, field(button, "glass"))
+            assertEquals(refraction, config.REFRACTION_OFFSET, 0f)
+            assertEquals(dispersion, config.DISPERSION, 0f)
+            assertEquals(blur, config.BLUR_RADIUS, 0f)
+            assertTrue(agenda.isShown)
+            assertEquals(true, field(agenda, "running"))
+        }
+    }
+
+    @Test fun dockDropletKeepsStrongRefractionAfterDragAndThemeChange() {
+        Thread.sleep(350L)
+        main {
+            val dock = field(activity, "pill") as BottomPillBar
+            val config = field(field(dock.capsule, "glass")!!, "config") as com.qmdeve.liquidglass.Config
+            val staticOffset = -cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat()
+            val rim = cn.wyu.timetable.ui.Glass.dp(context, 14).toFloat()
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
+            val down = android.os.SystemClock.uptimeMillis()
+            val x = dock.width * 0.82f
+            val y = dock.height / 2f
+            fun gesture(action: Int, delay: Long, atX: Float) {
+                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX, y, 0)
+                dock.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            gesture(android.view.MotionEvent.ACTION_DOWN, 0, x)
+            gesture(android.view.MotionEvent.ACTION_MOVE, 160, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertTrue(config.REFRACTION_OFFSET <= staticOffset)
+            gesture(android.view.MotionEvent.ACTION_UP, 260, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
+            dock.refreshMaterials()
+            dock.retheme(1f, false, true)
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(0.84f, config.SURFACE_ALPHA, 0.0001f)
+            assertTrue(config.BLUR_RADIUS <= 0.02f)
+            dock.retheme(1f, true, cn.wyu.timetable.ui.Glass.isNight(context))
+        }
+    }
+
+    @Test fun repeatedGlassParameterChangesSampleOnceAndHiddenSurfaceDoesNotSample() {
+        main {
+            val source = FrameLayout(activity)
+            val holder = FrameLayout(activity)
+            (activity.window.decorView as ViewGroup).addView(holder)
+            val renderer = com.qmdeve.liquidglass.LiquidGlass(activity, com.qmdeve.liquidglass.Config())
+            holder.addView(renderer)
+            renderer.init(source)
+            var captures = 0
+            val impl = renderer.javaClass.getDeclaredField("impl").apply { isAccessible = true }
+            (impl.get(renderer) as? com.qmdeve.liquidglass.impl.Impl)?.dispose()
+            impl.set(renderer, object : com.qmdeve.liquidglass.impl.Impl {
+                override fun onSizeChanged(w: Int, h: Int) = Unit
+                override fun draw(canvas: android.graphics.Canvas) = Unit
+                override fun onPreDraw() { captures++ }
+            })
+            repeat(30) { renderer.updateParameters() }
+            assertEquals(0, captures)
+            source.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(1, captures)
+            holder.visibility = View.GONE
+            source.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(1, captures)
+            (holder.parent as ViewGroup).removeView(holder)
+        }
+    }
+
+    @Test fun cachedCourseTextSurvivesRedrawAndUpdatesWithDataAndWidth() {
+        main {
+            val grid = cn.wyu.timetable.TimetableGridView(activity)
+            val courses = (1..7).flatMap { day -> (1..9 step 2).map { period ->
+                cn.wyu.timetable.Course(day, period, period + 1, "课程$day-$period SoftwareEngineering",
+                    "教师 Teacher", "北主楼101", sourceId = (day * 10 + period).toLong(),
+                    conflictGroup = "conflict:$day:$period", conflictCount = 2, isRetake = day == 1)
+            } }
+            fun measure(width: Int) {
+                grid.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                grid.layout(0, 0, grid.measuredWidth, grid.measuredHeight)
+            }
+            grid.setCourses(courses)
+            measure(1080)
+            val image = android.graphics.Bitmap.createBitmap(grid.width, grid.height, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(image)
+            grid.draw(canvas)
+            val before = image.copy(image.config!!, false)
+            val hits = field(grid, "cardHits") as List<*>
+            val layout = field(hits.first()!!, "text")!!
+            repeat(12) {
+                image.eraseColor(android.graphics.Color.TRANSPARENT)
+                grid.draw(canvas)
+                assertTrue("重复采样不应改变课程文字", image.sameAs(before))
+            }
+            assertSame(layout, field((field(grid, "cardHits") as List<*>).first()!!, "text"))
+            measure(900)
+            grid.draw(canvas)
+            assertNotSame(layout, field((field(grid, "cardHits") as List<*>).first()!!, "text"))
+            grid.setCourses(courses.map { it.copy(name = "新课程") })
+            grid.draw(canvas)
+            assertFalse(image.sameAs(before))
+            image.recycle(); before.recycle()
+        }
+    }
+
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(instance)
+
+    private fun available() {
+        clickCheck()
+        clickDialog("模拟有更新")
+        await { dialog()?.window?.decorView?.let { text(it, "发现新版本") } != null }
+    }
+
+    private fun clickCheck() = main { text(activity.window.decorView, "检查更新")!!.performClick() }
+
+    private fun clickDialog(label: String) {
+        main { assertTrue(text(dialog()!!.window!!.decorView, label)!!.performClick()) }
+        Thread.sleep(400L)
+    }
+
+    private fun show(tab: BottomPillBar.Tab) {
+        MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, java.time.LocalDate::class.java)
+            .apply { isAccessible = true }.invoke(activity, tab, null)
+    }
+
+    private fun dialog(): Dialog? {
+        @Suppress("UNCHECKED_CAST")
+        val list = GlassDialog::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }
+            .get(null) as List<WeakReference<Dialog>>
+        return list.lastOrNull { it.get()?.isShowing == true }?.get()
+    }
+
+    private fun text(view: View, value: String): TextView? {
+        if (view is TextView && view.text.toString() == value) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) text(view.getChildAt(i), value)?.let { return it }
+        return null
+    }
+
+    private fun await(timeout: Long = 3_000L, condition: () -> Boolean) {
+        val until = System.currentTimeMillis() + timeout
+        while (System.currentTimeMillis() < until) {
+            var success = false
+            main { success = condition() }
+            if (success) return
+            Thread.sleep(50L)
+        }
+        fail("等待更新状态超时")
+    }
+
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+}

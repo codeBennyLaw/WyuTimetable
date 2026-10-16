@@ -1,0 +1,48 @@
+package cn.wyu.timetable.reminder
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
+import android.util.Log
+
+/** 以实际接口和通知资格兼容 Android 16 初版及后续的提升规则。 */
+object LiveUpdatePlatform {
+    private val characteristics by lazy {
+        runCatching { Notification::class.java.getMethod("hasPromotableCharacteristics") }.getOrNull()
+    }
+    private val permission by lazy {
+        runCatching { NotificationManager::class.java.getMethod("canPostPromotedNotifications") }.getOrNull()
+    }
+    private val request by lazy {
+        runCatching {
+            Notification.Builder::class.java.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+    }
+
+    fun isSupported(): Boolean = Build.VERSION.SDK_INT >= 36 &&
+        characteristics != null && permission != null
+
+    fun canPost(manager: NotificationManager): Boolean = isSupported() && runCatching {
+        permission?.invoke(manager) as? Boolean ?: false
+    }.getOrDefault(false)
+
+    fun isEligible(notification: Notification): Boolean? = runCatching {
+        characteristics?.invoke(notification) as? Boolean
+    }.getOrNull()
+
+    fun build(builder: Notification.Builder): Notification {
+        builder.setColorized(false)
+        if (!isSupported()) return builder.build()
+        runCatching { request?.invoke(builder, true) }
+            .onFailure { Log.w("WyuLiveUpdate", "无法请求实时通知提升", it) }
+        val standard = builder.build()
+        if (isEligible(standard) != false) return standard
+
+        // AOSP Android 16 初版要求 colorized；16.1 的新版规则反而禁止它。
+        // 部分 ROM 同时保留新接口和旧规则，因此以系统的资格判断为准。
+        // 参见 frameworks/base 的 android16-release、android16-qpr2-release
+        // core/java/android/app/Notification.java 中 hasPromotableCharacteristics()。
+        val legacy = builder.setColorized(true).build()
+        return if (isEligible(legacy) == true) legacy else builder.setColorized(false).build()
+    }
+}

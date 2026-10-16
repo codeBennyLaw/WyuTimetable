@@ -78,24 +78,31 @@ public class LiquidGlassView extends ViewGroup {
 
     private final Path clipPath = new Path();
     private final RectF clipRect = new RectF();
+    private int clipWidth = -1, clipHeight = -1;
+    private float clipRadius = Float.NaN;
+
+    private void updateClipPath() {
+        if (clipWidth == getWidth() && clipHeight == getHeight() && clipRadius == cornerRadius) return;
+        clipWidth = getWidth(); clipHeight = getHeight(); clipRadius = cornerRadius;
+        clipRect.set(0, 0, clipWidth, clipHeight);
+        clipPath.rewind();
+        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW);
+    }
 
     public LiquidGlassView(Context context) {
         super(context);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         this.context = context;
         init();
     }
 
     public LiquidGlassView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         this.context = context;
         init();
     }
 
     public LiquidGlassView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         this.context = context;
         init();
     }
@@ -121,9 +128,7 @@ public class LiquidGlassView extends ViewGroup {
             super.draw(canvas);
             return;
         }
-        clipRect.set(0, 0, getWidth(), getHeight());
-        clipPath.reset();
-        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW);
+        updateClipPath();
         int save = canvas.save();
         canvas.clipPath(clipPath);
         super.draw(canvas);
@@ -133,14 +138,7 @@ public class LiquidGlassView extends ViewGroup {
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
 
-        clipRect.set(0, 0, getWidth(), getHeight());
-        clipPath.reset();
-        clipPath.addRoundRect(
-                clipRect,
-                cornerRadius,
-                cornerRadius,
-                Path.Direction.CW
-        );
+        updateClipPath();
 
         int save = canvas.save();
         // Children may deliberately overflow the surface (the selection capsule
@@ -404,11 +402,9 @@ public class LiquidGlassView extends ViewGroup {
         config.TINT_COLOR_GREEN = tintColorGreen;
         config.TINT_COLOR_RED = tintColorRed;
 
-        LiquidGlass renderer = glass;
-        renderer.post(() -> {
-            // A page transition can detach/rebuild the renderer before this runs.
-            if (glass == renderer && renderer.isAttachedToWindow()) renderer.updateParameters();
-        });
+        // This only invalidates; the renderer samples the final configuration
+        // in pre-draw, without posting a sampling task for every setter.
+        glass.updateParameters();
     }
 
     @Override
