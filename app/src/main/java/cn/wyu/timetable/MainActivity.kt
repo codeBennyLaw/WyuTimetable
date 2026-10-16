@@ -3,6 +3,7 @@ package cn.wyu.timetable
 import android.animation.ValueAnimator
 import android.content.pm.ActivityInfo
 import android.content.Intent
+import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
@@ -13,6 +14,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.AgendaPage
 import cn.wyu.timetable.sync.ExamChanges
 import cn.wyu.timetable.net.WeekMath
@@ -39,6 +41,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 三页外壳：课表、日程和设置。 */
 class MainActivity : AppCompatActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppFontScale.wrap(newBase))
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        // AppCompat 的主题配置不能把应用字号重新替换为系统字号。
+        super.applyOverrideConfiguration(overrideConfiguration?.let { AppFontScale.configuration(it) })
+    }
 
     private lateinit var scene: FrameLayout
     private lateinit var content: FrameLayout
@@ -150,6 +161,10 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
+            settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
+                savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
+        }
         handleWidgetIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
     }
@@ -276,6 +291,10 @@ class MainActivity : AppCompatActivity() {
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
             else -> TAB_TIMETABLE
         })
+        settingsPage?.scrollAnchor()?.let { (index, offset) ->
+            outState.putInt(KEY_SETTINGS_ANCHOR, index)
+            outState.putInt(KEY_SETTINGS_OFFSET, offset)
+        }
     }
 
     private fun lockPortrait() {
@@ -459,6 +478,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
+                    it.onFontSizeChanged = { recreate() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -623,7 +643,7 @@ class MainActivity : AppCompatActivity() {
         palette.color(resId, fraction, startNight, endNight)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
+        super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
         applyThemeInPlace(isNight(newConfig))
     }
@@ -698,6 +718,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_TAB = "selected_tab"
+        const val KEY_SETTINGS_ANCHOR = "settings_scroll_anchor"
+        const val KEY_SETTINGS_OFFSET = "settings_scroll_offset"
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"

@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
@@ -46,9 +47,20 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
+    var onFontSizeChanged: (() -> Unit)? = null
     private val themePalette = ThemePalette(context)
     private val cards = mutableListOf<LinearLayout>()
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
+    private val fontSizeLabel = TextView(context).apply { textSize = 13f }
+    private val fontSizePreview = TextView(context).apply {
+        text = "课表与日程，按自己的习惯阅读"
+        textSize = 16f
+    }
+    private val fontSizeSlider = GlassSeekBar(context).apply {
+        max = (PrefsRepository.MAX_FONT_PERCENT - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
+        contentDescription = "应用字号"
+        progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
+    }
 
     private val io = Executors.newSingleThreadExecutor()
     private val releaseIo = Executors.newFixedThreadPool(2)
@@ -267,6 +279,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             examEnabled.layoutParams = it
         }
         card("外观") { card ->
+            card.addView(fontSizeLabel)
+            card.addView(fontSizeSlider)
+            card.addView(fontSizePreview)
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
@@ -285,6 +300,20 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
             card.addView(row)
         }
+        updateFontSizePreview()
+        fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var tracking = false
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateFontSizePreview()
+                // 键盘和无障碍操作无需等候触摸松手。
+                if (fromUser && !tracking) applyFontSize()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) { tracking = true }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                tracking = false
+                applyFontSize()
+            }
+        })
         card("数据") { card ->
             card.addView(Button(context).apply {
                 text = "清除课表与账号数据"
@@ -438,6 +467,35 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     fun prefill(name: String) {
         username.setText(name)
         status.text = "登录已失效，请重新输入密码"
+    }
+
+    private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +
+        fontSizeSlider.progress * PrefsRepository.FONT_PERCENT_STEP
+
+    private fun updateFontSizePreview() {
+        val percent = selectedFontPercent()
+        fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
+        fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+            AppFontScale.previewSize(context, 16f, percent))
+    }
+
+    private fun applyFontSize() {
+        val percent = selectedFontPercent()
+        if (AppCore.prefs.appFontPercent == percent) return
+        AppCore.prefs.appFontPercent = percent
+        onFontSizeChanged?.invoke()
+    }
+
+    fun scrollAnchor(): Pair<Int, Int> {
+        val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
+        return index to (scrollY - cards[index].top)
+    }
+
+    fun restoreScrollAnchor(index: Int, offset: Int) {
+        column.doOnLayout {
+            // 等父滚动容器完成布局及焦点定位后，再恢复原卡片的位置。
+            post { cards.getOrNull(index)?.let { scrollTo(0, it.top + offset) } }
+        }
     }
 
     /** 重绘卡片和控件，不改变展开状态、焦点和滚动位置。 */

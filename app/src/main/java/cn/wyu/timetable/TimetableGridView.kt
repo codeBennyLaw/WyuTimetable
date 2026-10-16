@@ -24,7 +24,7 @@ class TimetableGridView(context: Context) : View(context) {
     private val textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
     private var labelWidth = 42f * density
     private var dayWidth = 46f * density
-    private var rowHeight = ROW_HEIGHT_DP * density
+    private var rowHeight = ROW_HEIGHT_DP * density * CARD_HEIGHT_SCALE
     private var headerHeight = 54f * density
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = density
@@ -281,12 +281,12 @@ class TimetableGridView(context: Context) : View(context) {
             return
         }
         val available = MeasureSpec.getSize(heightMeasureSpec)
-        rowHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
+        rowHeight = (if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
             // 滚动容器未限制高度时使用固定行高。
             ROW_HEIGHT_DP * density * textLayoutScale
         } else {
             ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density * textLayoutScale)
-        }
+        }) * CARD_HEIGHT_SCALE
         setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
         if (labelWidth != oldLabelWidth || dayWidth != oldDayWidth || rowHeight != oldRowHeight || headerHeight != oldHeaderHeight) {
             rebuildCardHits()
@@ -425,10 +425,11 @@ class TimetableGridView(context: Context) : View(context) {
         val last = sections.maxOrNull() ?: return null
         if (course.dayOfWeek !in 1..7) return null
         val inset = 3f * density
+        val verticalInset = inset * CARD_HEIGHT_SCALE
         val left = labelWidth + (course.dayOfWeek - 1) * dayWidth + inset
-        val top = headerHeight + (first - 1) * rowHeight + inset
+        val top = headerHeight + (first - 1) * rowHeight + verticalInset
         val right = left + dayWidth - inset * 2f
-        val bottom = headerHeight + last * rowHeight - inset
+        val bottom = headerHeight + last * rowHeight - verticalInset
         val rect = RectF(left, top, right, bottom)
         val switchRect = if (course.conflictGroup.isNotEmpty() && course.conflictCount > 1) {
             RectF(maxOf(left, right - 34f * density), maxOf(top, bottom - 30f * density), right, bottom)
@@ -580,6 +581,7 @@ class TimetableGridView(context: Context) : View(context) {
 
         /** 课表单行自然高度。 */
         private const val ROW_HEIGHT_DP = 86f
+        private const val CARD_HEIGHT_SCALE = 0.75f
 
         /** 每天课程序号。 */
         const val SECTION_COUNT = 10
