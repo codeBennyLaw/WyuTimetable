@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** 手写 SQLite 表结构，统一保存课表、账户、Cookie 和偏好。 */
-class TimetableDb(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"

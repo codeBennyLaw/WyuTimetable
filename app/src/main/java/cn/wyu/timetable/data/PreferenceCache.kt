@@ -21,4 +21,7 @@ internal class PreferenceCache(
         save(key, value)
         values = snapshot?.plus(key to value)
     }
+
+    @Synchronized
+    fun invalidate() { values = null }
 }

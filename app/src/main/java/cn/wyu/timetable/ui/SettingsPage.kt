@@ -48,6 +48,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
+    var onExportData: (() -> Unit)? = null
+    var onImportData: (() -> Unit)? = null
     private val themePalette = ThemePalette(context)
     private val cards = mutableListOf<LinearLayout>()
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
@@ -310,6 +312,17 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             card.addView(row)
         }
         updateFontSizePreview()
+        card("数据") { card ->
+            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
+                .forEachIndexed { index, (label, action) ->
+                    actions.addView(Button(context).apply { text = label; setOnClickListener { action() } },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (index > 0) marginStart = Glass.dp(context, 8)
+                        })
+                }
+            card.addView(actions)
+        }
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
