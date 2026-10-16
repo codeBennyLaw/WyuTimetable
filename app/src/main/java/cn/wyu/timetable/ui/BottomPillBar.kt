@@ -232,7 +232,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         val remaining = (180L - (android.os.SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
         postDelayed(releaseCapsule, remaining)
         GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, 0f)
-        GlassMaterial.applyInteractiveMotion(capsule, GlassMaterial.Tier.ACCENT, context, 0f)
+        GlassMaterial.applyDockDropletRefraction(capsule, context)
     }
 
     /** 主题或省电状态变化后重新应用材质。 */
@@ -264,8 +264,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
             setTintColorBlue(0.92f - 0.16f * night)
             setTintAlpha(0.035f + 0.065f * night)
             capsule.setBlurRadius(0f)
-            capsule.setTintAlpha(0.035f + 0.025f * night)
-            capsule.setSurfaceAlpha(0.42f + 0.06f * night)
+            GlassMaterial.rethemeDockDroplet(capsule, night)
         }
         if (!Glass.canGlass()) {
             (capsule.background as? android.graphics.drawable.GradientDrawable)?.setColor(
@@ -279,9 +278,9 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun applyCapsuleClarity() {
         runCatching {
             val night = Glass.isNight(context)
+            GlassMaterial.applyDockDropletRefraction(capsule, context)
             capsule.setBlurRadius(0f)
-            capsule.setSurfaceAlpha(if (night) 0.48f else 0.42f)
-            capsule.setTintAlpha(if (night) 0.06f else 0.035f)
+            GlassMaterial.rethemeDockDroplet(capsule, if (night) 1f else 0f)
         }
     }
 
@@ -451,7 +450,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 if (event.eventTime - lastMotionAt >= 48L) {
                     lastMotionAt = event.eventTime
                     GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, speedDp)
-                    GlassMaterial.applyInteractiveMotion(capsule, GlassMaterial.Tier.ACCENT, context, speedDp)
+                    GlassMaterial.applyDockDropletRefraction(capsule, context, speedDp)
                 }
                 lastRawX = event.rawX
                 lastRawY = event.rawY

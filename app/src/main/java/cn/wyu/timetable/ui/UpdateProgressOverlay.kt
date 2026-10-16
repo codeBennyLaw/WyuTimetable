@@ -198,8 +198,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
         if (surface is LiquidGlassView) {
             val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
-            surface.setTintAlpha(0.035f + 0.025f * night)
-            surface.setSurfaceAlpha(0.42f + 0.06f * night)
+            GlassMaterial.rethemeDockDroplet(surface, night)
             surface.setSampleBackgroundColor(color(R.color.app_bg))
         } else {
             fallback.setColor(color(R.color.app_bg))

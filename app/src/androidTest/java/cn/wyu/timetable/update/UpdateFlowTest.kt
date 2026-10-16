@@ -76,10 +76,11 @@ class UpdateFlowTest {
             val renderer = field(surface, "glass")!!
             assertNotNull(field(renderer, "impl"))
             val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
-            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 38).toFloat(), config.REFRACTION_OFFSET, 0f)
-            assertEquals(cn.wyu.timetable.ui.Glass.dp(context, 9).toFloat(), config.REFRACTION_HEIGHT, 0f)
+            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat(), config.REFRACTION_OFFSET, 0f)
+            assertEquals(cn.wyu.timetable.ui.Glass.dp(context, 14).toFloat(), config.REFRACTION_HEIGHT, 0f)
             assertEquals(1.6f, config.BLUR_RADIUS, 0f)
-            assertTrue(config.DISPERSION > 0f)
+            assertEquals(0.44f, config.DISPERSION, 0f)
+            assertTrue(config.SURFACE_ALPHA >= 0.78f)
             show(BottomPillBar.Tab.TIMETABLE)
             assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
             activity.moveTaskToBack(true)
@@ -171,6 +172,38 @@ class UpdateFlowTest {
             assertEquals(blur, config.BLUR_RADIUS, 0f)
             assertTrue(agenda.isShown)
             assertEquals(true, field(agenda, "running"))
+        }
+    }
+
+    @Test fun dockDropletKeepsStrongRefractionAfterDragAndThemeChange() {
+        Thread.sleep(350L)
+        main {
+            val dock = field(activity, "pill") as BottomPillBar
+            val config = field(field(dock.capsule, "glass")!!, "config") as com.qmdeve.liquidglass.Config
+            val staticOffset = -cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat()
+            val rim = cn.wyu.timetable.ui.Glass.dp(context, 14).toFloat()
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
+            val down = android.os.SystemClock.uptimeMillis()
+            val x = dock.width * 0.82f
+            val y = dock.height / 2f
+            fun gesture(action: Int, delay: Long, atX: Float) {
+                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX, y, 0)
+                dock.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            gesture(android.view.MotionEvent.ACTION_DOWN, 0, x)
+            gesture(android.view.MotionEvent.ACTION_MOVE, 160, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertTrue(config.REFRACTION_OFFSET <= staticOffset)
+            gesture(android.view.MotionEvent.ACTION_UP, 260, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
+            dock.refreshMaterials()
+            dock.retheme(1f, false, true)
+            assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
+            assertEquals(0.84f, config.SURFACE_ALPHA, 0.0001f)
+            assertTrue(config.BLUR_RADIUS <= 0.02f)
+            dock.retheme(1f, true, cn.wyu.timetable.ui.Glass.isNight(context))
         }
     }
 
