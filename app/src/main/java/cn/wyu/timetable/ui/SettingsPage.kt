@@ -314,16 +314,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 applyFontSize()
             }
         })
-        card("数据") { card ->
-            card.addView(Button(context).apply {
-                text = "清除课表与账号数据"
-                setOnClickListener { confirmClear() }
-            })
-            card.addView(Button(context).apply {
-                text = "查看上次崩溃日志"
-                setOnClickListener { showLastCrash() }
-            })
-        }
         addFooter()
         loginButton.setOnClickListener { startLogin() }
         logoutButton.setOnClickListener {
@@ -1111,36 +1101,4 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         themeFrame?.let { (fraction, start, end) -> retheme(fraction, start, end) }
     }
 
-    private fun showLastCrash() {
-        val file = java.io.File(context.filesDir, "last_crash.txt")
-        val text = runCatching { file.takeIf { it.exists() }?.readText().orEmpty() }.getOrDefault("")
-        val activity = context as? android.app.Activity ?: return
-        GlassDialog.show(
-            activity,
-            title = "上次崩溃日志",
-            message = text.ifBlank { "没有崩溃记录" },
-            positive = "知道了"
-        )
-    }
-
-    private fun confirmClear() {
-        val activity = context as? android.app.Activity ?: return
-        GlassDialog.show(
-            activity,
-            title = "清除数据",
-            message = "将删除本地课表、学期、账号与会话，是否继续？",
-            positive = "清除",
-            onPositive = {
-                AppCore.db.writableDatabase.use { db ->
-                    listOf("courses", "week_dates", "semesters").forEach { db.delete(it, null, null) }
-                }
-                AppCore.session.logout()
-                AppCore.prefs.selectedSemester = ""
-                refreshAccountState()
-                rebuildSemesters()
-                onDataChanged?.invoke()
-            },
-            negative = "取消"
-        )
-    }
 }
