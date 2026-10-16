@@ -116,6 +116,8 @@ class TimetableGridView(context: Context) : View(context) {
     private var conflictDown = false
     private var palette = intArrayOf()
     private var colorSlots = emptyMap<String, Int>()
+    private var courseColorScope = ""
+    private val colorSlotsByScope = mutableMapOf<String, Map<String, Int>>()
     var onCourseClick: ((Course) -> Unit)? = null
     var onConflictClick: ((Course) -> Unit)? = null
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
@@ -198,14 +200,17 @@ class TimetableGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setCourses(value: List<Course>, animateConflict: Boolean = false) {
+    fun setCourses(value: List<Course>, animateConflict: Boolean = false, colorScope: String = courseColorScope) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
-        if (next == courses) return
+        if (next == courses && colorScope == courseColorScope) return
         val previous = courses
         finishCardTransition()
         courses = next
-        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlots)
+        // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
+        courseColorScope = colorScope
+        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlotsByScope[colorScope].orEmpty())
+        colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
@@ -456,7 +461,7 @@ class TimetableGridView(context: Context) : View(context) {
         }
         val slot = colorSlots[course.name] ?: Math.floorMod(course.name.hashCode(), palette.size)
         blockPaint.color = if (slot < palette.size) palette[slot] else {
-            // 一周超过调色盘时，按序号生成不同色相，避免回到重复取模。
+            // 预设调色盘用尽后，按序号生成不同色相，避免回到重复取模。
             android.graphics.Color.HSVToColor(floatArrayOf(
                 (slot * 137.508f) % 360f, 0.65f, 0.65f
             ))

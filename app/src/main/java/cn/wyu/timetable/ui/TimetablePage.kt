@@ -605,9 +605,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
-        pager.currentGrid.setCourses(snapshot.current, animateConflict = animateConflict)
-        pager.previousGrid.setCourses(snapshot.previous)
-        pager.nextGrid.setCourses(snapshot.next)
+        pager.currentGrid.setCourses(snapshot.current, animateConflict = animateConflict, colorScope = semester)
+        pager.previousGrid.setCourses(snapshot.previous, colorScope = semester)
+        pager.nextGrid.setCourses(snapshot.next, colorScope = semester)
         pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
         currentTeachingWeek = snapshot.currentWeek
         headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
@@ -733,7 +733,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val delta = target - fromWeek
                 pager.animateJump(delta) {
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
-                    targetGrid.setCourses(cards)
+                    targetGrid.setCourses(cards, colorScope = selectedSemester)
                     targetGrid.setWeekDates(dates)
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
