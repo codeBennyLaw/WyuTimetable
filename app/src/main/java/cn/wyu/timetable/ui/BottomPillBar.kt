@@ -42,19 +42,15 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private var lastMotionAt = 0L
     private var selectedIndex = 0
     private var pressing = false
-    private var pressedAt = 0L
-    private val releaseCapsule = Runnable { if (!pressing) capsulePull.release() }
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downRawX = 0f
     private var downRawY = 0f
     private var lastRawX = 0f
     private var lastRawY = 0f
     private var lastEventAt = 0L
-    private var downTab = 0
     private var grabOffset = 0f
     private var downTouchX = 0f
-    private var dragStartX = 0f
-    private var downDockX = 0f
+    private var downDockScale = 1f
     private var dragged = false
     private var hapticTab = 0
     private var anchorReady = false
@@ -62,11 +58,17 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private var capsuleX = 0f
     /** 液滴移动弹簧。 */
     private var springX: SpringAnimation? = null
-    /** 底栏固定中心的拉伸效果。 */
-    private val dockPull = GlassMaterial.AnchoredPull(this, maxStretch = 0.16f, damping = 0.34f)
-    /** 液滴自身的拉伸效果。 */
+    private var dockFrame = GlassMaterial.PullFrame()
+    private var capsuleFrame = GlassMaterial.PullFrame()
+    /** 玻璃和文字处于同一浮动平面，共同轻微跟手。 */
+    private val dockPull = GlassMaterial.AnchoredPull(
+        this, maxStretch = 0.035f, pressSwell = 0.025f, damping = 0.62f, maxDragDp = 5f,
+        onFrame = { dockFrame = it; syncDockFeedback() }
+    )
+    /** 液滴在导航位移之上叠加柔韧的跟手反馈。 */
     private val capsulePull = GlassMaterial.AnchoredPull(
-        capsule, maxStretch = 0.44f, pressSwell = 0.24f, damping = 0.22f, kickVelocity = 0.90f
+        capsule, maxStretch = 0.065f, pressSwell = 0.085f, damping = 0.52f, maxDragDp = 4f,
+        onFrame = { capsuleFrame = it; syncCapsule() }
     )
 
     /** 固定标签宽度。 */
@@ -197,7 +199,24 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun syncCapsule() {
         // 液滴从父容器起点开始计算位移。
         if (capsule.parent == null || width == 0) return
-        capsule.translationX = left + capsuleX
+        val capsuleWidth = capsule.layoutParams.width.toFloat()
+        val center = width / 2f + (capsuleX + capsuleWidth / 2f - width / 2f) * dockFrame.scaleX
+        capsule.translationX = left + center - capsuleWidth / 2f + dockFrame.offsetX + capsuleFrame.offsetX
+        capsule.translationY = dockFrame.offsetY + capsuleFrame.offsetY
+        capsule.scaleX = dockFrame.scaleX * capsuleFrame.scaleX
+        capsule.scaleY = dockFrame.scaleY * capsuleFrame.scaleY
+    }
+
+    private fun syncDockFeedback() {
+        translationX = dockFrame.offsetX
+        translationY = dockFrame.offsetY
+        scaleX = dockFrame.scaleX
+        scaleY = dockFrame.scaleY
+        row.translationX = dockFrame.offsetX
+        row.translationY = dockFrame.offsetY
+        row.scaleX = dockFrame.scaleX
+        row.scaleY = dockFrame.scaleY
+        syncCapsule()
     }
 
     /** 获取标签中心位置。 */
@@ -224,13 +243,6 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun releaseDragFeel() {
         dockPull.release()
         capsulePull.release()
-        capsule.animate().cancel()
-        capsule.animate().scaleX(1f).scaleY(1f).setDuration(360L)
-            .setInterpolator(android.view.animation.OvershootInterpolator(1.25f)).start()
-        removeCallbacks(releaseCapsule)
-        // 快速点击也保留完整回弹动画。
-        val remaining = (180L - (android.os.SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
-        postDelayed(releaseCapsule, remaining)
         GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, 0f)
         GlassMaterial.applyDockDropletRefraction(capsule, context)
     }
@@ -392,8 +404,6 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 hapticTab = selectedIndex
                 pressing = true
-                pressedAt = android.os.SystemClock.uptimeMillis()
-                removeCallbacks(releaseCapsule)
                 dragged = false
                 downRawX = event.rawX
                 downRawY = event.rawY
@@ -403,12 +413,11 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 lastMotionAt = 0L
                 val location = IntArray(2)
                 getLocationOnScreen(location)
-                downDockX = location[0].toFloat()
-                val touchX = event.rawX - downDockX
+                // 记录按下时的坐标系，微移和回弹不会反过来影响标签命中。
+                downDockScale = scaleX
+                val touchX = (event.rawX - location[0]) / downDockScale
                 downTouchX = touchX
-                downTab = (touchX / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
         // 点击液滴时保留抓取偏移，其他位置让液滴中心跟随手指。
-                dragStartX = capsuleX
                 val beadLeft = capsuleX
                 val beadRight = beadLeft + capsule.width
                 val insideBead = touchX in beadLeft..beadRight
@@ -433,16 +442,19 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 if (kotlin.math.hypot(dx, dy) > touchSlop) dragged = true
-        // 底栏固定，液滴在内部移动；使用屏幕坐标避免缩放反馈。
+                // 导航位置与整体微移分别计算，使用屏幕坐标避免跟手反馈循环。
                 if (dragged) {
-                    followFinger(dx)
-                    val index = ((downTouchX + dx) / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
+                    followFinger(dx / downDockScale)
+                    val index = ((downTouchX + dx / downDockScale) / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
                     if (index != hapticTab) {
                         hapticTab = index
                         performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     }
                 }
-                dockPull.pull(dx * 0.30f, dy)
+                // 从左、右端上拉时，整体稍向抓取侧靠近，保持两端平齐。
+                val engagement = kotlin.math.tanh(kotlin.math.hypot(dx, dy) / Glass.dp(context, 64))
+                val anchorPull = (downTouchX - width / 2f) * 0.25f * engagement
+                dockPull.pull(dx * 0.30f + anchorPull, dy)
                 capsulePull.pull(dx * 0.48f, dy * 1.12f)
                 val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
                 val speedDp = kotlin.math.hypot(event.rawX - lastRawX, event.rawY - lastRawY) *
@@ -469,7 +481,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 val tap = released && !dragged && kotlin.math.hypot(dx, dy) <= touchSlop
                 val horizontalDrag = released && dragged && kotlin.math.abs(dx) > touchSlop &&
                     kotlin.math.abs(dx) > kotlin.math.abs(dy)
-                val touchX = downTouchX + dx
+                val touchX = downTouchX + dx / downDockScale
                 val touchTarget = (touchX - grabOffset - capsule.width / 2f)
                     .coerceIn(capsuleTargetFor(0), capsuleTargetFor(Tab.values().lastIndex))
                 if (tap || horizontalDrag) springX?.animateToFinalPosition(touchTarget)
@@ -498,7 +510,6 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(releaseCapsule)
         pressing = false
         dragged = false
         springX?.cancel()
