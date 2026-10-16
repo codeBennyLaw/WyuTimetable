@@ -150,9 +150,9 @@ object GlassDialog {
                 text = label
                 textSize = 15f
                 gravity = Gravity.CENTER
-                minHeight = Glass.dp(context, 48)
+                minHeight = Glass.dp(context, 40)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
-                setPadding(Glass.dp(context, 18), Glass.dp(context, 11), Glass.dp(context, 18), Glass.dp(context, 11))
+                setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
                 setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
