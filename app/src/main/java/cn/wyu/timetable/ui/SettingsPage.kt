@@ -56,6 +56,10 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         text = "课表与日程，按自己的习惯阅读"
         textSize = 16f
     }
+    private val appearanceDivider = View(context).apply {
+        setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val fontSizeSlider = GlassSeekBar(context).apply {
         max = (PrefsRepository.MAX_FONT_PERCENT - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
         contentDescription = "应用字号"
@@ -282,6 +286,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
+            card.addView(appearanceDivider, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 1)).apply {
+                topMargin = Glass.dp(context, 16)
+                bottomMargin = Glass.dp(context, 6)
+            })
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
@@ -502,6 +511,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
         }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
+        appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
                 view.setTextColor(color(if (view === status || view === semesterStatus ||
