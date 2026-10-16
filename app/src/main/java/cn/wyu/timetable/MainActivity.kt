@@ -380,6 +380,7 @@ class MainActivity : AppCompatActivity() {
         Glass.setScene(scene)
         // 底栏采样页面，液滴采样已绘制底栏，避免循环依赖。
         pill.bindContent(scene, dockScene)
+        updateProgress.bindContent(scene)
         pill.onTab = { show(it) }
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {

@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -19,11 +20,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import cn.wyu.timetable.R
 import cn.wyu.timetable.update.UpdateDownloads
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
-class UpdateProgressOverlay(private val activity: ComponentActivity) : LinearLayout(activity) {
+class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {
     private val palette = ThemePalette(activity)
-    private val surface = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
+    private val fallback = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
+    private val surface = Glass.updateProgress(activity)
+    private val row = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
+    }
     private val label = TextView(context).apply {
         textSize = 13f
         setSingleLine(true)
@@ -70,27 +78,39 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : LinearLay
     private val changed: (UpdateDownloads.State) -> Unit = { render(it) }
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
         elevation = Glass.dp(context, 8).toFloat()
-        background = surface
+        Glass.clipToRoundedSurface(this, 24)
         visibility = View.GONE
-        setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
         val column = LinearLayout(context).apply {
-            orientation = VERTICAL
+            orientation = LinearLayout.VERTICAL
             addView(label)
-            addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 3)).apply {
+            addView(progress, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 3)).apply {
                 topMargin = Glass.dp(context, 5)
             })
         }
-        addView(column, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(action, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+        row.addView(column, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(action, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
             marginStart = Glass.dp(context, 8)
         })
-        addView(close, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        row.addView(close, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val night = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         retheme(1f, night, night)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // 浮窗高度由操作行决定，背景玻璃不把 wrap_content 撑满整个视口。
+        measureChildWithMargins(row, widthMeasureSpec, 0, heightMeasureSpec, 0)
+        setMeasuredDimension(resolveSize(row.measuredWidth, widthMeasureSpec),
+            resolveSize(row.measuredHeight, heightMeasureSpec))
+        surface.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+    }
+
+    fun bindContent(source: ViewGroup) {
+        Glass.bind(surface, source)
     }
 
     fun resume() {
@@ -176,8 +196,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : LinearLay
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
-        surface.setColor(color(R.color.app_bg))
-        surface.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
+        if (surface is LiquidGlassView) {
+            val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
+            surface.setTintAlpha(0.035f + 0.025f * night)
+            surface.setSurfaceAlpha(0.42f + 0.06f * night)
+            surface.setSampleBackgroundColor(color(R.color.app_bg))
+        } else {
+            fallback.setColor(color(R.color.app_bg))
+            fallback.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
+            surface.background = fallback
+        }
         label.setTextColor(color(R.color.on_surface))
         close.setTextColor(color(R.color.on_surface_muted))
         action.setTextColor(color(R.color.accent))

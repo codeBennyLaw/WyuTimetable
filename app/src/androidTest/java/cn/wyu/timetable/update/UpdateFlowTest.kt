@@ -66,6 +66,20 @@ class UpdateFlowTest {
         main {
             assertNull("进度不再使用模态窗口", dialog())
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            val overlay = field(activity, "updateProgress") as FrameLayout
+            val surface = field(overlay, "surface") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            assertEquals(overlay.width, surface.width)
+            assertEquals(overlay.height, surface.height)
+            assertTrue(overlay.height in cn.wyu.timetable.ui.Glass.dp(context, 48)..cn.wyu.timetable.ui.Glass.dp(context, 80))
+            assertSame(field(activity, "scene"), field(surface, "customSource"))
+            assertNull(surface.background)
+            val renderer = field(surface, "glass")!!
+            assertNotNull(field(renderer, "impl"))
+            val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
+            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 38).toFloat(), config.REFRACTION_OFFSET, 0f)
+            assertEquals(cn.wyu.timetable.ui.Glass.dp(context, 9).toFloat(), config.REFRACTION_HEIGHT, 0f)
+            assertEquals(1.6f, config.BLUR_RADIUS, 0f)
+            assertTrue(config.DISPERSION > 0f)
             show(BottomPillBar.Tab.TIMETABLE)
             assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
             activity.moveTaskToBack(true)
