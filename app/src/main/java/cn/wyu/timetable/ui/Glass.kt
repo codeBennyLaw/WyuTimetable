@@ -43,6 +43,10 @@ object Glass {
             GlassMaterial.apply(view, GlassMaterial.Tier.BASE, context, cornerDp = cornerDp)
         }
 
+    fun updateProgress(context: Context): ViewGroup = create(context) { view ->
+        GlassMaterial.applyUpdateProgress(view, context)
+    }
+
     fun circle(context: Context, sizeDp: Int): ViewGroup =
         create(context) { view ->
             GlassMaterial.apply(view, GlassMaterial.Tier.ACCENT, context, cornerDp = sizeDp / 2)

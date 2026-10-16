@@ -135,6 +135,15 @@ object GlassMaterial {
         view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
     }
 
+    /** 下载浮窗沿用 Dock 液滴的折射和色散，仅增加轻微模糊。 */
+    fun applyUpdateProgress(view: LiquidGlassView, context: Context) {
+        applyInteractive(view, Tier.ACCENT, context, cornerDp = 24)
+        view.setBlurRadius(1.6f)
+        view.background = null
+        view.foreground = LensReflection(context.resources.displayMetrics.density)
+        view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
+    }
+
     fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
         fraction: Float, startNight: Boolean, endNight: Boolean) {
         val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
