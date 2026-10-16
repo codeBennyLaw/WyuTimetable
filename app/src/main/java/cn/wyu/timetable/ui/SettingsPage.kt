@@ -4,13 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
 import android.view.Gravity
 import android.widget.Toast
-import androidx.core.content.FileProvider
+import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.update.ReleaseUpdates
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
@@ -54,7 +51,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
 
     private val io = Executors.newSingleThreadExecutor()
-    private val updateIo = Executors.newSingleThreadExecutor()
     private val releaseIo = Executors.newFixedThreadPool(2)
     private val checkingUpdate = AtomicBoolean(false)
     private val loadingReleaseNotes = AtomicBoolean(false)
@@ -528,9 +524,27 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
     }
 
-    /** 只有点击页脚才检查；Debug 和 Release 使用同一版本判断。 */
+    /** 只有点击页脚才检查。 */
     private fun checkUpdates() {
         if (!checkingUpdate.compareAndSet(false, true)) return
+        if (BuildConfig.DEBUG) {
+            var selected: ReleaseUpdates.Check? = null
+            GlassDialog.show(context as android.app.Activity, "检查更新",
+                message = "选择要模拟的检查结果",
+                positive = "模拟有更新", onPositive = {
+                    val next = BuildConfig.VERSION_NAME.split('.').toMutableList().apply {
+                        this[lastIndex] = (last().toInt() + 1).toString()
+                    }.joinToString(".")
+                    selected = ReleaseUpdates.Check.Available(ReleaseUpdates.Update(
+                        next, "优化界面显示与更新体验。", 0L, 0L, "", java.time.Instant.now()
+                    ))
+                }, negative = "模拟无更新", onNegative = { selected = ReleaseUpdates.Check.Current },
+                onDismissed = {
+                    checkingUpdate.set(false)
+                    if (!isFinishingContext()) selected?.let(::showUpdateResult)
+                })
+            return
+        }
         checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
         releaseIo.execute {
@@ -540,18 +554,22 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 checkUpdatesButton.text = "检查更新"
                 checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
-                when (result) {
-                    is ReleaseUpdates.Check.Available -> showUpdate(result.update)
-                    ReleaseUpdates.Check.Current -> GlassDialog.show(
-                        context as android.app.Activity, "检查更新",
-                        message = "当前已是最新版本", positive = "确定", negative = null
-                    )
-                    ReleaseUpdates.Check.Failed -> GlassDialog.show(
-                        context as android.app.Activity, "检查更新",
-                        message = "暂时无法检查更新，请稍后重试", positive = "确定", negative = null
-                    )
-                }
+                showUpdateResult(result)
             }
+        }
+    }
+
+    private fun showUpdateResult(result: ReleaseUpdates.Check) {
+        when (result) {
+            is ReleaseUpdates.Check.Available -> showUpdate(result.update)
+            ReleaseUpdates.Check.Current -> GlassDialog.show(
+                context as android.app.Activity, "检查更新",
+                message = "当前已是最新版本", positive = "确定", negative = null
+            )
+            ReleaseUpdates.Check.Failed -> GlassDialog.show(
+                context as android.app.Activity, "检查更新",
+                message = "暂时无法检查更新，请稍后重试", positive = "确定", negative = null
+            )
         }
     }
 
@@ -609,75 +627,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {
-        if (BuildConfig.DEBUG) {
-            // 仅模拟下载流程；不请求安装权限，也不读取或保存 APK。
-            val progressText = TextView(context).apply {
-                text = "已下载 0%"
-                textSize = 14f
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            }
-            val progress = GlassDialog.show(
-                context as android.app.Activity, "正在下载 ${update.version}",
-                content = progressText, negative = "取消", dismissOnOutside = false
-            ).apply { setCancelable(false) }
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (!progress.isShowing || isFinishingContext()) return@postDelayed
-                progressText.text = "已下载 100%"
-                progress.dismiss()
-                GlassDialog.show(
-                    context as android.app.Activity, "下载成功",
-                    message = "调试版已模拟下载完成，没有下载或保存文件。",
-                    positive = "确定", negative = null
-                )
-            }, 2_000L)
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            GlassDialog.show(
-                context as android.app.Activity, "安装权限",
-                message = "安装下载的更新，需要先允许本应用安装软件。",
-                positive = "前往设置", onPositive = {
-                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"))) }
-                        .onFailure { toast("无法打开安装权限设置") }
-                }
-            )
-            return
-        }
-        val cancelled = AtomicBoolean(false)
-        val progressText = TextView(context).apply {
-            text = "已下载 0%"
-            textSize = 14f
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        }
-        val progress = GlassDialog.show(
-            context as android.app.Activity, "正在下载 ${update.version}",
-            content = progressText, negative = "取消",
-            onNegative = { cancelled.set(true) }, dismissOnOutside = false
-        ).apply { setCancelable(false) }
-        updateIo.execute {
-            val result = runCatching {
-                ReleaseUpdates.download(context, update) { percent ->
-                    if (cancelled.get()) throw java.util.concurrent.CancellationException()
-                    post { if (progress.isShowing) progressText.text = "已下载 $percent%" }
-                }
-            }
-            post {
-                progress.dismiss()
-                if (isFinishingContext() || cancelled.get()) return@post
-                result.onSuccess(::installUpdate).onFailure { toast("下载失败，请重试") }
-            }
-        }
-    }
-
-    private fun installUpdate(file: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            })
-        }.onFailure { toast("无法启动安装，请检查安装权限") }
+        UpdateDownloads.start(context, update)
     }
 
     private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
