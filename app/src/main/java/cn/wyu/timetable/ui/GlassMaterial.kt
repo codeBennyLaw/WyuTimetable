@@ -2,7 +2,6 @@ package cn.wyu.timetable.ui
 
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Matrix
 import android.os.Build
 import android.os.PowerManager
 import android.view.View
@@ -136,6 +135,15 @@ object GlassMaterial {
         view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
     }
 
+    /** 滑条和开关的清晰液滴，在精确数值上提供柔韧的触摸反馈。 */
+    fun applyControlDroplet(view: LiquidGlassView, context: Context, heightDp: Int) {
+        applyInteractive(view, Tier.ACCENT, context, cornerDp = heightDp / 2)
+        view.setBlurRadius(0f)
+        view.setRefractionHeight(Glass.dp(context, (heightDp / 3).coerceAtLeast(3)).toFloat())
+        view.setRefractionOffset(Glass.dp(context, 4).toFloat())
+        view.setDispersion(0.30f)
+    }
+
     /** 下载浮窗沿用 Dock 液滴的折射和色散，仅增加轻微模糊。 */
     fun applyUpdateProgress(view: LiquidGlassView, context: Context) {
         applyInteractive(view, Tier.ACCENT, context, cornerDp = 24)
@@ -191,14 +199,19 @@ object GlassMaterial {
         val scaleY: Float = 1f
     )
 
+    /** Dock 与下载浮窗共用整体跟手的阻尼、幅度和回弹。 */
+    fun dockPull(view: View, onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
+        view, maxStretch = 0.035f, pressSwell = 0.025f, damping = 0.62f,
+        maxDragDp = 5f, onFrame = onFrame
+    )
+
     /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
     class AnchoredPull(
         private val view: View,
-        private val maxStretch: Float = 0.22f,
-        private val pressSwell: Float = 0.07f,
-        damping: Float = 0.42f,
-        private val kickVelocity: Float = 0f,
-        private val maxDragDp: Float = 0f,
+        private val maxStretch: Float = 0.045f,
+        private val pressSwell: Float = 0.045f,
+        damping: Float = 0.62f,
+        private val maxDragDp: Float = 5f,
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
@@ -206,8 +219,6 @@ object GlassMaterial {
         private var y = 0f
         private var swell = 0f
         private var travel = 0f
-        private val deformation = Matrix()
-        private val matrixValues = FloatArray(9)
         private val xSpring = makeSpring(damping) { x = it }
         private val ySpring = makeSpring(damping) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
@@ -242,12 +253,13 @@ object GlassMaterial {
         fun release() {
             xSpring.animateToFinalPosition(0f)
             ySpring.animateToFinalPosition(0f)
-            if (kickVelocity != 0f) {
-                swellSpring.cancel()
-                swellSpring.setStartValue(swell)
-                swellSpring.setStartVelocity(-abs(kickVelocity).coerceAtMost(2f))
-            }
             swellSpring.animateToFinalPosition(0f)
+        }
+
+        fun pullFromAnchor(dxPx: Float, dyPx: Float, grabX: Float, width: Int) {
+            val engagement = tanh(hypot(dxPx, dyPx) / (64f * density))
+            val anchorPull = (grabX - width / 2f) * 0.25f * engagement
+            pull(dxPx * 0.30f + anchorPull, dyPx)
         }
 
         /** 设置底栏移动速度。 */
@@ -264,60 +276,23 @@ object GlassMaterial {
 
         private fun render() {
             val magnitude = hypot(x, y)
-            if (maxDragDp > 0f) {
-                // 光学表面和内容整体跟手，不引入剪切或透视，避免两端翘动。
-                val bounded = magnitude.coerceAtMost(1.1f)
-                val nx = if (magnitude > 0.001f) x / magnitude else 0f
-                val ny = if (magnitude > 0.001f) y / magnitude else 0f
-                val stretch = bounded * maxStretch
-                val base = 1f + swell.coerceIn(-0.06f, 0.14f) - stretch * 0.28f
-                val frame = PullFrame(
-                    nx * bounded * maxDragDp * density,
-                    ny * bounded * maxDragDp * density,
-                    base + stretch * nx * nx + abs(travel) * 0.25f,
-                    base + stretch * ny * ny - abs(travel) * 0.08f
-                )
-                if (onFrame != null) onFrame.invoke(frame) else {
-                    view.translationX = frame.offsetX
-                    view.translationY = frame.offsetY
-                    view.scaleX = frame.scaleX
-                    view.scaleY = frame.scaleY
-                }
-                return
-            }
-            val amount = magnitude.coerceAtMost(1.15f) * maxStretch
+            // 所有控件保持在同一平面，不使用剪切、透视或两端翘动。
+            val bounded = magnitude.coerceAtMost(1.1f)
             val nx = if (magnitude > 0.001f) x / magnitude else 0f
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
-            val base = 1f + swell.coerceIn(-0.12f, 0.25f) - amount * 0.32f
-            val xx = base + amount * 1.32f * nx * nx + abs(travel)
-            val yy = base + amount * 1.32f * ny * ny - abs(travel) * 0.32f
-            val xy = amount * 1.32f * nx * ny
-            val halfWidth = view.width / 2f
-            val halfHeight = view.height / 2f
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // 矩阵变形与位移分离，避免拉伸放大移动距离。
-                val cx = halfWidth + view.translationX
-                val cy = halfHeight + view.translationY
-                val px = -(x * 0.025f + travel * 0.12f) / halfWidth.coerceAtLeast(1f)
-                val py = -y * 0.025f / halfHeight.coerceAtLeast(1f)
-                matrixValues[0] = xx + cx * px
-                matrixValues[1] = xy + cx * py
-                matrixValues[2] = cx - matrixValues[0] * cx - matrixValues[1] * cy
-                matrixValues[3] = xy + cy * px
-                matrixValues[4] = yy + cy * py
-                matrixValues[5] = cy - matrixValues[3] * cx - matrixValues[4] * cy
-                matrixValues[6] = px
-                matrixValues[7] = py
-                matrixValues[8] = 1f - px * cx - py * cy
-                deformation.setValues(matrixValues)
-                view.setAnimationMatrix(if (deformation.isIdentity) null else deformation)
-            } else {
-                view.pivotX = halfWidth
-                view.pivotY = halfHeight
-                view.scaleX = xx
-                view.scaleY = yy
-                view.rotationX = -y * 6f
-                view.rotationY = x * 6f
+            val stretch = bounded * maxStretch
+            val base = 1f + swell.coerceIn(-0.06f, 0.14f) - stretch * 0.28f
+            val frame = PullFrame(
+                nx * bounded * maxDragDp * density,
+                ny * bounded * maxDragDp * density,
+                base + stretch * nx * nx + abs(travel) * 0.25f,
+                base + stretch * ny * ny - abs(travel) * 0.08f
+            )
+            if (onFrame != null) onFrame.invoke(frame) else {
+                view.translationX = frame.offsetX
+                view.translationY = frame.offsetY
+                view.scaleX = frame.scaleX
+                view.scaleY = frame.scaleY
             }
         }
     }

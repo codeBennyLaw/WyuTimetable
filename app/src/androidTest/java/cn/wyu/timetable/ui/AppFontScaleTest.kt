@@ -175,7 +175,7 @@ class AppFontScaleTest {
             hits.forEachIndexed { index, hit ->
                 val rect = field(hit!!, "rect") as RectF
                 val periods = courses[index].periodEnd - courses[index].periodStart + 1
-                assertEquals((periods * 86f - 6f) * density * 0.75f, rect.height(), 0.01f)
+                assertEquals((periods * 86f - 6f) * density * 0.875f, rect.height(), 0.01f)
                 assertEquals((field(grid, "dayWidth") as Float) - 6f * density, rect.width(), 0.01f)
                 val now = SystemClock.uptimeMillis()
                 listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->

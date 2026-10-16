@@ -51,7 +51,7 @@ object Widgets {
         field.textSize = 15f
     }
 
-    /** 设置紧凑的扁平按钮。 */
+    /** 常规按钮共用点击高度、圆角和跟手反馈。 */
     fun styleButton(button: Button) {
         if (button is CheckBox) return
         val context = button.context
@@ -65,13 +65,13 @@ object Widgets {
         button.elevation = 0f
         button.minWidth = 0
         button.minimumWidth = 0
-        button.minHeight = 0
-        button.minimumHeight = 0
+        button.minHeight = Glass.dp(context, 48)
+        button.minimumHeight = Glass.dp(context, 48)
         button.setPadding(
-            Glass.dp(context, 10), Glass.dp(context, 6),
-            Glass.dp(context, 10), Glass.dp(context, 6)
+            Glass.dp(context, 10), Glass.dp(context, 12),
+            Glass.dp(context, 10), Glass.dp(context, 12)
         )
-        AnchoredTouch.install(button)
+        AnchoredTouch.install(button, cornerDp = 24)
     }
 
     fun styleCheck(box: CheckBox) {

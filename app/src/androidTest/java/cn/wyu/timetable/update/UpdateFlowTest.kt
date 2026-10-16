@@ -4,6 +4,8 @@ import android.app.Dialog
 import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.InputDevice
 import android.widget.TextView
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -114,6 +116,150 @@ class UpdateFlowTest {
             assertNotNull(text(activity.window.decorView, "下载完成"))
         }
         assertEquals(before, directory.list()?.toSet().orEmpty())
+    }
+
+    @Test fun overlayDragMovesGlassAndControlsTogetherWithoutCancellingTheDownload() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        lateinit var overlay: FrameLayout
+        lateinit var surface: View
+        lateinit var row: View
+        lateinit var close: View
+        lateinit var config: com.qmdeve.liquidglass.Config
+        val density = context.resources.displayMetrics.density
+        var initialProgress = 0
+        main {
+            overlay = field(activity, "updateProgress") as FrameLayout
+            surface = field(overlay, "surface") as View
+            row = field(overlay, "row") as View
+            close = field(overlay, "close") as View
+            config = field(field(surface, "glass")!!, "config") as com.qmdeve.liquidglass.Config
+            initialProgress = UpdateDownloads.state.progress
+            assertFalse(overlay.clipChildren)
+            assertFalse(overlay.clipToOutline)
+        }
+        val at = IntArray(2)
+        var x = 0f
+        var y = 0f
+        main {
+            overlay.getLocationOnScreen(at)
+            x = at[0] + overlay.width * 0.25f
+            y = at[1] + overlay.height * 0.5f
+        }
+        var down = android.os.SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        pointer(down, MotionEvent.ACTION_MOVE, x - 45f * density, y - 70f * density)
+        Thread.sleep(320L)
+        main {
+            assertTrue(surface.translationX < 0f)
+            assertTrue(surface.translationY < -2f * density)
+            assertTrue(kotlin.math.hypot(surface.translationX, surface.translationY) <= 5.5f * density)
+            assertEquals(surface.translationX, row.translationX, 0f)
+            assertEquals(surface.translationY, row.translationY, 0f)
+            assertEquals(surface.scaleX, row.scaleX, 0f)
+            assertEquals(surface.scaleY, row.scaleY, 0f)
+            assertEquals(0f, overlay.translationY, 0.1f)
+            assertEquals(0f, surface.rotationX, 0f)
+            assertEquals(0f, surface.rotationY, 0f)
+            val values = FloatArray(9)
+            surface.matrix.getValues(values)
+            listOf(android.graphics.Matrix.MSKEW_X, android.graphics.Matrix.MSKEW_Y,
+                android.graphics.Matrix.MPERSP_0, android.graphics.Matrix.MPERSP_1).forEach {
+                assertEquals(0f, values[it], 0.0001f)
+            }
+            assertTrue(config.REFRACTION_OFFSET < -60f * density)
+            assertEquals(1.6f, config.BLUR_RADIUS, 0f)
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertTrue(UpdateDownloads.state.progress > initialProgress)
+        }
+        pointer(down, MotionEvent.ACTION_UP, x - 45f * density, y - 70f * density)
+        Thread.sleep(1_000L)
+        main {
+            assertEquals(0f, surface.translationX, 0.25f)
+            assertEquals(0f, surface.translationY, 0.25f)
+            assertEquals(1f, surface.scaleX, 0.002f)
+            assertEquals(-60f * density, config.REFRACTION_OFFSET, 0f)
+            assertEquals(0.44f, config.DISPERSION, 0f)
+            close.getLocationOnScreen(at)
+            x = at[0] + close.width / 2f
+            y = at[1] + close.height / 2f
+        }
+        down = android.os.SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        pointer(down, MotionEvent.ACTION_MOVE, x - 35f * density, y - 45f * density)
+        Thread.sleep(200L)
+        pointer(down, MotionEvent.ACTION_UP, x - 35f * density, y - 45f * density)
+        main { assertEquals("从关闭按钮开始拖动也不能触发取消", UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
+        Thread.sleep(900L)
+        down = android.os.SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        pointer(down, MotionEvent.ACTION_UP, x, y)
+        await { UpdateDownloads.state.stage == UpdateDownloads.Stage.IDLE }
+        Thread.sleep(350L)
+        main {
+            assertEquals(View.GONE, overlay.visibility)
+            assertEquals(0f, surface.translationY, 0f)
+        }
+    }
+
+    @Test fun overlayRetryAndInstallClicksRemainAvailableAfterDraggedAndInterruptedExit() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        lateinit var overlay: FrameLayout
+        lateinit var action: View
+        val selected = UpdateDownloads.state.update!!
+        main {
+            overlay = field(activity, "updateProgress") as FrameLayout
+            action = field(overlay, "action") as View
+            // 使用实际状态分发驱动浮窗，避免依赖网络错误或启动系统安装器。
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.FAILED, selected))
+        }
+        Thread.sleep(250L)
+        val at = IntArray(2)
+        var x = 0f
+        var y = 0f
+        main {
+            action.getLocationOnScreen(at)
+            x = at[0] + action.width / 2f
+            y = at[1] + action.height / 2f
+        }
+        val down = android.os.SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        pointer(down, MotionEvent.ACTION_MOVE, x - 90f, y - 120f)
+        pointer(down, MotionEvent.ACTION_UP, x - 90f, y - 120f)
+        main { assertEquals(UpdateDownloads.Stage.FAILED, UpdateDownloads.state.stage) }
+        Thread.sleep(1_000L)
+        val tap = android.os.SystemClock.uptimeMillis()
+        pointer(tap, MotionEvent.ACTION_DOWN, x, y)
+        pointer(tap, MotionEvent.ACTION_UP, x, y)
+        main {
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            // 关闭动画尚未结束时开始新任务，旧动画不能再把新浮窗隐藏。
+            UpdateDownloads.cancel(context)
+            UpdateDownloads.start(context, selected)
+        }
+        Thread.sleep(400L)
+        main {
+            assertTrue(overlay.isShown)
+            assertEquals(1f, overlay.alpha, 0.01f)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.READY, selected, 100,
+                java.io.File(context.cacheDir, "missing-test-update.apk")))
+        }
+        Thread.sleep(200L)
+        main {
+            action.getLocationOnScreen(at)
+            x = at[0] + action.width / 2f
+            y = at[1] + action.height / 2f
+        }
+        val install = android.os.SystemClock.uptimeMillis()
+        pointer(install, MotionEvent.ACTION_DOWN, x, y)
+        pointer(install, MotionEvent.ACTION_UP, x, y)
+        main {
+            assertEquals("安装按钮仍执行文件检查", UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage)
+            context.stopService(Intent(context, UpdateDownloadService::class.java))
+        }
     }
 
     @Test fun immediateRetryAndActivityRecreationKeepTheNewDownload() {
@@ -274,6 +420,19 @@ class UpdateFlowTest {
 
     private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)
+
+    private fun pointer(down: Long, action: Int, x: Float, y: Float) {
+        MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, x, y, 0).also {
+            it.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(it)
+            it.recycle()
+        }
+    }
+
+    private fun publish(state: UpdateDownloads.State) {
+        UpdateDownloads::class.java.getDeclaredMethod("publish", UpdateDownloads.State::class.java)
+            .apply { isAccessible = true }.invoke(UpdateDownloads, state)
+    }
 
     private fun available() {
         clickCheck()

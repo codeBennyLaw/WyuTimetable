@@ -710,6 +710,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
                         this.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
                         contentDescription = "编辑日程"
+                        AnchoredTouch.install(this)
                         setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
                         setOnClickListener {
                             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)

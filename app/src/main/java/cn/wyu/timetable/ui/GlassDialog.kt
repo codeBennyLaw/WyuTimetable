@@ -130,6 +130,8 @@ object GlassDialog {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
             setPadding(0, Glass.dp(context, 8), 0, 0)
+            clipChildren = false
+            clipToPadding = false
         }
         fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
             buttons.addView(TextView(context).apply {
@@ -147,6 +149,7 @@ object GlassDialog {
                     if (closeOnClick) closeDialog()
                     onClick?.invoke()
                 }
+                AnchoredTouch.install(this, cornerDp = 24)
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
