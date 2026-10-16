@@ -47,8 +47,10 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
     private var verticalGesture = false
     private var dragFraction = 0f
     private var dragging = false
+    private var dragOrigin = 0f
+    private var positionAnimator: android.animation.ValueAnimator? = null
     private val dropletMotion = GlassDropletMotion(
-        droplet, droplet as? LiquidGlassView
+        droplet, droplet as? LiquidGlassView, THUMB_HEIGHT_DP / 2
     )
 
     var isChecked: Boolean
@@ -85,43 +87,37 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         track.trackColor = trackColor
         track.invalidate()
         (droplet as? LiquidGlassView)?.let { view ->
-            GlassMaterial.applyInteractive(
-                view,
-                GlassMaterial.Tier.ACCENT,
-                context,
-                cornerDp = THUMB_HEIGHT_DP / 2
-            )
-            view.setRefractionHeight(dp(THUMB_HEIGHT_DP / 3).toFloat())
-            view.setRefractionOffset(dp(4).toFloat())
-            view.setDispersion(0.30f)
+            GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        dropletMotion.attach()
         post { Glass.bind(droplet, track); render(isChecked, false) }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (droplet.measuredWidth > 0) positionDroplet(isChecked)
+        if (droplet.measuredWidth > 0 && !dragging && positionAnimator?.isRunning != true) positionDroplet(isChecked)
     }
 
     private fun render(checked: Boolean, animate: Boolean) {
         track.checked = checked
         val travel = thumbTravel().toFloat()
-        droplet.animate().cancel()
+        positionAnimator?.cancel()
+        positionAnimator = null
         if (animate) {
             val start = droplet.left.toFloat()
             val end = track.left + dp(2) + if (checked) travel else 0f
-            android.animation.ValueAnimator.ofFloat(start, end).apply {
+            positionAnimator = android.animation.ValueAnimator.ofFloat(start, end).apply {
                 duration = 220L
                 interpolator = android.view.animation.DecelerateInterpolator(1.4f)
                 addUpdateListener { value ->
                     val left = value.animatedValue as Float
                     droplet.layout(left.toInt(), droplet.top, left.toInt() + droplet.measuredWidth, droplet.bottom)
                 }
-            }.start()
+            }.also { it.start() }
         } else {
             positionDroplet(checked)
         }
@@ -135,6 +131,9 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
                 verticalGesture = false
                 dragFraction = if (isChecked) 1f else 0f
                 dragging = false
+                positionAnimator?.cancel()
+                dragOrigin = ((droplet.left - track.left - dp(2)).toFloat() /
+                    thumbTravel().coerceAtLeast(1)).coerceIn(0f, 1f)
                 dropletMotion.onTouch(event)
             }
             MotionEvent.ACTION_MOVE -> {
@@ -150,7 +149,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
                 }
                 if (dragging) {
                     val travel = thumbTravel().toFloat().coerceAtLeast(1f)
-                    dragFraction = ((if (isChecked) 1f else 0f) + delta / travel).coerceIn(0f, 1f)
+                    dragFraction = (dragOrigin + delta / travel).coerceIn(0f, 1f)
                     positionDroplet(dragFraction)
                     track.fraction = dragFraction
                 }
@@ -169,6 +168,13 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
                 performClick()
             }
             MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                dropletMotion.onTouch(event)
+                render(isChecked, true)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                verticalGesture = true
+                dragging = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 dropletMotion.onTouch(event)
                 render(isChecked, true)
@@ -198,6 +204,8 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
     private fun thumbTravel(): Int = dp(TRACK_WIDTH_DP - THUMB_WIDTH_DP - 4)
 
     override fun onDetachedFromWindow() {
+        positionAnimator?.cancel()
+        positionAnimator = null
         dropletMotion.reset()
         super.onDetachedFromWindow()
     }

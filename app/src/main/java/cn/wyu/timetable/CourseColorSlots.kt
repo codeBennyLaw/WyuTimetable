@@ -13,11 +13,12 @@ object CourseColorSlots {
             val slot = (0 until paletteSize).map { (initial + it) % paletteSize }
                 .firstOrNull { it !in occupied }
             if (slot != null) {
-                occupied.add(slot)
                 result[name] = slot
             } else {
                 result[name] = (paletteSize..Int.MAX_VALUE).first { it !in occupied }
             }
+            // 扩展色同样需要占位，否则调色盘耗尽后同一批新课程会全拿到一个颜色。
+            occupied.add(result.getValue(name))
         }
         return result
     }

@@ -70,16 +70,7 @@ object Glass {
     /** 创建控件用液滴。 */
     fun droplet(context: Context, widthDp: Int, heightDp: Int = widthDp): ViewGroup {
         val droplet = create(context) { view ->
-            GlassMaterial.applyInteractive(
-                view,
-                GlassMaterial.Tier.ACCENT,
-                context,
-                cornerDp = heightDp / 2
-            )
-            // 小液滴使用较小折射偏移。
-            view.setRefractionHeight(dp(context, (heightDp / 3).coerceAtLeast(3)).toFloat())
-            view.setRefractionOffset(dp(context, 4).toFloat())
-            view.setDispersion(0.30f)
+            GlassMaterial.applyControlDroplet(view, context, heightDp)
             view.elevation = 0f
         }
         droplet.foreground = LensReflection(context.resources.displayMetrics.density)

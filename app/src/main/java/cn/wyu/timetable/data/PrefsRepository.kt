@@ -9,6 +9,10 @@ class PrefsRepository(private val db: TimetableDb) {
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
         const val THEME_SYSTEM = "system"
+        const val MIN_FONT_PERCENT = 80
+        const val MAX_FONT_PERCENT = 150
+        const val FONT_PERCENT_STEP = 5
+        const val DEFAULT_FONT_PERCENT = 100
 
 /** 两种提醒共用提前分钟数。 */
         const val MIN_LEAD = 10
@@ -27,6 +31,10 @@ class PrefsRepository(private val db: TimetableDb) {
     var themeMode: String
         get() = getString("themeMode", THEME_SYSTEM)
         set(value) = putString("themeMode", value)
+
+    var appFontPercent: Int
+        get() = getInt("appFontPercent", DEFAULT_FONT_PERCENT).coerceIn(MIN_FONT_PERCENT, MAX_FONT_PERCENT)
+        set(value) = putInt("appFontPercent", value.coerceIn(MIN_FONT_PERCENT, MAX_FONT_PERCENT))
 
     var reminderEnabled: Boolean
         get() = getBool("reminderEnabled", false)

@@ -8,7 +8,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
 
 /** 使用 Android Keystore 加密保存密码。 */
-class PasswordVault {
+class PasswordVault(private val alias: String = ALIAS) {
     companion object {
         private const val ALIAS = "wyu_pw_key"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -30,11 +30,11 @@ class PasswordVault {
 
     private fun key(): java.security.Key {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        if (!store.containsAlias(ALIAS)) {
+        if (!store.containsAlias(alias)) {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             generator.init(
                 KeyGenParameterSpec.Builder(
-                    ALIAS,
+                    alias,
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
                 )
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -44,6 +44,6 @@ class PasswordVault {
             )
             generator.generateKey()
         }
-        return store.getKey(ALIAS, null)
+        return store.getKey(alias, null)
     }
 }

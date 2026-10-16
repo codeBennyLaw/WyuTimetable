@@ -78,6 +78,8 @@ object GlassDialog {
 
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), Glass.dp(context, 10))
             background = GradientDrawable().apply {
     // 保持面板透明，让玻璃折射和窗口模糊可见。
@@ -105,12 +107,22 @@ object GlassDialog {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 addView(contentView)
                 isFillViewport = false
+                // 在滚动视口内留出跟手余量，正文仍受视口裁切，不会滚到标题或操作区上方。
+                clipChildren = false
+                clipToPadding = false
+                outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+                clipToOutline = true
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
+                    Glass.dp(context, 12), Glass.dp(context, 8))
             }
             scroller = view
             column.addView(view, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 8)
+                // 用外边距抵消留白，保持正文原来的宽度和与标题、按钮的间距。
+                marginStart = -Glass.dp(context, 12)
+                marginEnd = -Glass.dp(context, 12)
+                bottomMargin = -Glass.dp(context, 8)
             })
         } else if (contentView != null) {
             column.addView(contentView, LinearLayout.LayoutParams(
@@ -130,15 +142,17 @@ object GlassDialog {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
             setPadding(0, Glass.dp(context, 8), 0, 0)
+            clipChildren = false
+            clipToPadding = false
         }
         fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
             buttons.addView(TextView(context).apply {
                 text = label
                 textSize = 15f
                 gravity = Gravity.CENTER
-                minHeight = Glass.dp(context, 48)
+                minHeight = Glass.dp(context, 40)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
-                setPadding(Glass.dp(context, 18), Glass.dp(context, 11), Glass.dp(context, 18), Glass.dp(context, 11))
+                setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
                 setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_button)
                 setOnClickListener {
@@ -147,6 +161,7 @@ object GlassDialog {
                     if (closeOnClick) closeDialog()
                     onClick?.invoke()
                 }
+                AnchoredTouch.install(this, cornerDp = 24)
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -209,6 +224,7 @@ object GlassDialog {
 
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(outer)
+        dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
         dialog.setCancelable(dismissOnBack)
         dialog.setOnKeyListener { _, keyCode, event ->
@@ -273,6 +289,12 @@ object GlassDialog {
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
             .start()
         return dialog
+    }
+
+    /** 表单通过校验后，沿用操作按钮的退出和背景过渡。 */
+    fun dismiss(dialog: Dialog) {
+        val close = dialog.window?.decorView?.getTag(R.id.glass_dialog_dismiss) as? Runnable
+        if (close == null) dialog.dismiss() else close.run()
     }
 
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */

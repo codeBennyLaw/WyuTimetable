@@ -1,5 +1,6 @@
 package cn.wyu.timetable.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -23,6 +24,8 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
@@ -46,9 +49,30 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
+    var onFontSizeChanged: (() -> Unit)? = null
+    var onExportData: (() -> Unit)? = null
+    var onImportData: (() -> Unit)? = null
     private val themePalette = ThemePalette(context)
     private val cards = mutableListOf<LinearLayout>()
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
+    private val fontSizeLabel = TextView(context).apply { textSize = 13f }
+    private val fontSizePreview = TextView(context).apply {
+        text = "课表与日程，按自己的习惯阅读"
+        textSize = 16f
+    }
+    private var fontPreviewAnimator: ValueAnimator? = null
+    private var fontResizeAnchor: Int? = null
+    private var fontResizeGeneration = 0
+    private val fontSliderLocation = IntArray(2)
+    private val appearanceDivider = View(context).apply {
+        setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val fontSizeSlider = GlassSeekBar(context).apply {
+        max = (PrefsRepository.MAX_FONT_PERCENT - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
+        contentDescription = "应用字号"
+        progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
+    }
 
     private val io = Executors.newSingleThreadExecutor()
     private val releaseIo = Executors.newFixedThreadPool(2)
@@ -267,6 +291,14 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             examEnabled.layoutParams = it
         }
         card("外观") { card ->
+            card.addView(fontSizeLabel)
+            card.addView(fontSizeSlider)
+            card.addView(fontSizePreview)
+            card.addView(appearanceDivider, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 1)).apply {
+                topMargin = Glass.dp(context, 16)
+                bottomMargin = Glass.dp(context, 6)
+            })
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
@@ -285,16 +317,31 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
             card.addView(row)
         }
+        updateFontSizePreview()
         card("数据") { card ->
-            card.addView(Button(context).apply {
-                text = "清除课表与账号数据"
-                setOnClickListener { confirmClear() }
-            })
-            card.addView(Button(context).apply {
-                text = "查看上次崩溃日志"
-                setOnClickListener { showLastCrash() }
-            })
+            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
+                .forEachIndexed { index, (label, action) ->
+                    actions.addView(Button(context).apply { text = label; setOnClickListener { action() } },
+                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (index > 0) marginStart = Glass.dp(context, 8)
+                        })
+                }
+            card.addView(actions)
         }
+        fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var tracking = false
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateFontSizePreview(animate = fromUser)
+                // 键盘和无障碍操作无需等候触摸松手。
+                if (fromUser && !tracking) applyFontSize()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) { tracking = true }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                tracking = false
+                applyFontSize()
+            }
+        })
         addFooter()
         loginButton.setOnClickListener { startLogin() }
         logoutButton.setOnClickListener {
@@ -440,6 +487,84 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         status.text = "登录已失效，请重新输入密码"
     }
 
+    private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +
+        fontSizeSlider.progress * PrefsRepository.FONT_PERCENT_STEP
+
+    private fun updateFontSizePreview(animate: Boolean = false) {
+        val percent = selectedFontPercent()
+        fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
+        val target = AppFontScale.previewSize(context, 16f, percent)
+        fontPreviewAnimator?.cancel()
+        fontPreviewAnimator = null
+        if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
+            fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, target)
+            return
+        }
+        // 连续拖动从当前显示的字号接续，不回到上一档，也不累积未完成的动画。
+        fontPreviewAnimator = ValueAnimator.ofFloat(fontSizePreview.textSize, target).apply {
+            duration = 160L
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, it.animatedValue as Float)
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        fontPreviewAnimator?.cancel()
+        fontPreviewAnimator = null
+        super.onDetachedFromWindow()
+    }
+
+    private fun applyFontSize() {
+        val percent = selectedFontPercent()
+        if (AppCore.prefs.appFontPercent == percent) return
+        AppCore.prefs.appFontPercent = percent
+        onFontSizeChanged?.invoke()
+    }
+
+    fun isFontSizePreview(view: TextView): Boolean = view === fontSizePreview
+
+    fun beginFontResize() {
+        fontResizeGeneration++
+        if (fontResizeAnchor == null && isShown) {
+            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            fontResizeAnchor = fontSliderLocation[1]
+        }
+    }
+
+    fun endFontResize() {
+        val generation = fontResizeGeneration
+        doOnPreDraw { if (fontResizeGeneration == generation) fontResizeAnchor = null }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        fontResizeAnchor?.let { anchor ->
+            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            // 抵消上方文字重排造成的位移，让用户操作的滑条留在屏幕原处。
+            scrollBy(0, fontSliderLocation[1] - anchor)
+        }
+    }
+
+    override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) fontResizeAnchor = null
+        return super.onInterceptTouchEvent(event)
+    }
+
+    fun scrollAnchor(): Pair<Int, Int> {
+        val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
+        return index to (scrollY - cards[index].top)
+    }
+
+    fun restoreScrollAnchor(index: Int, offset: Int) {
+        column.doOnLayout {
+            // 等父滚动容器完成布局及焦点定位后，再恢复原卡片的位置。
+            post { cards.getOrNull(index)?.let { scrollTo(0, it.top + offset) } }
+        }
+    }
+
     /** 重绘卡片和控件，不改变展开状态、焦点和滚动位置。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
@@ -454,6 +579,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
         }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
+        appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
                 view.setTextColor(color(if (view === status || view === semesterStatus ||
@@ -783,9 +909,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     /** 胶囊提示里的操作按钮留够点击高度，和开关、滑条拉开间距。 */
     private fun spaceLiveAction(button: Button) {
-        button.minimumHeight = Glass.dp(context, 48)
-        button.setPadding(Glass.dp(context, 16), Glass.dp(context, 12),
-            Glass.dp(context, 16), Glass.dp(context, 12))
         (button.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
             params.topMargin = Glass.dp(context, 16)
             params.bottomMargin = Glass.dp(context, 8)
@@ -1043,6 +1166,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = Glass.dp(context, 8)
             })
+            // 动态行完成后再设置样式，同时释放两层布局对按钮跟手位移的裁切。
+            Widgets.applyTo(row)
         // 分隔学期，而不是分隔每一行。
             if (index > 0) {
                 semesterBox.addView(View(context).apply {
@@ -1054,36 +1179,4 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         themeFrame?.let { (fraction, start, end) -> retheme(fraction, start, end) }
     }
 
-    private fun showLastCrash() {
-        val file = java.io.File(context.filesDir, "last_crash.txt")
-        val text = runCatching { file.takeIf { it.exists() }?.readText().orEmpty() }.getOrDefault("")
-        val activity = context as? android.app.Activity ?: return
-        GlassDialog.show(
-            activity,
-            title = "上次崩溃日志",
-            message = text.ifBlank { "没有崩溃记录" },
-            positive = "知道了"
-        )
-    }
-
-    private fun confirmClear() {
-        val activity = context as? android.app.Activity ?: return
-        GlassDialog.show(
-            activity,
-            title = "清除数据",
-            message = "将删除本地课表、学期、账号与会话，是否继续？",
-            positive = "清除",
-            onPositive = {
-                AppCore.db.writableDatabase.use { db ->
-                    listOf("courses", "week_dates", "semesters").forEach { db.delete(it, null, null) }
-                }
-                AppCore.session.logout()
-                AppCore.prefs.selectedSemester = ""
-                refreshAccountState()
-                rebuildSemesters()
-                onDataChanged?.invoke()
-            },
-            negative = "取消"
-        )
-    }
 }

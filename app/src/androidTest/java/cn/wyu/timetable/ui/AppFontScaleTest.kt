@@ -1,0 +1,364 @@
+package cn.wyu.timetable.ui
+
+import android.animation.ValueAnimator
+import android.content.Intent
+import android.graphics.RectF
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.Course
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.TimetableApplication
+import cn.wyu.timetable.TimetableGridView
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 覆盖独立字号配置、真实滑条输入及压缩后的课卡命中。 */
+@RunWith(AndroidJUnit4::class)
+class AppFontScaleTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private lateinit var activity: MainActivity
+    private val saved = mutableMapOf<String, String>()
+    private lateinit var systemScale: String
+    private lateinit var animationScale: String
+
+    @Before fun setUp() {
+        systemScale = shell("settings get system font_scale").trim()
+        animationScale = shell("settings get global animator_duration_scale").trim()
+        shell("settings put global animator_duration_scale 1.0")
+        main {
+            listOf("appFontPercent", "themeMode", "examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+            }
+            AppCore.prefs.appFontPercent = 100
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        shell("settings put system font_scale 1.0")
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        Thread.sleep(650L)
+    }
+
+    @After fun tearDown() {
+        main {
+            activity.finish()
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+            TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+        }
+        shell(if (systemScale == "null") "settings delete system font_scale"
+            else "settings put system font_scale $systemScale")
+        shell(if (animationScale == "null") "settings delete global animator_duration_scale"
+            else "settings put global animator_duration_scale $animationScale")
+    }
+
+    @Test fun systemFontChangesLeavePageCanvasAndDialogsAtTheAppSize() {
+        var headingSize = 0f
+        var rowHeight = 0f
+        main {
+            val page = field(activity, "timetablePage")!!
+            headingSize = (field(page, "weekLine") as TextView).textSize
+            rowHeight = field((field(page, "pager") as WeekPager).currentGrid, "rowHeight") as Float
+        }
+        for (scale in listOf(2f, 0.85f)) {
+            shell("settings put system font_scale $scale")
+            Thread.sleep(900L)
+            resumed()
+            main {
+                assertEquals(1f, activity.resources.configuration.fontScale, 0f)
+                val page = field(activity, "timetablePage")!!
+                assertEquals(headingSize, (field(page, "weekLine") as TextView).textSize, 0.01f)
+                assertEquals(rowHeight, field((field(page, "pager") as WeekPager).currentGrid, "rowHeight") as Float, 0.01f)
+                val dialog = GlassDialog.show(activity, title = "字号预览", message = "示例文字", positive = "完成")
+                assertEquals(1f, dialog.context.resources.configuration.fontScale, 0f)
+                val message = text(dialog.window!!.decorView, "示例文字")!!
+                val expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, activity.resources.displayMetrics)
+                assertEquals(expected, message.textSize, 0.01f)
+                dialog.dismiss()
+            }
+        }
+    }
+
+    @Test fun sliderAboveThemeButtonsPreviewsThenAppliesAndKeepsSizeAfterThemeAndRecreation() {
+        lateinit var settings: SettingsPage
+        lateinit var input: SeekBar
+        var oldPreview = 0f
+        val previewFrames = mutableListOf<Float>()
+        lateinit var preview: TextView
+        val previewObserver = ViewTreeObserver.OnPreDrawListener {
+            previewFrames += preview.textSize
+            true
+        }
+        main {
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            settings = field(activity, "settingsPage") as SettingsPage
+            val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+            input = field(slider, "input") as SeekBar
+            preview = field(settings, "fontSizePreview") as TextView
+            oldPreview = preview.textSize
+            preview.viewTreeObserver.addOnPreDrawListener(previewObserver)
+        }
+        Thread.sleep(250L)
+        main { settings.scrollTo(0, ((field(settings, "fontSizeSlider") as View).parent as View).top) }
+        Thread.sleep(100L)
+        val origin = IntArray(2)
+        var startX = 0f
+        var endX = 0f
+        var y = 0f
+        main {
+            input.getLocationOnScreen(origin)
+            startX = origin[0] + input.width * 4f / 14f
+            endX = origin[0] + input.width * 9f / 14f
+            y = origin[1] + input.height / 2f
+            val themeY = IntArray(2)
+            text(settings, "浅色")!!.getLocationOnScreen(themeY)
+            assertTrue("字号滑条应在主题按钮上方", origin[1] + input.height <= themeY[1])
+        }
+        val down = SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, startX, y)
+        pointer(down, MotionEvent.ACTION_MOVE, endX, y)
+        Thread.sleep(150L)
+        main {
+            assertEquals(100, AppCore.prefs.appFontPercent)
+            assertEquals(9, input.progress)
+            assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
+            assertTrue((field(settings, "fontSizePreview") as TextView).textSize > oldPreview)
+            val target = AppFontScale.previewSize(activity, 16f, 125)
+            assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
+                it > oldPreview + 0.01f && it < target - 0.01f
+            })
+            preview.viewTreeObserver.removeOnPreDrawListener(previewObserver)
+        }
+        val old = activity
+        val appliedSizes = mutableListOf<Float>()
+        val sliderPositions = mutableListOf<Int>()
+        val alphas = mutableListOf<Float>()
+        lateinit var label: TextView
+        var originalSize = 0f
+        val root = field(old, "rootView") as View
+        val sizeObserver = ViewTreeObserver.OnPreDrawListener {
+            appliedSizes += label.textSize
+            alphas += root.alpha
+            input.getLocationOnScreen(origin)
+            sliderPositions += origin[1]
+            true
+        }
+        main {
+            label = field(settings, "fontSizeLabel") as TextView
+            originalSize = label.textSize
+            root.viewTreeObserver.addOnPreDrawListener(sizeObserver)
+        }
+        try {
+            pointer(down, MotionEvent.ACTION_UP, endX, y)
+            Thread.sleep(650L)
+            resumed()
+            main {
+                assertSame("调字号不能重建页面", old, activity)
+                assertSame(settings, field(activity, "settingsPage"))
+                val target = AppFontScale.previewSize(activity, 13f, 125)
+                assertTrue("正文应连续缩放，不能直接切换字号", appliedSizes.any {
+                    it > originalSize + 0.01f && it < target - 0.01f
+                })
+                assertEquals(target, label.textSize, 0.01f)
+                assertTrue("不能用页面透明度动画替代字号缩放", alphas.isNotEmpty() && alphas.all { it == 1f })
+                assertTrue("字号变化时滑条应固定在原处", sliderPositions.max() - sliderPositions.min() <= 2)
+                val page = field(activity, "timetablePage")!!
+                val grid = (field(page, "pager") as WeekPager).currentGrid
+                assertEquals(AppFontScale.previewSize(activity, 13f, 125),
+                    (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
+                val dialog = GlassDialog.show(activity, "字号预览", message = "原位缩放", positive = "完成")
+                assertEquals(1.25f, dialog.context.resources.configuration.fontScale, 0f)
+                assertEquals(AppFontScale.previewSize(activity, 14f, 125),
+                    text(dialog.window!!.decorView, "原位缩放")!!.textSize, 0.01f)
+                dialog.dismiss()
+            }
+        } finally {
+            main { if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(sizeObserver) }
+        }
+        main {
+            assertEquals(125, AppCore.prefs.appFontPercent)
+            assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
+            assertEquals(BottomPillBar.Tab.SETTINGS, field(activity, "tab"))
+            settings = field(activity, "settingsPage") as SettingsPage
+            assertEquals(9, (field(settings, "fontSizeSlider") as GlassSeekBar).progress)
+            assertTrue("应用字号后保留设置页滚动位置", settings.scrollY > 0)
+            AppCore.db.readableDatabase.rawQuery("SELECT value FROM app_prefs WHERE key = 'appFontPercent'", null).use {
+                assertTrue(it.moveToFirst()); assertEquals("125", it.getString(0))
+            }
+            text(settings, "深色")!!.performClick()
+        }
+        Thread.sleep(900L)
+        main {
+            assertEquals(android.content.res.Configuration.UI_MODE_NIGHT_YES,
+                activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+        }
+        shell("settings put system font_scale 2.0")
+        Thread.sleep(900L)
+        resumed()
+        main { assertEquals(1.25f, activity.resources.configuration.fontScale, 0f) }
+        val themed = activity
+        main { activity.recreate() }
+        awaitRecreated(themed)
+        main {
+            assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
+            val restored = field(activity, "settingsPage") as SettingsPage
+            assertEquals(9, (field(restored, "fontSizeSlider") as GlassSeekBar).progress)
+        }
+    }
+
+    @Test fun disabledAnimationsApplyKeyboardFontChangesWithoutLeavingThePageTransparent() {
+        shell("settings put global animator_duration_scale 0")
+        Thread.sleep(500L)
+        val old = activity
+        main {
+            assertFalse(ValueAnimator.areAnimatorsEnabled())
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            val page = field(activity, "settingsPage") as SettingsPage
+            val input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
+            input.requestFocus()
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+        }
+        Thread.sleep(400L)
+        resumed()
+        main {
+            assertSame(old, activity)
+            assertEquals(105, AppCore.prefs.appFontPercent)
+            assertEquals(1.05f, activity.resources.configuration.fontScale, 0f)
+            assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
+            val page = field(activity, "settingsPage") as SettingsPage
+            assertEquals(AppFontScale.previewSize(activity, 16f, 105),
+                (field(page, "fontSizePreview") as TextView).textSize, 0.01f)
+        }
+    }
+
+    @Test fun rapidFontReversalsKeepPageInputAndReturnToTheOriginalSize() {
+        val original = activity
+        lateinit var page: SettingsPage
+        lateinit var input: SeekBar
+        lateinit var label: TextView
+        lateinit var username: android.widget.EditText
+        var originalSize = 0f
+        main {
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            page = field(activity, "settingsPage") as SettingsPage
+            input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
+            label = field(page, "fontSizeLabel") as TextView
+            username = field(page, "username") as android.widget.EditText
+            username.setText("字号缩放时保留尚未提交的输入")
+            originalSize = label.textSize
+            input.requestFocus()
+        }
+        fun change(key: Int, times: Int) = main {
+            repeat(times) {
+                input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            }
+        }
+        change(KeyEvent.KEYCODE_DPAD_RIGHT, 10)
+        Thread.sleep(80L)
+        change(KeyEvent.KEYCODE_DPAD_LEFT, 14)
+        Thread.sleep(80L)
+        change(KeyEvent.KEYCODE_DPAD_RIGHT, 4)
+        Thread.sleep(650L)
+        resumed()
+        main {
+            assertSame(original, activity)
+            assertSame(page, field(activity, "settingsPage"))
+            assertEquals("字号缩放时保留尚未提交的输入", username.text.toString())
+            assertEquals(100, AppCore.prefs.appFontPercent)
+            assertEquals(1f, activity.resources.configuration.fontScale, 0f)
+            assertEquals(originalSize, label.textSize, 0.01f)
+            val timetable = field(activity, "timetablePage")!!
+            val grid = (field(timetable, "pager") as WeekPager).currentGrid
+            assertEquals(AppFontScale.previewSize(activity, 13f, 100),
+                (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
+        }
+    }
+
+    @Test fun compressedCardsKeepTheirWidthAndUseTheNewRectsForTaps() {
+        main {
+            val grid = TimetableGridView(activity)
+            val courses = listOf(Course(1, 1, 2, "软件工程", "教师", "北主楼101"),
+                Course(2, 4, 4, "实验", "", "实验室"), Course(3, 5, 8, "课程", "", ""))
+            grid.setCourses(courses)
+            grid.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            grid.layout(0, 0, grid.measuredWidth, grid.measuredHeight)
+            val density = activity.resources.displayMetrics.density
+            val hits = field(grid, "cardHits") as List<*>
+            var clicked: Course? = null
+            grid.onCourseClick = { clicked = it }
+            hits.forEachIndexed { index, hit ->
+                val rect = field(hit!!, "rect") as RectF
+                val periods = courses[index].periodEnd - courses[index].periodStart + 1
+                assertEquals((periods * 86f - 6f) * density * 0.875f, rect.height(), 0.01f)
+                assertEquals((field(grid, "dayWidth") as Float) - 6f * density, rect.width(), 0.01f)
+                val now = SystemClock.uptimeMillis()
+                listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
+                    MotionEvent.obtain(now, now, action, rect.centerX(), rect.centerY(), 0).also {
+                        grid.dispatchTouchEvent(it); it.recycle()
+                    }
+                }
+                assertEquals(courses[index].name, clicked?.name)
+            }
+        }
+    }
+
+    private fun pointer(down: Long, action: Int, x: Float, y: Float) {
+        MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).also {
+            it.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(it)
+            it.recycle()
+        }
+    }
+
+    private fun resumed() = main {
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+            .filterIsInstance<MainActivity>().firstOrNull()?.let { activity = it }
+    }
+
+    private fun awaitRecreated(old: MainActivity) {
+        val until = SystemClock.uptimeMillis() + 5_000L
+        while (SystemClock.uptimeMillis() < until) {
+            resumed()
+            if (activity !== old) { Thread.sleep(300L); return }
+            Thread.sleep(50L)
+        }
+        fail("字号调整后页面未重建")
+    }
+
+    private fun text(view: View, value: String): TextView? {
+        if (view is TextView && view.text.toString() == value) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) text(view.getChildAt(i), value)?.let { return it }
+        return null
+    }
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(instance)
+    private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+}
