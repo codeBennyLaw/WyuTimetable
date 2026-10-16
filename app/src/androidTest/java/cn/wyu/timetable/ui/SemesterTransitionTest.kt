@@ -24,7 +24,7 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 通过真实学期列表切换，检查画面方向、周次恢复及并发刷新后的最终数据。 */
+/** 通过真实学期、周次列表切换，检查不同过渡、周次恢复及并发刷新的最终数据。 */
 @RunWith(AndroidJUnit4::class)
 class SemesterTransitionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -34,11 +34,16 @@ class SemesterTransitionTest {
     private val codes = listOf("999801", "999802", "999901")
     private val saved = mutableMapOf<String, String>()
     private lateinit var animationScale: String
-    private val movements = mutableListOf<Triple<String, Float, Float>>()
+    private data class Frame(val semester: String, val week: Int, val x: Float,
+        val scale: Float, val oldScale: Float, val oldAlpha: Float)
+    private val movements = mutableListOf<Frame>()
     private val observer = ViewTreeObserver.OnPreDrawListener {
-        val overlay = field(page, "semesterOverlay") as? View
-        if (overlay != null) movements += Triple(field(page, "displayedSemester") as String,
-            (field(page, "column") as View).translationX, overlay.alpha)
+        val overlay = field(page, "switchOverlay") as? View
+        if (overlay != null) {
+            val column = field(page, "column") as View
+            movements += Frame(field(page, "displayedSemester") as String,
+                field(page, "displayedWeek") as Int, column.translationX, column.scaleX, overlay.scaleX, overlay.alpha)
+        }
         true
     }
 
@@ -93,18 +98,20 @@ class SemesterTransitionTest {
             else "settings put global animator_duration_scale $animationScale")
     }
 
-    @Test fun pickerMovesNewerAndOlderSemestersInOppositeDirectionsAndKeepsTheirSavedWeeks() {
+    @Test fun semesterPickerZoomsInPlaceAndKeepsEachSemestersSavedWeek() {
         main { (field(page, "semesterChip") as View).performClick() }
         await { dialogs().lastOrNull()?.window?.decorView?.let { text(it, "过渡测试学期2") } != null }
         main { text(dialogs().last().window!!.decorView, "过渡测试学期2")!!.performClick() }
         awaitSettled(1)
         main {
-            assertTrue("较新学期从右侧轻移进入", movements.any { it.first == codes[1] && it.second > 0 && it.third in 0.01f..0.99f })
+            assertTrue("学期在原位置缩放交替", movements.any { it.semester == codes[1] &&
+                it.scale < 1f && it.oldScale > 1f && it.oldAlpha in 0.01f..0.99f })
             page.selectSemester(codes[0])
         }
         awaitSettled(0)
         main {
-            assertTrue("较早学期从左侧轻移进入", movements.any { it.first == codes[0] && it.second < 0 && it.third in 0.01f..0.99f })
+            assertTrue(movements.any { it.semester == codes[0] && it.scale < 1f && it.oldScale > 1f })
+            assertTrue("学期切换不横移", movements.all { it.x == 0f })
             movements.clear()
             page.refresh(recenter = false)
         }
@@ -112,11 +119,43 @@ class SemesterTransitionTest {
         main { assertTrue("同一学期刷新不重复播放学期动画", movements.isEmpty()) }
     }
 
+    @Test fun topLeftWeekPickerUsesDirectionalSlideWithoutZooming() {
+        chooseWeek(4)
+        awaitWeek(4)
+        main {
+            assertTrue("之后的周从右侧进入", movements.any {
+                it.week == 4 && it.x > 0f && it.oldAlpha in 0.01f..0.99f
+            })
+            assertTrue("周次过渡保持原大小", movements.all { it.scale == 1f && it.oldScale == 1f })
+        }
+        chooseWeek(2)
+        awaitWeek(2)
+        main {
+            assertTrue("之前的周从左侧进入", movements.any { it.week == 2 && it.x < 0f })
+            assertEquals(2, AppCore.prefs.lastWeek(codes[0]))
+        }
+    }
+
+    @Test fun selectingAnotherWeekBeforeDataReturnsKeepsTheLatestChoice() {
+        main {
+            val select = TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            select.invoke(page, 7, true, true)
+            select.invoke(page, 4, true, true)
+            page.refresh(recenter = false)
+        }
+        awaitWeek(4)
+        main {
+            assertEquals(4, AppCore.prefs.lastWeek(codes[0]))
+            assertEquals(codes[0], field(page, "displayedSemester"))
+        }
+    }
+
     @Test fun rapidSelectionKeepsOnlyLatestSnapshotAndTouchOrLeavingThePageFinishesTheTransition() {
         main { page.selectSemester(codes[1]); page.selectSemester(codes[2]); page.refresh(recenter = false) }
         awaitSettled(2)
         main { page.selectSemester(codes[0]) }
-        await { field(page, "semesterOverlay") != null }
+        await { field(page, "switchOverlay") != null }
         main {
             val now = android.os.SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
@@ -125,7 +164,7 @@ class SemesterTransitionTest {
             assertResting()
             page.selectSemester(codes[1])
         }
-        await { field(page, "semesterOverlay") != null }
+        await { field(page, "switchOverlay") != null }
         main {
             show(BottomPillBar.Tab.SETTINGS)
             assertResting()
@@ -140,10 +179,13 @@ class SemesterTransitionTest {
         main { page.selectSemester(codes[1]) }
         awaitSettled(1)
         main { assertTrue(movements.isEmpty()) }
+        chooseWeek(5)
+        awaitWeek(5)
+        main { assertTrue(movements.isEmpty()) }
     }
 
     private fun awaitSettled(index: Int) {
-        await { field(page, "displayedSemester") == codes[index] && field(page, "semesterOverlay") == null }
+        await { field(page, "displayedSemester") == codes[index] && field(page, "switchOverlay") == null }
         main {
             assertEquals(codes[index], AppCore.prefs.selectedSemester)
             assertEquals(index + 2, field(page, "viewedWeek"))
@@ -156,10 +198,25 @@ class SemesterTransitionTest {
         }
     }
     private fun assertResting() {
-        assertNull(field(page, "semesterOverlay"))
-        assertNull(field(page, "semesterAnimator"))
+        assertNull(field(page, "switchOverlay"))
+        assertNull(field(page, "switchAnimator"))
         assertEquals(1f, (field(page, "column") as View).alpha, 0f)
         assertEquals(0f, (field(page, "column") as View).translationX, 0f)
+        assertEquals(1f, (field(page, "column") as View).scaleX, 0f)
+        assertEquals(1f, (field(page, "column") as View).scaleY, 0f)
+    }
+    private fun chooseWeek(week: Int) {
+        main { ((field(page, "weekLine") as View).parent as View).performClick() }
+        await { dialogs().lastOrNull()?.window?.decorView?.let { text(it, "第 $week 周") } != null }
+        main { text(dialogs().last().window!!.decorView, "第 $week 周")!!.performClick() }
+    }
+    private fun awaitWeek(week: Int) {
+        await { field(page, "displayedWeek") == week && field(page, "switchOverlay") == null }
+        main {
+            assertEquals(week, field(page, "viewedWeek"))
+            assertTrue((field(page, "weekLine") as TextView).text.startsWith("第 $week 周"))
+            assertResting()
+        }
     }
     private fun show(tab: BottomPillBar.Tab) = MainActivity::class.java
         .getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
