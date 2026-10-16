@@ -24,6 +24,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
+import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
@@ -64,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: android.animation.AnimatorSet? = null
+    private var fontSizeTransitionPending = false
     private var displayedNight = false
     private var themeAnimator: ValueAnimator? = null
     private var animatingToNight: Boolean? = null
@@ -175,6 +177,15 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
             settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
+        }
+        if (savedInstanceState?.getBoolean(KEY_FONT_TRANSITION) == true && ::rootView.isInitialized &&
+            ValueAnimator.areAnimatorsEnabled()) {
+            rootView.alpha = 0f
+            // 等字号、滚动位置和窗口边距都恢复后，再显现新页面。
+            rootView.doOnPreDraw {
+                rootView.animate().alpha(1f).setDuration(180L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
+            }
         }
         handleWidgetIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
@@ -298,6 +309,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         dataTransfer.saveState(outState)
+        outState.putBoolean(KEY_FONT_TRANSITION, fontSizeTransitionPending)
         outState.putString(KEY_TAB, when (tab) {
             BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
@@ -493,7 +505,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
-                    it.onFontSizeChanged = { recreate() }
+                    it.onFontSizeChanged = { applyFontSizeWithTransition() }
                     it.onExportData = { dataTransfer.showExport() }
                     it.onImportData = { dataTransfer.chooseImport() }
                     it.requestNotificationPermission = { onGranted ->
@@ -571,6 +583,24 @@ class MainActivity : AppCompatActivity() {
             })
             transition.start()
         }
+    }
+
+    private fun applyFontSizeWithTransition() {
+        if (fontSizeTransitionPending || isFinishing || isDestroyed) return
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            recreate()
+            return
+        }
+        fontSizeTransitionPending = true
+        // 先淡出旧配置，再以新配置淡入；不截取玻璃表面，保留实时采样与折射。
+        rootView.animate().alpha(0f).setDuration(100L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator())
+            .withEndAction { if (!isFinishing && !isDestroyed) recreate() }.start()
+    }
+
+    override fun onDestroy() {
+        if (::rootView.isInitialized) rootView.animate().cancel()
+        super.onDestroy()
     }
 
     private fun isNight(configuration: Configuration): Boolean =
@@ -736,6 +766,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val KEY_TAB = "selected_tab"
         const val KEY_SETTINGS_ANCHOR = "settings_scroll_anchor"
+        const val KEY_FONT_TRANSITION = "font_size_transition"
         const val KEY_SETTINGS_OFFSET = "settings_scroll_offset"
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"

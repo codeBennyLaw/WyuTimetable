@@ -1,5 +1,6 @@
 package cn.wyu.timetable.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -58,6 +59,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         text = "课表与日程，按自己的习惯阅读"
         textSize = 16f
     }
+    private var fontPreviewAnimator: ValueAnimator? = null
     private val appearanceDivider = View(context).apply {
         setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -326,7 +328,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateFontSizePreview()
+                updateFontSizePreview(animate = fromUser)
                 // 键盘和无障碍操作无需等候触摸松手。
                 if (fromUser && !tracking) applyFontSize()
             }
@@ -484,11 +486,31 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +
         fontSizeSlider.progress * PrefsRepository.FONT_PERCENT_STEP
 
-    private fun updateFontSizePreview() {
+    private fun updateFontSizePreview(animate: Boolean = false) {
         val percent = selectedFontPercent()
         fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
-        fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
-            AppFontScale.previewSize(context, 16f, percent))
+        val target = AppFontScale.previewSize(context, 16f, percent)
+        fontPreviewAnimator?.cancel()
+        fontPreviewAnimator = null
+        if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
+            fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, target)
+            return
+        }
+        // 连续拖动从当前显示的字号接续，不回到上一档，也不累积未完成的动画。
+        fontPreviewAnimator = ValueAnimator.ofFloat(fontSizePreview.textSize, target).apply {
+            duration = 160L
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, it.animatedValue as Float)
+            }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        fontPreviewAnimator?.cancel()
+        fontPreviewAnimator = null
+        super.onDetachedFromWindow()
     }
 
     private fun applyFontSize() {

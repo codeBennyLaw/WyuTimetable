@@ -1,19 +1,23 @@
 package cn.wyu.timetable.ui
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.RectF
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
@@ -36,9 +40,12 @@ class AppFontScaleTest {
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
     private lateinit var systemScale: String
+    private lateinit var animationScale: String
 
     @Before fun setUp() {
         systemScale = shell("settings get system font_scale").trim()
+        animationScale = shell("settings get global animator_duration_scale").trim()
+        shell("settings put global animator_duration_scale 1.0")
         main {
             listOf("appFontPercent", "themeMode", "examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
@@ -62,6 +69,8 @@ class AppFontScaleTest {
         }
         shell(if (systemScale == "null") "settings delete system font_scale"
             else "settings put system font_scale $systemScale")
+        shell(if (animationScale == "null") "settings delete global animator_duration_scale"
+            else "settings put global animator_duration_scale $animationScale")
     }
 
     @Test fun systemFontChangesLeavePageCanvasAndDialogsAtTheAppSize() {
@@ -95,13 +104,21 @@ class AppFontScaleTest {
         lateinit var settings: SettingsPage
         lateinit var input: SeekBar
         var oldPreview = 0f
+        val previewFrames = mutableListOf<Float>()
+        lateinit var preview: TextView
+        val previewObserver = ViewTreeObserver.OnPreDrawListener {
+            previewFrames += preview.textSize
+            true
+        }
         main {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             settings = field(activity, "settingsPage") as SettingsPage
             val slider = field(settings, "fontSizeSlider") as GlassSeekBar
             input = field(slider, "input") as SeekBar
-            oldPreview = (field(settings, "fontSizePreview") as TextView).textSize
+            preview = field(settings, "fontSizePreview") as TextView
+            oldPreview = preview.textSize
+            preview.viewTreeObserver.addOnPreDrawListener(previewObserver)
         }
         Thread.sleep(250L)
         main { settings.scrollTo(0, ((field(settings, "fontSizeSlider") as View).parent as View).top) }
@@ -128,10 +145,46 @@ class AppFontScaleTest {
             assertEquals(9, input.progress)
             assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
             assertTrue((field(settings, "fontSizePreview") as TextView).textSize > oldPreview)
+            val target = AppFontScale.previewSize(activity, 16f, 125)
+            assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
+                it > oldPreview + 0.01f && it < target - 0.01f
+            })
+            preview.viewTreeObserver.removeOnPreDrawListener(previewObserver)
         }
         val old = activity
-        pointer(down, MotionEvent.ACTION_UP, endX, y)
-        awaitRecreated(old)
+        val exitFrames = mutableListOf<Float>()
+        val enterFrames = mutableListOf<Float>()
+        val exitObserver = ViewTreeObserver.OnPreDrawListener {
+            exitFrames += (field(old, "rootView") as View).alpha
+            true
+        }
+        val lifecycle = ActivityLifecycleCallback { host, stage ->
+            if (host is MainActivity && host !== old && stage == Stage.RESUMED) {
+                val root = field(host, "rootView") as View
+                root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                    override fun onPreDraw(): Boolean {
+                        enterFrames += root.alpha
+                        if (root.alpha == 1f) root.viewTreeObserver.removeOnPreDrawListener(this)
+                        return true
+                    }
+                })
+            }
+        }
+        main {
+            (field(old, "rootView") as View).viewTreeObserver.addOnPreDrawListener(exitObserver)
+            ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(lifecycle)
+        }
+        try {
+            pointer(down, MotionEvent.ACTION_UP, endX, y)
+            awaitRecreated(old)
+            main {
+                assertTrue("字号应用前应淡出旧页面", exitFrames.any { it > 0f && it < 1f })
+                assertTrue("字号应用后应淡入新页面", enterFrames.any { it > 0f && it < 1f })
+                assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
+            }
+        } finally {
+            main { ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(lifecycle) }
+        }
         main {
             assertEquals(125, AppCore.prefs.appFontPercent)
             assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
@@ -156,6 +209,31 @@ class AppFontScaleTest {
             assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
             val restored = field(activity, "settingsPage") as SettingsPage
             assertEquals(9, (field(restored, "fontSizeSlider") as GlassSeekBar).progress)
+        }
+    }
+
+    @Test fun disabledAnimationsApplyKeyboardFontChangesWithoutLeavingThePageTransparent() {
+        shell("settings put global animator_duration_scale 0")
+        Thread.sleep(500L)
+        val old = activity
+        main {
+            assertFalse(ValueAnimator.areAnimatorsEnabled())
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            val page = field(activity, "settingsPage") as SettingsPage
+            val input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
+            input.requestFocus()
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+        }
+        awaitRecreated(old)
+        main {
+            assertEquals(105, AppCore.prefs.appFontPercent)
+            assertEquals(1.05f, activity.resources.configuration.fontScale, 0f)
+            assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
+            val page = field(activity, "settingsPage") as SettingsPage
+            assertEquals(AppFontScale.previewSize(activity, 16f, 105),
+                (field(page, "fontSizePreview") as TextView).textSize, 0.01f)
         }
     }
 
