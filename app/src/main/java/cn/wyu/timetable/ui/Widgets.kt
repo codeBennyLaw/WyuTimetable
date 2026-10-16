@@ -40,6 +40,8 @@ object Widgets {
     fun styleField(field: EditText) {
         val context = field.context
         field.background = ContextCompat.getDrawable(context, R.drawable.glass_field)
+        field.backgroundTintList = null
+        androidx.core.view.ViewCompat.setBackgroundTintList(field, null)
         field.setPadding(
             Glass.dp(context, 14), Glass.dp(context, 11),
             Glass.dp(context, 14), Glass.dp(context, 11)
@@ -54,6 +56,8 @@ object Widgets {
         if (button is CheckBox) return
         val context = button.context
         button.background = ContextCompat.getDrawable(context, R.drawable.glass_button)
+        button.backgroundTintList = null
+        androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
         button.setTextColor(ContextCompat.getColor(context, R.color.accent))
         button.textSize = 13f
         button.isAllCaps = false
@@ -121,7 +125,7 @@ object Widgets {
                 }
                 is Button -> {
                     val states = child.background as? StateListDrawable ?: StateListDrawable().also {
-                        val radius = Glass.dp(root.context, 14).toFloat()
+                        val radius = root.resources.getDimension(R.dimen.glass_button_radius)
                         it.addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
                             cornerRadius = radius
                         })
@@ -134,7 +138,7 @@ object Widgets {
                 }
                 is EditText -> {
                     val background = child.background as? GradientDrawable ?: GradientDrawable().also {
-                        it.cornerRadius = Glass.dp(root.context, 14).toFloat()
+                        it.cornerRadius = root.resources.getDimension(R.dimen.glass_field_radius)
                         child.background = it
                     }
                     background.setColor(color(R.color.field_fill))

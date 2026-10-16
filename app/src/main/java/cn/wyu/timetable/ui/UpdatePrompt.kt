@@ -13,6 +13,7 @@ object UpdatePrompt {
     private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
     fun show(activity: Activity, update: ReleaseUpdates.Update, onDownload: () -> Unit) {
+        var downloadRequested = false
         val published = update.publishedAt?.atZone(ZoneId.systemDefault())?.format(dateFormat) ?: "暂无"
         val notes = TextView(activity).apply {
             text = update.notes.trim().removePrefix("${update.version} 更新").trim().take(600)
@@ -24,7 +25,8 @@ object UpdatePrompt {
             activity, "发现新版本",
             message = "最新版本：${update.version}\n更新时间：$published",
             content = notes,
-            positive = "下载更新", onPositive = onDownload, negative = "稍后"
+            positive = "下载更新", onPositive = { downloadRequested = true }, negative = "稍后",
+            onDismissed = { if (downloadRequested && !activity.isFinishing && !activity.isDestroyed) onDownload() }
         )
     }
 }

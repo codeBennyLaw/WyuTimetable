@@ -1,0 +1,191 @@
+package cn.wyu.timetable.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.provider.Settings
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import cn.wyu.timetable.R
+import cn.wyu.timetable.update.UpdateDownloads
+
+/** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
+class UpdateProgressOverlay(private val activity: ComponentActivity) : LinearLayout(activity) {
+    private val palette = ThemePalette(activity)
+    private val surface = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
+    private val label = TextView(context).apply {
+        textSize = 13f
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+    private val action = TextView(context).apply {
+        textSize = 13f
+        gravity = Gravity.CENTER
+        minHeight = Glass.dp(context, 48)
+        setPadding(Glass.dp(context, 12), 0, Glass.dp(context, 12), 0)
+        setBackgroundResource(R.drawable.glass_button)
+        setOnClickListener {
+            when (UpdateDownloads.state.stage) {
+                UpdateDownloads.Stage.READY -> beginInstallation()
+                UpdateDownloads.Stage.FAILED -> UpdateDownloads.state.update?.let { UpdateDownloads.start(context, it) }
+                else -> Unit
+            }
+        }
+    }
+    private val close = TextView(context).apply {
+        text = "×"
+        textSize = 22f
+        gravity = Gravity.CENTER
+        setOnClickListener {
+            if (UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING) UpdateDownloads.cancel(context)
+            else UpdateDownloads.dismiss(context)
+        }
+    }
+    private var active = false
+    private var installUiOpen = false
+    private val permission = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        installUiOpen = false
+        if (UpdateDownloads.state.stage == UpdateDownloads.Stage.READY) {
+            if (activity.packageManager.canRequestPackageInstalls()) beginInstallation()
+            else UpdateDownloads.deferInstallation()
+        }
+    }
+    private val installer = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        installUiOpen = false
+        if (result.resultCode == Activity.RESULT_OK) UpdateDownloads.dismiss(context)
+        else UpdateDownloads.deferInstallation()
+    }
+    private val changed: (UpdateDownloads.State) -> Unit = { render(it) }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        elevation = Glass.dp(context, 8).toFloat()
+        background = surface
+        visibility = View.GONE
+        setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
+        val column = LinearLayout(context).apply {
+            orientation = VERTICAL
+            addView(label)
+            addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 3)).apply {
+                topMargin = Glass.dp(context, 5)
+            })
+        }
+        addView(column, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(action, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginStart = Glass.dp(context, 8)
+        })
+        addView(close, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        val night = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        retheme(1f, night, night)
+    }
+
+    fun resume() {
+        active = true
+        UpdateDownloads.observe(context, changed)
+    }
+
+    fun pause() {
+        active = false
+        UpdateDownloads.removeObserver(changed)
+    }
+
+    fun align(bottomInset: Int, keyboardInset: Int) {
+        layoutParams = (layoutParams as FrameLayout.LayoutParams).apply {
+            bottomMargin = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12))
+        }
+    }
+
+    private fun render(state: UpdateDownloads.State) {
+        val visible = state.stage != UpdateDownloads.Stage.IDLE
+        if (visible && visibility != View.VISIBLE) {
+            animate().cancel()
+            visibility = View.VISIBLE
+            alpha = 0f
+            translationY = Glass.dp(context, 10).toFloat()
+            animate().alpha(1f).translationY(0f).setDuration(220L).start()
+        } else if (!visible && visibility == View.VISIBLE) {
+            animate().alpha(0f).translationY(Glass.dp(context, 8).toFloat()).setDuration(180L)
+                .withEndAction { visibility = View.GONE }.start()
+        }
+        label.text = when (state.stage) {
+            UpdateDownloads.Stage.DOWNLOADING -> "更新下载 ${state.progress}%"
+            UpdateDownloads.Stage.READY -> "更新已下载"
+            UpdateDownloads.Stage.FAILED -> "更新下载失败"
+            UpdateDownloads.Stage.COMPLETE -> "下载完成"
+            else -> ""
+        }
+        progress.visibility = if (state.stage == UpdateDownloads.Stage.DOWNLOADING) View.VISIBLE else View.GONE
+        progress.progress = state.progress
+        action.visibility = if (state.stage == UpdateDownloads.Stage.READY || state.stage == UpdateDownloads.Stage.FAILED)
+            View.VISIBLE else View.GONE
+        action.text = if (state.stage == UpdateDownloads.Stage.FAILED) "重试" else "安装"
+        close.contentDescription = if (state.stage == UpdateDownloads.Stage.DOWNLOADING) "取消下载" else "关闭更新进度"
+        if (state.stage == UpdateDownloads.Stage.READY && state.autoInstall) {
+            post { if (active && UpdateDownloads.state.autoInstall) beginInstallation() }
+        }
+    }
+
+    private fun beginInstallation() {
+        if (installUiOpen || activity.isFinishing || activity.isDestroyed) return
+        val state = UpdateDownloads.state
+        val file = state.file ?: return
+        if (!file.isFile) {
+            UpdateDownloads.dismiss(context)
+            Toast.makeText(context, "安装包已失效，请重新下载", Toast.LENGTH_SHORT).show()
+            return
+        }
+        installUiOpen = true
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+            UpdateDownloads.permissionRequested()
+            runCatching {
+                permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")))
+            }.onFailure { installationFailed("请在系统设置中允许安装应用") }
+        } else {
+            UpdateDownloads.installationStarted(context)
+            runCatching {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+                @Suppress("DEPRECATION")
+                val intent = Intent(Intent.ACTION_INSTALL_PACKAGE).setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                installer.launch(intent)
+            }.onFailure { installationFailed("无法打开安装界面，请稍后重试") }
+        }
+    }
+
+    private fun installationFailed(message: String) {
+        installUiOpen = false
+        UpdateDownloads.deferInstallation()
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
+        surface.setColor(color(R.color.app_bg))
+        surface.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
+        label.setTextColor(color(R.color.on_surface))
+        close.setTextColor(color(R.color.on_surface_muted))
+        action.setTextColor(color(R.color.accent))
+        (action.background as? android.graphics.drawable.StateListDrawable)?.let { states ->
+            (states.getStateDrawable(0) as? GradientDrawable)?.setColor(color(R.color.button_fill_pressed))
+            (states.getStateDrawable(1) as? GradientDrawable)?.setColor(color(R.color.button_fill))
+        }
+        progress.progressTintList = ColorStateList.valueOf(color(R.color.accent))
+        progress.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
+    }
+}

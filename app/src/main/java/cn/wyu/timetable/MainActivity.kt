@@ -30,6 +30,7 @@ import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
+import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue
@@ -43,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var content: FrameLayout
     private lateinit var pill: BottomPillBar
     private lateinit var rootView: FrameLayout
+    private lateinit var updateProgress: UpdateProgressOverlay
     private lateinit var statusBarScrim: android.view.View
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
@@ -256,11 +258,13 @@ class MainActivity : AppCompatActivity() {
         lockPortrait()
         agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
+        if (::updateProgress.isInitialized) updateProgress.resume()
         // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
         if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
     }
 
     override fun onPause() {
+        if (::updateProgress.isInitialized) updateProgress.pause()
         agendaPage?.onHostPause()
         super.onPause()
     }
@@ -348,11 +352,19 @@ class MainActivity : AppCompatActivity() {
         })
         // 液滴和文字作为兄弟层放在底栏上方，避免溢出被裁剪。
         pill.attachOverlays(root, Glass.dp(this, 14))
+        updateProgress = UpdateProgressOverlay(this)
+        root.addView(updateProgress, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM).apply {
+            leftMargin = Glass.dp(this@MainActivity, 24)
+            rightMargin = Glass.dp(this@MainActivity, 24)
+        })
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             content.setPadding(0, bars.top, 0, 0)
             statusBarScrim.updateLayoutParams<FrameLayout.LayoutParams> { height = bars.top }
             bottomInset = bars.bottom
+            updateProgress.align(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             val dockMargin = bottomInset + Glass.dp(this@MainActivity, 14)
             pill.updateLayoutParams<FrameLayout.LayoutParams> {
                 bottomMargin = dockMargin
@@ -550,6 +562,7 @@ class MainActivity : AppCompatActivity() {
             content.setBackgroundColor(background)
             statusBarScrim.setBackgroundColor(background)
             configureSystemBars(targetNight)
+            updateProgress.retheme(1f, targetNight, targetNight)
             return
         }
         val startNight = displayedNight
@@ -570,6 +583,7 @@ class MainActivity : AppCompatActivity() {
                     agendaPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
                     settingsPage?.takeIf { it.parent === content }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
+                    updateProgress.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
