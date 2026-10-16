@@ -39,8 +39,8 @@ class DaySwapPlan(val pairs: List<Pair<String, String>> = emptyList()) {
     }
 }
 
-class DaySwapStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("day_swaps", Context.MODE_PRIVATE)
+class DaySwapStore(context: Context, name: String = "day_swaps") {
+    private val prefs = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     fun load(): DaySwapPlan {
         val array = runCatching { JSONArray(prefs.getString("pairs", "[]")) }.getOrNull() ?: return DaySwapPlan()
@@ -55,6 +55,6 @@ class DaySwapStore(context: Context) {
     fun save(plan: DaySwapPlan) {
         val array = JSONArray()
         plan.pairs.forEach { (a, b) -> array.put(JSONArray().put(a).put(b)) }
-        prefs.edit().putString("pairs", array.toString()).commit()
+        check(prefs.edit().putString("pairs", array.toString()).commit()) { "调课数据保存失败" }
     }
 }

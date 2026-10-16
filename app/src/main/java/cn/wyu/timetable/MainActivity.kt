@@ -34,6 +34,8 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
 import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.backup.BackupSection
+import cn.wyu.timetable.ui.DataTransferController
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue
 import java.util.concurrent.Executors
@@ -69,6 +71,14 @@ class MainActivity : AppCompatActivity() {
     private var bottomInset = 0
     private var resumedOnce = false
     private var notificationPermissionGranted: (() -> Unit)? = null
+    private val dataTransfer = DataTransferController(this) { restored ->
+        if (BackupSection.ACCOUNT in restored) AppCore.cookieJar.clear()
+        AgendaPage.discardPrewarm()
+        TimetablePage.prewarm()
+        scheduleDataRefresh()
+        TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+        recreate()
+    }
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -156,6 +166,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
@@ -286,6 +297,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        dataTransfer.saveState(outState)
         outState.putString(KEY_TAB, when (tab) {
             BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
@@ -482,6 +494,8 @@ class MainActivity : AppCompatActivity() {
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.onFontSizeChanged = { recreate() }
+                    it.onExportData = { dataTransfer.showExport() }
+                    it.onImportData = { dataTransfer.chooseImport() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)

@@ -224,6 +224,7 @@ object GlassDialog {
 
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(outer)
+        dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
         dialog.setCancelable(dismissOnBack)
         dialog.setOnKeyListener { _, keyCode, event ->
@@ -288,6 +289,12 @@ object GlassDialog {
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
             .start()
         return dialog
+    }
+
+    /** 表单通过校验后，沿用操作按钮的退出和背景过渡。 */
+    fun dismiss(dialog: Dialog) {
+        val close = dialog.window?.decorView?.getTag(R.id.glass_dialog_dismiss) as? Runnable
+        if (close == null) dialog.dismiss() else close.run()
     }
 
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
