@@ -134,14 +134,13 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
     private val fabHolder = FrameLayout(context).apply {
         visibility = GONE
-        clipChildren = true
-        clipToPadding = true
-        Glass.clipToRoundedSurface(this, 30)
+        clipChildren = false
+        clipToPadding = false
     }
     private val fab = Glass.dockButton(context)
     private val fabPull by lazy {
-        GlassMaterial.AnchoredPull(fab, maxStretch = 0.44f, pressSwell = 0.24f,
-            damping = 0.22f, kickVelocity = 0.90f)
+        GlassMaterial.AnchoredPull(fab, maxStretch = 0.06f, pressSwell = 0.085f,
+            damping = 0.58f, maxDragDp = 6f)
     }
     private var fabShown = false
     private val today = text(14, R.color.accent).apply {
@@ -153,7 +152,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "新增日程"
     }
     private val addPull by lazy {
-        GlassMaterial.AnchoredPull(addButton, maxStretch = 0.16f, damping = 0.34f)
+        GlassMaterial.AnchoredPull(addButton, maxStretch = 0.06f, pressSwell = 0.085f,
+            damping = 0.58f, maxDragDp = 6f)
     }
     private val addLabel = text(30, R.color.accent).apply {
         text = "+"; gravity = Gravity.CENTER
@@ -354,6 +354,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         addHolder.addView(addButton, LayoutParams(fabSize, fabSize))
         addButton.addView(addLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addHolder.clipChildren = false
+        addHolder.clipToPadding = false
         AnchoredTouch.install(addButton, cornerDp = 30, pull = addPull)
         addButton.setOnClickListener {
             addButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
@@ -701,6 +702,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     val row = LinearLayout(context).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         transitionName = eventTransitionName(event)
+                        clipChildren = false
+                        clipToPadding = false
                     }
                     row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                     row.addView(android.widget.ImageButton(context).apply {
@@ -709,6 +712,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
                         this.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
                         contentDescription = "编辑日程"
+                        AnchoredTouch.install(this)
                         setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
                         setOnClickListener {
                             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)

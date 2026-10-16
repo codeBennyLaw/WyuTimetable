@@ -49,6 +49,18 @@ class SyncEngine {
 
     val isRunning: Boolean get() = admission.isRunning
 
+    /** 备份快照和恢复与网络刷新共用闸门，避免覆盖正在写入的学期。调用方在后台执行。 */
+    fun <T> withLocalDataAccess(work: () -> T): T {
+        check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
+        main.post { listener?.onRunningChanged(true) }
+        return try { work() } finally {
+            main.post {
+                admission.release()
+                listener?.onRunningChanged(false)
+            }
+        }
+    }
+
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
     fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
         refreshExams: Boolean = false): Boolean = enqueue {

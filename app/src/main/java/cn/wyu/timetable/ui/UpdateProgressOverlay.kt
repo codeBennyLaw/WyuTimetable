@@ -8,7 +8,10 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -62,6 +65,25 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         }
     }
     private var active = false
+    private var shown = false
+    private var pressing = false
+    private var dragged = false
+    private var downX = 0f
+    private var downY = 0f
+    private var grabX = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastEventAt = 0L
+    private var lastMotionAt = 0L
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val glow = TouchGlow(surface, 24)
+    private var feedback = GlassMaterial.PullFrame()
+    private val pull = GlassMaterial.dockPull(surface) { frame ->
+        feedback = frame
+        // 入场、退场移动外层，跟手反馈只作用于同一平面内的玻璃和内容。
+        applyFeedback(surface, frame)
+        applyFeedback(row, frame)
+    }
     private var installUiOpen = false
     private val permission = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         installUiOpen = false
@@ -80,6 +102,10 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     init {
         elevation = Glass.dp(context, 8).toFloat()
         Glass.clipToRoundedSurface(this, 24)
+        clipToOutline = false
+        clipChildren = false
+        clipToPadding = false
+        Glass.clipToRoundedSurface(row, 24)
         visibility = View.GONE
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -109,6 +135,97 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressing = true
+                dragged = false
+                downX = event.rawX; downY = event.rawY
+                lastX = downX; lastY = downY
+                grabX = event.x
+                lastEventAt = event.eventTime
+                lastMotionAt = 0L
+                pull.press()
+                moveGlow(event, show = true)
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            MotionEvent.ACTION_MOVE -> if (pressing) {
+                val dx = event.rawX - downX
+                val dy = event.rawY - downY
+                val distance = kotlin.math.hypot(dx, dy)
+                if (distance > touchSlop) dragged = true
+                pull.pullFromAnchor(dx, dy, grabX, width)
+                moveGlow(event)
+                val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
+                if (event.eventTime - lastMotionAt >= 48L) {
+                    val speed = kotlin.math.hypot(event.rawX - lastX, event.rawY - lastY) *
+                        1000f / dt / resources.displayMetrics.density
+                    applyMotion(speed)
+                    lastMotionAt = event.eventTime
+                }
+                lastX = event.rawX; lastY = event.rawY
+                lastEventAt = event.eventTime
+            }
+            MotionEvent.ACTION_UP -> {
+                if (pressing) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
+                finishInteraction()
+            }
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
+                dragged = true
+                finishInteraction()
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    // 子按钮仍接收点击；开始拖动后由父容器发送 CANCEL，避免松手误触取消或安装。
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = dragged
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP && !dragged) performClick()
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun moveGlow(event: MotionEvent, show: Boolean = false) {
+        val x = width / 2f + (event.x - width / 2f - feedback.offsetX) / feedback.scaleX
+        val y = height / 2f + (event.y - height / 2f - feedback.offsetY) / feedback.scaleY
+        if (show) glow.show(x, y) else glow.move(x, y)
+    }
+
+    private fun applyFeedback(view: View, frame: GlassMaterial.PullFrame) {
+        view.translationX = frame.offsetX
+        view.translationY = frame.offsetY
+        view.scaleX = frame.scaleX
+        view.scaleY = frame.scaleY
+    }
+
+    private fun applyMotion(speedDp: Float = 0f) {
+        (surface as? LiquidGlassView)?.let { GlassMaterial.applyDockDropletRefraction(it, context, speedDp) }
+    }
+
+    private fun finishInteraction(reset: Boolean = false) {
+        pressing = false
+        if (reset) { pull.reset(); glow.reset() } else { pull.release(); glow.hide() }
+        applyMotion()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        surface.overlay.add(glow)
+    }
+
+    override fun onDetachedFromWindow() {
+        animate().cancel()
+        finishInteraction(reset = true)
+        surface.overlay.remove(glow)
+        super.onDetachedFromWindow()
+    }
+
     fun bindContent(source: ViewGroup) {
         Glass.bind(surface, source)
     }
@@ -121,6 +238,8 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     fun pause() {
         active = false
         UpdateDownloads.removeObserver(changed)
+        dragged = true
+        finishInteraction(reset = true)
     }
 
     fun align(bottomInset: Int, keyboardInset: Int) {
@@ -131,15 +250,24 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     private fun render(state: UpdateDownloads.State) {
         val visible = state.stage != UpdateDownloads.Stage.IDLE
-        if (visible && visibility != View.VISIBLE) {
+        if (visible && !shown) {
+            shown = true
             animate().cancel()
+            if (visibility != View.VISIBLE) {
+                alpha = 0f
+                translationY = Glass.dp(context, 10).toFloat()
+            }
             visibility = View.VISIBLE
-            alpha = 0f
-            translationY = Glass.dp(context, 10).toFloat()
             animate().alpha(1f).translationY(0f).setDuration(220L).start()
-        } else if (!visible && visibility == View.VISIBLE) {
+        } else if (!visible && shown) {
+            shown = false
+            dragged = true
+            finishInteraction()
+            animate().cancel()
             animate().alpha(0f).translationY(Glass.dp(context, 8).toFloat()).setDuration(180L)
-                .withEndAction { visibility = View.GONE }.start()
+                .withEndAction {
+                    if (!shown) { visibility = View.GONE; finishInteraction(reset = true) }
+                }.start()
         }
         label.text = when (state.stage) {
             UpdateDownloads.Stage.DOWNLOADING -> "更新下载 ${state.progress}%"

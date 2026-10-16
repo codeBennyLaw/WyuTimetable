@@ -1,0 +1,237 @@
+package cn.wyu.timetable.ui
+
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.Matrix
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.lang.ref.WeakReference
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 通过真实窗口触摸检查浮动层的跟手、回位和原有导航。 */
+@RunWith(AndroidJUnit4::class)
+class DirectionalDragTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private lateinit var activity: MainActivity
+    private val saved = mutableMapOf<String, String>()
+    private val today get() = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    private var downAt = 0L
+    private var startX = 0f
+    private var startY = 0f
+
+    @Before fun setUp() {
+        main {
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+                AppCore.prefs.putString(it, today.toString())
+            }
+        }
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        Thread.sleep(700L)
+    }
+
+    @After fun tearDown() {
+        main {
+            dialogs().forEach { it.dismiss() }
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+            activity.finish()
+        }
+    }
+
+    @Test fun pullingFromLeftMovesAllDockLayersUpLeftWithoutTiltingOrChangingTab() {
+        lateinit var dock: BottomPillBar
+        main { dock = field(activity, "pill") as BottomPillBar }
+        down(dock, 1f / 6f)
+        move(0f, -90f)
+        Thread.sleep(350L)
+        main {
+            val row = field(dock, "row") as View
+            assertTrue("左侧上拉应让整个底栏略向左移动", dock.translationX < -dp(0.1f))
+            assertTrue(dock.translationY < -dp(2f))
+            assertTrue(dock.translationY >= -dp(5.5f))
+            assertEquals(dock.translationX, row.translationX, 0.01f)
+            assertEquals(dock.translationY, row.translationY, 0.01f)
+            assertEquals(dock.scaleX, row.scaleX, 0.001f)
+            assertTrue(dock.capsule.translationY < dock.translationY)
+            listOf(dock, dock.capsule, row).forEach(::assertFlat)
+        }
+        end(MotionEvent.ACTION_UP, 0f, -90f)
+        Thread.sleep(1_500L)
+        main {
+            assertEquals(BottomPillBar.Tab.TIMETABLE, field(activity, "tab"))
+            assertResting(dock)
+            assertResting(field(dock, "row") as View)
+            assertEquals(0f, dock.capsule.translationY, 0.2f)
+            assertEquals(dock.left + dp(3f), dock.capsule.translationX, 0.4f)
+            assertEquals(1f, dock.capsule.scaleX, 0.002f)
+        }
+    }
+
+    @Test fun horizontalDockDragStillSelectsAndTapStillReturnsToAgenda() {
+        lateinit var dock: BottomPillBar
+        main { dock = field(activity, "pill") as BottomPillBar }
+        down(dock, 1f / 6f)
+        move(72f, 0f)
+        Thread.sleep(100L)
+        move(144f, 0f)
+        Thread.sleep(250L)
+        end(MotionEvent.ACTION_UP, 144f, 0f)
+        Thread.sleep(1_500L)
+        main {
+            assertEquals(BottomPillBar.Tab.SETTINGS, field(activity, "tab"))
+            assertEquals(dock.left + dp(147f), dock.capsule.translationX, 0.6f)
+            assertResting(dock)
+            assertFlat(dock.capsule)
+        }
+        down(dock, 0.5f)
+        Thread.sleep(80L)
+        end(MotionEvent.ACTION_UP, 0f, 0f)
+        Thread.sleep(600L)
+        main { assertEquals(BottomPillBar.Tab.AGENDA, field(activity, "tab")) }
+    }
+
+    @Test fun todayAndAddButtonsFollowDiagonalDragAndKeepTheirClickActions() {
+        main { show(BottomPillBar.Tab.AGENDA, today.plusDays(1)) }
+        Thread.sleep(750L)
+        lateinit var page: AgendaPage
+        lateinit var button: View
+        main {
+            page = field(activity, "agendaPage") as AgendaPage
+            button = field(page, "fab") as View
+        }
+        checkButtonDragAndCancel(button)
+        down(button)
+        end(MotionEvent.ACTION_UP, 0f, 0f)
+        Thread.sleep(800L)
+        main {
+            assertEquals(today, field(page, "day"))
+            button = field(page, "addButton") as View
+        }
+        checkButtonDragAndCancel(button)
+        main { assertTrue("拖拽取消不应触发编辑器", dialogs().isEmpty()) }
+        down(button)
+        end(MotionEvent.ACTION_UP, 0f, 0f)
+        Thread.sleep(500L)
+        main { assertTrue("点击加号仍应打开编辑器", dialogs().isNotEmpty()) }
+    }
+
+    @Test fun thisWeekButtonCanMoveBeyondHolderWithoutBeingClippedAndReturnsOnCancel() {
+        lateinit var button: View
+        main {
+            val page = field(activity, "timetablePage") as TimetablePage
+            // 不依赖本机是否已导入学期数据，直接显示同一个实际按钮。
+            TimetablePage::class.java.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(page, true, false)
+            button = field(page, "fab") as View
+        }
+        Thread.sleep(300L)
+        checkButtonDragAndCancel(button)
+    }
+
+    private fun checkButtonDragAndCancel(button: View) {
+        main {
+            assertTrue(button.isShown)
+            assertClearGlass(button)
+            val holder = button.parent as ViewGroup
+            assertFalse(holder.clipChildren)
+            assertFalse(holder.clipToPadding)
+            assertFalse(holder.clipToOutline)
+        }
+        down(button)
+        move(-54f, -72f)
+        Thread.sleep(350L)
+        main {
+            assertTrue(button.translationX < -dp(1f))
+            assertTrue(button.translationY < -dp(2f))
+            assertTrue(kotlin.math.hypot(button.translationX, button.translationY) <= dp(6.6f))
+            assertFlat(button)
+            assertClearGlass(button)
+        }
+        end(MotionEvent.ACTION_CANCEL, -54f, -72f)
+        Thread.sleep(1_400L)
+        main { assertResting(button); assertClearGlass(button) }
+    }
+
+    private fun assertClearGlass(button: View) {
+        val renderer = field(button, "glass")!!
+        val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
+        assertEquals(0f, config.BLUR_RADIUS, 0f)
+        assertTrue(config.REFRACTION_HEIGHT > 0f)
+        assertTrue(config.DISPERSION > 0f)
+    }
+
+    private fun assertFlat(view: View) {
+        assertEquals(0f, view.rotation, 0f)
+        assertEquals(0f, view.rotationX, 0f)
+        assertEquals(0f, view.rotationY, 0f)
+        val values = FloatArray(9)
+        view.matrix.getValues(values)
+        assertEquals(0f, values[Matrix.MSKEW_X], 0.0001f)
+        assertEquals(0f, values[Matrix.MSKEW_Y], 0.0001f)
+        assertEquals(0f, values[Matrix.MPERSP_0], 0.0001f)
+        assertEquals(0f, values[Matrix.MPERSP_1], 0.0001f)
+    }
+
+    private fun assertResting(view: View) {
+        assertEquals(0f, view.translationX, 0.2f)
+        assertEquals(0f, view.translationY, 0.2f)
+        assertEquals(1f, view.scaleX, 0.002f)
+        assertEquals(1f, view.scaleY, 0.002f)
+        assertFlat(view)
+    }
+
+    private fun down(view: View, fractionX: Float = 0.5f) {
+        main {
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            startX = location[0] + view.width * fractionX
+            startY = location[1] + view.height * 0.5f
+        }
+        downAt = SystemClock.uptimeMillis()
+        event(MotionEvent.ACTION_DOWN, 0f, 0f)
+    }
+
+    private fun move(dxDp: Float, dyDp: Float) = event(MotionEvent.ACTION_MOVE, dxDp, dyDp)
+    private fun end(action: Int, dxDp: Float, dyDp: Float) = event(action, dxDp, dyDp)
+
+    private fun event(action: Int, dxDp: Float, dyDp: Float) {
+        MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action,
+            startX + dp(dxDp), startY + dp(dyDp), 0).also {
+            it.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(it)
+            it.recycle()
+        }
+    }
+
+    private fun show(tab: BottomPillBar.Tab, date: LocalDate? = null) {
+        MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+            .apply { isAccessible = true }.invoke(activity, tab, date)
+    }
+
+    private fun dialogs(): List<Dialog> {
+        @Suppress("UNCHECKED_CAST")
+        val references = GlassDialog::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }
+            .get(null) as List<WeakReference<Dialog>>
+        return references.mapNotNull { it.get()?.takeIf { dialog -> dialog.isShowing } }
+    }
+
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(instance)
+    private fun dp(value: Float) = value * context.resources.displayMetrics.density
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+}

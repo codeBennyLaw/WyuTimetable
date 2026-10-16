@@ -328,10 +328,10 @@ public class LiquidGlassView extends ViewGroup {
     /**
      * Set the blur radius
      *
-     * @param radius float
+     * @param radius blur radius from 0 (no blur) to 50
      */
     public void setBlurRadius(float radius) {
-        this.blurRadius = Math.max(0.01f, Math.min(50, radius));
+        this.blurRadius = Math.max(0f, Math.min(50f, radius));
         updateConfig();
     }
 

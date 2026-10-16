@@ -42,7 +42,7 @@ class GlassSeekBar @JvmOverloads constructor(
     }
     private var externalListener: SeekBar.OnSeekBarChangeListener? = null
     private val dropletMotion = GlassDropletMotion(
-        droplet, droplet as? LiquidGlassView
+        droplet, droplet as? LiquidGlassView, THUMB_HEIGHT_DP / 2
     )
 
     var max: Int
@@ -100,20 +100,13 @@ class GlassSeekBar @JvmOverloads constructor(
         trackView.trackColor = track
         trackView.invalidate()
         (droplet as? LiquidGlassView)?.let { view ->
-            GlassMaterial.applyInteractive(
-                view,
-                GlassMaterial.Tier.ACCENT,
-                context,
-                cornerDp = THUMB_HEIGHT_DP / 2
-            )
-            view.setRefractionHeight(dp(THUMB_HEIGHT_DP / 3).toFloat())
-            view.setRefractionOffset(dp(4).toFloat())
-            view.setDispersion(0.30f)
+            GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        dropletMotion.attach()
         post { Glass.bind(droplet, trackView); updateDroplet() }
     }
 

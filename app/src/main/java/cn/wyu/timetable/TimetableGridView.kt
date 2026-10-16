@@ -20,11 +20,11 @@ import androidx.core.content.ContextCompat
 class TimetableGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private fun sp(value: Float) = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
-    private val textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
+        android.util.TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics)
+    private var textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
     private var labelWidth = 42f * density
     private var dayWidth = 46f * density
-    private var rowHeight = ROW_HEIGHT_DP * density
+    private var rowHeight = ROW_HEIGHT_DP * density * CARD_HEIGHT_SCALE
     private var headerHeight = 54f * density
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = density
@@ -116,6 +116,8 @@ class TimetableGridView(context: Context) : View(context) {
     private var conflictDown = false
     private var palette = intArrayOf()
     private var colorSlots = emptyMap<String, Int>()
+    private var courseColorScope = ""
+    private val colorSlotsByScope = mutableMapOf<String, Map<String, Int>>()
     var onCourseClick: ((Course) -> Unit)? = null
     var onConflictClick: ((Course) -> Unit)? = null
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
@@ -127,6 +129,24 @@ class TimetableGridView(context: Context) : View(context) {
 
     init {
         reloadColors()
+    }
+
+    /** 已缓存的各周网格同步字号，保留课程、当前周和冲突选择。 */
+    fun fontSizeFrame(): (Float) -> Unit {
+        val paints = listOf(sessionLabelPaint to 9.5f, namePaint to 12.5f, placePaint to 10.5f,
+            slotPaint to 13f, slotTimePaint to 8.5f, headerPaint to 13f, datePaint to 11f,
+            switchTextPaint to 10f, retakePaint to 8f)
+        val starts = paints.map { it.first.textSize }
+        val targets = paints.map { sp(it.second) }
+        return { fraction ->
+            paints.forEachIndexed { index, (paint, _) ->
+                paint.textSize = starts[index] + (targets[index] - starts[index]) * fraction
+            }
+            textLayoutScale = (slotPaint.textSize / (13f * density)).coerceAtLeast(1f)
+            (cardHits + outgoingHits).forEach { it.text = null }
+            requestLayout()
+            invalidate()
+        }
     }
 
     /** 切换主题后重新读取颜色。 */
@@ -198,14 +218,17 @@ class TimetableGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setCourses(value: List<Course>, animateConflict: Boolean = false) {
+    fun setCourses(value: List<Course>, animateConflict: Boolean = false, colorScope: String = courseColorScope) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
-        if (next == courses) return
+        if (next == courses && colorScope == courseColorScope) return
         val previous = courses
         finishCardTransition()
         courses = next
-        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlots)
+        // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
+        courseColorScope = colorScope
+        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlotsByScope[colorScope].orEmpty())
+        colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
@@ -281,12 +304,12 @@ class TimetableGridView(context: Context) : View(context) {
             return
         }
         val available = MeasureSpec.getSize(heightMeasureSpec)
-        rowHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
+        rowHeight = (if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || available <= 0) {
             // 滚动容器未限制高度时使用固定行高。
             ROW_HEIGHT_DP * density * textLayoutScale
         } else {
             ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density * textLayoutScale)
-        }
+        }) * CARD_HEIGHT_SCALE
         setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
         if (labelWidth != oldLabelWidth || dayWidth != oldDayWidth || rowHeight != oldRowHeight || headerHeight != oldHeaderHeight) {
             rebuildCardHits()
@@ -425,10 +448,11 @@ class TimetableGridView(context: Context) : View(context) {
         val last = sections.maxOrNull() ?: return null
         if (course.dayOfWeek !in 1..7) return null
         val inset = 3f * density
+        val verticalInset = inset * CARD_HEIGHT_SCALE
         val left = labelWidth + (course.dayOfWeek - 1) * dayWidth + inset
-        val top = headerHeight + (first - 1) * rowHeight + inset
+        val top = headerHeight + (first - 1) * rowHeight + verticalInset
         val right = left + dayWidth - inset * 2f
-        val bottom = headerHeight + last * rowHeight - inset
+        val bottom = headerHeight + last * rowHeight - verticalInset
         val rect = RectF(left, top, right, bottom)
         val switchRect = if (course.conflictGroup.isNotEmpty() && course.conflictCount > 1) {
             RectF(maxOf(left, right - 34f * density), maxOf(top, bottom - 30f * density), right, bottom)
@@ -455,7 +479,7 @@ class TimetableGridView(context: Context) : View(context) {
         }
         val slot = colorSlots[course.name] ?: Math.floorMod(course.name.hashCode(), palette.size)
         blockPaint.color = if (slot < palette.size) palette[slot] else {
-            // 一周超过调色盘时，按序号生成不同色相，避免回到重复取模。
+            // 预设调色盘用尽后，按序号生成不同色相，避免回到重复取模。
             android.graphics.Color.HSVToColor(floatArrayOf(
                 (slot * 137.508f) % 360f, 0.65f, 0.65f
             ))
@@ -580,6 +604,7 @@ class TimetableGridView(context: Context) : View(context) {
 
         /** 课表单行自然高度。 */
         private const val ROW_HEIGHT_DP = 86f
+        private const val CARD_HEIGHT_SCALE = 0.875f
 
         /** 每天课程序号。 */
         const val SECTION_COUNT = 10

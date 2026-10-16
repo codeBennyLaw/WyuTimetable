@@ -3,6 +3,7 @@ package cn.wyu.timetable
 import android.animation.ValueAnimator
 import android.content.pm.ActivityInfo
 import android.content.Intent
+import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
@@ -13,6 +14,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.AgendaPage
 import cn.wyu.timetable.sync.ExamChanges
 import cn.wyu.timetable.net.WeekMath
@@ -22,6 +24,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
+import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
@@ -32,6 +35,8 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
 import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.backup.BackupSection
+import cn.wyu.timetable.ui.DataTransferController
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue
 import java.util.concurrent.Executors
@@ -39,6 +44,45 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 三页外壳：课表、日程和设置。 */
 class MainActivity : AppCompatActivity() {
+
+    private var fontResources: Resources? = null
+    private var fontResourceSource: Configuration? = null
+    private var fontResourcePercent = 0
+    private var fontResourceNight = 0
+
+    override fun getResources(): Resources {
+        val original = super.getResources()
+        val percent = AppFontScale.percent
+        val night = when (AppCore.prefs.themeMode) {
+            PrefsRepository.THEME_DARK -> Configuration.UI_MODE_NIGHT_YES
+            PrefsRepository.THEME_LIGHT -> Configuration.UI_MODE_NIGHT_NO
+            else -> if ((Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        }
+        fontResources?.takeIf {
+            fontResourcePercent == percent && fontResourceNight == night &&
+                fontResourceSource == original.configuration && it.configuration.fontScale == percent / 100f &&
+                it.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == night
+        }?.let { return it }
+        // 换用配置上下文的资源，既有页面可原位缩放，新控件也能直接使用新字号。
+        val configuration = AppFontScale.configuration(original.configuration, percent).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+        }
+        fontResourceSource = Configuration(original.configuration)
+        fontResourcePercent = percent
+        fontResourceNight = night
+        return (if (configuration == original.configuration) original
+            else baseContext.createConfigurationContext(configuration).resources).also { fontResources = it }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppFontScale.wrap(newBase))
+    }
+
+    override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
+        // AppCompat 的主题配置不能把应用字号重新替换为系统字号。
+        super.applyOverrideConfiguration(overrideConfiguration?.let { AppFontScale.configuration(it) })
+    }
 
     private lateinit var scene: FrameLayout
     private lateinit var content: FrameLayout
@@ -51,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: android.animation.AnimatorSet? = null
+    private lateinit var fontTransition: AppFontTransition
     private var displayedNight = false
     private var themeAnimator: ValueAnimator? = null
     private var animatingToNight: Boolean? = null
@@ -58,6 +103,14 @@ class MainActivity : AppCompatActivity() {
     private var bottomInset = 0
     private var resumedOnce = false
     private var notificationPermissionGranted: (() -> Unit)? = null
+    private val dataTransfer = DataTransferController(this) { restored ->
+        if (BackupSection.ACCOUNT in restored) AppCore.cookieJar.clear()
+        AgendaPage.discardPrewarm()
+        TimetablePage.prewarm()
+        scheduleDataRefresh()
+        TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+        recreate()
+    }
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -145,11 +198,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
+            settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
+                savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
+        }
         handleWidgetIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
     }
@@ -271,11 +329,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        dataTransfer.saveState(outState)
         outState.putString(KEY_TAB, when (tab) {
             BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
             else -> TAB_TIMETABLE
         })
+        settingsPage?.scrollAnchor()?.let { (index, offset) ->
+            outState.putInt(KEY_SETTINGS_ANCHOR, index)
+            outState.putInt(KEY_SETTINGS_OFFSET, offset)
+        }
     }
 
     private fun lockPortrait() {
@@ -316,6 +379,9 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = FrameLayout(this).apply {
             setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+            // 浮窗的表面和内容会越过自身布局边界，外层也需允许溢出。
+            clipChildren = false
+            clipToPadding = false
         }
         rootView = root
         // 玻璃采样源放在底栏下方，避免递归采样。
@@ -418,6 +484,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         show(BottomPillBar.Tab.TIMETABLE)
+        fontTransition = AppFontTransition(rootView) { settingsPage?.isFontSizePreview(it) == true }
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -459,6 +526,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
+                    it.onFontSizeChanged = { applyFontSizeWithTransition() }
+                    it.onExportData = { dataTransfer.showExport() }
+                    it.onImportData = { dataTransfer.chooseImport() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -534,6 +604,17 @@ class MainActivity : AppCompatActivity() {
             })
             transition.start()
         }
+    }
+
+    private fun applyFontSizeWithTransition() {
+        if (isFinishing || isDestroyed) return
+        settingsPage?.beginFontResize()
+        fontTransition.apply { settingsPage?.endFontResize() }
+    }
+
+    override fun onDestroy() {
+        if (::fontTransition.isInitialized) fontTransition.cancel()
+        super.onDestroy()
     }
 
     private fun isNight(configuration: Configuration): Boolean =
@@ -623,7 +704,7 @@ class MainActivity : AppCompatActivity() {
         palette.color(resId, fraction, startNight, endNight)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
+        super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
         applyThemeInPlace(isNight(newConfig))
     }
@@ -698,6 +779,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_TAB = "selected_tab"
+        const val KEY_SETTINGS_ANCHOR = "settings_scroll_anchor"
+        const val KEY_SETTINGS_OFFSET = "settings_scroll_offset"
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"
