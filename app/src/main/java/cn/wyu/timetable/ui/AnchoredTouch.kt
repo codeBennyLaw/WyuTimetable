@@ -34,6 +34,7 @@ internal class AnchoredTouch private constructor(
     private var ownsParent = false
     private var downX = 0f
     private var downY = 0f
+    private var grabX = 0f
     private var lastX = 0f
     private var lastY = 0f
     private var lastAt = 0L
@@ -65,6 +66,7 @@ internal class AnchoredTouch private constructor(
                 held = false
                 downX = event.rawX
                 downY = event.rawY
+                grabX = event.x
                 lastX = downX
                 lastY = downY
                 lastAt = event.eventTime
@@ -81,7 +83,7 @@ internal class AnchoredTouch private constructor(
                     dragged = true
                     view.removeCallbacks(hold)
                 }
-                pull.pull(dx, dy)
+                pull.pullFromAnchor(dx, dy, grabX, view.width)
                 glow.move(event.x, event.y)
                 val dt = (event.eventTime - lastAt).coerceAtLeast(1L)
                 val speed = hypot(event.rawX - lastX, event.rawY - lastY) *
@@ -140,7 +142,7 @@ internal class AnchoredTouch private constructor(
         ) {
             if (installed[view]?.get() != null) return
             val controller = AnchoredTouch(
-                view, pull ?: GlassMaterial.AnchoredPull(view, maxStretch = 0.12f), cornerDp, onMotion
+                view, pull ?: GlassMaterial.dockPull(view), cornerDp, onMotion
             )
             installed[view] = WeakReference(controller)
         }
@@ -148,7 +150,7 @@ internal class AnchoredTouch private constructor(
 }
 
     /** 在现有表面内绘制柔和高光。 */
-private class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
+internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
     private val density = view.resources.displayMetrics.density
     private val corner = cornerDp * density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)

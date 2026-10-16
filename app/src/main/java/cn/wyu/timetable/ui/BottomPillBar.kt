@@ -61,10 +61,10 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private var dockFrame = GlassMaterial.PullFrame()
     private var capsuleFrame = GlassMaterial.PullFrame()
     /** 玻璃和文字处于同一浮动平面，共同轻微跟手。 */
-    private val dockPull = GlassMaterial.AnchoredPull(
-        this, maxStretch = 0.035f, pressSwell = 0.025f, damping = 0.62f, maxDragDp = 5f,
-        onFrame = { dockFrame = it; syncDockFeedback() }
-    )
+    private val dockPull = GlassMaterial.dockPull(this) {
+        dockFrame = it
+        syncDockFeedback()
+    }
     /** 液滴在导航位移之上叠加柔韧的跟手反馈。 */
     private val capsulePull = GlassMaterial.AnchoredPull(
         capsule, maxStretch = 0.065f, pressSwell = 0.085f, damping = 0.52f, maxDragDp = 4f,
@@ -452,9 +452,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                     }
                 }
                 // 从左、右端上拉时，整体稍向抓取侧靠近，保持两端平齐。
-                val engagement = kotlin.math.tanh(kotlin.math.hypot(dx, dy) / Glass.dp(context, 64))
-                val anchorPull = (downTouchX - width / 2f) * 0.25f * engagement
-                dockPull.pull(dx * 0.30f + anchorPull, dy)
+                dockPull.pullFromAnchor(dx, dy, downTouchX, width)
                 capsulePull.pull(dx * 0.48f, dy * 1.12f)
                 val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
                 val speedDp = kotlin.math.hypot(event.rawX - lastRawX, event.rawY - lastRawY) *

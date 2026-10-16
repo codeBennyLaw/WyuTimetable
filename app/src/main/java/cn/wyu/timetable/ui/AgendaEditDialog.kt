@@ -53,6 +53,7 @@ object AgendaEditDialog {
                 setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
                 setBackgroundResource(R.drawable.glass_button); text = value
                 contentDescription = "选择$caption"
+                AnchoredTouch.install(this, cornerDp = 24)
             }
             column.addView(button, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -71,6 +72,7 @@ object AgendaEditDialog {
             setPadding(Glass.dp(activity, 8), Glass.dp(activity, 4), Glass.dp(activity, 8), Glass.dp(activity, 4))
             setBackgroundResource(R.drawable.glass_row)
             contentDescription = "选择标签"
+            AnchoredTouch.install(this)
         }
         label("标签")
         val tagChips = TagFlowLayout(activity)

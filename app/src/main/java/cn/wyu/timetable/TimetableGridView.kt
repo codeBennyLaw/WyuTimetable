@@ -581,7 +581,7 @@ class TimetableGridView(context: Context) : View(context) {
 
         /** 课表单行自然高度。 */
         private const val ROW_HEIGHT_DP = 86f
-        private const val CARD_HEIGHT_SCALE = 0.75f
+        private const val CARD_HEIGHT_SCALE = 0.875f
 
         /** 每天课程序号。 */
         const val SECTION_COUNT = 10

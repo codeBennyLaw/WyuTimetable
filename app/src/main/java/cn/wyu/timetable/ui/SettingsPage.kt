@@ -841,9 +841,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     /** 胶囊提示里的操作按钮留够点击高度，和开关、滑条拉开间距。 */
     private fun spaceLiveAction(button: Button) {
-        button.minimumHeight = Glass.dp(context, 48)
-        button.setPadding(Glass.dp(context, 16), Glass.dp(context, 12),
-            Glass.dp(context, 16), Glass.dp(context, 12))
         (button.layoutParams as? LinearLayout.LayoutParams)?.let { params ->
             params.topMargin = Glass.dp(context, 16)
             params.bottomMargin = Glass.dp(context, 8)
