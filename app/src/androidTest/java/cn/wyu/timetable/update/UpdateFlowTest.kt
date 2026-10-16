@@ -5,6 +5,7 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
@@ -124,6 +125,107 @@ class UpdateFlowTest {
             assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
         }
     }
+
+    @Test fun tabSwitchKeepsPagesAndGlassAttachedAndPausesHiddenAgenda() {
+        main { show(BottomPillBar.Tab.AGENDA) }
+        Thread.sleep(350L)
+        main {
+            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.AgendaPage
+            val host = agenda.parent
+            val button = field(agenda, "addButton") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            val renderer = field(button, "glass")
+            assertNotNull(renderer)
+            assertTrue(button.isHardwareAccelerated)
+            val effect = field(renderer!!, "impl")!!
+            val config = field(renderer, "config") as com.qmdeve.liquidglass.Config
+            val refraction = config.REFRACTION_OFFSET
+            val dispersion = config.DISPERSION
+            val blur = config.BLUR_RADIUS
+            assertTrue(config.REFRACTION_HEIGHT > 0f)
+            assertTrue(dispersion > 0f)
+            assertNotNull(field(effect, "liquidShader"))
+            show(BottomPillBar.Tab.SETTINGS)
+            assertTrue(agenda.isAttachedToWindow)
+            assertFalse(agenda.isShown)
+            assertEquals(false, field(agenda, "running"))
+            show(BottomPillBar.Tab.TIMETABLE)
+            show(BottomPillBar.Tab.AGENDA)
+            assertSame(host, agenda.parent)
+            assertSame(renderer, field(button, "glass"))
+            assertEquals(refraction, config.REFRACTION_OFFSET, 0f)
+            assertEquals(dispersion, config.DISPERSION, 0f)
+            assertEquals(blur, config.BLUR_RADIUS, 0f)
+            assertTrue(agenda.isShown)
+            assertEquals(true, field(agenda, "running"))
+        }
+    }
+
+    @Test fun repeatedGlassParameterChangesSampleOnceAndHiddenSurfaceDoesNotSample() {
+        main {
+            val source = FrameLayout(activity)
+            val holder = FrameLayout(activity)
+            (activity.window.decorView as ViewGroup).addView(holder)
+            val renderer = com.qmdeve.liquidglass.LiquidGlass(activity, com.qmdeve.liquidglass.Config())
+            holder.addView(renderer)
+            renderer.init(source)
+            var captures = 0
+            val impl = renderer.javaClass.getDeclaredField("impl").apply { isAccessible = true }
+            (impl.get(renderer) as? com.qmdeve.liquidglass.impl.Impl)?.dispose()
+            impl.set(renderer, object : com.qmdeve.liquidglass.impl.Impl {
+                override fun onSizeChanged(w: Int, h: Int) = Unit
+                override fun draw(canvas: android.graphics.Canvas) = Unit
+                override fun onPreDraw() { captures++ }
+            })
+            repeat(30) { renderer.updateParameters() }
+            assertEquals(0, captures)
+            source.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(1, captures)
+            holder.visibility = View.GONE
+            source.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(1, captures)
+            (holder.parent as ViewGroup).removeView(holder)
+        }
+    }
+
+    @Test fun cachedCourseTextSurvivesRedrawAndUpdatesWithDataAndWidth() {
+        main {
+            val grid = cn.wyu.timetable.TimetableGridView(activity)
+            val courses = (1..7).flatMap { day -> (1..9 step 2).map { period ->
+                cn.wyu.timetable.Course(day, period, period + 1, "课程$day-$period SoftwareEngineering",
+                    "教师 Teacher", "北主楼101", sourceId = (day * 10 + period).toLong(),
+                    conflictGroup = "conflict:$day:$period", conflictCount = 2, isRetake = day == 1)
+            } }
+            fun measure(width: Int) {
+                grid.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                grid.layout(0, 0, grid.measuredWidth, grid.measuredHeight)
+            }
+            grid.setCourses(courses)
+            measure(1080)
+            val image = android.graphics.Bitmap.createBitmap(grid.width, grid.height, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(image)
+            grid.draw(canvas)
+            val before = image.copy(image.config!!, false)
+            val hits = field(grid, "cardHits") as List<*>
+            val layout = field(hits.first()!!, "text")!!
+            repeat(12) {
+                image.eraseColor(android.graphics.Color.TRANSPARENT)
+                grid.draw(canvas)
+                assertTrue("重复采样不应改变课程文字", image.sameAs(before))
+            }
+            assertSame(layout, field((field(grid, "cardHits") as List<*>).first()!!, "text"))
+            measure(900)
+            grid.draw(canvas)
+            assertNotSame(layout, field((field(grid, "cardHits") as List<*>).first()!!, "text"))
+            grid.setCourses(courses.map { it.copy(name = "新课程") })
+            grid.draw(canvas)
+            assertFalse(image.sameAs(before))
+            image.recycle(); before.recycle()
+        }
+    }
+
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(instance)
 
     private fun available() {
         clickCheck()

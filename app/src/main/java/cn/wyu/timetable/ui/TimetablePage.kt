@@ -536,9 +536,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
+        onHostHidden()
+        super.onDetachedFromWindow()
+    }
+
+    fun onHostHidden() {
         clearHeaderLongPress()
         headerTapDate = null
-        super.onDetachedFromWindow()
+        removeCallbacks(scrollStop)
+        pager.reset()
+        fabHolder.animate().cancel()
     }
 
     private fun chooseSwapDate(source: String) {

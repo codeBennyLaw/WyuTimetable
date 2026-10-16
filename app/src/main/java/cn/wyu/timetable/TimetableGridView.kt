@@ -77,7 +77,13 @@ class TimetableGridView(context: Context) : View(context) {
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
-    private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?)
+    private data class CardText(val name: StaticLayout, val teacher: StaticLayout?, val place: StaticLayout?)
+    private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?,
+        var text: CardText? = null)
+    private var outgoingHits: List<CardHit> = emptyList()
+    private val sectionLabels = (1..SECTION_COUNT).map(Int::toString)
+    private val startLabels = (1..SECTION_COUNT).map(::sectionTime)
+    private val endLabels = (1..SECTION_COUNT).map(::sectionEndTime)
     private val cardHits = mutableListOf<CardHit>()
     private var courses: List<Course> = emptyList()
     private var outgoingCards: List<Course> = emptyList()
@@ -211,6 +217,7 @@ class TimetableGridView(context: Context) : View(context) {
             outgoingCards = if (ALL_CARDS_GROUP in fadingGroups) previous
             else previous.filter { it.conflictGroup in fadingGroups }
             if (outgoingCards.isNotEmpty()) {
+                outgoingHits = outgoingCards.mapNotNull(::cardHit)
                 cardProgress = 0f
                 val transition = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 620L
@@ -224,6 +231,7 @@ class TimetableGridView(context: Context) : View(context) {
                             if (cardAnimator !== animation) return
                             cardAnimator = null
                             outgoingCards = emptyList()
+                            outgoingHits = emptyList()
                             fadingGroups = emptySet()
                             cardProgress = 1f
                             invalidate()
@@ -243,6 +251,7 @@ class TimetableGridView(context: Context) : View(context) {
         cardAnimator = null
         running?.cancel()
         outgoingCards = emptyList()
+        outgoingHits = emptyList()
         fadingGroups = emptySet()
         cardProgress = 1f
     }
@@ -254,6 +263,10 @@ class TimetableGridView(context: Context) : View(context) {
 
     /** 课表按可用高度均分十个节次。 */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val oldLabelWidth = labelWidth
+        val oldDayWidth = dayWidth
+        val oldRowHeight = rowHeight
+        val oldHeaderHeight = headerHeight
         val screenWidth = resources.displayMetrics.widthPixels
         val width = when (MeasureSpec.getMode(widthMeasureSpec)) {
             MeasureSpec.EXACTLY, MeasureSpec.AT_MOST -> MeasureSpec.getSize(widthMeasureSpec)
@@ -275,6 +288,10 @@ class TimetableGridView(context: Context) : View(context) {
             ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density * textLayoutScale)
         }
         setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
+        if (labelWidth != oldLabelWidth || dayWidth != oldDayWidth || rowHeight != oldRowHeight || headerHeight != oldHeaderHeight) {
+            rebuildCardHits()
+            outgoingHits = outgoingCards.mapNotNull(::cardHit)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -364,9 +381,9 @@ class TimetableGridView(context: Context) : View(context) {
             val top = headerHeight + (section - 1) * rowHeight
             val centerY = top + rowHeight / 2
             // 节次和完整时间显示在当前行内。
-            drawCentered(canvas, section.toString(), labelWidth / 2, centerY - 13 * density * textLayoutScale, slotPaint)
-            drawCentered(canvas, sectionTime(section), labelWidth / 2, centerY + 1 * density * textLayoutScale, slotTimePaint)
-            drawCentered(canvas, sectionEndTime(section), labelWidth / 2, centerY + 13 * density * textLayoutScale, slotTimePaint)
+            drawCentered(canvas, sectionLabels[section - 1], labelWidth / 2, centerY - 13 * density * textLayoutScale, slotPaint)
+            drawCentered(canvas, startLabels[section - 1], labelWidth / 2, centerY + 1 * density * textLayoutScale, slotTimePaint)
+            drawCentered(canvas, endLabels[section - 1], labelWidth / 2, centerY + 13 * density * textLayoutScale, slotTimePaint)
             if (section == 5 || section == 9) {
                 drawCentered(canvas, if (section == 5) "午间" else "晚间",
                     labelWidth / 2, top, sessionLabelPaint)
@@ -382,12 +399,9 @@ class TimetableGridView(context: Context) : View(context) {
             canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
         }
         canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
-        rebuildCardHits()
         if (cardProgress < 0.5f) {
             val outgoingRotation = (cardProgress * 180f).coerceAtMost(89.5f)
-            outgoingCards.forEach { course ->
-                cardHit(course)?.let { drawCard(canvas, it, rotationY = outgoingRotation) }
-            }
+            outgoingHits.forEach { drawCard(canvas, it, rotationY = outgoingRotation) }
         }
         cardHits.forEach { hit ->
             val changing = ALL_CARDS_GROUP in fadingGroups || hit.course.conflictGroup in fadingGroups
@@ -425,7 +439,8 @@ class TimetableGridView(context: Context) : View(context) {
     private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
         if (opacity <= 0f) return
         val (course, rect, switchRect) = hit
-        val layer = canvas.saveLayerAlpha(rect, (opacity * 255).toInt())
+        val layer = if (opacity < 1f) canvas.saveLayerAlpha(rect, (opacity * 255).toInt()) else canvas.save()
+        canvas.clipRect(rect)
         val flipped = kotlin.math.abs(rotationY) > 0.01f
         if (flipped) {
             canvas.save()
@@ -446,7 +461,7 @@ class TimetableGridView(context: Context) : View(context) {
             ))
         }
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
-        drawCardText(canvas, course, rect, switchRect)
+        drawCardText(canvas, hit)
         if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
             val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
@@ -472,58 +487,53 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     /** 绘制课程名称和地点，文字过长时自动缩小。 */
-    private fun drawCardText(canvas: Canvas, course: Course, rect: RectF, switchRect: RectF?) {
-        val padH = 5f * density
-        val padV = 6f * density
-        val textWidth = (rect.width() - padH * 2f).toInt()
+    private fun drawCardText(canvas: Canvas, hit: CardHit) {
+        val (course, rect, switchRect) = hit
+        val textWidth = (rect.width() - 10f * density).toInt()
         if (textWidth <= 0) return
+        val text = hit.text ?: buildCardText(course, textWidth).also { hit.text = it }
+        val save = canvas.save()
+        canvas.clipRect(rect.left, rect.top, rect.right, switchRect?.top ?: rect.bottom)
+        val textTop = rect.top + (if (course.isRetake) 24f else 6f) * density
+        canvas.translate(rect.left + 5f * density, textTop)
+        text.name.draw(canvas)
+        var y = text.name.height.toFloat()
+        text.teacher?.let {
+            canvas.translate(0f, y + 1.5f * density)
+            it.draw(canvas)
+            y = it.height + 1.5f * density
+        }
+        text.place?.let {
+            canvas.translate(0f, y + 2f * density)
+            it.draw(canvas)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    /** 文字排版随卡片数据和宽度缓存，绘制与玻璃采样复用；每份排版持有独立画笔。 */
+    private fun buildCardText(course: Course, width: Int): CardText {
+        fun layout(value: String, template: TextPaint, max: Float, min: Float, name: Boolean = false): StaticLayout {
+            val size = fitTextSize(value, width, max, min)
+            val paint = TextPaint(template).apply { textSize = sp(size) }
+            return StaticLayout.Builder.obtain(value, 0, value.length, paint, width)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setIncludePad(false)
+                .apply { if (name) setLineSpacing(density, 1f) }
+                .build()
+        }
         val teacher = course.teacher.trim()
         val place = course.location.trim()
-        val nameSize = fitTextSize(course.name, textWidth, 12.5f, 9.5f)
-        val teacherSize = fitTextSize(teacher, textWidth, 9.5f, 7.5f)
-        val placeSize = fitTextSize(place, textWidth, 10.5f, 8.5f)
-        namePaint.textSize = sp(nameSize)
-        placePaint.textSize = sp(placeSize)
-        val layout = StaticLayout.Builder.obtain(course.name, 0, course.name.length, namePaint, textWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setIncludePad(false)
-            .setLineSpacing(1f * density, 1f)
-            .build()
-        canvas.save()
-        canvas.clipRect(rect.left, rect.top, rect.right, switchRect?.top ?: rect.bottom)
-        // 重修标签独占顶部一行，长课程名也不会压到标签上。
-        val textTop = rect.top + if (course.isRetake) 24f * density else padV
-        canvas.translate(rect.left + padH, textTop)
-        layout.draw(canvas)
-        if (teacher.isNotEmpty()) {
-            canvas.translate(0f, layout.height + 1.5f * density)
-            placePaint.textSize = sp(teacherSize)
-            StaticLayout.Builder.obtain(teacher, 0, teacher.length, placePaint, textWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setIncludePad(false)
-                .build()
-                .draw(canvas)
-        }
-        if (place.isNotEmpty()) {
-            val teacherHeight = if (teacher.isEmpty()) 0f else StaticLayout.Builder
-                .obtain(teacher, 0, teacher.length, placePaint, textWidth)
-                .setIncludePad(false)
-                .build().height + 1.5f * density
-            canvas.translate(0f, (if (teacher.isEmpty()) layout.height.toFloat() else 0f) + teacherHeight + 2f * density)
-            placePaint.textSize = sp(placeSize)
-            StaticLayout.Builder.obtain(place, 0, place.length, placePaint, textWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setIncludePad(false)
-                .build()
-                .draw(canvas)
-        }
-        canvas.restore()
+        return CardText(
+            layout(course.name, namePaint, 12.5f, 9.5f, name = true),
+            teacher.takeIf(String::isNotEmpty)?.let { layout(it, placePaint, 9.5f, 7.5f) },
+            place.takeIf(String::isNotEmpty)?.let { layout(it, placePaint, 10.5f, 8.5f) }
+        )
     }
 
     /** 计算最长单词能放下的最大字号。 */
     private fun fitTextSize(text: String, widthPx: Int, max: Float, min: Float): Float {
         if (text.isBlank()) return min
-        val longest = Regex("[A-Za-z0-9_]+(?:[-'’][A-Za-z0-9_]+)*").findAll(text)
+        val longest = WORD_PATTERN.findAll(text)
             .map { it.value }.maxByOrNull { it.length } ?: return max
         var size = max
         while (size > min) {
@@ -565,6 +575,7 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     companion object {
+        private val WORD_PATTERN = Regex("[A-Za-z0-9_]+(?:[-'’][A-Za-z0-9_]+)*")
         private const val ALL_CARDS_GROUP = "__transition_all__"
 
         /** 课表单行自然高度。 */
