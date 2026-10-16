@@ -20,8 +20,8 @@ import androidx.core.content.ContextCompat
 class TimetableGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private fun sp(value: Float) = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
-    private val textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
+        android.util.TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics)
+    private var textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
     private var labelWidth = 42f * density
     private var dayWidth = 46f * density
     private var rowHeight = ROW_HEIGHT_DP * density * CARD_HEIGHT_SCALE
@@ -129,6 +129,24 @@ class TimetableGridView(context: Context) : View(context) {
 
     init {
         reloadColors()
+    }
+
+    /** 已缓存的各周网格同步字号，保留课程、当前周和冲突选择。 */
+    fun fontSizeFrame(): (Float) -> Unit {
+        val paints = listOf(sessionLabelPaint to 9.5f, namePaint to 12.5f, placePaint to 10.5f,
+            slotPaint to 13f, slotTimePaint to 8.5f, headerPaint to 13f, datePaint to 11f,
+            switchTextPaint to 10f, retakePaint to 8f)
+        val starts = paints.map { it.first.textSize }
+        val targets = paints.map { sp(it.second) }
+        return { fraction ->
+            paints.forEachIndexed { index, (paint, _) ->
+                paint.textSize = starts[index] + (targets[index] - starts[index]) * fraction
+            }
+            textLayoutScale = (slotPaint.textSize / (13f * density)).coerceAtLeast(1f)
+            (cardHits + outgoingHits).forEach { it.text = null }
+            requestLayout()
+            invalidate()
+        }
     }
 
     /** 切换主题后重新读取颜色。 */

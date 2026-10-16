@@ -25,6 +25,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
+import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
@@ -60,6 +61,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         textSize = 16f
     }
     private var fontPreviewAnimator: ValueAnimator? = null
+    private var fontResizeAnchor: Int? = null
+    private var fontResizeGeneration = 0
+    private val fontSliderLocation = IntArray(2)
     private val appearanceDivider = View(context).apply {
         setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -518,6 +522,35 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         if (AppCore.prefs.appFontPercent == percent) return
         AppCore.prefs.appFontPercent = percent
         onFontSizeChanged?.invoke()
+    }
+
+    fun isFontSizePreview(view: TextView): Boolean = view === fontSizePreview
+
+    fun beginFontResize() {
+        fontResizeGeneration++
+        if (fontResizeAnchor == null && isShown) {
+            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            fontResizeAnchor = fontSliderLocation[1]
+        }
+    }
+
+    fun endFontResize() {
+        val generation = fontResizeGeneration
+        doOnPreDraw { if (fontResizeGeneration == generation) fontResizeAnchor = null }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        fontResizeAnchor?.let { anchor ->
+            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            // 抵消上方文字重排造成的位移，让用户操作的滑条留在屏幕原处。
+            scrollBy(0, fontSliderLocation[1] - anchor)
+        }
+    }
+
+    override fun onInterceptTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) fontResizeAnchor = null
+        return super.onInterceptTouchEvent(event)
     }
 
     fun scrollAnchor(): Pair<Int, Int> {
