@@ -702,6 +702,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     val row = LinearLayout(context).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         transitionName = eventTransitionName(event)
+                        clipChildren = false
+                        clipToPadding = false
                     }
                     row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                     row.addView(android.widget.ImageButton(context).apply {

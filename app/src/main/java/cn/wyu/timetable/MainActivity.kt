@@ -335,6 +335,9 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val root = FrameLayout(this).apply {
             setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
+            // 浮窗的表面和内容会越过自身布局边界，外层也需允许溢出。
+            clipChildren = false
+            clipToPadding = false
         }
         rootView = root
         // 玻璃采样源放在底栏下方，避免递归采样。

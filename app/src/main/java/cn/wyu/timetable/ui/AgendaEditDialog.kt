@@ -24,7 +24,11 @@ object AgendaEditDialog {
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
         onSaved: () -> Unit): Dialog {
-        val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val form = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         fun label(value: String) = TextView(activity).apply {
             text = value; textSize = 13f
             setTextColor(activity.getColor(R.color.on_surface_muted))
@@ -40,9 +44,13 @@ object AgendaEditDialog {
         var start = existing?.startTime ?: "09:00"
         var end = existing?.endTime ?: "10:00"
         var selectedTags = cn.wyu.timetable.data.AgendaTags.initialSelection(existing)
-        val times = LinearLayout(activity)
+        val times = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
         fun timeField(caption: String, value: String): TextView {
-            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val column = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                clipChildren = false
+                clipToPadding = false
+            }
             column.addView(TextView(activity).apply {
                 text = caption; textSize = 13f; setTextColor(activity.getColor(R.color.on_surface_muted))
                 setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
@@ -75,7 +83,7 @@ object AgendaEditDialog {
             AnchoredTouch.install(this)
         }
         label("标签")
-        val tagChips = TagFlowLayout(activity)
+        val tagChips = TagFlowLayout(activity).apply { clipChildren = false; clipToPadding = false }
         form.addView(tagChips)
         tagsButton.text = "＋  选择标签"
         fun refreshTags() {

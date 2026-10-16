@@ -203,6 +203,49 @@ class UpdateFlowTest {
         }
     }
 
+    @Test fun overlayEdgesRemainVisibleWhenHeldAndDraggedInEveryDirection() {
+        lateinit var overlay: FrameLayout
+        lateinit var row: View
+        main {
+            overlay = field(activity, "updateProgress") as FrameLayout
+            row = field(overlay, "row") as View
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.FAILED))
+            row.setBackgroundColor(android.graphics.Color.MAGENTA)
+        }
+        Thread.sleep(400L)
+        val density = context.resources.displayMetrics.density
+        listOf(-120f to 0f, 120f to 0f, 0f to -120f, 0f to 120f).forEach { (dx, dy) ->
+            val at = IntArray(2)
+            var x = 0f
+            var y = 0f
+            main {
+                overlay.getLocationOnScreen(at)
+                x = at[0] + overlay.width / 2f
+                y = at[1] + overlay.height / 2f
+            }
+            val down = android.os.SystemClock.uptimeMillis()
+            pointer(down, MotionEvent.ACTION_DOWN, x, y)
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 80L)
+            pointer(down, MotionEvent.ACTION_MOVE, x + dx * density, y + dy * density)
+            Thread.sleep(300L)
+            val sample = FloatArray(2)
+            main {
+                // 在浮窗原来的布局范围外取样，原先外层裁切会使这里只剩页面背景。
+                sample[0] = if (dx < 0f) -density else if (dx > 0f) row.width + density else row.width / 2f
+                sample[1] = if (dy < 0f) -density else if (dy > 0f) row.height + density else row.height / 2f
+            }
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            val color = screenshot.getPixel((at[0] + row.left + sample[0]).toInt(),
+                (at[1] + row.top + sample[1]).toInt())
+            screenshot.recycle()
+            assertTrue("浮窗向 ($dx, $dy) 拖动后边缘被裁切：${Integer.toHexString(color)}，位置 ${sample.toList()} + ${at.toList()}，位移 ${row.translationX},${row.translationY}",
+                android.graphics.Color.red(color) > 190 && android.graphics.Color.blue(color) > 190 &&
+                    android.graphics.Color.green(color) < 150)
+            pointer(down, MotionEvent.ACTION_UP, x + dx * density, y + dy * density)
+            Thread.sleep(900L)
+        }
+    }
+
     @Test fun overlayRetryAndInstallClicksRemainAvailableAfterDraggedAndInterruptedExit() {
         available()
         clickDialog("下载更新")

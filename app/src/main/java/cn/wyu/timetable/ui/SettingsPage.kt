@@ -1098,6 +1098,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = Glass.dp(context, 8)
             })
+            // 动态行完成后再设置样式，同时释放两层布局对按钮跟手位移的裁切。
+            Widgets.applyTo(row)
         // 分隔学期，而不是分隔每一行。
             if (index > 0) {
                 semesterBox.addView(View(context).apply {
