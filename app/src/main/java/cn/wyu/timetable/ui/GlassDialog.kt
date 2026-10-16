@@ -78,6 +78,8 @@ object GlassDialog {
 
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), Glass.dp(context, 10))
             background = GradientDrawable().apply {
     // 保持面板透明，让玻璃折射和窗口模糊可见。
@@ -105,12 +107,22 @@ object GlassDialog {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 addView(contentView)
                 isFillViewport = false
+                // 在滚动视口内留出跟手余量，正文仍受视口裁切，不会滚到标题或操作区上方。
+                clipChildren = false
+                clipToPadding = false
+                outlineProvider = android.view.ViewOutlineProvider.BOUNDS
+                clipToOutline = true
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
+                    Glass.dp(context, 12), Glass.dp(context, 8))
             }
             scroller = view
             column.addView(view, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 8)
+                // 用外边距抵消留白，保持正文原来的宽度和与标题、按钮的间距。
+                marginStart = -Glass.dp(context, 12)
+                marginEnd = -Glass.dp(context, 12)
+                bottomMargin = -Glass.dp(context, 8)
             })
         } else if (contentView != null) {
             column.addView(contentView, LinearLayout.LayoutParams(

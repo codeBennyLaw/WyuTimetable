@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Matrix
+import android.graphics.Color
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.InputDevice
@@ -75,7 +76,7 @@ class ControlMotionTest {
             val test = field(settings, "testLiveButton") as Button
             val restore = field(settings, "restoreLiveButton") as Button
             val login = field(settings, "loginButton") as Button
-            assertEquals(dp(48f).toInt(), test.height)
+            assertTrue("常规按钮恢复紧凑高度", test.height < dp(40f))
             assertEquals(login.height, test.height)
             assertEquals(restore.height, test.height)
             button = Button(activity).apply { text = "按钮"; setOnClickListener { clicks++ } }
@@ -120,6 +121,82 @@ class ControlMotionTest {
         Thread.sleep(400L)
         main { assertEquals(1, confirmed); assertFalse(dialog!!.isShowing) }
     }
+
+    @Test fun agendaTimeButtonCanBeHeldAndDraggedBeyondItsLayoutInEveryDirection() {
+        lateinit var button: TextView
+        main {
+            dialog = AgendaEditDialog.show(activity, LocalDate.now()) {}
+            button = text(dialog!!.window!!.decorView, "09:00")!!
+            button.setBackgroundColor(Color.MAGENTA)
+        }
+        Thread.sleep(600L)
+        assertDragVisible(button)
+        main { assertTrue(dialog!!.isShowing); assertNotNull(text(dialog!!.window!!.decorView, "新增日程")) }
+    }
+
+    @Test fun dynamicSemesterButtonCanBeHeldAndDraggedWithoutRowClipping() {
+        lateinit var settings: SettingsPage
+        lateinit var button: TextView
+        main {
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            settings = field(activity, "settingsPage") as SettingsPage
+        }
+        Thread.sleep(600L)
+        main {
+            SettingsPage::class.java.getDeclaredMethod("renderSemesters", List::class.java)
+                .apply { isAccessible = true }.invoke(settings, listOf(
+                    cn.wyu.timetable.data.SemesterInfo("motion-test", "手势测试学期", true, 1, 0)))
+            button = text(field(settings, "semesterBox") as View, "查看课表")!!
+            button.setBackgroundColor(Color.MAGENTA)
+            val rect = android.graphics.Rect(0, 0, button.width, button.height)
+            button.requestRectangleOnScreen(rect, true)
+        }
+        Thread.sleep(450L)
+        assertDragVisible(button)
+        // 松手后仍能从按钮开始正常滚动，长按捕获不能遗留到下一次手势。
+        val before = settings.scrollY
+        down(button)
+        move(0f, -40f)
+        Thread.sleep(40L)
+        move(0f, -80f)
+        Thread.sleep(40L)
+        move(0f, -130f)
+        up(0f, -130f)
+        Thread.sleep(250L)
+        main { assertTrue("普通滑动仍交给页面", settings.scrollY > before) }
+    }
+
+    private fun assertDragVisible(view: View) {
+        listOf(-150f to 0f, 150f to 0f, 0f to -90f, 0f to 90f).forEach { (dx, dy) ->
+            val original = android.graphics.Rect()
+            main {
+                val at = IntArray(2)
+                view.getLocationOnScreen(at)
+                original.set(at[0], at[1], at[0] + view.width, at[1] + view.height)
+            }
+            down(view)
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 80L)
+            move(dx, dy)
+            Thread.sleep(280L)
+            val sample = FloatArray(2)
+            main {
+                assertFlat(view)
+                // 在原始布局范围外取样，直接确认绘制越过了原来的裁切边界。
+                sample[0] = if (dx < 0f) original.left - dp(1f) else if (dx > 0f) original.right + dp(1f) else original.exactCenterX()
+                sample[1] = if (dy < 0f) original.top - dp(1f) else if (dy > 0f) original.bottom + dp(1f) else original.exactCenterY()
+            }
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            val color = screenshot.getPixel(sample[0].toInt(), sample[1].toInt())
+            screenshot.recycle()
+            assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${view.translationX},${view.translationY}",
+                Color.red(color) > 190 && Color.blue(color) > 190 && Color.green(color) < 150)
+            up(dx, dy)
+            Thread.sleep(900L)
+            main { assertResting(view) }
+        }
+    }
+
 
     @Test fun sliderDropletStaysFlatAndReturnsToTheExactSelectedValue() {
         lateinit var slider: GlassSeekBar
