@@ -13,6 +13,13 @@ import org.json.JSONObject
 
 /** 日程和标签弹窗共用的胶囊文字、圆角、描边和底色。 */
 internal object AgendaBadge {
+    data class Tone(val resource: Int?, val color: Int)
+
+    fun markers(context: Context, labels: Map<String, List<String>>): Map<String, List<Tone>> {
+        val colors = colors(context, labels.values.flatten())
+        return labels.mapValues { (_, tags) -> tags.map { Tone(resource(it), colors.getValue(it)) } }
+    }
+
     private val tones = listOf(
         "考试" to R.color.countdown_next, "缓考" to R.color.countdown_holiday,
         "已缓考" to R.color.course_6, "补考" to R.color.course_7,
