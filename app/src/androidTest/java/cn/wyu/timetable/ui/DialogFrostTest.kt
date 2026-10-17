@@ -16,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
@@ -40,6 +41,7 @@ class DialogFrostTest {
 
     @Before fun setUp() {
         main {
+            listOf("themeMode", "appFontPercent").forEach { saved[it] = AppCore.prefs.getString(it) }
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -47,6 +49,67 @@ class DialogFrostTest {
         }
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+    }
+
+    @Test fun currentCourseEditorScrimsAreVisibleAgainstItsActualSurfaceInBothThemesAndLargeText() {
+        val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
+            periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
+            teacher = "王柱", location = "北主楼401", date = "2026-10-16", assessmentMethod = "考查")
+        listOf("dark" to 100, "light" to 100, "dark" to 150).forEach { (mode, font) ->
+            lateinit var column: DialogFrostedColumn
+            lateinit var scroll: ScrollView
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                val detail = CourseEditDialog.create(activity, course.semester, course) {}
+                descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
+                dialog = dialogs().last()
+                val views = descendants(dialog!!.window!!.decorView)
+                assertNotNull(views.filterIsInstance<TextView>().firstOrNull { it.text == "编辑课程" })
+                column = views.filterIsInstance<DialogFrostedColumn>().single()
+                scroll = views.filterIsInstance<ScrollView>().single()
+            }
+            Thread.sleep(450)
+            main {
+                assertEquals("打开表单时未滚动", 0, scroll.scrollY)
+                val original = column.background
+                val base = activity.getColor(R.color.dialog_surface) or (0xFF shl 24)
+                column.setBackgroundColor(base)
+                val bitmap = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
+                column.draw(Canvas(bitmap))
+                fun distance(color: Int) = abs(Color.red(color) - Color.red(base)) +
+                    abs(Color.green(color) - Color.green(base)) + abs(Color.blue(color) - Color.blue(base))
+                val top = bitmap.getPixel(column.width / 2, Glass.dp(activity, 5))
+                val bottom = bitmap.getPixel(column.width / 2, column.height - Glass.dp(activity, 5))
+                assertTrue("$mode/$font 顶部遮罩必须与实际正文底色有可见区别", distance(top) > 22)
+                assertTrue("$mode/$font 底部遮罩必须与实际正文底色有可见区别", distance(bottom) > 22)
+                val body = bitmap.getPixel(Glass.dp(activity, 5), (scroll.top + scroll.bottom) / 2)
+                assertEquals("中间正文不增加遮罩", base, body)
+                bitmap.recycle()
+                column.background = original
+            }
+            Thread.sleep(250)
+            fun capture(state: String) {
+                val bitmap = screenshot()
+                File(context.getExternalFilesDir(null), "course-editor-chrome-$mode-$font-$state.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                bitmap.recycle()
+            }
+            capture("start")
+            main { scroll.scrollTo(0, scroll.getChildAt(0).height) }
+            Thread.sleep(300)
+            capture("scrolled")
+            main {
+                val action = descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "保存" }
+                assertTrue(action.isShown)
+                val row = action.parent as ViewGroup
+                assertEquals(Glass.dp(activity, 10), action.top)
+                assertEquals(Glass.dp(activity, 10), row.height - action.bottom)
+                dialogs().forEach { it.dismiss() }
+            }
+        }
     }
 
     @After fun tearDown() = main {
