@@ -5,6 +5,9 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.PowerManager
 import android.view.View
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.R
+import cn.wyu.timetable.data.PrefsRepository
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -131,7 +134,7 @@ object GlassMaterial {
         view.setBlurRadius(0f)
         view.background = null
         view.elevation = 0f
-        view.foreground = LensReflection(context.resources.displayMetrics.density)
+        updateControlContrast(view, controlNightFraction(context))
         view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
     }
 
@@ -142,7 +145,28 @@ object GlassMaterial {
         view.setRefractionHeight(Glass.dp(context, (heightDp / 3).coerceAtLeast(3)).toFloat())
         view.setRefractionOffset(Glass.dp(context, 4).toFloat())
         view.setDispersion(0.30f)
+        updateControlContrast(view, controlNightFraction(context))
     }
+
+    /** 只更新边缘轮廓，透明度、折射、色散和模糊全部由现有材质管理。 */
+    internal fun updateControlContrast(view: View, nightFraction: Float) {
+        val reflection = view.foreground as? LensReflection ?: LensReflection(
+            view.resources.displayMetrics.density, nightFraction
+        ).also { view.foreground = it }
+        reflection.setNightFraction(nightFraction)
+    }
+
+    // 应用主题可独立于系统主题，轮廓和字色以用户的选择为准。
+    internal fun controlNightFraction(context: Context): Float = when {
+        AppCore.initialized && AppCore.prefs.themeMode == PrefsRepository.THEME_LIGHT -> 0f
+        AppCore.initialized && AppCore.prefs.themeMode == PrefsRepository.THEME_DARK -> 1f
+        else -> if (isNight(context)) 1f else 0f
+    }
+
+    internal fun floatingLabelColor(context: Context,
+        nightFraction: Float = controlNightFraction(context)): Int = ThemePalette.blend(
+        context.getColor(R.color.floating_control_foreground),
+        context.getColor(R.color.floating_control_foreground_dark), nightFraction)
 
     /** 下载浮窗沿用 Dock 液滴的折射和色散，仅增加轻微模糊。 */
     fun applyUpdateProgress(view: LiquidGlassView, context: Context) {
@@ -177,6 +201,7 @@ object GlassMaterial {
         view.setTintAlpha(0.035f + 0.065f * night)
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
+        updateControlContrast(view, night)
     }
 
     /** 按速度增强折射，不绘制额外边框。 */

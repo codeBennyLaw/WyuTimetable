@@ -107,6 +107,7 @@ object Widgets {
     /** 原位更新控件颜色，不改变焦点。 */
     fun retheme(root: ViewGroup, palette: ThemePalette, fraction: Float, startNight: Boolean, endNight: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
+        val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
                 is CheckBox -> {
@@ -114,9 +115,9 @@ object Widgets {
                     child.setTextColor(color(R.color.on_surface))
                 }
                 is GlassSwitch -> child.setGlassColors(
-                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface)
+                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface), night
                 )
-                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line))
+                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line), night)
                 is SeekBar -> {
                     val accent = ColorStateList.valueOf(color(R.color.accent))
                     child.progressTintList = accent

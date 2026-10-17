@@ -73,7 +73,7 @@ object Glass {
             GlassMaterial.applyControlDroplet(view, context, heightDp)
             view.elevation = 0f
         }
-        droplet.foreground = LensReflection(context.resources.displayMetrics.density)
+        GlassMaterial.updateControlContrast(droplet, GlassMaterial.controlNightFraction(context))
         return droplet
     }
 
