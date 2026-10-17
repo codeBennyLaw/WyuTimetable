@@ -115,6 +115,11 @@ class LightControlsTest {
             }
             capture("light-agenda-controls")
             show(BottomPillBar.Tab.SETTINGS)
+            main {
+                val settings = field(activity, "settingsPage") as SettingsPage
+                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                ((slider.parent as View).parent as android.view.ViewGroup).getChildAt(0).performClick()
+            }
             Thread.sleep(400)
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
