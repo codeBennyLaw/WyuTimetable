@@ -252,7 +252,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val fab: android.view.ViewGroup = Glass.dockButton(context)
     private val fabLabel = TextView(context).apply {
         text = "本周"; textSize = 14f; gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        setTextColor(GlassMaterial.floatingLabelColor(context))
+        setTypeface(typeface, Typeface.BOLD)
     }
     private var fabShown = false
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
@@ -423,7 +424,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
-        fabLabel.setTextColor(color(R.color.accent))
+        fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
+            (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)))
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, color(R.color.app_bg), fraction, startNight, endNight)
         }

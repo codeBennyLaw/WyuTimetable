@@ -95,13 +95,14 @@ class GlassSeekBar @JvmOverloads constructor(
 
     fun setOnSeekBarChangeListener(listener: SeekBar.OnSeekBarChangeListener?) { externalListener = listener }
 
-    fun setGlassColors(accent: Int, track: Int) {
+    fun setGlassColors(accent: Int, track: Int, nightFraction: Float = GlassMaterial.controlNightFraction(context)) {
         trackView.accentColor = accent
         trackView.trackColor = track
         trackView.invalidate()
         (droplet as? LiquidGlassView)?.let { view ->
             GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
         }
+        GlassMaterial.updateControlContrast(droplet, nightFraction)
     }
 
     override fun onAttachedToWindow() {
