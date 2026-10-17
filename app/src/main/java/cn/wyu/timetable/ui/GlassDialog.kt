@@ -113,7 +113,8 @@ object GlassDialog {
                 clipChildren = false
                 clipToPadding = false
                 clipToOutline = false
-                setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
+                // 顶部 24dp 为模糊过渡，首项再留 8dp，打开时完整落在清晰区。
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 32),
                     Glass.dp(context, 12), Glass.dp(context, 8))
             }
             scroller = view
