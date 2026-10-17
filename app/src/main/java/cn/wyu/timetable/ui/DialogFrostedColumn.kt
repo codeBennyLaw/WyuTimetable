@@ -25,7 +25,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var actions: View? = null
     private val outline = Path()
     private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val surfaceColor = context.getColor(R.color.dialog_surface)
+    private val chromeColor = context.getColor(R.color.dialog_chrome)
     private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
     private var topTint: Shader? = null
     private var bottomTint: Shader? = null
@@ -76,8 +76,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val bounds = Triple(top, bottom, height)
         if (bounds == tintBounds) return
         tintBounds = bounds
-        val outer = Color.argb(190, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
-        val clear = Color.argb(0, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
+        // 与正文底色分开定义，保证静止时也能辨认上下半透明层。
+        val outer = chromeColor
+        val clear = Color.argb(0, Color.red(chromeColor), Color.green(chromeColor), Color.blue(chromeColor))
         topTint = if (top > 0) LinearGradient(0f, 0f, 0f, top.toFloat(),
             intArrayOf(outer, outer, clear), floatArrayOf(0f, 0.28f, 1f), Shader.TileMode.CLAMP) else null
         bottomTint = if (height > bottom) LinearGradient(0f, bottom.toFloat(), 0f, height.toFloat(),
