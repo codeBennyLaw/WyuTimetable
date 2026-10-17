@@ -80,7 +80,7 @@ object GlassDialog {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
-            setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), Glass.dp(context, 10))
+            setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), 0)
             background = GradientDrawable().apply {
     // 保持面板透明，让玻璃折射和窗口模糊可见。
                 setColor(ContextCompat.getColor(context, R.color.dialog_surface))
@@ -119,10 +119,9 @@ object GlassDialog {
             column.addView(view, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                // 用外边距抵消留白，保持正文原来的宽度和与标题、按钮的间距。
+                // 只抵消横向留白，滚动视口不与底部操作区重叠。
                 marginStart = -Glass.dp(context, 12)
                 marginEnd = -Glass.dp(context, 12)
-                bottomMargin = -Glass.dp(context, 8)
             })
         } else if (contentView != null) {
             column.addView(contentView, LinearLayout.LayoutParams(
@@ -140,8 +139,10 @@ object GlassDialog {
 
         val buttons = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, Glass.dp(context, 8), 0, 0)
+            isBaselineAligned = false
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            // 上下留白统一由操作区管理，按钮在底部遮罩内保持垂直居中。
+            setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
             clipChildren = false
             clipToPadding = false
         }
