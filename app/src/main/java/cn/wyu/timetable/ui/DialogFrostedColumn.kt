@@ -21,7 +21,8 @@ import kotlin.math.min
 
 /** 正文在标题和操作区后面继续滚动，只有延伸部分逐渐加深模糊。 */
 internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
-    private var scroll: ScrollView? = null
+    private var body: View? = null
+    private var actions: View? = null
     private val outline = Path()
     private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val surfaceColor = context.getColor(R.color.dialog_surface)
@@ -30,28 +31,34 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var bottomTint: Shader? = null
     private var tintBounds = Triple(0, 0, 0)
 
-    fun follow(scroller: ScrollView) {
-        scroll = scroller
-        scroller.setOnScrollChangeListener { _, _, _, _, _ -> invalidate() }
+    fun follow(content: View) {
+        body = content
+        if (content is ScrollView) content.setOnScrollChangeListener { _, _, _, _, _ -> invalidate() }
+    }
+
+    fun setActions(view: View) {
+        actions = view
     }
 
     override fun onDescendantInvalidated(child: View, target: View) {
         super.onDescendantInvalidated(child, target)
         // 输入、光标和展开内容也会更新延伸层，不依赖截屏或轮询位图。
-        if (scroll != null) invalidate()
+        if (body != null) invalidate()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        val viewport = scroll
-        if (viewport != null && viewport.childCount > 0 && viewport.height > 0) {
-            val top = viewport.top
-            val bottom = viewport.bottom
+        val viewport = body
+        if (width > 0 && height > 0) {
+            // 固定日历、纯文字提示和仅有按钮的弹窗也使用同一套上下遮罩。
+            val top = viewport?.top ?: actions?.top ?: height
+            val bottom = viewport?.bottom ?: top
             val save = canvas.save()
             outline.rewind()
             outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
                 Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
             canvas.clipPath(outline)
-            if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+            if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
+                viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0) {
                 renderer?.draw(canvas, viewport, width, height)
             }
             updateTints(top, bottom)
