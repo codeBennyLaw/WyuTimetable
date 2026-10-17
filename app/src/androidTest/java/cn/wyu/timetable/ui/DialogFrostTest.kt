@@ -229,6 +229,68 @@ class DialogFrostTest {
         }
     }
 
+    @Test fun shortContentStaysClearAtTheBottomWithoutAddingAnArtificialScrollRange() {
+        for (fixed in listOf(false, true)) {
+            lateinit var marker: View
+            lateinit var scroll: ScrollView
+            main {
+                marker = View(activity).apply { setBackgroundColor(Color.MAGENTA) }
+                val content = android.widget.LinearLayout(activity).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    addView(marker, android.widget.LinearLayout.LayoutParams(-1, Glass.dp(activity, 48)))
+                }
+                dialog = GlassDialog.show(activity, "短内容底部", content = content, positive = "确定",
+                    maxHeightRatio = .32f, fixedHeight = fixed)
+                scroll = descendants(dialog!!.window!!.decorView).filterIsInstance<ScrollView>().single()
+            }
+            fun await(condition: () -> Boolean) {
+                val until = SystemClock.uptimeMillis() + 5_000
+                while (SystemClock.uptimeMillis() < until) {
+                    var ready = false
+                    main { ready = condition() }
+                    if (ready) return
+                    Thread.sleep(30)
+                }
+                fail("等待短内容布局完成超时")
+            }
+            fun checkBottom(name: String) {
+                Thread.sleep(350)
+                val position = IntArray(2)
+                var x = 0
+                var y = 0
+                main {
+                    assertFalse("短内容不应被额外留白挤成可滚动", scroll.canScrollVertically(1) || scroll.canScrollVertically(-1))
+                    marker.getLocationOnScreen(position)
+                    x = position[0] + marker.width / 2
+                    y = position[1] + marker.height - Glass.dp(activity, 2)
+                }
+                val bitmap = screenshot()
+                try {
+                    val actual = bitmap.getPixel(x, y)
+                    val difference = abs(Color.red(actual) - 255) + Color.green(actual) + abs(Color.blue(actual) - 255)
+                    assertTrue("最后一项底部应保持清晰原色: $actual", difference <= 3)
+                    File(context.getExternalFilesDir(null), "dialog-short-bottom-$fixed-$name.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                } finally { bitmap.recycle() }
+            }
+            await { marker.height > 0 && !scroll.canScrollVertically(1) }
+            checkBottom("initial")
+            main { marker.layoutParams = marker.layoutParams.apply { height = Glass.dp(activity, 2000) } }
+            await { scroll.canScrollVertically(1) }
+            main {
+                scroll.scrollTo(0, scroll.getChildAt(0).height)
+                // 构造刚好放得下原有短内容的边界，验证不会多出只用于滚动留白的距离。
+                marker.layoutParams = marker.layoutParams.apply {
+                    height = scroll.height - scroll.paddingTop - Glass.dp(activity, 8)
+                }
+            }
+            await { !scroll.canScrollVertically(1) && !scroll.canScrollVertically(-1) }
+            checkBottom("height-limit")
+            main { dialog!!.dismiss() }
+        }
+    }
+
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
         var accepted = false
         main {
