@@ -13,3 +13,4 @@
 .cxx/
 /.vscode/*
 !/.vscode/settings.json
+.opencode
