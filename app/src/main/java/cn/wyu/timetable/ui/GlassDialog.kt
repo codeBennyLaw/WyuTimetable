@@ -198,11 +198,20 @@ object GlassDialog {
                 )
                 // 标题、消息、按钮及间距保持完整，滚动正文只使用剩余高度。
                 val chromeHeight = column.measuredHeight - view.measuredHeight
-                val naturalContentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop + view.paddingBottom
+                val contentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop
                 val availableHeight = (maxHeight - chromeHeight).coerceAtLeast(0)
-                val desired = if (fixedHeight) availableHeight else minOf(naturalContentHeight,
-                    (metrics.heightPixels * MAX_CONTENT_RATIO).toInt(),
-                    availableHeight)
+                val contentLimit = if (fixedHeight) availableHeight else
+                    minOf((metrics.heightPixels * MAX_CONTENT_RATIO).toInt(), availableHeight)
+                val baseBottom = Glass.dp(context, 8)
+                // 按原有 8dp 留白判断是否需要滚动，避免增加留白后在两种状态间反复切换。
+                val fits = contentHeight + baseBottom <= contentLimit
+                val bottomPadding = if (fits) minOf(Glass.dp(context, 32), availableHeight - contentHeight)
+                    else baseBottom
+                if (view.paddingBottom != bottomPadding) {
+                    view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottomPadding)
+                }
+                // 短内容的额外留白可超过常规正文比例，但仍遵守面板总高度上限。
+                val desired = if (fixedHeight) availableHeight else if (fits) contentHeight + bottomPadding else contentLimit
                 if (view.layoutParams.height != desired) {
                     view.layoutParams = view.layoutParams.apply { height = desired }
                 }
