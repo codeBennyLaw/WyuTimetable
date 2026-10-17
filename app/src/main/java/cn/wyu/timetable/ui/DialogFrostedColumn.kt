@@ -32,8 +32,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var tintBounds = Triple(0, 0, 0)
     private val transitionInset = Glass.dp(context, 24)
     private var frostedBody: View? = null
-    private var clearTop = 0
-    private var clearBottom = 0
+    private var bodyNeedsFrame = false
 
     fun follow(content: View) {
         body = content
@@ -66,7 +65,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
             canvas.clipPath(outline)
             if (liveFrost && Build.VERSION.SDK_INT >= 31) {
-                renderer?.draw(canvas, viewport as ScrollView, width, height, top, bottom)
+                // 系统滚动、惯性和边缘拉伸只绘制一次，清晰区和两端复用同一帧。
+                renderer?.draw(canvas, width, height, top, bottom) { recording ->
+                    bodyNeedsFrame = super.drawChild(recording, viewport, drawingTime)
+                }
             }
             updateTints(top, bottom)
             tint.shader = topTint
@@ -75,18 +77,18 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
             canvas.restoreToCount(save)
             frostedBody = if (liveFrost) viewport else null
-            clearTop = top
-            clearBottom = bottom
         }
         // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
         try { super.dispatchDraw(canvas) } finally { frostedBody = null }
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
-        if (child !== frostedBody) return super.drawChild(canvas, child, drawingTime)
-        // 边缘已由真实正文的模糊层绘制，不能再盖回一层清晰正文，否则又出现硬边。
+        // 正文已连同其滚动变换一起绘制，不能再单独重画或推进一次滚动位置。
+        if (child === frostedBody) return bodyNeedsFrame
+        if (child !== body || child !is ScrollView) return super.drawChild(canvas, child, drawingTime)
+        // 软件绘制及旧系统没有实时模糊，仍将正文限制在正常的滚动视口内。
         val save = canvas.save()
-        canvas.clipRect(0, clearTop, width, clearBottom)
+        canvas.clipRect(child.left, child.top, child.right, child.bottom)
         return try { super.drawChild(canvas, child, drawingTime) }
             finally { canvas.restoreToCount(save) }
     }
@@ -117,24 +119,30 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private val top = Edge("DialogTopFrost", radius)
         private val bottom = Edge("DialogBottomFrost", radius)
 
-        fun draw(canvas: Canvas, scroll: ScrollView, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int) {
-            val content = scroll.getChildAt(0)
-            val x = scroll.left + content.left - scroll.scrollX
-            val y = scroll.top + content.top - scroll.scrollY
-            top.draw(canvas, content, x, y, width, 0, clearTop,
+        private val source = RenderNode("DialogLiveScroll")
+
+        fun draw(canvas: Canvas, width: Int, height: Int,
+            clearTop: Int, clearBottom: Int, drawBody: (Canvas) -> Unit) {
+            source.setPosition(0, 0, width, height)
+            val recording = source.beginRecording(width, height)
+            try { drawBody(recording) } finally { source.endRecording() }
+            val save = canvas.save()
+            canvas.clipRect(0, clearTop, width, clearBottom)
+            canvas.drawRenderNode(source)
+            canvas.restoreToCount(save)
+            top.draw(canvas, source, width, 0, clearTop,
                 0, min(height, clearTop + overscan), reverse = true)
-            bottom.draw(canvas, content, x, y, width, clearBottom, height,
+            bottom.draw(canvas, source, width, clearBottom, height,
                 (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
         }
 
-        fun release() { top.release(); bottom.release() }
+        fun release() { source.discardDisplayList(); top.release(); bottom.release() }
 
         private class Edge(name: String, private val radius: Float) {
             private val node = RenderNode(name)
             private var geometry: List<Int> = emptyList()
 
-            fun draw(canvas: Canvas, content: View, x: Int, y: Int, width: Int,
+            fun draw(canvas: Canvas, source: RenderNode, width: Int,
                 start: Int, end: Int, sourceTop: Int, sourceBottom: Int, reverse: Boolean) {
                 if (end <= start || width <= 0) return
                 val sourceHeight = sourceBottom - sourceTop
@@ -146,8 +154,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 }
                 val recording = node.beginRecording(width, sourceHeight)
                 try {
-                    recording.translate(x.toFloat(), (y - sourceTop).toFloat())
-                    content.draw(recording)
+                    recording.translate(0f, -sourceTop.toFloat())
+                    recording.drawRenderNode(source)
                 } finally { node.endRecording() }
                 val save = canvas.save()
                 canvas.clipRect(0, start, width, end)

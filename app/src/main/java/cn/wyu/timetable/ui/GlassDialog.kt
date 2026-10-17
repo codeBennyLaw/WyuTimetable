@@ -109,11 +109,10 @@ object GlassDialog {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 addView(contentView)
                 isFillViewport = false
-                // 在滚动视口内留出跟手余量，正文仍受视口裁切，不会滚到标题或操作区上方。
+                // 完整滚动画面交给共用容器：正文和模糊延伸区共享系统的边缘拉伸。
                 clipChildren = false
                 clipToPadding = false
-                outlineProvider = android.view.ViewOutlineProvider.BOUNDS
-                clipToOutline = true
+                clipToOutline = false
                 setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
                     Glass.dp(context, 12), Glass.dp(context, 8))
             }

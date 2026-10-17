@@ -9,6 +9,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ScrollView
@@ -402,6 +405,160 @@ class DialogFrostTest {
             assertEquals(1f, confirm.alpha, 0f)
             assertTrue(confirm.performClick())
             assertTrue(clicked)
+        }
+    }
+
+    @Test fun scrollingFramesKeepFrostedEdgesInPhaseWithTheBody() {
+        lateinit var scroll: AppScrollView
+        lateinit var column: DialogFrostedColumn
+        var stepping = false
+        main {
+            AppCore.prefs.themeMode = "light"
+            activity.applyThemeInPlace(false)
+            scroll = object : AppScrollView(activity) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec,
+                        MeasureSpec.makeMeasureSpec(Glass.dp(context, 360), MeasureSpec.EXACTLY))
+                }
+                override fun computeScroll() {
+                    if (!stepping) { super.computeScroll(); return }
+                    // 惯性滚动在绘制阶段推进位置：让相邻帧移动半个条纹周期。
+                    scrollTo(0, if (scrollY == 0) Glass.dp(context, 80) else 0)
+                    postInvalidateOnAnimation()
+                }
+            }.apply {
+                clipChildren = false
+                clipToPadding = false
+                addView(object : View(activity) {
+                    private val paint = Paint()
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), Glass.dp(context, 1200))
+                    }
+                    override fun onDraw(canvas: Canvas) {
+                        val band = Glass.dp(context, 80)
+                        for (row in 0..height / band) {
+                            paint.color = if (row % 2 == 0) Color.rgb(240, 30, 30) else Color.rgb(30, 30, 240)
+                            canvas.drawRect(0f, (row * band).toFloat(), width.toFloat(), ((row + 1) * band).toFloat(), paint)
+                        }
+                    }
+                })
+            }
+            dialog = GlassDialog.show(activity, "滚动同步", content = scroll, scrollContent = false, positive = "确定")
+            column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+        }
+        Thread.sleep(500)
+        val position = IntArray(2)
+        var x = 0
+        var top = 0
+        main {
+            column.getLocationOnScreen(position)
+            x = position[0] + column.width / 2
+            top = position[1] + scroll.top
+            stepping = true
+            scroll.invalidate()
+        }
+        try {
+            repeat(6) { frame ->
+                Thread.sleep(70)
+                val image = screenshot()
+                try {
+                    // 相隔整周期的两处应显示同色：一处在模糊过渡中，一处在清晰正文中。
+                    listOf(8, 12, 16, 344, 348, 352).forEach { offset ->
+                        val edge = image.getPixel(x, top + Glass.dp(activity, offset))
+                        val bodyOffset = if (offset < 160) offset + 160 else offset - 160
+                        val body = image.getPixel(x, top + Glass.dp(activity, bodyOffset))
+                        val edgePhase = Color.red(edge) - Color.blue(edge)
+                        val bodyPhase = Color.red(body) - Color.blue(body)
+                        assertTrue("第 $frame 帧 ${offset}dp 的遮罩与正文应处于同一滚动位置: $edgePhase / $bodyPhase",
+                            edgePhase * bodyPhase > 0)
+                    }
+                } finally { image.recycle() }
+            }
+        } finally { main { stepping = false; scroll.invalidate() } }
+    }
+
+    @Test fun nativeCourseEditorHandlesPullingPastBothEndsAndReversing() {
+        val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
+            periodStart = 1, periodEnd = 4, periods = setOf(1, 2, 3, 4), name = "数据库课程设计",
+            teacher = "李敬民", location = "北主楼401", date = "2026-10-17", assessmentMethod = "考试")
+        listOf("light", "dark").forEach { mode ->
+            lateinit var scroll: ScrollView
+            lateinit var save: TextView
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = 150
+                activity.applyThemeInPlace(mode == "dark")
+                val detail = CourseEditDialog.create(activity, course.semester, course) {}
+                descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
+                dialog = dialogs().last()
+                val views = descendants(dialog!!.window!!.decorView)
+                scroll = views.filterIsInstance<ScrollView>().single()
+                save = views.filterIsInstance<TextView>().single { it.text == "保存" }
+                val column = views.filterIsInstance<DialogFrostedColumn>().single()
+                column.isFocusableInTouchMode = true
+                column.requestFocus()
+                scroll.scrollTo(0, 0)
+            }
+            Thread.sleep(400)
+            val position = IntArray(2)
+            val actionPosition = IntArray(2)
+            var viewportHeight = 0
+            main {
+                scroll.getLocationOnScreen(position)
+                save.getLocationOnScreen(actionPosition)
+                viewportHeight = scroll.height
+                assertTrue(scroll.canScrollVertically(1))
+            }
+            fun capture(stage: String) {
+                Thread.sleep(120)
+                val image = screenshot()
+                File(context.getExternalFilesDir(null), "course-live-$mode-$stage.png").outputStream().use {
+                    image.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                image.recycle()
+                main {
+                    val current = IntArray(2)
+                    save.getLocationOnScreen(current)
+                    assertArrayEquals("拖动正文时操作区不能跟着移动", actionPosition, current)
+                    assertTrue(save.isShown)
+                }
+            }
+            fun pull(top: Boolean) {
+                val downTime = SystemClock.uptimeMillis()
+                val x = position[0] + scroll.width * .5f
+                fun touch(action: Int, fraction: Float) {
+                    val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                        x, position[1] + viewportHeight * fraction, 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+                    finally { event.recycle() }
+                    Thread.sleep(16)
+                }
+                val edge = if (top) "top" else "bottom"
+                touch(MotionEvent.ACTION_DOWN, if (top) .3f else .7f)
+                try {
+                    (1..8).forEach { step ->
+                        touch(MotionEvent.ACTION_MOVE, if (top) .3f + .05f * step else .7f - .05f * step)
+                    }
+                    main {
+                        assertFalse("拉到边界时不能越过滚动范围", scroll.canScrollVertically(if (top) -1 else 1))
+                    }
+                    capture("$edge-pull")
+                    (1..12).forEach { step ->
+                        touch(MotionEvent.ACTION_MOVE, if (top) .7f - .05f * step else .3f + .05f * step)
+                    }
+                    capture("$edge-reverse")
+                    main {
+                        assertTrue("反向拖动后正文应离开边界继续滚动", scroll.canScrollVertically(if (top) -1 else 1))
+                    }
+                } finally { touch(MotionEvent.ACTION_UP, if (top) .1f else .9f) }
+                Thread.sleep(200)
+            }
+            pull(true)
+            main { scroll.scrollTo(0, scroll.getChildAt(0).height) }
+            Thread.sleep(200)
+            pull(false)
+            main { dialogs().forEach { it.dismiss() } }
         }
     }
 
