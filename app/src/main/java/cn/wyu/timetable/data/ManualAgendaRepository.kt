@@ -19,8 +19,8 @@ data class ManualAgenda(
     fun validationError(): String? = when {
         title.isBlank() -> "请输入日程名称"
         runCatching { LocalDate.parse(date) }.isFailure -> "请选择有效日期"
-        runCatching { LocalTime.parse(startTime) }.isFailure -> "请选择开始时间"
-        runCatching { LocalTime.parse(endTime) }.isFailure -> "请选择结束时间"
+        runCatching { LocalTime.parse(startTime) }.isFailure -> "请输入有效的开始时间（如 09:00）"
+        runCatching { LocalTime.parse(endTime) }.isFailure -> "请输入有效的结束时间（如 10:00）"
         LocalTime.parse(endTime) <= LocalTime.parse(startTime) -> "结束时间须晚于开始时间"
         else -> null
     }

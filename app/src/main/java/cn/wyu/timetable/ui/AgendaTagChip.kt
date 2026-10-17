@@ -20,7 +20,8 @@ internal class AgendaTagChip(
     checked: Boolean = false,
     onSelect: (() -> Unit)? = null,
     action: Action? = null,
-    onAction: (() -> Unit)? = null
+    onAction: (() -> Unit)? = null,
+    textSizeSp: Float = 11f
 ) : FrameLayout(context) {
     enum class Action { REMOVE, DELETE }
     init {
@@ -28,11 +29,17 @@ internal class AgendaTagChip(
         val capsule = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             background = RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.row_ripple)),
-                AgendaBadge.surface(context, color), AgendaBadge.surface(context, android.graphics.Color.WHITE))
+                AgendaBadge.surface(context, color).apply {
+                    if (checked) setColor(android.graphics.Color.argb(76, android.graphics.Color.red(color),
+                        android.graphics.Color.green(color), android.graphics.Color.blue(color)))
+                }, AgendaBadge.surface(context, android.graphics.Color.WHITE))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         val label = AgendaBadge.label(context, if (checked) "✓ $value" else value, color).apply {
+            textSize = textSizeSp
             maxWidth = (resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(context, 120)
+            if (onSelect != null) minimumWidth = (kotlin.math.ceil(paint.measureText("✓ $value")).toInt() +
+                paddingLeft + paddingRight).coerceAtMost(maxWidth)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         capsule.addView(label)

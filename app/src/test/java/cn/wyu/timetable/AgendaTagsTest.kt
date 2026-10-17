@@ -38,4 +38,21 @@ class AgendaTagsTest {
         assertTrue(cn.wyu.timetable.data.AgendaEvent.from(task)!!.labels.isEmpty())
         assertEquals(listOf("日程"), cn.wyu.timetable.data.AgendaEvent.from(task.copy(tags = listOf("日程")))!!.labels)
     }
+
+    @Test fun cancellingPendingSelectionMustNotReleaseTheOuterFormsReferences() {
+        val form = listOf("草稿标签")
+        assertFalse(AgendaTags.canDelete("草稿标签", emptyMap(), emptyList(), form))
+        assertFalse(AgendaTags.canDelete("草稿标签", emptyMap(), form, emptyList()))
+        assertTrue(AgendaTags.canDelete("未使用", emptyMap(), emptyList(), form))
+        assertTrue(AgendaTags.canDelete("草稿标签", emptyMap(), emptyList(), emptyList()))
+    }
+
+    @Test fun everyBuiltInLabelIsAvailableAndImmutableEvenWhenUnselected() {
+        val library = AgendaTags.library(listOf("自定义", "课程"), mapOf("导入的标签" to 2), listOf("草稿标签"))
+        assertEquals(AgendaTags.BUILT_IN, library.take(AgendaTags.BUILT_IN.size))
+        assertEquals(listOf("自定义", "导入的标签", "草稿标签"), library.filter { it !in AgendaTags.BUILT_IN })
+        assertEquals(library.distinct(), library)
+        AgendaTags.BUILT_IN.forEach { assertFalse(AgendaTags.canDelete(it, emptyMap(), emptyList())) }
+        assertTrue(AgendaTags.BUILT_IN.containsAll(listOf("课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")))
+    }
 }

@@ -2,200 +2,198 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
+import android.graphics.Rect
 import android.text.InputType
-import android.widget.CheckBox
+import android.view.Gravity
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.CourseEditValues
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.TimetableParser
-import cn.wyu.timetable.sync.CourseKeys
+import cn.wyu.timetable.net.WeekMath
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executors
 
-/** 液态玻璃课程新增和编辑弹窗。 */
+/** 查看课程与编辑安排分开，只有确认进入编辑后才接受输入。 */
 object CourseEditDialog {
+    private val io = Executors.newSingleThreadExecutor()
 
-    fun create(
-        activity: Activity,
-        semester: String,
-        existing: StoredCourse?,
-        presetDay: Int = 0,
-        presetPeriod: Int = 0,
-        defaultWeek: Int = 1,
-        onSaved: () -> Unit
-    ): Dialog {
-        val context = activity
+    fun create(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int = 0,
+        presetPeriod: Int = 0, defaultWeek: Int = 1, displayedDate: LocalDate? = null,
+        onSaved: () -> Unit): Dialog {
+        if (existing == null) return editor(activity, semester, null, presetDay, presetPeriod,
+            defaultWeek, displayedDate, onSaved)
+        val form = form(activity)
+        listOf("课程信息" to existing.name, "教师" to existing.teacher, "地点" to existing.location,
+            "课序号" to sequence(existing), "课程大类" to existing.courseType,
+            "考核方式" to existing.assessmentMethod).forEach { (caption, value) ->
+            label(activity, form, caption)
+            form.addView(TextView(activity).apply {
+                text = value.ifBlank { "—" }; textSize = 15f
+                contentDescription = caption
+                setTextColor(activity.getColor(R.color.on_surface))
+                setPadding(Glass.dp(activity, 14), Glass.dp(activity, 11), Glass.dp(activity, 14), Glass.dp(activity, 11))
+                setBackgroundResource(R.drawable.glass_field)
+            })
+        }
+        var detail: Dialog? = null
+        var editing: Dialog? = null
+        var confirmation: Dialog? = null
+        var deleting = false
+        detail = GlassDialog.show(activity, title = "课程", content = form, negative = null,
+            positive = "编辑", dismissOnPositive = false, onPositive = {
+                if (!deleting && editing?.isShowing != true) {
+                    editing = editor(activity, semester, existing, presetDay, presetPeriod,
+                        defaultWeek, displayedDate) {
+                        detail?.let(GlassDialog::dismiss)
+                        onSaved()
+                    }
+                }
+            }, neutral = "删除", neutralColor = R.color.countdown_next, dismissOnNeutral = false, onNeutral = {
+                if (!deleting && confirmation?.isShowing != true) {
+                    confirmation = GlassDialog.show(activity, "确认删除课程？",
+                        message = "删除后将从课表中移除这节课。", positive = "确认删除", dismissOnPositive = false,
+                        positiveColor = R.color.countdown_next, dismissOnOutside = false, onPositive = {
+                            if (!deleting) {
+                                deleting = true
+                                io.execute {
+                                    val result = runCatching { AppCore.syncEngine.withLocalDataAccess {
+                                        AppCore.courses.deleteCourse(existing.id)
+                                    } }
+                                    activity.runOnUiThread {
+                                        deleting = false
+                                        if (result.isSuccess) {
+                                            confirmation?.let(GlassDialog::dismiss)
+                                            detail?.let(GlassDialog::dismiss)
+                                            onSaved()
+                                        } else android.widget.Toast.makeText(activity,
+                                            result.exceptionOrNull()?.message ?: "删除失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        })
+                }
+            })
+        return detail
+    }
+
+    private fun form(activity: Activity) = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false; clipToPadding = false
+    }
+
+    private fun label(activity: Activity, form: LinearLayout, caption: String) = TextView(activity).apply {
+        text = caption; textSize = 12f
+        setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
+        setTextColor(activity.getColor(R.color.on_surface_muted))
+    }.also(form::addView)
+
+    private fun sequence(course: StoredCourse): String {
+        val sourceWeek = runCatching {
+            if (course.identityKey.startsWith("v2:")) JSONArray(course.identityKey.removePrefix("v2:")).getInt(1)
+            else course.identityKey.split('|', limit = 6).getOrNull(1)?.toIntOrNull()
+        }.getOrNull() ?: course.week
+        val raw = runCatching { JSONObject(course.raw) }.getOrNull()
+        val weeks = raw?.opt("zc")?.let(TimetableParser::parseWeekSet).orEmpty()
+        val rawSequence = raw?.let(TimetableParser::courseSequence).orEmpty()
+        return TimetableParser.courseSequenceForWeek(rawSequence.ifBlank { course.courseSequence }, weeks, sourceWeek)
+    }
+
+    private fun editor(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int,
+        presetPeriod: Int, defaultWeek: Int, displayedDate: LocalDate?, onSaved: () -> Unit): Dialog {
         val repo = AppCore.courses
-        val dp = { value: Int -> Glass.dp(context, value) }
-        val form = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        fun field(label: String, value: String = "", numeric: Boolean = false,
-                  host: LinearLayout = form): EditText {
-            host.addView(TextView(context).apply {
-                text = label
-                textSize = 12f
-                setPadding(0, dp(8), 0, 0)
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            })
-            return EditText(context).apply {
-                setText(value)
+        val form = form(activity)
+        fun field(caption: String, value: String, numeric: Boolean = false, host: LinearLayout = form): EditText {
+            label(activity, host, caption)
+            return EditText(activity).apply {
                 inputType = if (numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
-                Widgets.styleField(this)
-                host.addView(this)
-            }
-        }
-        fun readOnlyField(label: String, value: String, host: LinearLayout = form) {
-            host.addView(TextView(context).apply {
-                text = label
-                textSize = 12f
-                setPadding(0, dp(8), 0, 0)
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            })
-            host.addView(TextView(context).apply {
-                text = value.ifBlank { "—" }
-                textSize = 15f
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-                background = ContextCompat.getDrawable(context, R.drawable.glass_field)
-                setPadding(dp(14), dp(11), dp(14), dp(11))
-                isFocusable = false
-                isClickable = false
-                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            })
+                setSingleLine(true); setText(value); Widgets.styleField(this)
+                contentDescription = caption
+            }.also(host::addView)
         }
         val name = field("课程名称", existing?.name.orEmpty())
         val teacher = field("教师", existing?.teacher.orEmpty())
         val location = field("地点", existing?.location.orEmpty())
-        val day = field("星期", (existing?.dayOfWeek ?: presetDay).takeIf { it > 0 }?.toString().orEmpty(), numeric = true)
-        val sectionRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        form.addView(sectionRow)
-        val startHost = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val endHost = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        sectionRow.addView(startHost, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        sectionRow.addView(endHost, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(12)
-        })
-        val start = field("开始节次", (existing?.periodStart ?: presetPeriod).takeIf { it > 0 }?.toString().orEmpty(),
-            numeric = true, host = startHost)
-        val end = field("结束节次", (existing?.periodEnd ?: presetPeriod).takeIf { it > 0 }?.toString().orEmpty(),
-            numeric = true, host = endHost)
-        // 课序号由教务接口提供，仅展示，不允许手动修改。
-        readOnlyField("课序号", existing?.let { course ->
-            val row = runCatching { org.json.JSONObject(course.raw) }.getOrNull()
-            val weeks = row?.opt("zc")?.let(TimetableParser::parseWeekSet).orEmpty()
-            val rawSequence = row?.let(TimetableParser::courseSequence).orEmpty()
-            if (weeks.isNotEmpty() && rawSequence.isNotBlank())
-                TimetableParser.courseSequenceForWeek(rawSequence, weeks, course.week)
-            else TimetableParser.courseSequenceForWeek(course.courseSequence, weeks, course.week)
-        }.orEmpty())
-        val courseType = field("课程大类", existing?.courseType.orEmpty())
+        if (existing != null) label(activity, form, "课程名称、教师和地点的修改会同步到本学期这门课的所有课次。")
+        val sourceDate = existing?.date?.let(WeekMath::parseDate) ?: WeekMath.parseDate(repo.dateForWeekDay(
+            semester, existing?.week?.takeIf { it > 0 } ?: defaultWeek, existing?.dayOfWeek ?: presetDay))
+        var date = displayedDate ?: sourceDate?.let { source ->
+            AppCore.daySwaps.load().partner(source.toString())?.let(LocalDate::parse) ?: source
+        } ?: LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        label(activity, form, "日期")
+        val dateButton = TextView(activity).apply {
+            text = date.toString(); textSize = 15f; gravity = Gravity.CENTER_VERTICAL
+            minHeight = Glass.dp(activity, 48)
+            setTextColor(activity.getColor(R.color.accent))
+            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+            setBackgroundResource(R.drawable.glass_button)
+            contentDescription = "选择日期"
+            AnchoredTouch.install(this, cornerDp = 24)
+        }
+        form.addView(dateButton)
+        dateButton.setOnClickListener {
+            val picker = CalendarDatePicker(activity, date)
+            GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
+                date = picker.selectedDate
+                dateButton.text = date.toString()
+            }, scrollContent = false, maxHeightRatio = 0.92f)
+        }
+        val periods = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
+        form.addView(periods)
+        fun section(caption: String, value: Int): EditText {
+            val host = form(activity)
+            periods.addView(host, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (periods.childCount > 0) marginStart = Glass.dp(activity, 12)
+            })
+            return field(caption, value.takeIf { it > 0 }?.toString().orEmpty(), numeric = true, host = host)
+        }
+        val start = section("开始节次", existing?.periodStart ?: presetPeriod)
+        val end = section("结束节次", existing?.periodEnd ?: presetPeriod)
         val assessment = field("考核方式", existing?.assessmentMethod.orEmpty())
-        val retake = CheckBox(context).apply {
-            text = "是否重修"
-            Widgets.styleCheck(this)
-            isChecked = existing?.isRetake == true
+        val error = label(activity, form, "").apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        form.addView(retake)
-
-        fun save() {
-            val dayValue = day.text.toString().toIntOrNull()?.coerceIn(1, 7) ?: return
-            val startValue = start.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: return
-            val endValue = maxOf(startValue, end.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: startValue)
-            val weekValue = existing?.week ?: defaultWeek
-            var dateValue = existing?.date?.takeIf { existing.dayOfWeek == dayValue && existing.week == weekValue }
-                ?: repo.dateForWeekDay(semester, weekValue, dayValue)
-            val periods = (startValue..endValue).toSet()
-            fun clock(minutes: Int?): String = minutes?.let {
-                "%02d:%02d".format(it / 60, it % 60)
-            }.orEmpty()
-            val changedPeriods = existing == null || existing.periodStart != startValue || existing.periodEnd != endValue
-            val startTime = if (changedPeriods || existing?.startTime.isNullOrBlank()) clock(cn.wyu.timetable.net.TimetableParser.sectionStartMinutes.getOrNull(startValue - 1))
-                else existing.startTime
-            val endTime = when {
-                changedPeriods || existing?.endTime.isNullOrBlank() ->
-                    clock(cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(endValue))
-                existing.origin == StoredCourse.ORIGIN_MANUAL ->
-                    cn.wyu.timetable.net.TimetableParser.correctedManualEndTime(endValue, existing.endTime)
-                else -> existing.endTime
-            }
-            // 未同步过教学周日期时，当前正在上的手动课程仍可立即启用下课提醒。
-            if (dateValue.isBlank()) {
-                val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
-                val nowMinutes = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Shanghai"))
-                    .let { it.hour * 60 + it.minute }
-                fun minutes(value: String): Int? {
-                    val parts = value.split(":")
-                    if (parts.size != 2) return null
-                    val hour = parts[0].toIntOrNull() ?: return null
-                    val minute = parts[1].toIntOrNull() ?: return null
-                    return hour * 60 + minute
+        fun showError(message: String) {
+            error.text = message; error.visibility = View.VISIBLE
+            error.post { error.requestRectangleOnScreen(Rect(0, 0, error.width, error.height)) }
+        }
+        var saving = false
+        var dialog: Dialog? = null
+        dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
+            positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
+            dismissOnPositive = false, onPositive = {
+                if (!saving) {
+                    val values = CourseEditValues(name.text.toString().trim(), teacher.text.toString().trim(),
+                        location.text.toString().trim(), date, start.text.toString().toIntOrNull() ?: 0,
+                        end.text.toString().toIntOrNull() ?: 0, assessment.text.toString().trim())
+                    val invalid = values.validationError()
+                    if (invalid != null) showError(invalid)
+                    else {
+                        saving = true
+                        io.execute {
+                            val result = runCatching { AppCore.syncEngine.withLocalDataAccess {
+                                if (existing == null) repo.addCourse(semester, values, defaultWeek)
+                                else repo.editCourse(existing.id, values, defaultWeek)
+                            } }
+                            activity.runOnUiThread {
+                                saving = false
+                                if (result.isSuccess) {
+                                    dialog?.let(GlassDialog::dismiss)
+                                    onSaved()
+                                } else showError(result.exceptionOrNull()?.message ?: "保存失败，请重试")
+                            }
+                        }
+                    }
                 }
-                val begin = minutes(startTime)
-                val finish = minutes(endTime)
-                if (today.dayOfWeek.value == dayValue && begin != null && finish != null &&
-                    nowMinutes in begin until finish) dateValue = today.toString()
-            }
-            val csv = periods.sorted().joinToString(",")
-            val identity = CourseKeys.identity(
-                semester, weekValue, dateValue, dayValue, startValue, name.text.toString()
-            )
-            val hash = CourseKeys.contentHash(
-                endValue, teacher.text.toString(), location.text.toString(),
-                startTime, endTime, csv,
-                courseType.text.toString().trim(), retake.isChecked, assessment.text.toString().trim()
-            )
-            val base = existing ?: StoredCourse(
-                semester = semester, week = weekValue, dayOfWeek = dayValue,
-                periodStart = startValue, periodEnd = endValue, periods = periods,
-                name = "", origin = StoredCourse.ORIGIN_MANUAL
-            )
-            val saved = base.copy(
-                semester = semester, week = weekValue, dayOfWeek = dayValue,
-                periodStart = startValue, periodEnd = endValue, periods = periods,
-                name = name.text.toString(), teacher = teacher.text.toString(),
-                location = location.text.toString(), date = dateValue,
-                startTime = startTime, endTime = endTime,
-                courseType = courseType.text.toString().trim(),
-                isRetake = retake.isChecked, assessmentMethod = assessment.text.toString().trim(),
-                userState = if (base.origin == StoredCourse.ORIGIN_API) StoredCourse.STATE_EDITED else base.userState,
-                identityKey = if (base.origin == StoredCourse.ORIGIN_API) base.identityKey else identity,
-                contentHash = if (base.origin == StoredCourse.ORIGIN_API) hash else base.contentHash
-            )
-            if (saved.id > 0) repo.update(saved) else repo.insert(saved)
-            onSaved()
-            if (saved.origin == StoredCourse.ORIGIN_MANUAL && dateValue.isEmpty()) {
-                android.widget.Toast.makeText(context, "这门课缺少学期日期，先同步教务课表才能开启实时提醒", android.widget.Toast.LENGTH_LONG).show()
-            }
-        }
-
-        fun delete() {
-            if (existing == null) return
-            if (existing.origin == StoredCourse.ORIGIN_MANUAL) repo.deleteById(existing.id)
-            else repo.update(existing.copy(userState = StoredCourse.STATE_DELETED))
-            onSaved()
-        }
-
-        return GlassDialog.show(
-            activity,
-            title = "课程",
-            content = form,
-            positive = "保存",
-            onPositive = { save() },
-            neutral = if (existing == null) null else "删除",
-            onNeutral = {
-                GlassDialog.show(
-                    activity,
-                    title = "确认删除课程？",
-                    message = "删除后将从课表中移除这门课程。",
-                    positive = "确认删除",
-                    onPositive = { delete() },
-                    negative = "取消"
-                )
-            },
-            neutralColor = if (existing == null) null else android.R.color.holo_red_dark,
-            negative = "取消"
-        )
+            })
+        return dialog
     }
 }
