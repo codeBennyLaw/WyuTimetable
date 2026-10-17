@@ -1,7 +1,9 @@
 package cn.wyu.timetable.ui
 
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -10,6 +12,8 @@ import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.abs
+import kotlin.math.min
 
 internal fun monthDays(month: YearMonth): List<LocalDate?> {
     val first = month.atDay(1)
@@ -24,6 +28,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         private set
     private var visibleMonth = YearMonth.from(initial)
     private val dates = mutableListOf<TextView>()
+    private val datePaint = Paint()
+    private val preferredDateSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
     private val selectedLabel = label(17, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
@@ -58,7 +64,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         nav("›", "下个月", 1)
         nav("»", "下一年", 12)
         addView(navigation)
-        val weekdays = LinearLayout(context)
+        val weekdays = LinearLayout(context).apply { isBaselineAligned = false }
         listOf("一", "二", "三", "四", "五", "六", "日").forEach { weekday ->
             weekdays.addView(label(12, R.color.on_surface_muted).apply {
                 text = weekday; gravity = Gravity.CENTER
@@ -66,10 +72,18 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         }
         addView(weekdays)
         repeat(6) { row ->
-            val line = LinearLayout(context)
+            // 不让换行或选中态的文字基线参与整行的布局。
+            val line = LinearLayout(context).apply { isBaselineAligned = false }
             repeat(7) { column ->
                 val cell = label(15, R.color.on_surface).apply {
                     gravity = Gravity.CENTER
+                    setSingleLine(true)
+                    setHorizontallyScrolling(false)
+                    includeFontPadding = false
+                    setBackgroundResource(R.drawable.calendar_date_background)
+                    setPadding(0, 0, 0, 0)
+                    minimumWidth = 0
+                    minimumHeight = 0
                     isFocusable = true
                 }
                 dates += cell
@@ -78,6 +92,23 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
             addView(line)
         }
         updateMonth()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        // 全月使用同一字号；窄弹窗、大字号和较宽的厂商字体都以两位日期能完整显示为准。
+        val width = dates.minOf { it.measuredWidth - it.compoundPaddingLeft - it.compoundPaddingRight } - Glass.dp(context, 2)
+        val height = dates.minOf { it.measuredHeight - it.compoundPaddingTop - it.compoundPaddingBottom }
+        if (width <= 0 || height <= 0) return
+        datePaint.set(dates.first().paint)
+        datePaint.textSize = preferredDateSize
+        val widest = (1..31).maxOf { datePaint.measureText(it.toString()) }
+        val fontHeight = datePaint.fontMetrics.let { it.descent - it.ascent }
+        val size = preferredDateSize * min(1f, min(width / widest, height / fontHeight))
+        if (dates.any { abs(it.textSize - size) > 0.1f }) {
+            dates.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, size) }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
     }
 
     private fun label(size: Int, color: Int) = TextView(context).apply {
@@ -93,7 +124,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
                 text = date?.dayOfMonth?.toString().orEmpty()
                 contentDescription = date?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
                 isClickable = date != null
-                background = if (date == selectedDate) ContextCompat.getDrawable(context, R.drawable.glass_button) else null
+                // 背景保持挂载，只切换状态，避免重置 TextView 的内边距和测量尺寸。
+                isSelected = date == selectedDate
                 setTextColor(ContextCompat.getColor(context,
                     if (date == selectedDate) R.color.accent else R.color.on_surface))
                 setOnClickListener(if (date == null) null else View.OnClickListener {
