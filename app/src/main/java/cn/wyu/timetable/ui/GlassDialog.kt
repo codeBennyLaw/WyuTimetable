@@ -51,7 +51,8 @@ object GlassDialog {
         dismissOnBack: Boolean = true,
         positiveColor: Int? = null,
         dismissOnNeutral: Boolean = true,
-        onDismissed: (() -> Unit)? = null
+        onDismissed: (() -> Unit)? = null,
+        fixedHeight: Boolean = false
     ): Dialog {
         val context = activity
         val metrics = context.resources.displayMetrics
@@ -196,11 +197,12 @@ object GlassDialog {
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 )
                 // 标题、消息、按钮及间距保持完整，滚动正文只使用剩余高度。
-                val fixedHeight = column.measuredHeight - view.measuredHeight
+                val chromeHeight = column.measuredHeight - view.measuredHeight
                 val naturalContentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop + view.paddingBottom
-                val desired = minOf(naturalContentHeight,
+                val availableHeight = (maxHeight - chromeHeight).coerceAtLeast(0)
+                val desired = if (fixedHeight) availableHeight else minOf(naturalContentHeight,
                     (metrics.heightPixels * MAX_CONTENT_RATIO).toInt(),
-                    (maxHeight - fixedHeight).coerceAtLeast(0))
+                    availableHeight)
                 if (view.layoutParams.height != desired) {
                     view.layoutParams = view.layoutParams.apply { height = desired }
                 }

@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
@@ -44,7 +45,7 @@ class AgendaTagPickerTest {
 
     @Before fun setUp() {
         main {
-            listOf("agendaTags", "agendaTagColors", "examCheckedDate", "scheduleCheckedDate").forEach {
+            listOf("agendaTags", "agendaTagColors", "examCheckedDate", "scheduleCheckedDate", "themeMode", "appFontPercent").forEach {
                 saved[it] = AppCore.prefs.getString(it)
             }
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
@@ -79,10 +80,13 @@ class AgendaTagPickerTest {
         main {
             option(draft, checked = true)!!.performClick()
             assertNotNull(option(draft, checked = false))
-            assertNotNull(text(root(), "当前日程使用"))
             assertNull(described(root(), "从标签库删除标签 $draft"))
-            click("取消")
+            option(draft, checked = false)!!.performLongClick()
+            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("当前日程正在使用") })
+            click("知道了")
         }
+        await { dialogs().size == 2 }
+        main { click("取消") }
         await { dialogs().size == 1 }
         main { assertNotNull(described(root(), "标签 $draft")) }
         assertTrue(library().contains(draft))
@@ -95,12 +99,16 @@ class AgendaTagPickerTest {
         assertFalse(library().contains(tag))
         main { AgendaEditDialog.show(activity, date, task) {} }
         openPicker(); filter(tag)
-        await { library().contains(tag) && text(root(), "1 项日程使用") != null }
+        await { library().contains(tag) && option(tag, true)?.contentDescription?.contains("1 项日程使用") == true }
         main {
             option(tag, checked = true)!!.performClick()
             assertNull(described(root(), "从标签库删除标签 $tag"))
-            click("取消")
+            option(tag, checked = false)!!.performLongClick()
+            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("有 1 项日程正在使用") })
+            click("知道了")
         }
+        await { dialogs().size == 2 }
+        main { click("取消") }
         await { dialogs().size == 1 }
         main { assertNotNull(described(root(), "标签 $tag")) }
         assertEquals(task.tags, AppCore.agendaTasks.find(task.id)!!.tags)
@@ -109,15 +117,15 @@ class AgendaTagPickerTest {
     @Test fun onlyUnusedTagsCanBeDeletedAndReferencesAreRecheckedAtConfirmation() {
         main { AgendaEditDialog.show(activity, date) {} }
         openPicker(); filter(unused)
-        await { described(root(), "从标签库删除标签 $unused") != null }
-        main { described(root(), "从标签库删除标签 $unused")!!.performClick(); click("删除标签") }
+        await { option(unused, false) != null }
+        main { option(unused, false)!!.performLongClick(); click("删除标签") }
         await { dialogs().size == 2 && unused !in library() }
         filter(racing)
-        await { described(root(), "从标签库删除标签 $racing") != null }
-        main { described(root(), "从标签库删除标签 $racing")!!.performClick() }
+        await { option(racing, false) != null }
+        main { option(racing, false)!!.performLongClick() }
         seed("确认时新增引用", listOf(racing))
         main { click("删除标签") }
-        await { dialogs().size == 2 && text(root(), "1 项日程使用") != null }
+        await { dialogs().size == 2 && option(racing, false)?.contentDescription?.contains("1 项日程使用") == true }
         main {
             assertNull(described(root(), "从标签库删除标签 $racing"))
             click("取消")
@@ -133,7 +141,7 @@ class AgendaTagPickerTest {
     @Test fun builtInTagsAreImmutableSearchKeepsSelectionsAndFooterOrderIsPreserved() {
         main { AgendaEditDialog.show(activity, date) {} }
         openPicker()
-        await { described(root(), "从标签库删除标签 $unused") != null }
+        await { option(unused, false) != null }
         main {
             assertFalse((described(root(), "搜索标签") as EditText).hasFocus())
             AgendaTags.BUILT_IN.forEach { tag ->
@@ -141,25 +149,86 @@ class AgendaTagPickerTest {
                 assertNotNull(option(tag, checked = tag == AgendaTags.DEFAULT))
                 assertNull(described(root(), "从标签库删除标签 $tag"))
             }
+            assertFalse(option("课程", false)!!.isEnabled)
+            assertFalse(option("考试", false)!!.isEnabled)
             option("课程", false)!!.performClick()
-            option("考试", false)!!.performClick()
+            assertNotNull(option("日程", true))
+            option("日程", true)!!.performClick()
+            option("课程", false)!!.performClick()
+            assertFalse(option("考试", false)!!.isEnabled)
+            option("缓考", false)!!.performClick()
+            assertFalse(option("已缓考", false)!!.isEnabled)
+            assertFalse(option("补考", false)!!.isEnabled)
+            assertTrue(option(unused, false)!!.isEnabled)
+            option(unused, false)!!.performClick()
+            assertNotNull(text(option(unused, true)!!, "✓ $unused"))
+            assertTrue(descendants(root()).none { it is android.widget.CheckBox || it is android.widget.ImageButton })
             val action = text(root(), "新建")!!
             val row = action.parent as ViewGroup
             assertEquals(listOf("新建", "取消", "完成"), (0 until row.childCount).map { (row.getChildAt(it) as TextView).text.toString() })
         }
         capture("tag-picker-improved-library")
+        lateinit var originalBounds: Rect
+        main { originalBounds = pickerBounds() }
         filter(unused)
-        main { assertNotNull(text(root(), "已选 3 个 · 点选标签切换选择")); assertNotNull(option(unused, false)) }
+        main { assertNotNull(text(root(), "已选 3 个 · 点选标签切换选择")); assertNotNull(option(unused, true)) }
         capture("tag-picker-improved-search")
+        main { assertEquals("搜索结果变少也不缩小弹窗", originalBounds, pickerBounds()) }
         filter("不存在的标签-$prefix")
         main { assertNotNull(text(root(), "没有找到标签")) }
+        capture("tag-picker-improved-empty")
+        main { assertEquals("空结果仍保持弹窗尺寸", originalBounds, pickerBounds()) }
         filter("")
         main {
-            assertNotNull(option("课程", true)); assertNotNull(option("考试", true))
+            assertNotNull(option("课程", true)); assertNotNull(option("缓考", true))
+            assertNotNull(option(unused, true))
             click("完成")
         }
         await { dialogs().size == 1 }
-        main { listOf("日程", "课程", "考试").forEach { assertNotNull(described(root(), "标签 $it")) } }
+        main { listOf("课程", "缓考", unused).forEach { assertNotNull(described(root(), "标签 $it")) } }
+    }
+
+    @Test fun formTagsOpenThePickerWithoutAnExtraButtonOrRemoveIconsAndEmptyTagsRemainEditable() {
+        main {
+            AgendaEditDialog.show(activity, date) {}
+            assertNull(text(root(), "＋  选择标签"))
+            assertTrue(descendants(root()).none { it.contentDescription?.startsWith("从本次日程移除标签") == true })
+        }
+        openPicker()
+        main { option("日程", true)!!.performClick(); click("完成") }
+        await { dialogs().size == 1 }
+        main { assertNotNull(text(root(), "未添加标签")) }
+        openPicker(); filter(unused)
+        await { option(unused, false) != null }
+        main { option(unused, false)!!.performClick(); click("完成") }
+        await { dialogs().size == 1 }
+        main { assertNotNull(described(root(), "标签 $unused")) }
+        openPicker()
+        main { assertNotNull(option(unused, true)) }
+    }
+
+    @Test fun fixedTagPickerSupportsBothThemesAndLargeText() {
+        main { AppCore.prefs.putString("agendaTags", (library() + listOf("学习", "项目", "运动")).distinct().joinToString("|")) }
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                AgendaEditDialog.show(activity, date) {}
+            }
+            openPicker()
+            await { option("学习", false) != null }
+            main { option("学习", false)!!.performClick() }
+            capture("tag-picker-fixed-$mode-$font")
+            main {
+                assertNotNull(text(option("学习", true)!!, "✓ 学习"))
+                val bounds = pickerBounds()
+                assertTrue(bounds.top >= 0)
+                assertTrue(bounds.bottom <= activity.resources.displayMetrics.heightPixels)
+                assertTrue("弹窗底部操作区完整显示", text(root(), "完成")!!.bottom > 0)
+                dialogs().forEach { it.dismiss() }
+            }
+        }
     }
 
     @Test fun agendaBodyTapsDoNotEditButTheEditButtonStillWorks() {
@@ -195,17 +264,27 @@ class AgendaTagPickerTest {
     }
     private fun library() = AppCore.prefs.getString("agendaTags").split('|')
     private fun openPicker() {
-        main { described(root(), "选择标签")!!.performClick() }
+        main {
+            val chip = descendants(root()).filterIsInstance<AgendaTagChip>().firstOrNull()
+            (chip ?: described(root(), "添加日程标签")!!).performClick()
+        }
         await { text(root(), "选择标签") != null && described(root(), "搜索标签") != null }
     }
     private fun filter(value: String) = main { (described(root(), "搜索标签") as EditText).setText(value) }
     private fun option(tag: String, checked: Boolean): View? = descendants(root()).firstOrNull {
         it.contentDescription?.toString()?.let { description ->
             val prefix = "${if (checked) "取消选择" else "选择"}标签 $tag"
-            description == prefix || description.startsWith("$prefix，")
+            description == prefix || description.startsWith("$prefix，") ||
+                (!checked && description.startsWith("标签 $tag，不可选，"))
         } == true
     }
     private fun click(value: String) { text(root(), value)!!.performClick() }
+    private fun pickerBounds(): Rect {
+        val column = descendants(root()).filterIsInstance<DialogFrostedColumn>().single()
+        val position = IntArray(2)
+        column.getLocationOnScreen(position)
+        return Rect(position[0], position[1], position[0] + column.width, position[1] + column.height)
+    }
     private fun root() = dialogs().last().window!!.decorView
     private fun text(root: View, value: String) = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
     private fun described(root: View, value: String) = descendants(root).firstOrNull { it.contentDescription?.toString() == value }

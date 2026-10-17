@@ -1,84 +1,84 @@
 package cn.wyu.timetable.ui
 
 import android.content.Context
-import android.graphics.Rect
-import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
-import android.view.TouchDelegate
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import cn.wyu.timetable.R
 
-/** 胶囊外保留透明触摸区域，紧凑的视觉尺寸与日程标签一致。 */
+/** 表单与选择器共用胶囊，保留 48dp 触摸区域；选中用勾号，删除用长按。 */
 internal class AgendaTagChip(
     context: Context,
     value: String,
     color: Int,
     checked: Boolean = false,
     onSelect: (() -> Unit)? = null,
-    action: Action? = null,
-    onAction: (() -> Unit)? = null,
-    textSizeSp: Float = 11f
+    textSizeSp: Float = 11f,
+    checkable: Boolean = true,
+    unavailableReason: String? = null,
+    onLongPress: (() -> Unit)? = null
 ) : FrameLayout(context) {
-    enum class Action { REMOVE, DELETE }
     init {
         minimumHeight = Glass.dp(context, 48)
+        minimumWidth = Glass.dp(context, 48)
+        val available = unavailableReason == null
+        val tone = if (available) color else context.getColor(R.color.on_surface_muted)
         val capsule = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             background = RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.row_ripple)),
-                AgendaBadge.surface(context, color).apply {
-                    if (checked) setColor(android.graphics.Color.argb(76, android.graphics.Color.red(color),
-                        android.graphics.Color.green(color), android.graphics.Color.blue(color)))
-                }, AgendaBadge.surface(context, android.graphics.Color.WHITE))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                AgendaBadge.surface(context, tone).apply {
+                    if (checked) setColor(Color.argb(76, Color.red(tone), Color.green(tone), Color.blue(tone)))
+                    if (!available) {
+                        setColor(Color.argb(14, Color.red(tone), Color.green(tone), Color.blue(tone)))
+                        setStroke(Glass.dp(context, 1), Color.argb(44, Color.red(tone), Color.green(tone), Color.blue(tone)))
+                    }
+                }, AgendaBadge.surface(context, Color.WHITE))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        val label = AgendaBadge.label(context, if (checked) "✓ $value" else value, color).apply {
+        capsule.addView(AgendaBadge.label(context, when {
+            !available -> "$value · 不可选"
+            checked -> "✓ $value"
+            else -> value
+        }, tone).apply {
             textSize = textSizeSp
-            maxWidth = (resources.displayMetrics.widthPixels * 0.92f).toInt() - Glass.dp(context, 120)
-            if (onSelect != null) minimumWidth = (kotlin.math.ceil(paint.measureText("✓ $value")).toInt() +
-                paddingLeft + paddingRight).coerceAtMost(maxWidth)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        capsule.addView(label)
-        var control: View? = null
-        if (action != null && onAction != null) {
-            control = ImageView(context).apply {
-                setImageResource(if (action == Action.REMOVE) R.drawable.ic_tag_remove else R.drawable.ic_tag_delete)
-                imageTintList = ColorStateList.valueOf(if (action == Action.DELETE)
-                    context.getColor(R.color.on_surface_muted) else color)
-                setPadding(Glass.dp(context, 7), Glass.dp(context, 4), Glass.dp(context, 7), Glass.dp(context, 4))
-                background = RippleDrawable(ColorStateList.valueOf(context.getColor(R.color.row_ripple)),
-                    null, AgendaBadge.surface(context, android.graphics.Color.WHITE))
-                contentDescription = if (action == Action.REMOVE) "从本次日程移除标签 $value" else "从标签库删除标签 $value"
-                isFocusable = true
-                setOnClickListener {
-                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                    onAction()
-                }
-            }
-            capsule.addView(control, LinearLayout.LayoutParams(Glass.dp(context, 32), Glass.dp(context, 24)))
-        }
+            maxWidth = (resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(context, 80)
+            if (checkable && available) minimumWidth =
+                (kotlin.math.ceil(paint.measureText("✓ $value")).toInt() + paddingLeft + paddingRight).coerceAtMost(maxWidth)
+        })
         addView(capsule, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
-        contentDescription = if (onSelect != null) "${if (checked) "取消选择" else "选择"}标签 $value" else "标签 $value"
+        contentDescription = when {
+            !available -> "标签 $value，不可选，$unavailableReason"
+            !checkable -> "标签 $value"
+            else -> "${if (checked) "取消选择" else "选择"}标签 $value"
+        }
         isSelected = checked
-        if (onSelect != null) {
-            isFocusable = true
-            setOnClickListener {
+        isEnabled = available
+        isFocusable = onSelect != null
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = if (checkable) "android.widget.CheckBox" else "android.widget.Button"
+                info.isCheckable = checkable
+                info.isChecked = checked
+            }
+        }
+        if (onSelect != null) setOnClickListener {
+            if (isEnabled) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 onSelect()
             }
         }
-        val target = control
-        if (target != null) addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val bounds = Rect()
-            target.getDrawingRect(bounds)
-            offsetDescendantRectToMyCoords(target, bounds)
-            bounds.top = 0; bounds.bottom = height
-            // 限制在操作区，避免放大删除区域后抢走标签选择点击。
-            touchDelegate = TouchDelegate(bounds, target)
+        if (onLongPress != null) {
+            setOnLongClickListener { onLongPress(); true }
+            ViewCompat.replaceAccessibilityAction(this, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                "删除标签 $value") { _, _ -> onLongPress(); true }
         }
     }
 }

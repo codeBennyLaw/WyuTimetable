@@ -2,14 +2,10 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
-import android.content.res.ColorStateList
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.View
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -28,7 +24,10 @@ internal object AgendaTagPicker {
         fun column() = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
         }
-        val content = column()
+        val content = column().apply {
+            // 筛选结果变少时宽度也保持不变。
+            minimumWidth = (activity.resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(activity, 40)
+        }
         fun text(value: String, size: Float = 13f, color: Int = R.color.on_surface_muted) = TextView(activity).apply {
             text = value; textSize = size; setTextColor(activity.getColor(color))
         }
@@ -38,7 +37,7 @@ internal object AgendaTagPicker {
             hint = "搜索标签"; contentDescription = "搜索标签"
         }
         content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 10) })
-        content.addView(text("默认标签和使用中的标签不可删除").apply {
+        content.addView(text("点选标签；长按自建标签删除。灰显项不可同时选。").apply {
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         })
         val groups = column().also(content::addView)
@@ -72,12 +71,22 @@ internal object AgendaTagPicker {
 
         fun toggle(tag: String) {
             if (busy) return
-            pendingTags = if (tag in pendingTags) pendingTags.filterNot { it == tag } else pendingTags + tag
+            pendingTags = AgendaTags.toggle(pendingTags, tag)
             render()
         }
 
         fun delete(tag: String) {
-            if (!loaded || busy || deleting?.isShowing == true || !AgendaTags.canDelete(tag, usage, pendingTags, formTags)) return
+            if (!loaded || busy || deleting?.isShowing == true) return
+            if (!AgendaTags.canDelete(tag, usage, pendingTags, formTags)) {
+                val reason = when {
+                    usage.getOrDefault(tag, 0) > 0 -> "有 ${usage.getValue(tag)} 项日程正在使用「$tag」，请先从这些日程中移除。"
+                    tag in formTags -> "当前日程正在使用「$tag」，请先移除并保存日程，再删除标签。"
+                    else -> "「$tag」已在本次选择中，请先取消选择，再删除标签。"
+                }
+                deleting = GlassDialog.show(activity, "删除标签？", message = reason,
+                    positive = "知道了", negative = null)
+                return
+            }
             deleting = GlassDialog.show(activity, "删除标签？", message = "确认从标签库删除“$tag”？删除后需要重新创建。",
                 positive = "删除标签", positiveColor = R.color.countdown_next, dismissOnOutside = false, onPositive = {
                     if (!busy) {
@@ -110,55 +119,6 @@ internal object AgendaTagPicker {
             setPadding(0, Glass.dp(activity, 12), 0, Glass.dp(activity, 4))
         })
 
-        fun customOption(tag: String, color: Int): View {
-            val checked = tag in pendingTags
-            val count = usage.getOrDefault(tag, 0)
-            val status = when {
-                count > 0 -> "$count 项日程使用"
-                tag in formTags -> "当前日程使用"
-                checked -> "本次已选"
-                else -> "未使用"
-            }
-            return LinearLayout(activity).apply {
-                gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false
-                val option = LinearLayout(activity).apply {
-                    gravity = Gravity.CENTER_VERTICAL; minimumHeight = Glass.dp(activity, 56)
-                    background = activity.getDrawable(R.drawable.glass_row)
-                    contentDescription = "${if (checked) "取消选择" else "选择"}标签 $tag，$status"
-                    isSelected = checked; isFocusable = true
-                    val info = column().apply {
-                        setPadding(Glass.dp(activity, 10), Glass.dp(activity, 6), 0, Glass.dp(activity, 6))
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                        addView(AgendaBadge.create(activity, tag, color).apply {
-                            textSize = 14f; maxWidth = (resources.displayMetrics.widthPixels * .5f).toInt()
-                        })
-                        addView(text(status, 12f).apply { setPadding(0, Glass.dp(activity, 4), 0, 0) })
-                    }
-                    addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-                    addView(CheckBox(activity).apply {
-                        Widgets.styleCheck(this); isChecked = checked; isClickable = false; isFocusable = false
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)))
-                    setOnClickListener { toggle(tag) }
-                    AnchoredTouch.install(this)
-                }
-                addView(option, LinearLayout.LayoutParams(0, -2, 1f))
-                if (loaded && AgendaTags.canDelete(tag, usage, pendingTags, formTags)) {
-                    addView(ImageButton(activity).apply {
-                        setImageResource(R.drawable.ic_tag_delete)
-                        imageTintList = ColorStateList.valueOf(activity.getColor(R.color.on_surface_muted))
-                        background = activity.getDrawable(R.drawable.glass_button)
-                        setPadding(Glass.dp(activity, 14), Glass.dp(activity, 14), Glass.dp(activity, 14), Glass.dp(activity, 14))
-                        contentDescription = "从标签库删除标签 $tag"
-                        setOnClickListener { delete(tag) }
-                        AnchoredTouch.install(this)
-                    }, LinearLayout.LayoutParams(Glass.dp(activity, 48), Glass.dp(activity, 48)).apply {
-                        marginStart = Glass.dp(activity, 8)
-                    })
-                }
-            }
-        }
-
         render = {
             summary.text = "已选 ${pendingTags.size} 个 · 点选标签切换选择"
             groups.removeAllViews()
@@ -171,13 +131,24 @@ internal object AgendaTagPicker {
                 heading("默认标签 · ${defaults.size}")
                 groups.addView(TagFlowLayout(activity).apply {
                     defaults.forEach { tag -> addView(AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
-                        onSelect = { toggle(tag) }, textSizeSp = 14f)) }
+                        onSelect = { toggle(tag) }, textSizeSp = 14f,
+                        unavailableReason = AgendaTags.unavailableReason(tag, pendingTags))) }
                 })
             }
             if (custom.isNotEmpty()) {
-                heading("自定义标签 · ${custom.size}")
-                custom.forEach { tag -> groups.addView(customOption(tag, tones.getValue(tag)),
-                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 6) }) }
+                heading("自建标签 · ${custom.size}")
+                groups.addView(TagFlowLayout(activity).apply {
+                    custom.forEach { tag -> addView(AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
+                        onSelect = { toggle(tag) }, textSizeSp = 14f, onLongPress = { delete(tag) }).apply {
+                        val count = usage.getOrDefault(tag, 0)
+                        val status = when {
+                            count > 0 -> "$count 项日程使用"
+                            tag in formTags -> "当前日程使用"
+                            else -> "长按删除标签"
+                        }
+                        contentDescription = "$contentDescription，$status"
+                    }) }
+                })
             }
             if (filtered.isEmpty()) groups.addView(text("没有找到标签", 14f).apply {
                 setPadding(0, Glass.dp(activity, 16), 0, Glass.dp(activity, 16))
@@ -201,6 +172,9 @@ internal object AgendaTagPicker {
                     if (tag.isBlank() || '|' in tag) {
                         error.text = if (tag.isBlank()) "请输入标签名称" else "标签名称不能包含 |"
                         error.visibility = View.VISIBLE
+                    } else if (AgendaTags.unavailableReason(tag, pendingTags) != null) {
+                        error.text = AgendaTags.unavailableReason(tag, pendingTags)
+                        error.visibility = View.VISIBLE
                     } else if (!busy) {
                         busy = true
                         io.execute {
@@ -211,7 +185,7 @@ internal object AgendaTagPicker {
                             activity.runOnUiThread {
                                 busy = false
                                 result.onSuccess {
-                                    pendingTags = (pendingTags + tag).distinct()
+                                    if (tag !in pendingTags) pendingTags = AgendaTags.toggle(pendingTags, tag)
                                     adding?.let(GlassDialog::dismiss); adding = null
                                     search.setText("")
                                     reload()
@@ -227,7 +201,7 @@ internal object AgendaTagPicker {
         picker = GlassDialog.show(activity, "选择标签", content = content,
             neutral = "新建", neutralColor = R.color.accent, dismissOnNeutral = false, onNeutral = { createTag() },
             negative = "取消", positive = "完成", onPositive = { onSelected(pendingTags.toList()) },
-            dismissOnOutside = false, dismissOnBack = false)
+            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .72f, fixedHeight = true)
         render(); reload()
     }
 }
