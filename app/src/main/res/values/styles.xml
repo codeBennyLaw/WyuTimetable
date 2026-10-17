@@ -22,4 +22,17 @@
         <item name="android:windowEnterAnimation">@anim/glass_dialog_in</item>
         <item name="android:windowExitAnimation">@anim/glass_dialog_out</item>
     </style>
+
+    <style name="AgendaTimePicker" parent="@android:style/Widget.Material.TimePicker">
+        <item name="android:timePickerMode">spinner</item>
+    </style>
+
+    <style name="AgendaTimePickerTheme" parent="">
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_muted</item>
+        <item name="android:editTextColor">@color/on_surface</item>
+        <item name="android:colorControlNormal">@color/on_surface_muted</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
 </resources>
