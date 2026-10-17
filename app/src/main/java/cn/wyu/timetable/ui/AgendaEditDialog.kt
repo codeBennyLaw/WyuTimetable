@@ -2,34 +2,29 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
-import android.text.InputFilter
-import android.text.InputType
-import android.text.SpannableStringBuilder
 import android.view.Gravity
+import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.TimePicker
 import android.widget.Toast
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.ManualAgenda
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** 自建日程表单：日期、名称、时间段、地点和标签。 */
 object AgendaEditDialog {
     private val io = Executors.newSingleThreadExecutor()
-    private val normalizeColon = InputFilter { source, start, end, _, _, _ ->
-        if ((start until end).none { source[it] == '：' }) null
-        else SpannableStringBuilder(source, start, end).apply {
-            for (index in indices) if (this[index] == '：') replace(index, index + 1, ":")
-        }
-    }
-
-    private fun timeValue(field: EditText): String = field.text.toString().trim().replace('：', ':').let {
-        if (Regex("[0-9]:[0-9]{2}").matches(it)) "0$it" else it
-    }
+    private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
         onSaved: () -> Unit): Dialog {
@@ -71,19 +66,54 @@ object AgendaEditDialog {
         }
         val name = field("日程名称", existing?.title.orEmpty())
         var selectedTags = cn.wyu.timetable.data.AgendaTags.initialSelection(existing)
-        val times = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
-        fun timeField(caption: String, value: String): EditText {
+        val times = LinearLayout(activity).apply {
+            isBaselineAligned = false
+            clipChildren = false
+            clipToPadding = false
+        }
+        var timeDialog: Dialog? = null
+        fun timeField(caption: String, value: String): Button {
             val column = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 clipChildren = false
                 clipToPadding = false
             }
-            val input = field(caption, value, column).apply {
-                // 部分系统的时间键盘没有冒号键，使用文本键盘保证中英文冒号都可输入。
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                hint = "HH:mm"
-                filters = arrayOf(normalizeColon)
+            label(caption, column)
+            val input = Button(activity).apply {
+                Widgets.styleButton(this)
+                minHeight = Glass.dp(activity, 48)
+                textSize = 17f
+                setSingleLine()
+                text = LocalTime.parse(value).format(timeFormat)
+                contentDescription = caption
+                androidx.core.view.ViewCompat.setStateDescription(this, text)
+                setOnClickListener {
+                    if (timeDialog?.isShowing == true) return@setOnClickListener
+                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    activity.getSystemService(InputMethodManager::class.java)
+                        .hideSoftInputFromWindow(windowToken, 0)
+                    val initial = LocalTime.parse(text.toString())
+                    val pickerContext = ContextThemeWrapper(activity, R.style.AgendaTimePickerTheme)
+                    val picker = TimePicker(pickerContext, null, 0, R.style.AgendaTimePicker).apply {
+                        setIs24HourView(true)
+                        hour = initial.hour
+                        minute = initial.minute
+                        // 首次打开不唤起键盘；仍可点数字直接输入。
+                        isFocusableInTouchMode = true
+                        requestFocus()
+                    }
+                    timeDialog = GlassDialog.show(activity, "选择$caption",
+                        message = "上下滑动选择小时和分钟", content = picker,
+                        positive = "确定", onPositive = {
+                            // 提交滚轮中尚未失焦的数字输入，再读取最终值。
+                            picker.clearFocus()
+                            text = LocalTime.of(picker.hour, picker.minute).format(timeFormat)
+                            androidx.core.view.ViewCompat.setStateDescription(this, text)
+                        }, scrollContent = false, maxHeightRatio = 0.92f,
+                        onDismissed = { timeDialog = null })
+                }
             }
+            column.addView(input, LinearLayout.LayoutParams(-1, -2))
             times.addView(column, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (times.childCount > 0) marginStart = Glass.dp(activity, 8)
             })
@@ -146,7 +176,7 @@ object AgendaEditDialog {
             content = form, dismissOnOutside = false, dismissOnBack = false,
             positive = "保存", dismissOnPositive = false, onPositive = {
                 val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), date.toString(),
-                    timeValue(startInput), timeValue(endInput), place.text.toString().trim(),
+                    startInput.text.toString(), endInput.text.toString(), place.text.toString().trim(),
                     notes = existing?.notes.orEmpty(), tags = selectedTags)
                 task.validationError()?.let {
                     error.text = it; error.visibility = View.VISIBLE

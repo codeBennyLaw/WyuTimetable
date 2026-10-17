@@ -4,10 +4,13 @@ import android.app.Dialog
 import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
+import android.graphics.Bitmap
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.NumberPicker
 import android.widget.TextView
+import android.widget.TimePicker
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
@@ -18,12 +21,13 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
-/** 检查预览日期传入、真实日历操作、输入法替换冒号及保存后的数据库记录。 */
+/** 检查日期和分钟选择、取消与时间顺序校验，以及保存后的数据库记录。 */
 @RunWith(AndroidJUnit4::class)
 class AgendaEditDialogTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -35,6 +39,7 @@ class AgendaEditDialogTest {
 
     @Before fun setUp() {
         main {
+            listOf("themeMode", "appFontPercent").forEach { saved[it] = AppCore.prefs.getString(it) }
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -52,7 +57,7 @@ class AgendaEditDialogTest {
         AgendaPage.discardPrewarm()
     }
 
-    @Test fun newTaskUsesThePreviewDateAndNormalizesTypedOrPastedColonsBeforeSaving() {
+    @Test fun newTaskUsesThePreviewDateAndPicksSingleMinutesBeforeSaving() {
         main {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.AGENDA, preview)
@@ -69,22 +74,12 @@ class AgendaEditDialogTest {
             assertEquals("日期", (form.getChildAt(0) as TextView).text.toString())
             assertSame(date, form.getChildAt(1))
             input(root, "日程名称").setText(prefix)
-            val start = input(root, "开始时间")
-            start.setText("0937")
-            start.requestFocus(); start.setSelection(2)
-            start.onCreateInputConnection(EditorInfo())!!.commitText("：", 1)
-            assertEquals("09:37", start.text.toString())
-            assertEquals("替换冒号后光标留在输入位置", 3, start.selectionStart)
-            start.setText("")
-            start.onCreateInputConnection(EditorInfo())!!.commitText("9：37", 1)
-            assertEquals("9:37", start.text.toString())
-            val end = input(root, "结束时间")
-            end.setText("10：42")
-            assertEquals("10:42", end.text.toString())
-            end.performClick()
-            assertEquals("时间输入不打开选择弹窗", 1, dialogs().size)
-            text(root, "保存")!!.performClick()
+            assertEquals("09:00", time(root, "开始时间").text.toString())
+            assertEquals("10:00", time(root, "结束时间").text.toString())
         }
+        selectTime(root, "开始时间", 9, 37)
+        selectTime(root, "结束时间", 10, 42)
+        main { text(root, "保存")!!.performClick() }
         await { AppCore.agendaTasks.all().any { it.title == prefix } }
         val task = AppCore.agendaTasks.all().single { it.title == prefix }
         assertEquals(preview.toString(), task.date)
@@ -103,7 +98,7 @@ class AgendaEditDialogTest {
             val dialog = AgendaEditDialog.show(activity, preview.plusDays(3), original.copy(id = id)) { saves++ }
             root = dialog.window!!.decorView
             assertEquals(preview.toString(), (described(root, "选择日期") as TextView).text.toString())
-            assertEquals("08:20", input(root, "开始时间").text.toString())
+            assertEquals("08:20", time(root, "开始时间").text.toString())
             described(root, "选择日期")!!.performClick()
         }
         await { dialogs().size == 2 }
@@ -112,10 +107,11 @@ class AgendaEditDialogTest {
             described(calendar, "2041年4月16日")!!.performClick()
             text(calendar, "确定")!!.performClick()
             assertEquals(preview.plusDays(1).toString(), (described(root, "选择日期") as TextView).text.toString())
-            input(root, "开始时间").setText("11：03")
-            input(root, "结束时间").setText("12：17")
-            text(root, "保存")!!.performClick()
         }
+        await { dialogs().size == 1 }
+        selectTime(root, "开始时间", 11, 3)
+        selectTime(root, "结束时间", 12, 17)
+        main { text(root, "保存")!!.performClick() }
         await { saves == 1 }
         val updated = AppCore.agendaTasks.find(id)!!
         assertEquals(preview.plusDays(1).toString(), updated.date)
@@ -127,7 +123,7 @@ class AgendaEditDialogTest {
         assertEquals(1, AppCore.agendaTasks.all().count { it.title == prefix })
     }
 
-    @Test fun cancellingTheDatePickerAndInvalidTimeInputDoNotChangeSavedData() {
+    @Test fun cancellingPickersAndInvalidTimeRangesDoNotChangeSavedData() {
         lateinit var root: View
         var saves = 0
         main {
@@ -141,24 +137,103 @@ class AgendaEditDialogTest {
             described(calendar, "2041年4月16日")!!.performClick()
             text(calendar, "取消")!!.performClick()
             assertEquals(preview.toString(), (described(root, "选择日期") as TextView).text.toString())
-            input(root, "开始时间").setText("25：00")
-            text(root, "保存")!!.performClick()
-            assertNotNull(text(root, "请输入有效的开始时间（如 09:00）"))
-            input(root, "开始时间").setText("09:15")
-            input(root, "结束时间").setText("09:14")
+        }
+        await { dialogs().size == 1 }
+        selectTime(root, "开始时间", 7, 12, confirm = false)
+        main { assertEquals("09:00", time(root, "开始时间").text.toString()) }
+        selectTime(root, "结束时间", 9, 0)
+        main {
             text(root, "保存")!!.performClick()
             assertNotNull(text(root, "结束时间须晚于开始时间"))
-            input(root, "结束时间").setText("09：61")
+        }
+        selectTime(root, "结束时间", 8, 59)
+        main {
             text(root, "保存")!!.performClick()
-            assertNotNull(text(root, "请输入有效的结束时间（如 10:00）"))
+            assertNotNull(text(root, "结束时间须晚于开始时间"))
             assertEquals(0, saves)
             assertFalse(AppCore.agendaTasks.all().any { it.title == prefix })
-            input(root, "结束时间").setText("09:17")
-            text(root, "保存")!!.performClick()
         }
+        selectTime(root, "开始时间", 9, 15)
+        selectTime(root, "结束时间", 9, 17)
+        main { text(root, "保存")!!.performClick() }
         await { saves == 1 }
-        assertEquals(preview.toString(), AppCore.agendaTasks.all().single { it.title == prefix }.date)
+        val task = AppCore.agendaTasks.all().single { it.title == prefix }
+        assertEquals(preview.toString(), task.date)
+        assertEquals("09:15", task.startTime)
+        assertEquals("09:17", task.endTime)
     }
+
+    @Test fun nativeWheelsStepByOneMinuteAndCommitFocusedDigitsInBothThemes() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            lateinit var root: View
+            lateinit var picker: TimePicker
+            lateinit var minuteWheel: NumberPicker
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                root = AgendaEditDialog.show(activity, preview) {}.window!!.decorView
+                time(root, "开始时间").performClick()
+                val popup = dialogs().last().window!!.decorView
+                picker = descendants(popup).filterIsInstance<TimePicker>().single()
+                val wheels = descendants(picker).filterIsInstance<NumberPicker>().filter { it.isShown }
+                minuteWheel = wheels.single { it.maxValue == 59 }
+                assertEquals(0, minuteWheel.minValue)
+                assertEquals(0, wheels.single { it.maxValue == 23 }.minValue)
+                assertTrue(picker.is24HourView)
+                picker.hour = 23
+                picker.minute = 37
+            }
+            await { minuteWheel.height > 0 }
+            main { assertTrue(minuteWheel.accessibilityNodeProvider.performAction(View.NO_ID,
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)) }
+            await { picker.minute == 38 }
+            Thread.sleep(350)
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            File(context.getExternalFilesDir(null), "agenda-time-picker-$mode-$font.png").outputStream().use {
+                screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            screenshot.recycle()
+            main {
+                assertEquals(23, picker.hour)
+                minuteWheel.performClick()
+                val minuteInput = descendants(minuteWheel).filterIsInstance<EditText>().single()
+                assertTrue("点选滚轮数字后允许直接输入", minuteInput.hasFocus())
+                assertEquals(activity.getColor(cn.wyu.timetable.R.color.on_surface), minuteInput.currentTextColor)
+                minuteInput.setText("59")
+                text(dialogs().last().window!!.decorView, "确定")!!.performClick()
+                assertEquals("23:59", time(root, "开始时间").text.toString())
+            }
+            await { dialogs().size == 1 }
+            selectTime(root, "开始时间", 0, 0)
+            main {
+                assertEquals("00:00", time(root, "开始时间").text.toString())
+                dialogs().forEach { it.dismiss() }
+            }
+        }
+    }
+
+    private fun selectTime(root: View, caption: String, hour: Int, minute: Int, confirm: Boolean = true) {
+        main { time(root, caption).performClick() }
+        await { dialogs().size == 2 }
+        main {
+            val popup = dialogs().last().window!!.decorView
+            val picker = descendants(popup).filterIsInstance<TimePicker>().single()
+            assertTrue(picker.is24HourView)
+            val current = time(root, caption).text.toString().split(':').map(String::toInt)
+            assertEquals("重新打开时保留原来的小时", current[0], picker.hour)
+            assertEquals("重新打开时保留原来的分钟", current[1], picker.minute)
+            picker.hour = hour
+            picker.minute = minute
+            text(popup, if (confirm) "确定" else "取消")!!.performClick()
+        }
+        await { dialogs().size == 1 }
+        if (confirm) main { assertEquals("%02d:%02d".format(hour, minute), time(root, caption).text.toString()) }
+    }
+
+    private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
+        (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
+    private fun time(root: View, caption: String) = described(root, caption) as TextView
 
     private fun input(root: View, caption: String) = described(root, caption) as EditText
     private fun described(root: View, description: String): View? {
