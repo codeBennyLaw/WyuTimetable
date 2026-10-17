@@ -26,6 +26,8 @@ import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.CourseColorSlots
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.data.AgendaHeaderMarkers
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
@@ -139,7 +141,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 previousDates = previousDates,
                 currentDates = currentDates, nextDates = nextDates,
                 currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull(),
-                examDates = AppCore.exams.forSemester(requestedSemester).map { it.date }.toSet()
+                agendaMarkers = AgendaHeaderMarkers.labels(
+                    AppCore.exams.forSemester(requestedSemester).mapNotNull { AgendaEvent.from(it) } +
+                        AppCore.agendaTasks.all().mapNotNull { AgendaEvent.from(it) }
+                )
             )
         }
     }
@@ -200,7 +205,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val nextDates: Map<Int, String>,
         val currentWeek: Int?,
         val firstDate: LocalDate?,
-        val examDates: Set<String>
+        val agendaMarkers: Map<String, List<String>>
     )
 
     // 背景由 Activity 统一绘制，页面保持透明。
@@ -653,9 +658,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
         currentTeachingWeek = snapshot.currentWeek
         headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
+        val agendaMarkers = AgendaBadge.markers(context, snapshot.agendaMarkers)
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
-            header.setExamDates(snapshot.examDates)
+            header.setAgendaMarkers(agendaMarkers)
         }
         pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
         weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
@@ -862,6 +868,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
                     weekdayHeaders[headerIndex].setWeekDates(dates)
+                    weekdayHeaders[headerIndex].setAgendaMarkers(AgendaBadge.markers(context, snapshot.agendaMarkers))
                     weekdayHeaders[headerIndex].visibility = View.VISIBLE
                     val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
                     pager.setNeighbourTodayHighlight(today.dayOfWeek.value, delta)
