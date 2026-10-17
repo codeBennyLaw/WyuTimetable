@@ -257,7 +257,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 }
             }
         }
-        notificationCard("系统通知", expandedByDefault = false) { content ->
+        collapsibleCard("系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
             content.addView(reminderLabel)
             content.addView(reminderSlider)
@@ -266,7 +266,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(examReminderSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(false) }?.let(content::addView)
         }
-        notificationCard("胶囊提示", expandedByDefault = false) { content ->
+        collapsibleCard("胶囊提示", expandedByDefault = false) { content ->
             content.addView(liveEnabled)
             content.addView(liveCapability)
             content.addView(promotedSettingsButton)
@@ -290,7 +290,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        card("外观") { card ->
+        collapsibleCard("外观", expandedByDefault = false) { card ->
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
@@ -789,7 +789,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         return container
     }
 
-    private fun notificationCard(
+    private fun collapsibleCard(
         title: String,
         expandedByDefault: Boolean,
         fill: (LinearLayout) -> Unit
@@ -817,7 +817,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             contentDescription = "$title，${if (expandedByDefault) "已展开" else "已收起"}"
             setOnClickListener {
                 expandedState = !expandedState
-                contentAnimator = animateNotificationContent(content, chevron, expandedState, contentAnimator)
+                contentAnimator = animateCardContent(content, chevron, expandedState, contentAnimator)
                 chevron.contentDescription = if (expandedState) "收起" else "展开"
                 contentDescription = "$title，${if (expandedState) "已展开" else "已收起"}"
             }
@@ -845,7 +845,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         return container
     }
 
-    private fun animateNotificationContent(
+    private fun animateCardContent(
         content: View,
         chevron: ImageView,
         expanded: Boolean,

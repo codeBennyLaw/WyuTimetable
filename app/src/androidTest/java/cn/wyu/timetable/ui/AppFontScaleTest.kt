@@ -120,7 +120,12 @@ class AppFontScaleTest {
             preview.viewTreeObserver.addOnPreDrawListener(previewObserver)
         }
         Thread.sleep(250L)
-        main { settings.scrollTo(0, ((field(settings, "fontSizeSlider") as View).parent as View).top) }
+        main { (text(settings, "外观")!!.parent as View).performClick() }
+        Thread.sleep(300L)
+        main {
+            val slider = field(settings, "fontSizeSlider") as View
+            slider.requestRectangleOnScreen(android.graphics.Rect(0, 0, slider.width, slider.height), true)
+        }
         Thread.sleep(100L)
         val origin = IntArray(2)
         var startX = 0f
@@ -137,6 +142,8 @@ class AppFontScaleTest {
         }
         val down = SystemClock.uptimeMillis()
         pointer(down, MotionEvent.ACTION_DOWN, startX, y)
+        instrumentation.waitForIdleSync()
+        Thread.sleep(32L)
         pointer(down, MotionEvent.ACTION_MOVE, endX, y)
         Thread.sleep(150L)
         main {
@@ -236,6 +243,7 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             val page = field(activity, "settingsPage") as SettingsPage
+            (text(page, "外观")!!.parent as View).performClick()
             val input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
             input.requestFocus()
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
@@ -265,6 +273,7 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             page = field(activity, "settingsPage") as SettingsPage
+            (text(page, "外观")!!.parent as View).performClick()
             input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
             label = field(page, "fontSizeLabel") as TextView
             username = field(page, "username") as android.widget.EditText
