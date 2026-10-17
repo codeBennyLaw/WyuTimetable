@@ -30,6 +30,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var topTint: Shader? = null
     private var bottomTint: Shader? = null
     private var tintBounds = Triple(0, 0, 0)
+    private val transitionInset = Glass.dp(context, 24)
+    private var frostedBody: View? = null
+    private var clearTop = 0
+    private var clearBottom = 0
 
     fun follow(content: View) {
         body = content
@@ -50,16 +54,19 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val viewport = body
         if (width > 0 && height > 0) {
             // 固定日历、纯文字提示和仅有按钮的弹窗也使用同一套上下遮罩。
-            val top = viewport?.top ?: actions?.top ?: height
-            val bottom = viewport?.bottom ?: top
+            val liveFrost = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
+                viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0
+            // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
+            val inset = if (liveFrost) min(transitionInset, viewport!!.height / 4) else 0
+            val top = (viewport?.top ?: actions?.top ?: height) + inset
+            val bottom = (viewport?.bottom ?: top) - inset
             val save = canvas.save()
             outline.rewind()
             outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
                 Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
             canvas.clipPath(outline)
-            if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
-                viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0) {
-                renderer?.draw(canvas, viewport, width, height)
+            if (liveFrost && Build.VERSION.SDK_INT >= 31) {
+                renderer?.draw(canvas, viewport as ScrollView, width, height, top, bottom)
             }
             updateTints(top, bottom)
             tint.shader = topTint
@@ -67,9 +74,21 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             tint.shader = bottomTint
             canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
             canvas.restoreToCount(save)
+            frostedBody = if (liveFrost) viewport else null
+            clearTop = top
+            clearBottom = bottom
         }
         // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
-        super.dispatchDraw(canvas)
+        try { super.dispatchDraw(canvas) } finally { frostedBody = null }
+    }
+
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child !== frostedBody) return super.drawChild(canvas, child, drawingTime)
+        // 边缘已由真实正文的模糊层绘制，不能再盖回一层清晰正文，否则又出现硬边。
+        val save = canvas.save()
+        canvas.clipRect(0, clearTop, width, clearBottom)
+        return try { super.drawChild(canvas, child, drawingTime) }
+            finally { canvas.restoreToCount(save) }
     }
 
     private fun updateTints(top: Int, bottom: Int) {
@@ -98,14 +117,15 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private val top = Edge("DialogTopFrost", radius)
         private val bottom = Edge("DialogBottomFrost", radius)
 
-        fun draw(canvas: Canvas, scroll: ScrollView, width: Int, height: Int) {
+        fun draw(canvas: Canvas, scroll: ScrollView, width: Int, height: Int,
+            clearTop: Int, clearBottom: Int) {
             val content = scroll.getChildAt(0)
             val x = scroll.left + content.left - scroll.scrollX
             val y = scroll.top + content.top - scroll.scrollY
-            top.draw(canvas, content, x, y, width, 0, scroll.top,
-                0, min(height, scroll.top + overscan), reverse = true)
-            bottom.draw(canvas, content, x, y, width, scroll.bottom, height,
-                (scroll.bottom - overscan).coerceAtLeast(0), height, reverse = false)
+            top.draw(canvas, content, x, y, width, 0, clearTop,
+                0, min(height, clearTop + overscan), reverse = true)
+            bottom.draw(canvas, content, x, y, width, clearBottom, height,
+                (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
         }
 
         fun release() { top.release(); bottom.release() }

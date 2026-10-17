@@ -3,7 +3,7 @@
     <color name="app_bg">#F5F7FA</color>
     <color name="surface">#CCFFFFFF</color>
     <color name="dialog_surface">#A8FFFFFF</color>
-    <color name="dialog_chrome">#B8DFE7EE</color>
+    <color name="dialog_chrome">#80DFE7EE</color>
     <color name="on_surface">#182734</color>
     <color name="on_surface_muted">#5A6973</color>
     <color name="scrollbar_thumb">#80176B87</color>

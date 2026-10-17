@@ -7,10 +7,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ScrollView
+import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,20 +73,24 @@ class DialogFrostTest {
                 scroll = views.filterIsInstance<ScrollView>().single()
             }
             Thread.sleep(450)
+            val original = column.background
+            val base = activity.getColor(R.color.dialog_surface) or (0xFF shl 24)
+            val position = IntArray(2)
             main {
                 assertEquals("打开表单时未滚动", 0, scroll.scrollY)
-                val original = column.background
-                val base = activity.getColor(R.color.dialog_surface) or (0xFF shl 24)
                 column.setBackgroundColor(base)
-                val bitmap = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
-                column.draw(Canvas(bitmap))
+                column.getLocationOnScreen(position)
+            }
+            Thread.sleep(400)
+            val bitmap = screenshot()
+            main {
                 fun distance(color: Int) = abs(Color.red(color) - Color.red(base)) +
                     abs(Color.green(color) - Color.green(base)) + abs(Color.blue(color) - Color.blue(base))
-                val top = bitmap.getPixel(column.width / 2, Glass.dp(activity, 5))
-                val bottom = bitmap.getPixel(column.width / 2, column.height - Glass.dp(activity, 5))
+                val top = bitmap.getPixel(position[0] + column.width / 2, position[1] + Glass.dp(activity, 5))
+                val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(activity, 5))
                 assertTrue("$mode/$font 顶部遮罩必须与实际正文底色有可见区别", distance(top) > 22)
                 assertTrue("$mode/$font 底部遮罩必须与实际正文底色有可见区别", distance(bottom) > 22)
-                val body = bitmap.getPixel(Glass.dp(activity, 5), (scroll.top + scroll.bottom) / 2)
+                val body = bitmap.getPixel(position[0] + Glass.dp(activity, 5), position[1] + (scroll.top + scroll.bottom) / 2)
                 assertEquals("中间正文不增加遮罩", base, body)
                 bitmap.recycle()
                 column.background = original
@@ -118,6 +124,76 @@ class DialogFrostTest {
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
     }
 
+    @Test fun nativeCourseFieldsContinueThroughBothViewportEdgesWithoutAHardCut() {
+        val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
+            periodStart = 1, periodEnd = 4, periods = setOf(1, 2, 3, 4), name = "数据库课程设计",
+            teacher = "李敬民", location = "北主楼401", date = "2026-10-17", assessmentMethod = "考试")
+        listOf("dark", "light").forEach { mode ->
+            lateinit var scroll: ScrollView
+            lateinit var column: DialogFrostedColumn
+            lateinit var fields: List<EditText>
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = 150
+                activity.applyThemeInPlace(mode == "dark")
+                val detail = CourseEditDialog.create(activity, course.semester, course) {}
+                descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
+                dialog = dialogs().last()
+                val views = descendants(dialog!!.window!!.decorView)
+                scroll = views.filterIsInstance<ScrollView>().single()
+                column = views.filterIsInstance<DialogFrostedColumn>().single()
+                fields = views.filterIsInstance<EditText>()
+                column.isFocusableInTouchMode = true
+                column.requestFocus()
+            }
+            Thread.sleep(400)
+            listOf(true, false).forEach { topEdge ->
+                val field = if (topEdge) fields.first() else fields.last()
+                val fieldBounds = Rect()
+                val columnPosition = IntArray(2)
+                var edge = 0
+                var sampleX = 0
+                main {
+                    fieldBounds.set(0, 0, field.width, field.height)
+                    (scroll.getChildAt(0) as ViewGroup).offsetDescendantRectToMyCoords(field, fieldBounds)
+                    val desired = scroll.getChildAt(0).top + fieldBounds.centerY() - if (topEdge) 0 else scroll.height
+                    scroll.scrollTo(0, desired)
+                    assertEquals("把真实输入框中心移到视口边缘", desired, scroll.scrollY)
+                    column.getLocationOnScreen(columnPosition)
+                    edge = columnPosition[1] + if (topEdge) scroll.top else scroll.bottom
+                    sampleX = columnPosition[0] + scroll.left + scroll.getChildAt(0).left +
+                        fieldBounds.left + (fieldBounds.width() * .72f).toInt()
+                }
+                Thread.sleep(1600)
+                main {
+                    assertEquals("截图前滚动位置仍应在输入框中心", scroll.getChildAt(0).top + fieldBounds.centerY() -
+                        if (topEdge) 0 else scroll.height, scroll.scrollY)
+                }
+                val visible = screenshot()
+                val edgeName = if (topEdge) "top" else "bottom"
+                File(context.getExternalFilesDir(null), "course-field-continuity-$mode-$edgeName.png").outputStream().use {
+                    visible.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                main { field.visibility = View.INVISIBLE }
+                Thread.sleep(1600)
+                val hidden = screenshot()
+                // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
+                val differences = (Glass.dp(activity, 3)..Glass.dp(activity, 10)).flatMap { dy ->
+                    (-Glass.dp(activity, 8)..Glass.dp(activity, 8)).map { dx ->
+                        val y = edge + if (topEdge) -dy else dy
+                        val a = visible.getPixel(sampleX + dx, y)
+                        val b = hidden.getPixel(sampleX + dx, y)
+                        abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
+                    }
+                }
+                assertTrue("$mode/$edgeName 原生输入框应透过遮罩延续: ${differences.average()}", differences.average() > 15)
+                visible.recycle(); hidden.recycle()
+                main { field.visibility = View.VISIBLE }
+            }
+            main { dialogs().forEach { it.dismiss() } }
+        }
+    }
+
     @Test fun fixedCalendarsMessagesAndActionOnlyDialogsAllHaveTopAndBottomScrims() {
         val examples: List<() -> Dialog> = listOf(
             { GlassDialog.show(activity, "选择日期", content = CalendarDatePicker(activity, LocalDate.of(2026, 10, 17)),
@@ -128,14 +204,19 @@ class DialogFrostTest {
         examples.forEach { show ->
             main { dialog = show() }
             Thread.sleep(350)
+            lateinit var column: DialogFrostedColumn
+            val position = IntArray(2)
             main {
-                val column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+                column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
                 // 用对比底色检查实际绘制；固定内容路径在旧实现中不会绘制上下遮罩。
                 column.setBackgroundColor(Color.MAGENTA)
-                val bitmap = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
-                column.draw(Canvas(bitmap))
-                val top = bitmap.getPixel(column.width / 2, Glass.dp(context, 5))
-                val bottom = bitmap.getPixel(column.width / 2, column.height - Glass.dp(context, 5))
+                column.getLocationOnScreen(position)
+            }
+            Thread.sleep(400)
+            val bitmap = screenshot()
+            main {
+                val top = bitmap.getPixel(position[0] + column.width / 2, position[1] + Glass.dp(context, 5))
+                val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(context, 5))
                 fun differs(color: Int) = abs(Color.red(color) - 255) + Color.green(color) + abs(Color.blue(color) - 255) > 30
                 assertTrue("顶部应绘制半透明遮罩", differs(top))
                 assertTrue("底部应绘制半透明遮罩", differs(bottom))
@@ -286,8 +367,12 @@ class DialogFrostTest {
         val bottomFar = softness(farBottom, .1f, .38f)
         assertTrue("顶部远处应比靠近正文处更模糊: $topNear → $topFar", topFar > topNear + .2f)
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
-        val clear = softness(position[1] + top + Glass.dp(context, 16), .57f, .9f)
+        val clear = softness(position[1] + top + Glass.dp(context, 40), .57f, .9f)
         assertTrue("正文仍应清晰: $clear", clear < .1f)
+        val innerTop = softness(position[1] + top + Glass.dp(context, 6), .57f, .9f)
+        val innerBottom = softness(position[1] + bottom - Glass.dp(context, 6), .1f, .38f)
+        assertTrue("顶部模糊应在正文内开始，避免视口处硬截断: $innerTop", innerTop > clear + .08f)
+        assertTrue("底部模糊应在正文内开始，避免视口处硬截断: $innerBottom", innerBottom > clear + .08f)
         File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
