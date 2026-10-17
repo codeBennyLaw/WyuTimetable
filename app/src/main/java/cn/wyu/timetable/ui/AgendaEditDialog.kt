@@ -2,6 +2,9 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
+import android.text.InputFilter
+import android.text.InputType
+import android.text.SpannableStringBuilder
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -12,14 +15,20 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.ManualAgenda
 import java.time.LocalDate
-import java.util.Locale
 import java.util.concurrent.Executors
 
-/** 自建日程表单：时间段、名称、地点和标签，全部使用项目玻璃控件。 */
+/** 自建日程表单：日期、名称、时间段、地点和标签。 */
 object AgendaEditDialog {
     private val io = Executors.newSingleThreadExecutor()
-    private val timeOptions = (0 until 24 * 4).map { minutes ->
-        "%02d:%02d".format(Locale.ROOT, minutes / 4, minutes % 4 * 15)
+    private val normalizeColon = InputFilter { source, start, end, _, _, _ ->
+        if ((start until end).none { source[it] == '：' }) null
+        else SpannableStringBuilder(source, start, end).apply {
+            for (index in indices) if (this[index] == '：') replace(index, index + 1, ":")
+        }
+    }
+
+    private fun timeValue(field: EditText): String = field.text.toString().trim().replace('：', ':').let {
+        if (Regex("[0-9]:[0-9]{2}").matches(it)) "0$it" else it
     }
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
@@ -29,49 +38,59 @@ object AgendaEditDialog {
             clipChildren = false
             clipToPadding = false
         }
-        fun label(value: String) = TextView(activity).apply {
+        fun label(value: String, host: LinearLayout = form) = TextView(activity).apply {
             text = value; textSize = 13f
             setTextColor(activity.getColor(R.color.on_surface_muted))
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
-        }.also(form::addView)
-        fun field(caption: String, value: String): EditText {
-            label(caption)
+        }.also(host::addView)
+        fun field(caption: String, value: String, host: LinearLayout = form): EditText {
+            label(caption, host)
             return EditText(activity).apply {
                 setSingleLine(true); setText(value); Widgets.styleField(this)
-            }.also(form::addView)
+                contentDescription = caption
+            }.also(host::addView)
+        }
+        var date = existing?.date?.let(LocalDate::parse) ?: selectedDate
+        label("日期")
+        val dateButton = TextView(activity).apply {
+            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
+            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
+            setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
+            setBackgroundResource(R.drawable.glass_button)
+            text = date.toString()
+            contentDescription = "选择日期"
+            AnchoredTouch.install(this, cornerDp = 24)
+        }
+        form.addView(dateButton)
+        dateButton.setOnClickListener {
+            val picker = CalendarDatePicker(activity, date)
+            GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
+                date = picker.selectedDate
+                dateButton.text = date.toString()
+            }, scrollContent = false, maxHeightRatio = 0.92f)
         }
         val name = field("日程名称", existing?.title.orEmpty())
-        var start = existing?.startTime ?: "09:00"
-        var end = existing?.endTime ?: "10:00"
         var selectedTags = cn.wyu.timetable.data.AgendaTags.initialSelection(existing)
         val times = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
-        fun timeField(caption: String, value: String): TextView {
+        fun timeField(caption: String, value: String): EditText {
             val column = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 clipChildren = false
                 clipToPadding = false
             }
-            column.addView(TextView(activity).apply {
-                text = caption; textSize = 13f; setTextColor(activity.getColor(R.color.on_surface_muted))
-                setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
-            })
-            val button = TextView(activity).apply {
-                minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-                textSize = 15f; setTextColor(activity.getColor(R.color.accent))
-                setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
-                setBackgroundResource(R.drawable.glass_button); text = value
-                contentDescription = "选择$caption"
-                AnchoredTouch.install(this, cornerDp = 24)
+            val input = field(caption, value, column).apply {
+                // 部分系统的时间键盘没有冒号键，使用文本键盘保证中英文冒号都可输入。
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                hint = "HH:mm"
+                filters = arrayOf(normalizeColon)
             }
-            column.addView(button, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             times.addView(column, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (times.childCount > 0) marginStart = Glass.dp(activity, 8)
             })
-            return button
+            return input
         }
-        val startButton = timeField("开始时间", start)
-        val endButton = timeField("结束时间", end)
+        val startInput = timeField("开始时间", existing?.startTime ?: "09:00")
+        val endInput = timeField("结束时间", existing?.endTime ?: "10:00")
         form.addView(times)
         val place = field("地点（可选）", existing?.location.orEmpty())
         val tagsButton = TextView(activity).apply {
@@ -99,15 +118,9 @@ object AgendaEditDialog {
             }
         }
         refreshTags()
-        val error = label("").apply { visibility = View.GONE }
-        fun chooseTime(caption: String, next: (String) -> Unit) {
-            GlassDialog.showList(activity, caption, timeOptions) { index -> next(timeOptions[index]) }
-        }
-        startButton.setOnClickListener {
-            chooseTime("开始时间") { value -> start = value; startButton.text = start }
-        }
-        endButton.setOnClickListener {
-            chooseTime("结束时间") { value -> end = value; endButton.text = end }
+        val error = label("").apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         tagsButton.setOnClickListener {
             tagsButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
@@ -132,9 +145,13 @@ object AgendaEditDialog {
         dialog = GlassDialog.show(activity, if (existing == null) "新增日程" else "编辑日程",
             content = form, dismissOnOutside = false, dismissOnBack = false,
             positive = "保存", dismissOnPositive = false, onPositive = {
-                val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), selectedDate.toString(),
-                    start, end, place.text.toString().trim(), notes = existing?.notes.orEmpty(), tags = selectedTags)
-                task.validationError()?.let { error.text = it; error.visibility = View.VISIBLE }
+                val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), date.toString(),
+                    timeValue(startInput), timeValue(endInput), place.text.toString().trim(),
+                    notes = existing?.notes.orEmpty(), tags = selectedTags)
+                task.validationError()?.let {
+                    error.text = it; error.visibility = View.VISIBLE
+                    error.post { error.requestRectangleOnScreen(android.graphics.Rect(0, 0, error.width, error.height)) }
+                }
                     ?: submit(task)
             }, neutral = if (existing == null) null else "删除日程",
             neutralColor = R.color.countdown_next, dismissOnNeutral = false, onNeutral = {
