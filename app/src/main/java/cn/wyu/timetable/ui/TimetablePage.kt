@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.CourseColorSlots
 import cn.wyu.timetable.R
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
@@ -162,6 +163,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val themePalette = ThemePalette(context)
     private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
     private var currentTeachingWeek: Int? = null
+    /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
+    private val colorSlotsBySemester = mutableMapOf<String, Map<String, Int>>()
     private var headerDates = arrayOf<Map<Int, String>>(emptyMap(), emptyMap(), emptyMap())
     private val headerSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var headerDownX = 0f
@@ -633,9 +636,20 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
-        pager.currentGrid.setCourses(snapshot.current, animateConflict = animateConflict, colorScope = semester)
-        pager.previousGrid.setCourses(snapshot.previous, colorScope = semester)
-        pager.nextGrid.setCourses(snapshot.next, colorScope = semester)
+        val sharedColorSlots = CourseColorSlots.assign(
+            (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
+            CourseColorSlots.DEFAULT_PALETTE_SIZE,
+            colorSlotsBySemester[semester].orEmpty()
+        )
+        colorSlotsBySemester[semester] = sharedColorSlots
+        pager.currentGrid.setCourses(
+            snapshot.current, animateConflict = animateConflict, colorScope = semester,
+            sharedColorSlots = sharedColorSlots
+        )
+        pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
+            sharedColorSlots = sharedColorSlots)
+        pager.nextGrid.setCourses(snapshot.next, colorScope = semester,
+            sharedColorSlots = sharedColorSlots)
         pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
         currentTeachingWeek = snapshot.currentWeek
         headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
