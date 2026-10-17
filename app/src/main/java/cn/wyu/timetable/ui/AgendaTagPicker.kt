@@ -2,7 +2,6 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
-import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -34,12 +33,6 @@ internal object AgendaTagPicker {
         }
         column.addView(rows)
         lateinit var render: () -> Unit
-        val add = text("＋ 新增", 13f, R.color.accent).apply {
-            minimumHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER
-            setPadding(Glass.dp(activity, 8), Glass.dp(activity, 4), Glass.dp(activity, 8), Glass.dp(activity, 4))
-            setBackgroundResource(R.drawable.glass_row)
-            contentDescription = "新增标签"
-        }
         fun reload() {
             io.execute {
                 val result = runCatching {
@@ -103,11 +96,10 @@ internal object AgendaTagPicker {
                 if (count > 0) chip.contentDescription = "${chip.contentDescription}，$count 项日程使用，不可从标签库删除"
                 rows.addView(chip)
             }
-            rows.addView(add)
         }
-        add.setOnClickListener {
-            if (busy || adding?.isShowing == true) return@setOnClickListener
-            add.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        fun createTag() {
+            if (busy || adding?.isShowing == true) return
+            column.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
             val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称"; setSingleLine(true) }
             val error = text("", 13f, R.color.countdown_next).apply { visibility = View.GONE }
@@ -138,6 +130,7 @@ internal object AgendaTagPicker {
                 })
         }
         picker = GlassDialog.show(activity, "选择标签", content = column,
+            neutral = "新建", neutralColor = R.color.accent, dismissOnNeutral = false, onNeutral = { createTag() },
             negative = "取消", positive = "完成", onPositive = { onSelected(pendingTags.toList()) },
             dismissOnOutside = false, dismissOnBack = false)
         render(); reload()
