@@ -37,7 +37,7 @@ internal object AgendaTagPicker {
             hint = "搜索标签"; contentDescription = "搜索标签"
         }
         content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 10) })
-        content.addView(text("点选标签；长按自建标签删除。灰显项不可同时选。").apply {
+        content.addView(text("锁定项与已选标签互斥；长按自建标签删除。").apply {
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         })
         val groups = column().also(content::addView)
@@ -48,6 +48,8 @@ internal object AgendaTagPicker {
         var loaded = false
         var tags = AgendaTags.library(emptyList(), emptyMap(), formTags)
         var usage = emptyMap<String, Int>()
+        var renderedTags: List<String>? = null
+        val chips = mutableMapOf<String, AgendaTagChip>()
         lateinit var render: () -> Unit
 
         fun reload() {
@@ -121,38 +123,48 @@ internal object AgendaTagPicker {
 
         render = {
             summary.text = "已选 ${pendingTags.size} 个 · 点选标签切换选择"
-            groups.removeAllViews()
             val query = search.text.toString().trim()
             val filtered = tags.filter { it.contains(query, ignoreCase = true) }
             val defaults = filtered.filter { it in AgendaTags.BUILT_IN }
             val custom = filtered.filter { it !in AgendaTags.BUILT_IN }
-            val tones = AgendaBadge.colors(activity, tags)
-            if (defaults.isNotEmpty()) {
-                heading("默认标签 · ${defaults.size}")
-                groups.addView(TagFlowLayout(activity).apply {
-                    defaults.forEach { tag -> addView(AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
-                        onSelect = { toggle(tag) }, textSizeSp = 14f,
-                        unavailableReason = AgendaTags.unavailableReason(tag, pendingTags))) }
-                })
-            }
-            if (custom.isNotEmpty()) {
-                heading("自建标签 · ${custom.size}")
-                groups.addView(TagFlowLayout(activity).apply {
-                    custom.forEach { tag -> addView(AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
-                        onSelect = { toggle(tag) }, textSizeSp = 14f, onLongPress = { delete(tag) }).apply {
-                        val count = usage.getOrDefault(tag, 0)
-                        val status = when {
-                            count > 0 -> "$count 项日程使用"
-                            tag in formTags -> "当前日程使用"
-                            else -> "长按删除标签"
+            // 切换选择仅更新现有胶囊，保留动画、焦点和滚动位置。
+            if (renderedTags != filtered) {
+                renderedTags = filtered
+                groups.removeAllViews()
+                chips.clear()
+                val tones = AgendaBadge.colors(activity, tags)
+                fun addGroup(title: String, labels: List<String>, customGroup: Boolean) {
+                    if (labels.isEmpty()) return
+                    heading("$title · ${labels.size}")
+                    groups.addView(TagFlowLayout(activity).apply {
+                        labels.forEach { tag ->
+                            val chip = AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
+                                onSelect = { toggle(tag) }, textSizeSp = 14f,
+                                unavailableReason = AgendaTags.unavailableReason(tag, pendingTags),
+                                onLongPress = if (customGroup) ({ delete(tag) }) else null)
+                            chips[tag] = chip
+                            addView(chip)
                         }
-                        contentDescription = "$contentDescription，$status"
-                    }) }
+                    })
+                }
+                addGroup("默认标签", defaults, false)
+                addGroup("自建标签", custom, true)
+                if (filtered.isEmpty()) groups.addView(text("没有找到标签", 14f).apply {
+                    setPadding(0, Glass.dp(activity, 16), 0, Glass.dp(activity, 16))
                 })
             }
-            if (filtered.isEmpty()) groups.addView(text("没有找到标签", 14f).apply {
-                setPadding(0, Glass.dp(activity, 16), 0, Glass.dp(activity, 16))
-            })
+            chips.forEach { (tag, chip) ->
+                chip.updateState(tag in pendingTags, AgendaTags.unavailableReason(tag, pendingTags))
+                if (tag !in AgendaTags.BUILT_IN) {
+                    val count = usage.getOrDefault(tag, 0)
+                    val status = when {
+                        count > 0 -> "$count 项日程使用"
+                        tag in formTags -> "当前日程使用"
+                        else -> "长按删除标签"
+                    }
+                    chip.contentDescription = "${chip.contentDescription}，$status"
+                }
+            }
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -196,12 +208,13 @@ internal object AgendaTagPicker {
                 })
         }
         // 先选标签，只有主动点搜索框时才唤起输入法。
-        content.isFocusableInTouchMode = true
-        content.requestFocus()
+        // 焦点放在首行，避免小屏收紧视口时系统把整段长正文滚到顶部留白之外。
+        summary.isFocusableInTouchMode = true
+        summary.requestFocus()
         picker = GlassDialog.show(activity, "选择标签", content = content,
             neutral = "新建", neutralColor = R.color.accent, dismissOnNeutral = false, onNeutral = { createTag() },
             negative = "取消", positive = "完成", onPositive = { onSelected(pendingTags.toList()) },
-            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .72f, fixedHeight = true)
+            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .56f, fixedHeight = true)
         render(); reload()
     }
 }

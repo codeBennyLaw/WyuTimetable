@@ -135,12 +135,9 @@ object AgendaEditDialog {
                     checkable = false, onSelect = { openTags() }))
             }
             if (selectedTags.isEmpty()) {
-                tagChips.addView(Button(activity).apply {
-                    Widgets.styleButton(this)
-                    text = "未添加标签"
-                    minHeight = Glass.dp(activity, 48)
+                tagChips.addView(AgendaTagChip(activity, "＋", activity.getColor(R.color.accent),
+                    checkable = false, textSizeSp = 18f, onSelect = { openTags() }).apply {
                     contentDescription = "添加日程标签"
-                    setOnClickListener { openTags() }
                 })
             }
         }
@@ -154,8 +151,6 @@ object AgendaEditDialog {
                 refreshTags()
             }
         }
-        tagChips.contentDescription = "选择标签"
-        tagChips.setOnClickListener { openTags() }
         refreshTags()
         var dialog: Dialog? = null
         var saving = false
