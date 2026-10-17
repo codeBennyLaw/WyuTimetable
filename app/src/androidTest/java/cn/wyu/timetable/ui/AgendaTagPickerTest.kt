@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.app.Dialog
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,6 +9,7 @@ import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -161,7 +163,7 @@ class AgendaTagPickerTest {
             assertFalse(option("补考", false)!!.isEnabled)
             assertTrue(option(unused, false)!!.isEnabled)
             option(unused, false)!!.performClick()
-            assertNotNull(text(option(unused, true)!!, "✓ $unused"))
+            assertTrue(option(unused, true)!!.isSelected)
             assertTrue(descendants(root()).none { it is android.widget.CheckBox || it is android.widget.ImageButton })
             val action = text(root(), "新建")!!
             val row = action.parent as ViewGroup
@@ -197,7 +199,31 @@ class AgendaTagPickerTest {
         openPicker()
         main { option("日程", true)!!.performClick(); click("完成") }
         await { dialogs().size == 1 }
-        main { assertNotNull(text(root(), "未添加标签")) }
+        main {
+            assertNull(text(root(), "未添加标签"))
+            val plus = described(root(), "添加日程标签")!!
+            assertNotNull(text(plus, "＋"))
+            assertFalse((plus.parent as View).isClickable)
+            plus.requestRectangleOnScreen(Rect(0, 0, plus.width, plus.height), true)
+        }
+        Thread.sleep(250)
+        var emptyX = 0f; var emptyY = 0f
+        main {
+            val row = described(root(), "添加日程标签")!!.parent as View
+            val location = IntArray(2)
+            row.getLocationOnScreen(location)
+            emptyX = location[0] + row.width - Glass.dp(activity, 4).toFloat()
+            emptyY = location[1] + row.height / 2f
+        }
+        tapAt(emptyX, emptyY)
+        Thread.sleep(250)
+        main { assertEquals("标签行空白不打开选择器", 1, dialogs().size) }
+        lateinit var plus: View
+        main { plus = described(root(), "添加日程标签")!! }
+        tap(plus)
+        await { dialogs().size == 2 }
+        main { click("取消") }
+        await { dialogs().size == 1 }
         openPicker(); filter(unused)
         await { option(unused, false) != null }
         main { option(unused, false)!!.performClick(); click("完成") }
@@ -218,16 +244,119 @@ class AgendaTagPickerTest {
             }
             openPicker()
             await { option("学习", false) != null }
+            main {
+                assertEquals("初始正文留在顶部清晰区", 0,
+                    descendants(root()).filterIsInstance<android.widget.ScrollView>().single().scrollY)
+            }
             main { option("学习", false)!!.performClick() }
             capture("tag-picker-fixed-$mode-$font")
             main {
-                assertNotNull(text(option("学习", true)!!, "✓ 学习"))
+                assertEquals("切换选择不挤掉顶部留白", 0,
+                    descendants(root()).filterIsInstance<android.widget.ScrollView>().single().scrollY)
+                assertTrue(option("学习", true)!!.isSelected)
                 val bounds = pickerBounds()
                 assertTrue(bounds.top >= 0)
                 assertTrue(bounds.bottom <= activity.resources.displayMetrics.heightPixels)
+                assertTrue("初始标签弹窗缩短", bounds.height() < activity.resources.displayMetrics.heightPixels * .6f)
                 assertTrue("弹窗底部操作区完整显示", text(root(), "完成")!!.bottom > 0)
                 dialogs().forEach { it.dismiss() }
             }
+        }
+    }
+
+    @Test fun tagTransitionsKeepViewsAndBoundsStableDuringRapidReversalsAndRespectDisabledAnimations() {
+        val scale = shell("settings get global animator_duration_scale").trim()
+        try {
+            shell("settings put global animator_duration_scale 2")
+            await { ValueAnimator.areAnimatorsEnabled() }
+            main { AgendaEditDialog.show(activity, date) {} }
+            openPicker()
+            await { option(unused, false) != null && option(unused, false)!!.isLaidOut }
+            lateinit var chip: View
+            lateinit var course: View
+            lateinit var bounds: Rect
+            main {
+                chip = option("日程", true)!!
+                course = option("课程", false)!!
+                bounds = Rect(chip.left, chip.top, chip.right, chip.bottom)
+                assertNotNull(text(course, "课程"))
+                assertNull(text(course, "课程 · 不可选"))
+                chip.performClick()
+                // 确定性采样动画中点，避免低帧率设备在两次主线程调度间已播放完毕。
+                val motion = AgendaTagChip::class.java.getDeclaredField("animator")
+                    .apply { isAccessible = true }.get(chip) as ValueAnimator
+                assertTrue(motion.isStarted)
+                motion.currentPlayTime = motion.duration / 2
+                val middle = fraction(chip, "selectedFraction")
+                assertTrue("勾号逐渐消退", middle > 0f && middle < 1f)
+                assertSame(chip, option("日程", false))
+                assertSame(course, option("课程", false))
+                assertTrue(course.isEnabled)
+                chip.performClick(); chip.performClick(); chip.performClick()
+            }
+            await { fraction(chip, "selectedFraction") == 1f && fraction(course, "lockedFraction") == 1f }
+            main {
+                assertTrue(chip.isSelected)
+                assertFalse(course.isEnabled)
+                assertEquals(bounds, Rect(chip.left, chip.top, chip.right, chip.bottom))
+            }
+            shell("settings put global animator_duration_scale 0")
+            await { !ValueAnimator.areAnimatorsEnabled() }
+            main {
+                chip.performClick()
+                assertEquals(0f, fraction(chip, "selectedFraction"), 0f)
+                assertEquals(0f, fraction(course, "lockedFraction"), 0f)
+                assertTrue(course.isEnabled)
+            }
+        } finally {
+            shell(if (scale == "null") "settings delete global animator_duration_scale"
+                else "settings put global animator_duration_scale $scale")
+        }
+    }
+
+    @Test fun cancelDialogsIgnoreOutsideAndBackWhileExplicitActionsStillWorkForNestedDialogs() {
+        var cancelled = 0
+        var confirmed = 0
+        lateinit var parent: Dialog
+        main {
+            parent = GlassDialog.show(activity, "保留输入", content = EditText(activity).apply {
+                setText("尚未保存的内容"); isFocusable = false
+            }, positive = "确定", onPositive = { confirmed++ }, onNegative = { cancelled++ })
+        }
+        Thread.sleep(350)
+        tapOutside()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        Thread.sleep(300)
+        main {
+            assertTrue(parent.isShowing)
+            assertNotNull(text(root(), "尚未保存的内容"))
+            assertEquals(0, cancelled)
+            GlassDialog.show(activity, "二次确认", message = "确认后继续", positive = "继续", onPositive = { confirmed++ })
+        }
+        Thread.sleep(350)
+        tapOutside()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        Thread.sleep(300)
+        main { assertEquals(2, dialogs().size); click("取消") }
+        await { dialogs().size == 1 }
+        main { assertTrue(parent.isShowing); click("确定") }
+        await { dialogs().isEmpty() }
+        main {
+            assertEquals(1, confirmed)
+            GlassDialog.show(activity, "主动取消", message = "保留取消入口", positive = "确定", onNegative = { cancelled++ })
+            click("取消"); click("取消")
+        }
+        await { dialogs().isEmpty() }
+        assertEquals("取消回调只执行一次", 1, cancelled)
+    }
+
+    @Test fun dialogsWithoutCancelKeepTheirConfiguredOutsideAndBackDismissal() {
+        for (useBack in listOf(false, true)) {
+            main { GlassDialog.show(activity, "普通提示", message = "知道了", positive = "关闭", negative = null) }
+            await { root().hasWindowFocus() }
+            Thread.sleep(350)
+            if (useBack) instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK) else tapOutside()
+            await { dialogs().isEmpty() }
         }
     }
 
@@ -299,12 +428,25 @@ class AgendaTagPickerTest {
         val position = IntArray(2)
         var x = 0f; var y = 0f
         main { view.getLocationOnScreen(position); x = position[0] + view.width / 2f; y = position[1] + view.height / 2f }
+        tapAt(x, y)
+    }
+    private fun tapAt(x: Float, y: Float) {
         val time = SystemClock.uptimeMillis()
         listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { action ->
             val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
             instrumentation.sendPointerSync(event); event.recycle()
         }
     }
+    private fun tapOutside() {
+        await { root().hasWindowFocus() }
+        var y = 0f
+        main { y = root().height / 2f }
+        tapAt(8f, y)
+    }
+    private fun fraction(chip: View, name: String) = AgendaTagChip::class.java.getDeclaredField(name)
+        .apply { isAccessible = true }.getFloat(chip)
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
     private fun capture(name: String) {
         Thread.sleep(300)
         val bitmap = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("screencap -p"))

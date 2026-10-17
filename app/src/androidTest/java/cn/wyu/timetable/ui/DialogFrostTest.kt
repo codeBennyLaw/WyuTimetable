@@ -350,7 +350,7 @@ class DialogFrostTest {
         close()
         capture("current-agenda-frost") { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} }
         capture("current-tags-frost") {
-            descendants(dialog!!.window!!.decorView).single { it.contentDescription == "选择标签" }.performClick()
+            descendants(dialog!!.window!!.decorView).filterIsInstance<AgendaTagChip>().first().performClick()
         }
         close()
         capture("current-update-frost") {

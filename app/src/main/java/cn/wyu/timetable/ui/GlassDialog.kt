@@ -55,6 +55,9 @@ object GlassDialog {
         fixedHeight: Boolean = false
     ): Dialog {
         val context = activity
+        // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
+        val allowOutsideDismiss = dismissOnOutside && negative != "取消"
+        val allowBackDismiss = dismissOnBack && negative != "取消"
         val metrics = context.resources.displayMetrics
         val maxWidth = (metrics.widthPixels * MAX_WIDTH_RATIO).toInt()
         val maxHeight = (metrics.heightPixels * maxHeightRatio).toInt()
@@ -230,8 +233,7 @@ object GlassDialog {
         }
 
         val outer = FrameLayout(context).apply {
-    // 点击外部区域关闭弹窗。
-            setOnClickListener { if (dismissOnOutside) closeDialog() }
+            setOnClickListener { if (allowOutsideDismiss) closeDialog() }
         }
     // 弹窗内部点击不向下传递。
         glass.isClickable = true
@@ -243,11 +245,11 @@ object GlassDialog {
         dialog.setContentView(outer)
         dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setCancelable(dismissOnBack)
+        dialog.setCancelable(allowBackDismiss)
         dialog.setOnKeyListener { _, keyCode, event ->
             if (keyCode != KeyEvent.KEYCODE_BACK) false
             else {
-                if (dismissOnBack && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
+                if (allowBackDismiss && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
                 true
             }
         }
