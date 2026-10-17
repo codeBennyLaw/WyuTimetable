@@ -743,7 +743,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val stored = repo.find(course.sourceId)?.takeIf { it.semester == selectedSemester } ?: return@execute
             post {
                 if (semester != selectedSemester) return@post
-                showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek) {
+                showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
+                    displayedDate = WeekMath.parseDate(course.date)) {
                     refresh()
                     onDataChanged?.invoke()
                 })
@@ -776,7 +777,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         showDialog(
             CourseEditDialog.create(
                 context as Activity, semester, null,
-                presetDay = day, presetPeriod = period, defaultWeek = viewedWeek
+                presetDay = day, presetPeriod = period, defaultWeek = viewedWeek,
+                displayedDate = headerDates[1][day]?.let(WeekMath::parseDate)
             ) {
                 refresh()
                 onDataChanged?.invoke()
