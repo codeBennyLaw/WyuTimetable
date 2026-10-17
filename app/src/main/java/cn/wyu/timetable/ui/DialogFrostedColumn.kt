@@ -1,0 +1,155 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import androidx.annotation.RequiresApi
+import cn.wyu.timetable.R
+import kotlin.math.min
+
+/** 正文在标题和操作区后面继续滚动，只有延伸部分逐渐加深模糊。 */
+internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
+    private var scroll: ScrollView? = null
+    private val outline = Path()
+    private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val surfaceColor = context.getColor(R.color.dialog_surface)
+    private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
+    private var topTint: Shader? = null
+    private var bottomTint: Shader? = null
+    private var tintBounds = Triple(0, 0, 0)
+
+    fun follow(scroller: ScrollView) {
+        scroll = scroller
+        scroller.setOnScrollChangeListener { _, _, _, _, _ -> invalidate() }
+    }
+
+    override fun onDescendantInvalidated(child: View, target: View) {
+        super.onDescendantInvalidated(child, target)
+        // 输入、光标和展开内容也会更新延伸层，不依赖截屏或轮询位图。
+        if (scroll != null) invalidate()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val viewport = scroll
+        if (viewport != null && viewport.childCount > 0 && viewport.height > 0) {
+            val top = viewport.top
+            val bottom = viewport.bottom
+            val save = canvas.save()
+            outline.rewind()
+            outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
+            canvas.clipPath(outline)
+            if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+                renderer?.draw(canvas, viewport, width, height)
+            }
+            updateTints(top, bottom)
+            tint.shader = topTint
+            canvas.drawRect(0f, 0f, width.toFloat(), top.toFloat(), tint)
+            tint.shader = bottomTint
+            canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
+            canvas.restoreToCount(save)
+        }
+        // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
+        super.dispatchDraw(canvas)
+    }
+
+    private fun updateTints(top: Int, bottom: Int) {
+        val bounds = Triple(top, bottom, height)
+        if (bounds == tintBounds) return
+        tintBounds = bounds
+        val outer = Color.argb(190, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
+        val clear = Color.argb(0, Color.red(surfaceColor), Color.green(surfaceColor), Color.blue(surfaceColor))
+        topTint = if (top > 0) LinearGradient(0f, 0f, 0f, top.toFloat(),
+            intArrayOf(outer, outer, clear), floatArrayOf(0f, 0.28f, 1f), Shader.TileMode.CLAMP) else null
+        bottomTint = if (height > bottom) LinearGradient(0f, bottom.toFloat(), 0f, height.toFloat(),
+            intArrayOf(clear, outer, outer), floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP) else null
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= 31) renderer?.release()
+        super.onDetachedFromWindow()
+    }
+
+    /** 只处理上下两条窄区域，复用 GPU 显示列表；四档真实模糊连续混合。 */
+    @RequiresApi(31)
+    private class FrostedEdges(context: Context) {
+        private val radius = Glass.dp(context, 12).toFloat()
+        private val overscan = (radius * 3).toInt()
+        private val top = Edge("DialogTopFrost", radius)
+        private val bottom = Edge("DialogBottomFrost", radius)
+
+        fun draw(canvas: Canvas, scroll: ScrollView, width: Int, height: Int) {
+            val content = scroll.getChildAt(0)
+            val x = scroll.left + content.left - scroll.scrollX
+            val y = scroll.top + content.top - scroll.scrollY
+            top.draw(canvas, content, x, y, width, 0, scroll.top,
+                0, min(height, scroll.top + overscan), reverse = true)
+            bottom.draw(canvas, content, x, y, width, scroll.bottom, height,
+                (scroll.bottom - overscan).coerceAtLeast(0), height, reverse = false)
+        }
+
+        fun release() { top.release(); bottom.release() }
+
+        private class Edge(name: String, private val radius: Float) {
+            private val node = RenderNode(name)
+            private var geometry: List<Int> = emptyList()
+
+            fun draw(canvas: Canvas, content: View, x: Int, y: Int, width: Int,
+                start: Int, end: Int, sourceTop: Int, sourceBottom: Int, reverse: Boolean) {
+                if (end <= start || width <= 0) return
+                val sourceHeight = sourceBottom - sourceTop
+                val next = listOf(width, start, end, sourceTop, sourceBottom)
+                if (geometry != next) {
+                    geometry = next
+                    node.setPosition(0, sourceTop, width, sourceBottom)
+                    node.setRenderEffect(effect(start - sourceTop, end - sourceTop, sourceHeight, reverse))
+                }
+                val recording = node.beginRecording(width, sourceHeight)
+                try {
+                    recording.translate(x.toFloat(), (y - sourceTop).toFloat())
+                    content.draw(recording)
+                } finally { node.endRecording() }
+                val save = canvas.save()
+                canvas.clipRect(0, start, width, end)
+                canvas.drawRenderNode(node)
+                canvas.restoreToCount(save)
+            }
+
+            private fun effect(start: Int, end: Int, height: Int, reverse: Boolean): RenderEffect {
+                val span = (end - start).toFloat()
+                // 从无遮罩的边界开始，按 0 → 3 → 7 → 12dp 连续加深，而不是只改遮罩透明度。
+                val levels = floatArrayOf(0f, 0.25f, 7f / 12f, 1f)
+                val positions = if (reverse) floatArrayOf(0f, end - span * levels[2],
+                    end - span * levels[1], end.toFloat(), height.toFloat())
+                else floatArrayOf(0f, start.toFloat(), start + span * levels[1],
+                    start + span * levels[2], height.toFloat())
+                val order = if (reverse) intArrayOf(3, 2, 1, 0, 0) else intArrayOf(0, 0, 1, 2, 3)
+                var result: RenderEffect? = null
+                levels.forEachIndexed { index, level ->
+                    val colors = IntArray(order.size) { Color.argb(if (order[it] == index) 255 else 0, 255, 255, 255) }
+                    val mask = LinearGradient(0f, 0f, 0f, height.toFloat(), colors,
+                        positions.map { it / height }.toFloatArray(), Shader.TileMode.CLAMP)
+                    val blur = if (level == 0f) RenderEffect.createOffsetEffect(0f, 0f)
+                        else RenderEffect.createBlurEffect(radius * level, radius * level, Shader.TileMode.DECAL)
+                    val masked = RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
+                    result = result?.let { RenderEffect.createBlendModeEffect(it, masked, BlendMode.PLUS) } ?: masked
+                }
+                return result!!
+            }
+
+            fun release() { node.discardDisplayList() }
+        }
+    }
+}

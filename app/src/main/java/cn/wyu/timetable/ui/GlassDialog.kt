@@ -76,7 +76,7 @@ object GlassDialog {
             FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
         }
 
-        val column = LinearLayout(context).apply {
+        val column = DialogFrostedColumn(context).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
@@ -116,6 +116,7 @@ object GlassDialog {
                     Glass.dp(context, 12), Glass.dp(context, 8))
             }
             scroller = view
+            column.follow(view)
             column.addView(view, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
