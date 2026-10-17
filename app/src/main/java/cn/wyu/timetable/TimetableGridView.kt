@@ -218,7 +218,12 @@ class TimetableGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setCourses(value: List<Course>, animateConflict: Boolean = false, colorScope: String = courseColorScope) {
+    fun setCourses(
+        value: List<Course>,
+        animateConflict: Boolean = false,
+        colorScope: String = courseColorScope,
+        sharedColorSlots: Map<String, Int>? = null
+    ) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
         if (next == courses && colorScope == courseColorScope) return
@@ -227,7 +232,10 @@ class TimetableGridView(context: Context) : View(context) {
         courses = next
         // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
         courseColorScope = colorScope
-        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlotsByScope[colorScope].orEmpty())
+        colorSlots = CourseColorSlots.assign(
+            next.map { it.name }, palette.size,
+            sharedColorSlots ?: colorSlotsByScope[colorScope].orEmpty()
+        )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
