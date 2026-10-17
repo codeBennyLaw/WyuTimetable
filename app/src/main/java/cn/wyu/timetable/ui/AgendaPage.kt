@@ -665,11 +665,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 val entry = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     if (event.manualId == null) transitionName = eventTransitionName(event)
-                    if (event.manualId != null) {
-                        isFocusable = true
-                        contentDescription = "编辑日程 ${event.title}"
-                        setOnClickListener { editAgenda(event) }
-                    }
                 }
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
