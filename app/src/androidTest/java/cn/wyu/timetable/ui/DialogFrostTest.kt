@@ -3,9 +3,11 @@ package cn.wyu.timetable.ui
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.ParcelFileDescriptor
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ScrollView
@@ -14,12 +16,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
@@ -45,9 +50,120 @@ class DialogFrostTest {
     }
 
     @After fun tearDown() = main {
-        dialog?.dismiss()
+        dialogs().forEach { it.dismiss() }
         activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+    }
+
+    @Test fun fixedCalendarsMessagesAndActionOnlyDialogsAllHaveTopAndBottomScrims() {
+        val examples: List<() -> Dialog> = listOf(
+            { GlassDialog.show(activity, "选择日期", content = CalendarDatePicker(activity, LocalDate.of(2026, 10, 17)),
+                positive = "确定", scrollContent = false, maxHeightRatio = .92f) },
+            { GlassDialog.show(activity, "确认删除课程？", message = "删除后将从课表中移除这节课。", positive = "确认删除") },
+            { GlassDialog.show(activity, "检查更新", positive = "确定") }
+        )
+        examples.forEach { show ->
+            main { dialog = show() }
+            Thread.sleep(350)
+            main {
+                val column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+                // 用对比底色检查实际绘制；固定内容路径在旧实现中不会绘制上下遮罩。
+                column.setBackgroundColor(Color.MAGENTA)
+                val bitmap = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
+                column.draw(Canvas(bitmap))
+                val top = bitmap.getPixel(column.width / 2, Glass.dp(context, 5))
+                val bottom = bitmap.getPixel(column.width / 2, column.height - Glass.dp(context, 5))
+                fun differs(color: Int) = abs(Color.red(color) - 255) + Color.green(color) + abs(Color.blue(color) - 255) > 30
+                assertTrue("顶部应绘制半透明遮罩", differs(top))
+                assertTrue("底部应绘制半透明遮罩", differs(bottom))
+                bitmap.recycle()
+                dialog!!.dismiss()
+            }
+        }
+    }
+
+    @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
+        var accepted = false
+        main {
+            dialog = GlassDialog.show(activity, "课表安排有变化", message = (1..60).joinToString("\n") { "第 $it 项课程安排" },
+                positive = "知道了", onPositive = { accepted = true })
+        }
+        Thread.sleep(350)
+        main {
+            val views = descendants(dialog!!.window!!.decorView)
+            val scroll = views.filterIsInstance<ScrollView>().single()
+            val action = views.filterIsInstance<TextView>().single { it.text == "知道了" }
+            assertTrue(scroll.getChildAt(0).height > scroll.height)
+            scroll.scrollTo(0, scroll.getChildAt(0).height)
+            assertTrue(scroll.scrollY > 0)
+            assertTrue(action.isShown)
+            assertTrue(action.performClick())
+            assertTrue(accepted)
+        }
+    }
+
+    @Test fun currentCourseEditorAndOtherModalEntryPointsUseTheSameChrome() {
+        val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
+            periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
+            teacher = "王柱", location = "北主楼401", date = "2026-10-16", courseType = "专业选修课",
+            courseSequence = "001", assessmentMethod = "考查")
+        fun capture(name: String, show: () -> Unit) {
+            main { show(); dialog = dialogs().last() }
+            Thread.sleep(400)
+            main {
+                val views = descendants(dialog!!.window!!.decorView)
+                assertEquals(1, views.filterIsInstance<DialogFrostedColumn>().size)
+                val actions = views.filterIsInstance<TextView>().filter { it.isClickable && it.parent is android.widget.LinearLayout }
+                assertTrue(actions.isNotEmpty())
+            }
+            val bitmap = screenshot()
+            File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+        }
+        fun close() = main { dialogs().forEach { it.dismiss() } }
+        capture("current-course-detail-frost") { CourseEditDialog.create(activity, course.semester, course) {} }
+        main {
+            val views = descendants(dialog!!.window!!.decorView)
+            assertTrue(views.none { it is android.widget.EditText })
+            assertNotNull(views.filterIsInstance<TextView>().firstOrNull { it.text == "课程信息" })
+        }
+        capture("current-course-editor-frost") {
+            descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
+        }
+        main {
+            val views = descendants(dialog!!.window!!.decorView)
+            assertNotNull(views.filterIsInstance<TextView>().firstOrNull { it.text == "编辑课程" })
+            assertTrue(views.filterIsInstance<TextView>().none { it.text == "星期" })
+        }
+        capture("current-calendar-frost") {
+            descendants(dialog!!.window!!.decorView).single { it.contentDescription == "选择日期" }.performClick()
+        }
+        close()
+        capture("current-agenda-frost") { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} }
+        capture("current-tags-frost") {
+            descendants(dialog!!.window!!.decorView).single { it.contentDescription == "选择标签" }.performClick()
+        }
+        close()
+        capture("current-update-frost") {
+            UpdatePrompt.show(activity, ReleaseUpdates.Update("2.10.2", (1..16).joinToString("\n") { "优化课程、日程和弹窗中的显示与交互。" },
+                0L, 0L, "", null)) {}
+        }
+        close()
+        capture("current-export-frost") {
+            val controller = MainActivity::class.java.getDeclaredField("dataTransfer").apply { isAccessible = true }.get(activity) as DataTransferController
+            controller.showExport()
+        }
+        close()
+        capture("current-week-frost") { GlassDialog.showList(activity, "选择周次", (1..20).map { "第 $it 周" }) {} }
+        close()
+        capture("current-confirm-frost") { GlassDialog.show(activity, "确认删除课程？", message = "删除后将从课表中移除这节课。", positive = "确认删除") }
+        close()
+    }
+
+    private fun dialogs(): List<Dialog> {
+        @Suppress("UNCHECKED_CAST") val refs = GlassDialog::class.java.getDeclaredField("openDialogs")
+            .apply { isAccessible = true }.get(GlassDialog) as List<WeakReference<Dialog>>
+        return refs.mapNotNull { it.get()?.takeIf(Dialog::isShowing) }
     }
 
     @Test fun bothEdgesBecomeProgressivelyBlurredAndFollowScrollingWhileActionsStayClearAndClickable() {
@@ -80,7 +196,7 @@ class DialogFrostTest {
         Thread.sleep(500)
         main { scroll.scrollTo(0, Glass.dp(context, 300)) }
         Thread.sleep(350)
-        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        val bitmap = screenshot()
         val position = IntArray(2)
         var top = 0
         var bottom = 0
@@ -112,13 +228,25 @@ class DialogFrostTest {
         File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
-        main { scroll.scrollBy(0, Glass.dp(context, 80)) }
-        Thread.sleep(250)
-        val moved = instrumentation.uiAutomation.takeScreenshot()!!
-        val difference = (position[0] + (width * .57f).toInt() until position[0] + (width * .9f).toInt())
-            .map { abs(Color.red(bitmap.getPixel(it, nearTop)) - Color.red(moved.getPixel(it, nearTop))) }.average()
+        var oldScroll = 0
+        main { oldScroll = scroll.scrollY; scroll.scrollBy(0, Glass.dp(context, 80)) }
+        main { assertEquals("正文已滚动一行条纹", Glass.dp(context, 80), scroll.scrollY - oldScroll) }
+        var difference = 0.0
+        var moved: Bitmap? = null
+        // UI 滚动和 GPU 合成分别完成；等待实际合成帧，而不是依赖一次固定延时。
+        for (attempt in 0..7) {
+            Thread.sleep(200)
+            moved?.recycle()
+            moved = screenshot()
+            difference = (position[0] + (width * .57f).toInt() until position[0] + (width * .9f).toInt())
+                .map { abs(Color.red(bitmap.getPixel(it, nearTop)) - Color.red(moved!!.getPixel(it, nearTop))) }.average()
+            if (difference > 25) break
+        }
+        File(context.getExternalFilesDir(null), "dialog-frost-moved.png").outputStream().use {
+            moved!!.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
         assertTrue("遮罩内的内容要随正文滚动: $difference", difference > 25)
-        bitmap.recycle(); moved.recycle()
+        bitmap.recycle(); moved!!.recycle()
         main {
             val row = confirm.parent as ViewGroup
             assertEquals(Glass.dp(context, 10), confirm.top)
@@ -131,5 +259,8 @@ class DialogFrostTest {
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
         (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
+    private fun screenshot(): Bitmap = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand("screencap -p")
+    ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
 }

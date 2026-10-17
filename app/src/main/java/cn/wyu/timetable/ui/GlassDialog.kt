@@ -93,16 +93,18 @@ object GlassDialog {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         })
-        if (message != null) {
-            column.addView(TextView(context).apply {
+        val messageView = message?.let {
+            TextView(context).apply {
                 text = message
                 textSize = 14f
                 setPadding(0, Glass.dp(context, 10), 0, 0)
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            })
+            }
         }
+        // 有独立正文时，版本信息等说明保持固定；纯提示文字自身作为可滚动正文。
+        if (content != null && messageView != null) column.addView(messageView)
         var scroller: ScrollView? = null
-        val contentView = content
+        val contentView = content ?: messageView
         if (contentView != null && scrollContent) {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 addView(contentView)
@@ -125,6 +127,7 @@ object GlassDialog {
                 marginEnd = -Glass.dp(context, 12)
             })
         } else if (contentView != null) {
+            column.follow(contentView)
             column.addView(contentView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
@@ -174,6 +177,7 @@ object GlassDialog {
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
         column.addView(buttons)
+        column.setActions(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
