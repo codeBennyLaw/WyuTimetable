@@ -1,8 +1,13 @@
 package cn.wyu.timetable.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
@@ -11,6 +16,7 @@ import android.view.ViewConfiguration
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -140,6 +146,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val repo = AppCore.courses
     private val prefs = AppCore.prefs
     private var semester = ""
+    private var displayedSemester = ""
+    private var displayedWeek = 0
+    private var animatePickedWeek = false
+    private enum class ContentTransition { SEMESTER, WEEK }
+    private var switchAnimator: ValueAnimator? = null
+    private var switchOverlay: ImageView? = null
     private var viewedWeek = 1
     private var openDialog: Dialog? = null
     private val editorTapGate = EditorTapGate()
@@ -240,7 +252,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val fab: android.view.ViewGroup = Glass.dockButton(context)
     private val fabLabel = TextView(context).apply {
         text = "本周"; textSize = 14f; gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        setTextColor(GlassMaterial.floatingLabelColor(context))
+        setTypeface(typeface, Typeface.BOLD)
     }
     private var fabShown = false
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
@@ -411,7 +424,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
-        fabLabel.setTextColor(color(R.color.accent))
+        fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
+            (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)))
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, color(R.color.app_bg), fraction, startNight, endNight)
         }
@@ -441,12 +455,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val snapshot = if (warmed?.semester == selectedSemester && warmed.week == initialWeek) warmed.snapshot
                 else runCatching { loadSnapshot(selectedSemester, initialWeek) }.getOrNull()
             post {
+                // 首屏读取期间已选择其他学期时，由最新的选择完成首屏。
+                if (semester.isNotBlank()) return@post
                 semester = selectedSemester
                 viewedWeek = initialWeek
                 if (snapshot != null) applySnapshot(snapshot, recenter = true, animateConflict = false)
                 else refresh()
-                onFirstSnapshot?.invoke()
-                onFirstSnapshot = null
             }
         }
     }
@@ -455,7 +469,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     fun selectSemester(code: String) {
         if (code.isBlank() || semester == code) return
         semester = code
+        prefs.selectedSemester = code
         viewedWeek = prefs.lastWeek(code).takeIf { it > 0 } ?: 1
+        animatePickedWeek = false
+        pendingSnapshot = null
+        refreshGeneration.incrementAndGet()
+        pager.reset()
         refresh()
         onDataChanged?.invoke()
     }
@@ -540,6 +559,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun onHostHidden() {
+        finishContentTransition()
         clearHeaderLongPress()
         headerTapDate = null
         removeCallbacks(scrollStop)
@@ -602,6 +622,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
+        val kind = when {
+            displayedSemester.isBlank() -> null
+            displayedSemester != semester -> ContentTransition.SEMESTER
+            animatePickedWeek && displayedWeek != snapshot.week -> ContentTransition.WEEK
+            else -> null
+        }
+        val direction = (snapshot.week - displayedWeek).coerceIn(-1, 1)
+        val overlay = if (kind != null) prepareContentTransition() else null
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
@@ -627,6 +655,86 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         else "第 $viewedWeek 周 （非本周）"
         val shown = snapshot.firstDate
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+        displayedSemester = semester
+        displayedWeek = snapshot.week
+        animatePickedWeek = false
+        if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
+        onFirstSnapshot?.also { onFirstSnapshot = null; it() }
+    }
+
+    /** 快照只包含原生课表内容；底栏和液滴继续实时采样，不重建玻璃渲染器。 */
+    private fun prepareContentTransition(): ImageView? {
+        finishContentTransition()
+        if (displayedSemester.isBlank() || !isShown || column.width == 0 || column.height == 0 ||
+            !ValueAnimator.areAnimatorsEnabled()) return null
+        val bitmap = runCatching {
+            Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888).also {
+                it.eraseColor(ContextCompat.getColor(context, R.color.app_bg))
+                column.draw(Canvas(it))
+            }
+        }.getOrNull() ?: return null
+        return ImageView(context).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_XY
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(this, indexOfChild(column) + 1, LayoutParams(column.width, column.height).apply {
+                leftMargin = column.left
+                topMargin = column.top
+            })
+            switchOverlay = this
+        }
+    }
+
+    private fun animateContentTransition(overlay: ImageView, kind: ContentTransition, direction: Int) {
+        val zoom = kind == ContentTransition.SEMESTER
+        val travel = Glass.dp(context, 16).toFloat() * direction
+        column.pivotX = column.width / 2f
+        column.pivotY = column.height * 0.35f
+        overlay.pivotX = column.pivotX
+        overlay.pivotY = column.pivotY
+        column.translationX = if (zoom) 0f else travel
+        column.scaleX = if (zoom) 0.975f else 1f
+        column.scaleY = column.scaleX
+        column.alpha = 0.9f
+        val transition = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (zoom) 280L else 240L
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                val fraction = it.animatedValue as Float
+                column.translationX = if (zoom) 0f else travel * (1f - fraction)
+                column.scaleX = if (zoom) 0.975f + 0.025f * fraction else 1f
+                column.scaleY = column.scaleX
+                column.alpha = 0.9f + 0.1f * fraction
+                overlay.translationX = if (zoom) 0f else -travel * fraction
+                overlay.scaleX = if (zoom) 1f + 0.025f * fraction else 1f
+                overlay.scaleY = overlay.scaleX
+                overlay.alpha = 1f - fraction
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (switchAnimator === animation) finishContentTransition()
+                }
+            })
+        }
+        switchAnimator = transition
+        transition.start()
+    }
+
+    private fun finishContentTransition() {
+        val running = switchAnimator
+        switchAnimator = null
+        running?.cancel()
+        switchOverlay?.let { removeView(it); it.setImageDrawable(null) }
+        switchOverlay = null
+        column.alpha = 1f
+        column.translationX = 0f
+        column.scaleX = 1f
+        column.scaleY = 1f
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && switchAnimator != null) finishContentTransition()
+        return super.dispatchTouchEvent(event)
     }
 
     private fun handleCourseTap(course: cn.wyu.timetable.Course) {
@@ -637,7 +745,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val stored = repo.find(course.sourceId)?.takeIf { it.semester == selectedSemester } ?: return@execute
             post {
                 if (semester != selectedSemester) return@post
-                showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek) {
+                showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
+                    displayedDate = WeekMath.parseDate(course.date)) {
                     refresh()
                     onDataChanged?.invoke()
                 })
@@ -670,7 +779,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         showDialog(
             CourseEditDialog.create(
                 context as Activity, semester, null,
-                presetDay = day, presetPeriod = period, defaultWeek = viewedWeek
+                presetDay = day, presetPeriod = period, defaultWeek = viewedWeek,
+                displayedDate = headerDates[1][day]?.let(WeekMath::parseDate)
             ) {
                 refresh()
                 onDataChanged?.invoke()
@@ -747,11 +857,17 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun setViewed(week: Int, recenter: Boolean = true) {
+    private fun setViewed(week: Int, recenter: Boolean = true, animateSelection: Boolean = false) {
         if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek) return
         viewedWeek = week
+        animatePickedWeek = animateSelection
         prefs.setLastWeek(semester, week)
-        if (!recenter) {
+        if (recenter) {
+            pendingSnapshot = null
+            refreshGeneration.incrementAndGet()
+            pager.reset()
+        } else {
+            displayedWeek = week
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
             val isCurrentWeek = viewedWeek == currentTeachingWeek
             weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
@@ -851,7 +967,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val options = (1..WeekMath.MAX_WEEK).toList()
         showDialog(
             GlassDialog.showList(context as Activity, "选择周次", options.map { "第 $it 周" }) { index ->
-                setViewed(options[index])
+                setViewed(options[index], animateSelection = true)
             }
         )
     }
@@ -870,11 +986,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         list.map { it.label.ifBlank { it.code } }
                     ) { index ->
                         val info = list[index]
-                        prefs.selectedSemester = info.code
-                        semester = info.code
-                        viewedWeek = prefs.lastWeek(semester).takeIf { it > 0 } ?: 1
-                        refresh()
-                        onDataChanged?.invoke()
+                        selectSemester(info.code)
                     }
                 )
             }

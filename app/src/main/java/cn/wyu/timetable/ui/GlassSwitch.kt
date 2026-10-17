@@ -81,7 +81,8 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
 
     fun setOnCheckedChangeListener(listener: ((GlassSwitch, Boolean) -> Unit)?) { externalListener = listener }
 
-    fun setGlassColors(accent: Int, trackColor: Int, textColor: Int) {
+    fun setGlassColors(accent: Int, trackColor: Int, textColor: Int,
+        nightFraction: Float = GlassMaterial.controlNightFraction(context)) {
         labelView.setTextColor(textColor)
         track.accentColor = accent
         track.trackColor = trackColor
@@ -89,6 +90,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         (droplet as? LiquidGlassView)?.let { view ->
             GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
         }
+        GlassMaterial.updateControlContrast(droplet, nightFraction)
     }
 
     override fun onAttachedToWindow() {

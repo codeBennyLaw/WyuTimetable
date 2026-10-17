@@ -1,0 +1,139 @@
+package cn.wyu.timetable.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.ParcelFileDescriptor
+import android.view.View
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(AndroidJUnit4::class)
+class LightControlsTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
+    private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(instance)!!
+
+    @Test fun lightControlsHaveVisibleEdgesAndReadableLabelsWithoutChangingTheirOptics() {
+        val saved = mutableMapOf<String, String>()
+        main {
+            listOf("themeMode", "appFontPercent", "examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+            }
+            AppCore.prefs.themeMode = "light"
+            AppCore.prefs.appFontPercent = 100
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        fun show(tab: BottomPillBar.Tab, date: LocalDate? = null) = main {
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, tab, date)
+        }
+        fun capture(name: String) {
+            Thread.sleep(900)
+            val bitmap = ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("screencap -p")
+            ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
+            File(activity.getExternalFilesDir(null), "$name.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            bitmap.recycle()
+        }
+        fun checkGlass(view: View, thumb: Boolean) {
+            assertTrue(view is LiquidGlassView)
+            val density = activity.resources.displayMetrics.density
+            val expected = mapOf("blurRadius" to 0f,
+                "refractionHeight" to (if (thumb) 6f else 12f) * density,
+                "refractionOffset" to -(if (thumb) 4f else 42f) * density)
+            expected.forEach { (name, value) -> assertEquals("原有光学参数 $name", value, field(view, name) as Float, .01f) }
+            assertTrue((field(view, "surfaceAlpha") as Float) in if (thumb) listOf(.68f, .72f) else listOf(.86f))
+            assertTrue((field(view, "tintAlpha") as Float) in if (thumb) listOf(.10f, .14f) else listOf(.035f, .1f))
+            val reflection = view.foreground as LensReflection
+            val optics = expected.keys + listOf("surfaceAlpha", "tintAlpha", "dispersion")
+            val before = optics.associateWith { field(view, it) }
+            // 单独检查边缘：浅色轮廓要能在白底识别，玻璃中间不能被前景涂色。
+            val image = Bitmap.createBitmap(180, 120, Bitmap.Config.ARGB_8888)
+            reflection.setBounds(0, 0, image.width, image.height)
+            reflection.setNightFraction(0f)
+            reflection.draw(Canvas(image))
+            assertEquals(0, Color.alpha(image.getPixel(image.width / 2, image.height / 2)))
+            val top = (1..(4 * density).toInt()).map { image.getPixel(image.width / 2, it) }
+            assertTrue("白底应有可辨认的暗轮廓", top.any { Color.alpha(it) > 65 && Color.red(it) < 100 })
+            reflection.setNightFraction(1f)
+            image.eraseColor(Color.TRANSPARENT)
+            reflection.draw(Canvas(image))
+            assertTrue("深色主题保持原来的反光", (1..(4 * density).toInt()).none {
+                val pixel = image.getPixel(image.width / 2, it)
+                Color.alpha(pixel) > 65 && Color.red(pixel) < 100
+            })
+            assertEquals(before, optics.associateWith { field(view, it) })
+            image.recycle()
+            reflection.setBounds(0, 0, view.width, view.height)
+            reflection.setNightFraction(0f)
+        }
+        try {
+            Thread.sleep(700)
+            main { AppCore.prefs.themeMode = "light"; activity.applyThemeInPlace(false) }
+            Thread.sleep(600)
+            show(BottomPillBar.Tab.TIMETABLE)
+            main {
+                val page = field(activity, "timetablePage") as TimetablePage
+                page.retheme(1f, false, false)
+                (field(page, "fabHolder") as View).apply { visibility = View.VISIBLE; alpha = 1f }
+                checkGlass(field(page, "fab") as View, false)
+                val label = field(page, "fabLabel") as TextView
+                assertEquals(Color.rgb(18, 85, 110), label.currentTextColor)
+                assertTrue(label.typeface.isBold)
+            }
+            capture("light-timetable-controls")
+            show(BottomPillBar.Tab.AGENDA, LocalDate.now().plusDays(2))
+            Thread.sleep(700)
+            main {
+                val page = field(activity, "agendaPage")
+                listOf("fab", "addButton").forEach { checkGlass(field(page, it) as View, false) }
+                listOf("today", "addLabel").forEach {
+                    val label = field(page, it) as TextView
+                    assertEquals(Color.rgb(18, 85, 110), label.currentTextColor)
+                    assertTrue(label.typeface.isBold)
+                }
+            }
+            capture("light-agenda-controls")
+            show(BottomPillBar.Tab.SETTINGS)
+            main {
+                val settings = field(activity, "settingsPage") as SettingsPage
+                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                ((slider.parent as View).parent as android.view.ViewGroup).getChildAt(0).performClick()
+            }
+            Thread.sleep(400)
+            main {
+                val settings = field(activity, "settingsPage") as SettingsPage
+                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                slider.requestRectangleOnScreen(android.graphics.Rect(0, 0, slider.width, slider.height), true)
+                checkGlass(field(slider, "droplet") as View, true)
+                listOf(0f, .5f, 1f, .5f, 0f, 1f).forEach { fraction ->
+                    Widgets.retheme(settings, ThemePalette(activity), fraction, true, false)
+                    assertEquals(4, slider.progress)
+                }
+            }
+            capture("light-settings-slider")
+        } finally {
+            main { activity.finish(); saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) } }
+        }
+    }
+}

@@ -143,9 +143,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             damping = 0.58f, maxDragDp = 6f)
     }
     private var fabShown = false
-    private val today = text(14, R.color.accent).apply {
+    private val today = text(14, R.color.floating_control_foreground).apply {
         text = "今天"
         gravity = Gravity.CENTER
+        setTextColor(GlassMaterial.floatingLabelColor(context))
+        setTypeface(typeface, Typeface.BOLD)
     }
     private val addHolder = FrameLayout(context)
     private val addButton = Glass.dockButton(context).apply {
@@ -155,8 +157,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         GlassMaterial.AnchoredPull(addButton, maxStretch = 0.06f, pressSwell = 0.085f,
             damping = 0.58f, maxDragDp = 6f)
     }
-    private val addLabel = text(30, R.color.accent).apply {
+    private val addLabel = text(30, R.color.floating_control_foreground).apply {
         text = "+"; gravity = Gravity.CENTER
+        setTextColor(GlassMaterial.floatingLabelColor(context))
+        setTypeface(typeface, Typeface.BOLD)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val weekTitle = text(21, R.color.on_surface).apply {
@@ -665,11 +669,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 val entry = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     if (event.manualId == null) transitionName = eventTransitionName(event)
-                    if (event.manualId != null) {
-                        isFocusable = true
-                        contentDescription = "编辑日程 ${event.title}"
-                        setOnClickListener { editAgenda(event) }
-                    }
                 }
                 val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
                 val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
@@ -756,6 +755,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             if (view is android.view.ViewGroup) (0 until view.childCount).forEach { recolor(view.getChildAt(it)) }
         }
         recolor(this)
+        val controlNight = (if (fromNight) 1f - fraction else 0f) + (if (toNight) fraction else 0f)
+        val controlText = GlassMaterial.floatingLabelColor(context, controlNight)
+        today.setTextColor(controlText)
+        addLabel.setTextColor(controlText)
         listOf(fab, addButton).forEach { button ->
             (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
                 GlassMaterial.rethemeDockButton(it, theme.color(R.color.app_bg, fraction, fromNight, toNight),
