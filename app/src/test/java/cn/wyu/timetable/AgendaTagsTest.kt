@@ -47,6 +47,30 @@ class AgendaTagsTest {
         assertTrue(AgendaTags.canDelete("草稿标签", emptyMap(), emptyList(), emptyList()))
     }
 
+    @Test fun conflictingBuiltInsAreUnavailableUntilTheirSelectedPeerIsRemoved() {
+        listOf(listOf("日程", "课程", "考试"), listOf("缓考", "已缓考", "补考")).forEach { group ->
+            group.forEach { selected -> group.filterNot { it == selected }.forEach { other ->
+                assertNotNull(AgendaTags.unavailableReason(other, listOf(selected)))
+                assertEquals(listOf(selected), AgendaTags.toggle(listOf(selected), other))
+                assertEquals(listOf(other), AgendaTags.toggle(AgendaTags.toggle(listOf(selected), selected), other))
+            } }
+        }
+    }
+
+    @Test fun customTagsAndCompatibleBuiltInsCanAlwaysBeSelectedTogether() {
+        val selection = listOf("课程", "重修", "免听", "线上", "实验", "自建甲")
+        assertNull(AgendaTags.unavailableReason("自建乙", selection))
+        assertEquals(selection + "自建乙", AgendaTags.toggle(selection, "自建乙"))
+        assertEquals(selection.dropLast(1), AgendaTags.toggle(selection, "自建甲"))
+        assertNull(AgendaTags.unavailableReason("重修", listOf("课程")))
+    }
+
+    @Test fun legacyConflictingSelectionsRemainRemovableWithoutLosingOtherTags() {
+        val legacy = listOf("日程", "课程", "自建")
+        assertNull(AgendaTags.unavailableReason("日程", legacy))
+        assertEquals(listOf("课程", "自建"), AgendaTags.toggle(legacy, "日程"))
+    }
+
     @Test fun everyBuiltInLabelIsAvailableAndImmutableEvenWhenUnselected() {
         val library = AgendaTags.library(listOf("自定义", "课程"), mapOf("导入的标签" to 2), listOf("草稿标签"))
         assertEquals(AgendaTags.BUILT_IN, library.take(AgendaTags.BUILT_IN.size))

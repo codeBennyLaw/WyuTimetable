@@ -123,42 +123,40 @@ object AgendaEditDialog {
         val endInput = timeField("结束时间", existing?.endTime ?: "10:00")
         form.addView(times)
         val place = field("地点（可选）", existing?.location.orEmpty())
-        val tagsButton = TextView(activity).apply {
-            minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-            textSize = 13f; setTextColor(activity.getColor(R.color.accent))
-            setPadding(Glass.dp(activity, 8), Glass.dp(activity, 4), Glass.dp(activity, 8), Glass.dp(activity, 4))
-            setBackgroundResource(R.drawable.glass_row)
-            contentDescription = "选择标签"
-            AnchoredTouch.install(this)
-        }
         label("标签")
         val tagChips = TagFlowLayout(activity).apply { clipChildren = false; clipToPadding = false }
         form.addView(tagChips)
-        tagsButton.text = "＋  选择标签"
+        lateinit var openTags: () -> Unit
         fun refreshTags() {
             tagChips.removeAllViews()
-            tagChips.addView(tagsButton)
             val tones = AgendaBadge.colors(activity, selectedTags)
             selectedTags.forEach { tag ->
                 tagChips.addView(AgendaTagChip(activity, tag, tones.getValue(tag),
-                    action = AgendaTagChip.Action.REMOVE, onAction = {
-                        selectedTags = selectedTags.filterNot { it == tag }
-                        refreshTags()
-                    }))
+                    checkable = false, onSelect = { openTags() }))
+            }
+            if (selectedTags.isEmpty()) {
+                tagChips.addView(Button(activity).apply {
+                    Widgets.styleButton(this)
+                    text = "未添加标签"
+                    minHeight = Glass.dp(activity, 48)
+                    contentDescription = "添加日程标签"
+                    setOnClickListener { openTags() }
+                })
             }
         }
-        refreshTags()
         val error = label("").apply {
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        tagsButton.setOnClickListener {
-            tagsButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        openTags = {
             AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
                 selectedTags = tags
                 refreshTags()
             }
         }
+        tagChips.contentDescription = "选择标签"
+        tagChips.setOnClickListener { openTags() }
+        refreshTags()
         var dialog: Dialog? = null
         var saving = false
         fun submit(task: ManualAgenda?, deleteId: Long? = null) {

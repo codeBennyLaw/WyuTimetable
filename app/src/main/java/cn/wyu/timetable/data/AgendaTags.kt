@@ -4,6 +4,19 @@ package cn.wyu.timetable.data
 internal object AgendaTags {
     const val DEFAULT = "日程"
     val BUILT_IN = listOf(DEFAULT, "课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")
+    private val exclusiveGroups = listOf(setOf(DEFAULT, "课程", "考试"), setOf("缓考", "已缓考", "补考"))
+
+    fun unavailableReason(tag: String, selected: List<String>): String? {
+        if (tag in selected) return null // 已保存的旧组合仍可逐项取消，不悄悄丢失标签。
+        val group = exclusiveGroups.firstOrNull { tag in it } ?: return null
+        return selected.firstOrNull { it in group }?.let { "不能与「$it」同时选择" }
+    }
+
+    fun toggle(selected: List<String>, tag: String): List<String> = when {
+        tag in selected -> selected.filterNot { it == tag }
+        unavailableReason(tag, selected) != null -> selected
+        else -> selected + tag
+    }
 
     fun initialSelection(existing: ManualAgenda?): List<String> = existing?.tags ?: listOf(DEFAULT)
 
