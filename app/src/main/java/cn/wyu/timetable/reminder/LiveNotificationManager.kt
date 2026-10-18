@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
@@ -289,19 +290,11 @@ object LiveNotificationManager {
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
             .setDeleteIntent(dismiss)
-        // Android 16 的 Live Update 使用 ProgressStyle；每次通知刷新都会带上新的进度值。
-        // compileSdk 35 不包含该类型，运行时仅在支持此 API 的设备上加载。
-        if (supportsLiveUpdates()) runCatching {
-            val type = Class.forName("android.app.Notification\$ProgressStyle")
-            val style = type.getConstructor().newInstance()
-            type.getMethod("setProgress", Int::class.javaPrimitiveType)
-                .invoke(style, (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
-            builder.setStyle(style as Notification.Style)
-        }.onFailure { android.util.Log.w("WyuLiveUpdate", "ProgressStyle 不可用，使用标准进度条", it) }
         builder.setWhen(countdownTarget)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-        return LiveUpdatePlatform.build(builder)
+        return LiveUpdatePlatform.buildProgress(builder,
+            (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
     }
 
     /** 普通通知也使用系统布局，减少厂商对自定义 RemoteViews 的兼容差异。 */
@@ -336,8 +329,9 @@ object LiveNotificationManager {
             true
         }.onFailure { android.util.Log.e("WyuLiveUpdate", "通知发布失败", it) }.getOrDefault(false)
 
-    /** 不读取课程和提醒偏好，正式版也可排查倒计时通知是否能显示。 */
+    /** 仅调试版可发送测试通知，不读取课程和提醒偏好。 */
     fun postTest(context: Context, live: Boolean): Boolean {
+        if (!BuildConfig.DEBUG) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return false
         val channel = if (live) {

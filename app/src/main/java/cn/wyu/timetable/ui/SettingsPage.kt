@@ -186,10 +186,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         textSize = 13f
         visibility = View.GONE
     }
-    private val testLiveButton = Button(context).apply {
-        text = "发送测试倒计时"
-        textSize = 13f
-    }
     private var pendingCaptcha: CaptchaState? = null
 
     init {
@@ -283,9 +279,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             content.addView(examDurationLabel)
             content.addView(examDurationSlider)
             content.addView(notificationSettingsButton)
-            content.addView(testLiveButton)
+            debugTestButton("测试") { onNotificationTest?.invoke(true) }?.let {
+                content.addView(it)
+                spaceLiveAction(it)
+            }
         }
-        listOf(promotedSettingsButton, exactAlarmButton, notificationSettingsButton, testLiveButton).forEach(::spaceLiveAction)
+        listOf(promotedSettingsButton, exactAlarmButton, notificationSettingsButton).forEach(::spaceLiveAction)
         (examEnabled.layoutParams as? LinearLayout.LayoutParams)?.let {
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
@@ -374,7 +373,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         promotedSettingsButton.setOnClickListener {
             LiveNotificationManager.openPromotedNotificationSettings(context)
         }
-        testLiveButton.setOnClickListener { onNotificationTest?.invoke(true) }
         notificationSettingsButton.setOnClickListener {
             runCatching {
                 context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
