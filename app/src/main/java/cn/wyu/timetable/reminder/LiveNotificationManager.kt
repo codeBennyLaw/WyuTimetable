@@ -289,19 +289,11 @@ object LiveNotificationManager {
             .setTimeoutAfter(timeout)
             .setContentIntent(openApp)
             .setDeleteIntent(dismiss)
-        // Android 16 的 Live Update 使用 ProgressStyle；每次通知刷新都会带上新的进度值。
-        // compileSdk 35 不包含该类型，运行时仅在支持此 API 的设备上加载。
-        if (supportsLiveUpdates()) runCatching {
-            val type = Class.forName("android.app.Notification\$ProgressStyle")
-            val style = type.getConstructor().newInstance()
-            type.getMethod("setProgress", Int::class.javaPrimitiveType)
-                .invoke(style, (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
-            builder.setStyle(style as Notification.Style)
-        }.onFailure { android.util.Log.w("WyuLiveUpdate", "ProgressStyle 不可用，使用标准进度条", it) }
         builder.setWhen(countdownTarget)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-        return LiveUpdatePlatform.build(builder)
+        return LiveUpdatePlatform.buildProgress(builder,
+            (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
     }
 
     /** 普通通知也使用系统布局，减少厂商对自定义 RemoteViews 的兼容差异。 */
