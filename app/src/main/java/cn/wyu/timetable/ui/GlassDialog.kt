@@ -30,7 +30,6 @@ object GlassDialog {
 
     private const val MAX_WIDTH_RATIO = 0.92f
     private const val MAX_HEIGHT_RATIO = 0.62f
-    private const val MAX_CONTENT_RATIO = 0.46f
 
     fun show(
         activity: Activity,
@@ -111,7 +110,14 @@ object GlassDialog {
         var scroller: ScrollView? = null
         val contentView = content ?: messageView
         if (contentView != null && scrollContent) {
-            val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
+            val view = object : AppScrollView(context, reserveScrollbarSpace = true) {
+                override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                    super.onLayout(changed, left, top, right, bottom)
+                    // 以最终布局判断，测量阶段的换行和填满视口可能改变实际滚动范围。
+                    overScrollMode = if (canScrollVertically(-1) || canScrollVertically(1))
+                        OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
+                }
+            }.apply {
                 // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
                 addView(FrameLayout(context).apply {
                     addView(contentView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
@@ -221,8 +227,9 @@ object GlassDialog {
                 val chromeHeight = column.measuredHeight - view.measuredHeight
                 val contentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop + view.paddingBottom
                 val availableHeight = (maxHeight - chromeHeight).coerceAtLeast(0)
-                val contentLimit = if (fixedHeight) availableHeight else
-                    minOf((metrics.heightPixels * MAX_CONTENT_RATIO).toInt(), availableHeight)
+                // 面板已限制总高度，正文直接使用扣除标题、按钮后的可用空间。
+                // 再按屏幕比例单独限高，会把本来放得下的固定信息挤成滚动。
+                val contentLimit = availableHeight
                 // 会展开错误、标签或密码栏的正文，打开时就留出实际可滚动的距离。
                 // 只在首次测量确定高度，后续内容增长不会把弹窗从静态突然切换成滚动。
                 val desired = if (scrollFromStart) {
