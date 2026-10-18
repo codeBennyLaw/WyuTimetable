@@ -14,6 +14,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
 import cn.wyu.timetable.R
@@ -30,9 +31,36 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var topTint: Shader? = null
     private var bottomTint: Shader? = null
     private var tintBounds = Triple(0, 0, 0)
-    private val transitionInset = Glass.dp(context, 24)
+    private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
+    // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
+    // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
+    private val liveBodyFrame = object : View(context) {
+        override fun onDraw(canvas: Canvas) {
+            val scroll = body as? ScrollView ?: return
+            // 只推进一次惯性位置，清晰正文和模糊延伸始终使用同一帧。
+            scroll.computeScroll()
+            val save = canvas.save()
+            canvas.translate((scroll.left - scroll.scrollX).toFloat(), (scroll.top - scroll.scrollY).toFloat())
+            canvas.concat(scroll.matrix)
+            try { scroll.draw(canvas) } finally { canvas.restoreToCount(save) }
+        }
+    }.apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    init {
+        // 宿主不参与布局测量；帧 View 自身保持可见，允许系统逐帧更新显示列表。
+        // 直接把零尺寸帧加入 LinearLayout 会干扰正文的 MATCH_PARENT 二次测量。
+        addView(FrameLayout(context).apply {
+            visibility = View.GONE
+            clipChildren = false
+            clipToPadding = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(liveBodyFrame, FrameLayout.LayoutParams(0, 0))
+        }, LayoutParams(0, 0))
+    }
 
     fun follow(content: View) {
         body = content
@@ -44,6 +72,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     override fun onDescendantInvalidated(child: View, target: View) {
+        // 帧节点会在本次绘制中主动重录，不能因此额外启动下一轮刷新。
+        if (target === liveBodyFrame) return
         super.onDescendantInvalidated(child, target)
         // 输入、光标和展开内容也会更新延伸层，不依赖截屏或轮询位图。
         if (body != null) invalidate()
@@ -57,8 +87,16 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0
             // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
             val inset = if (liveFrost) min(transitionInset, viewport!!.height / 4) else 0
-            val top = (viewport?.top ?: actions?.top ?: height) + inset
-            val bottom = (viewport?.bottom ?: top) - inset
+            val upperSpan = (viewport?.top ?: actions?.top ?: height) + inset
+            // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 2dp 清晰间距。
+            val bottomInset = if (viewport is ScrollView &&
+                !viewport.canScrollVertically(-1) && !viewport.canScrollVertically(1))
+                min(inset, (viewport.paddingBottom - Glass.dp(context, 2)).coerceAtLeast(0)) else inset
+            val lowerSpan = height - ((viewport?.bottom ?: upperSpan) - bottomInset)
+            // 两端使用同一高度，取原有遮罩中较短的一端，避免加大对正文的遮挡。
+            val span = minOf(upperSpan, lowerSpan, height / 2).coerceAtLeast(0)
+            val top = span
+            val bottom = height - span
             val save = canvas.save()
             outline.rewind()
             outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
@@ -66,8 +104,11 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.clipPath(outline)
             if (liveFrost && Build.VERSION.SDK_INT >= 31) {
                 // 系统滚动、惯性和边缘拉伸只绘制一次，清晰区和两端复用同一帧。
+                liveBodyFrame.layout(0, 0, width, height)
+                liveBodyFrame.invalidate()
                 renderer?.draw(canvas, width, height, top, bottom) { recording ->
-                    bodyNeedsFrame = super.drawChild(recording, viewport, drawingTime)
+                    // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
+                    bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
                 }
             }
             updateTints(top, bottom)
@@ -83,6 +124,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        if (child === liveBodyFrame) return false
         // 正文已连同其滚动变换一起绘制，不能再单独重画或推进一次滚动位置。
         if (child === frostedBody) return bodyNeedsFrame
         if (child !== body || child !is ScrollView) return super.drawChild(canvas, child, drawingTime)

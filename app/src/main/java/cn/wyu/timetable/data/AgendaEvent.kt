@@ -65,6 +65,15 @@ data class AgendaEvent(
     }
 }
 
+/** 表头只提示考试和自建日程，标签顺序与日程页一致。 */
+object AgendaHeaderMarkers {
+    fun labels(events: List<AgendaEvent>): Map<String, List<String>> = events
+        .filter { it.exam || it.manualId != null }
+        .mapNotNull { event -> event.labels.firstOrNull()?.let { event.date to it } }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { (_, labels) -> labels.distinct() }
+}
+
 object AgendaCountdown {
     data class Result(val label: String, val remaining: Long, val active: Boolean)
 
