@@ -48,6 +48,7 @@ object Widgets {
         field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         field.textSize = 15f
+        FieldTouchFeedback.install(field)
     }
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */

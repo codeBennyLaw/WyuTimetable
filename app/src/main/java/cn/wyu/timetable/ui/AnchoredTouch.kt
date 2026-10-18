@@ -219,8 +219,9 @@ internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
 
     override fun draw(canvas: Canvas) {
         if (strength <= 0f || !view.isEnabled) return
-        // 以触摸面积决定光圈宽度；长按钮保持局部照明，小按钮也有宽柔的过渡。
-        val nextRadius = (min(view.width, view.height) * 1.15f).coerceIn(48f * density, 80f * density)
+        // 扩大可见光带，手指遮住中心后，周围仍能看见逐渐衰减的亮度。
+        // 半径不随长按钮的宽度增长，避免铺成整块增亮。
+        val nextRadius = (min(view.width, view.height) * 2.2f).coerceIn(96f * density, 144f * density)
         if (radius != nextRadius || gradient == null) {
             radius = nextRadius
             gradient = RadialGradient(
