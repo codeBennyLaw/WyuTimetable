@@ -1,9 +1,6 @@
 package cn.wyu.timetable.ui
 
 import android.app.Activity
-import android.widget.TextView
-import androidx.core.content.ContextCompat
-import cn.wyu.timetable.R
 import cn.wyu.timetable.update.ReleaseUpdates
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -15,12 +12,8 @@ object UpdatePrompt {
     fun show(activity: Activity, update: ReleaseUpdates.Update, onDownload: () -> Unit) {
         var downloadRequested = false
         val published = update.publishedAt?.atZone(ZoneId.systemDefault())?.format(dateFormat) ?: "暂无"
-        val notes = TextView(activity).apply {
-            text = update.notes.trim().removePrefix("${update.version} 更新").trim().take(600)
-                .ifBlank { "可以下载新版本了。" }
-            textSize = 14f
-            setTextColor(ContextCompat.getColor(activity, R.color.on_surface_muted))
-        }
+        val notes = ReleaseMarkdown.create(activity,
+            update.notes.trim().removePrefix("${update.version} 更新").trim(), "可以下载新版本了。")
         GlassDialog.show(
             activity, "发现新版本",
             message = "最新版本：${update.version}\n更新时间：$published",

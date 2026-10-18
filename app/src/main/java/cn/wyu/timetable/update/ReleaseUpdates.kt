@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import cn.wyu.timetable.BuildConfig
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -17,11 +16,16 @@ object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val MAX_APK_SIZE = 100L * 1024 * 1024
-    private const val NOTES_CACHE_MS = 2 * 60 * 1000L
-
-    private data class NotesPage(val notes: List<ReleaseNote>, val count: Int, val etag: String?)
-    private var notesPages = emptyList<NotesPage>()
-    private var notesLoadedAt = 0L
+    private val notesRepository = ReleaseNotesRepository(SystemClock::elapsedRealtime) { page, etag ->
+        val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
+            "application/vnd.github+json", etag)
+        try {
+            val unchanged = connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED
+            ReleaseNotesRepository.Response(
+                body = if (unchanged) null else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() },
+                etag = connection.getHeaderField("ETag"), notModified = unchanged)
+        } finally { connection.disconnect() }
+    }
     private data class Latest(val etag: String, val result: Check)
     @Volatile private var latest: Latest? = null
 
@@ -34,44 +38,13 @@ object ReleaseUpdates {
         data object Failed : Check
     }
 
-    data class ReleaseNote(val version: String, val notes: String)
+    data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
+    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?)
 
-    /** 短时复用完整日志；过期后按页条件请求，仍读取所有已发布 Release。 */
-    @Synchronized fun releaseNotes(): List<ReleaseNote> {
+    /** 首屏仅取十个版本，更早日志由用户按需加载；缓存过期后按页条件请求。 */
+    fun releaseNotes(page: Int = 1): NotesPage {
         check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
-        val now = SystemClock.elapsedRealtime()
-        if (notesPages.isNotEmpty() && now - notesLoadedAt < NOTES_CACHE_MS) {
-            return notesPages.flatMap { it.notes }
-        }
-        val pages = mutableListOf<NotesPage>()
-        var page = 1
-        while (true) {
-            val previous = notesPages.getOrNull(page - 1)
-            val connection = request("$API/releases?per_page=100&page=$page",
-                "application/vnd.github+json", previous?.etag)
-            val current = try {
-                if (connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                    checkNotNull(previous)
-                } else {
-                    val releases = JSONArray(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                    val notes = buildList {
-                        for (index in 0 until releases.length()) {
-                            val release = releases.optJSONObject(index) ?: continue
-                            if (release.optBoolean("draft")) continue
-                            val version = release.optString("tag_name").ifBlank { release.optString("name") }
-                            add(ReleaseNote(version, release.optString("body")))
-                        }
-                    }
-                    NotesPage(notes, releases.length(), connection.getHeaderField("ETag"))
-                }
-            } finally { connection.disconnect() }
-            pages += current
-            if (current.count < 100) break
-            page++
-        }
-        notesPages = pages
-        notesLoadedAt = now
-        return pages.flatMap { it.notes }
+        return notesRepository.load(page)
     }
 
     /** 每次检查都向 GitHub 确认；304 仅在服务端确认未变化后复用解析结果。 */

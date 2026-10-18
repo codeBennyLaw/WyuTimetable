@@ -19,7 +19,7 @@
 | 上下课提醒和实时通知 | [`ReminderScheduler.kt`](app/src/main/java/cn/wyu/timetable/ReminderScheduler.kt)、[`CourseReminderReceiver.kt`](app/src/main/java/cn/wyu/timetable/CourseReminderReceiver.kt)、[`reminder/LiveNotificationManager.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationManager.kt)、[`reminder/LiveNotificationWindow.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationWindow.kt)、[`reminder/LiveTickReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveTickReceiver.kt)、[`reminder/LiveDismissReceiver.kt`](app/src/main/java/cn/wyu/timetable/reminder/LiveDismissReceiver.kt) | 提醒闹钟、课前/课中通知、倒计时窗口、边界刷新和划掉后的处理；提醒开关在 [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)。通知会请求系统 Live Updates，是否显示为胶囊由系统决定。 |
 | 桌面组件 | [`widget/WeekWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/WeekWidgetProvider.kt)、[`widget/UpcomingWidgetProvider.kt`](app/src/main/java/cn/wyu/timetable/widget/UpcomingWidgetProvider.kt)、[`widget/WidgetData.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetData.kt)、[`widget/WidgetUpdater.kt`](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | 本周课表和近期日程组件；数据改变后的统一更新从 `MainActivity.scheduleWidgetRefresh()` 触发。 |
 | 液态玻璃与界面动效 | [`liquidglass/`](liquidglass/)、[`ui/GlassMaterial.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassMaterial.kt)、[`ui/BottomPillBar.kt`](app/src/main/java/cn/wyu/timetable/ui/BottomPillBar.kt)、[`ui/GlassDropletMotion.kt`](app/src/main/java/cn/wyu/timetable/ui/GlassDropletMotion.kt) | 玻璃材质、底栏液滴和“本周”按钮的按压/回弹；页面切换动画在 `MainActivity`。弹窗正文统一在面板范围内绘制后渐进模糊，边界拉伸时也实时透出内容；标题栏和按钮栏遮罩等高。 |
-| 检查更新 | [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)、[`ui/UpdatePrompt.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdatePrompt.kt)、[`ui/UpdateProgressOverlay.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdateProgressOverlay.kt)、[`update/UpdateDownloadService.kt`](app/src/main/java/cn/wyu/timetable/update/UpdateDownloadService.kt)、[`update/ReleaseUpdates.kt`](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) | 设置页手动检查；点击下载后关闭弹窗，后台下载并在底栏上方以低模糊的实时液态玻璃浮窗显示精简进度，校验完成后进入系统安装。切页和暂时离开应用不打断下载，安装权限允许后继续安装。 |
+| 检查更新 | [`ui/SettingsPage.kt`](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt)、[`ui/UpdatePrompt.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdatePrompt.kt)、[`ui/ReleaseNotesDialog.kt`](app/src/main/java/cn/wyu/timetable/ui/ReleaseNotesDialog.kt)、[`ui/ReleaseMarkdown.kt`](app/src/main/java/cn/wyu/timetable/ui/ReleaseMarkdown.kt)、[`ui/UpdateProgressOverlay.kt`](app/src/main/java/cn/wyu/timetable/ui/UpdateProgressOverlay.kt)、[`update/UpdateDownloadService.kt`](app/src/main/java/cn/wyu/timetable/update/UpdateDownloadService.kt)、[`update/ReleaseUpdates.kt`](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) | 设置页手动检查；“发现新版本”和单版本日志支持原生 Markdown，保留完整正文；历史日志改为版本目录，每次加载十个版本，点选查看详情，返回保留目录滚动位置；点击下载后关闭弹窗，后台下载并在底栏上方以低模糊的实时液态玻璃浮窗显示精简进度，校验完成后进入系统安装。切页和暂时离开应用不打断下载，安装权限允许后继续安装。 |
 
 ## 开发时遇到的几个问题
 
@@ -32,6 +32,7 @@
 - **打开页面和切换日期时不够顺滑。** 启动先预读首屏课表，课表首屏完成后再准备日程；标签页保留已挂载的页面及玻璃渲染器，隐藏页暂停计时和采样。玻璃参数集中到每帧绘制前更新，复用圆角路径及课程文字排版，去除效果节点外重复的纹理缓存层，保留完整实时折射、色散、模糊和液滴动效。日程切换复用相邻页面，数据变化在滑动结束后统一重绘；设置和学期统计也合并了重复的本地读取。全部刷新时，培养方案响应在同一轮同步中复用，但每个学期仍单独解析。
 - **弹窗留白不均，填写后才突然出现滚动。** 短正文的前后间距保持一致，固定高度弹窗中的短结果垂直居中；日历、时间等固定内容统一与标题和按钮的间距，月历按实际周数均分固定网格，不保留空白周行。课程、日程、标签和导入导出表单在打开时就保留实际滚动距离，错误提示或展开内容只改变正文，不再挤高弹窗。滚动正文两端使用相同安全留白，最后一项可完整滑入清晰区。
 - **弹窗容易因误触丢失输入。** 所有带“取消”的项目玻璃弹窗均禁止点击外部或按返回键关闭，需点击弹窗内的明确操作按钮。
+- **更新日志越来越长。** 历史版本不再把所有正文堆在同一个弹窗：先展示版本与发布日期，首屏仅请求十条，更早版本按需加载，失败可重试且保留已加载内容。单版本详情和新版本提示共用 Markdown，支持标题、强调、列表、引用、代码、链接、图片、表格及任务清单，移除原先的 600 字截断；分页缓存过期后使用 ETag 校验，新版本出现时使旧分页缓存失效。
 
 ## 构建
 
@@ -47,3 +48,4 @@ Release APK 文件名随版本号变化，规则在 [`app/build.gradle.kts`](app
 
 - 液态玻璃效果使用并调整了 [QmDeve/AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView) 的代码，项目内见 [`liquidglass/`](liquidglass/)（MIT）。
 - 教务接口的梳理参考 [xyj19/chengfang-edu-api-docs](https://github.com/xyj19/chengfang-edu-api-docs)，这是社区整理的非官方文档。
+- Markdown 原生富文本使用 [Markwon](https://github.com/noties/Markwon)。
