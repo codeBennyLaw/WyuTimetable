@@ -359,7 +359,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         addButton.addView(addLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addHolder.clipChildren = false
         addHolder.clipToPadding = false
-        AnchoredTouch.install(addButton, cornerDp = 30, pull = addPull)
+        AnchoredTouch.install(addButton, cornerDp = 30, pull = addPull, onMotion = { speed ->
+            (addButton as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+                GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed)
+            }
+        })
         addButton.setOnClickListener {
             addButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showAgendaEditor()

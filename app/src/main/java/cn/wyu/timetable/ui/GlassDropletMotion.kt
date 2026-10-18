@@ -16,6 +16,7 @@ internal class GlassDropletMotion(
         damping = 0.62f, maxDragDp = 2.5f
     )
     private val glow = TouchGlow(view, cornerDp)
+    private val motion = GlassMaterial.MotionEnergy(::updateOptics)
     private val location = IntArray(2)
     private var pressing = false
     private var downX = 0f
@@ -24,6 +25,13 @@ internal class GlassDropletMotion(
     private var lastY = 0f
     private var lastTime = 0L
     private var motionAt = 0L
+
+    init {
+        // 原生滑条先分发触摸，再更新滑块位置；布局后重新对齐光圈，避免快拖时光感落后。
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (pressing) moveGlow(lastX, lastY)
+        }
+    }
 
     fun attach() { view.overlay.add(glow) }
 
@@ -38,17 +46,17 @@ internal class GlassDropletMotion(
                 lastTime = event.eventTime
                 motionAt = 0L
                 pull.press()
-                moveGlow(event, show = true)
+                moveGlow(event.rawX, event.rawY, show = true)
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
                 // 主位移由控件数值决定，避免额外跟手偏移放大读数误差。
                 pull.pull((event.rawX - downX) * 0.12f, (event.rawY - downY) * 0.60f)
-                moveGlow(event)
+                moveGlow(event.rawX, event.rawY)
                 val elapsed = (event.eventTime - lastTime).coerceAtLeast(1L)
                 val speed = kotlin.math.hypot(event.rawX - lastX, event.rawY - lastY) *
                     1000f / elapsed / density
                 if (event.eventTime - motionAt >= 48L) {
-                    updateOptics(speed)
+                    motion.setSpeed(speed)
                     motionAt = event.eventTime
                 }
                 lastX = event.rawX
@@ -64,14 +72,14 @@ internal class GlassDropletMotion(
         pull.reset()
         glow.reset()
         view.overlay.remove(glow)
-        updateOptics()
+        motion.reset()
     }
 
     private fun release() {
         pressing = false
         pull.release()
         glow.hide()
-        updateOptics()
+        motion.release()
     }
 
     private fun updateOptics(speedDp: Float = 0f) {
@@ -80,10 +88,10 @@ internal class GlassDropletMotion(
         glass?.setRefractionOffset((4f + boost * 2f) * density)
     }
 
-    private fun moveGlow(event: MotionEvent, show: Boolean = false) {
+    private fun moveGlow(rawX: Float, rawY: Float, show: Boolean = false) {
         view.getLocationOnScreen(location)
-        val x = (event.rawX - location[0]) / view.scaleX
-        val y = (event.rawY - location[1]) / view.scaleY
+        val x = (rawX - location[0]) / view.scaleX
+        val y = (rawY - location[1]) / view.scaleY
         if (show) glow.show(x, y) else glow.move(x, y)
     }
 }
