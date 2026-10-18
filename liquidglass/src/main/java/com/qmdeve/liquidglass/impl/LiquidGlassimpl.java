@@ -34,6 +34,7 @@ package com.qmdeve.liquidglass.impl;
 
 import android.content.res.Resources;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
@@ -57,8 +58,10 @@ public final class LiquidGlassimpl implements Impl {
     private final View host, target;
     private final RenderNode node;
     private RenderEffect cachedBlurEffect;
-    private final int[] tp = new int[2];
-    private final int[] hp = new int[2];
+    private final Matrix hostToScreen = new Matrix();
+    private final Matrix sourceToScreen = new Matrix();
+    private final Matrix screenToHost = new Matrix();
+    private final Matrix sourceToHost = new Matrix();
     private final RuntimeShader liquidShader;
     private float lastCornerRadius, lastEccentricFactor, lastRefractionHeight, lastRefractionAmount,
             lastContrast, lastWhitePoint, lastChromaMultiplier, lastSigma,
@@ -202,17 +205,23 @@ public final class LiquidGlassimpl implements Impl {
         if (w == 0 || h == 0) return;
         if (target.getWidth() == 0 || target.getHeight() == 0) return;
 
+        // Both transforms include ancestor scaling, pivots, scrolling and the
+        // window origin. A screen-position subtraction alone shifts the sampled
+        // edge when the glass is stretched, differently at the left and right.
+        hostToScreen.reset();
+        host.transformMatrixToGlobal(hostToScreen);
+        if (!hostToScreen.invert(screenToHost)) return;
+        sourceToScreen.reset();
+        target.transformMatrixToGlobal(sourceToScreen);
+        sourceToHost.setConcat(screenToHost, sourceToScreen);
+
         // The surface plus its sample margin: the node is drawn clipped to the
         // surface itself, the margin only exists so the rim has real pixels to
         // pull in from the surroundings.
         Canvas rec = node.beginRecording(w + margin * 2, h + margin * 2);
         rec.drawColor(config.SAMPLE_BACKGROUND_COLOR);
-        // The source may live in the Activity window while the host is a Dialog
-        // window. Screen coordinates keep their sampled pixels aligned across
-        // independent window origins.
-        target.getLocationOnScreen(tp);
-        host.getLocationOnScreen(hp);
-        rec.translate(margin - (hp[0] - tp[0]), margin - (hp[1] - tp[1]));
+        rec.translate(margin, margin);
+        rec.concat(sourceToHost);
         target.draw(rec);
         node.endRecording();
     }
