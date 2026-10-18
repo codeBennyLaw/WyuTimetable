@@ -3,7 +3,6 @@ package cn.wyu.timetable.update
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -13,7 +12,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import cn.wyu.timetable.BuildConfig
-import cn.wyu.timetable.MainActivity
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -43,6 +41,7 @@ class UpdateDownloadService : Service() {
             UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
         }.getOrNull() ?: run { stopSelf(); return START_NOT_STICKY }
         update = selected
+        lastNotificationAt = 0L
         notifications.createNotificationChannel(NotificationChannel(
             CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
         ).apply { setShowBadge(false) })
@@ -101,19 +100,8 @@ class UpdateDownloadService : Service() {
         }
     }
 
-    private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification {
-        val open = PendingIntent.getActivity(this, NOTIFICATION_ID,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(if (failed) "更新下载失败" else if (finished) "更新已下载" else "正在下载更新")
-            .setContentText(if (failed) "点击返回应用重试" else if (finished) "点击返回应用安装" else "$percent%")
-            .setContentIntent(open).setOnlyAlertOnce(true)
-            .setOngoing(!finished && !failed).setAutoCancel(finished || failed)
-            .apply { if (!finished && !failed) setProgress(100, percent, false) }
-            .build()
-    }
+    private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification =
+        UpdateDownloadNotification.create(this, CHANNEL, update?.version.orEmpty(), percent, finished, failed)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         interruptDownload()

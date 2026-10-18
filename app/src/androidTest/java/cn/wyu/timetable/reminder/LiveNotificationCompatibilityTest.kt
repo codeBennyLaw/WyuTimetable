@@ -30,6 +30,7 @@ class LiveNotificationCompatibilityTest {
 
     @After fun tearDown() {
         manager.cancel(id)
+        manager.cancel(9102)
         manager.deleteNotificationChannel(channel)
     }
 
@@ -100,5 +101,21 @@ class LiveNotificationCompatibilityTest {
         }
         assertNotNull("普通倒计时应进入系统通知列表", posted)
         assertEquals(target, posted!!.`when`)
+    }
+
+    @Test fun testCourseLiveCountdownKeepsItsTimerWhenSharingProgressRendering() {
+        assumeTrue("系统未提供实时通知接口", LiveUpdatePlatform.isSupported())
+        assertTrue(LiveNotificationManager.postTest(context, live = true))
+        val expires = System.currentTimeMillis() + 3_000L
+        var posted: Notification? = null
+        while (posted == null && System.currentTimeMillis() < expires) {
+            posted = manager.activeNotifications.firstOrNull { it.id == 9102 }?.notification
+            if (posted == null) Thread.sleep(50L)
+        }
+        assertNotNull(posted)
+        assertEquals(true, LiveUpdatePlatform.isEligible(posted!!))
+        assertEquals("android.app.Notification\$ProgressStyle", posted!!.extras.getString(Notification.EXTRA_TEMPLATE))
+        assertTrue(posted!!.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(posted!!.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
     }
 }

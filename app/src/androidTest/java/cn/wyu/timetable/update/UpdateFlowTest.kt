@@ -62,9 +62,23 @@ class UpdateFlowTest {
     }
 
     @Test fun downloadingClosesPromptSurvivesPageAndBackgroundAndCanBeCancelled() {
+        main {
+            listOf("liveNotifEnabled", "liveEndNotifEnabled", "liveExamNotifEnabled").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+                AppCore.prefs.putBool(it, false)
+            }
+        }
         available()
         clickDialog("下载更新")
         await { UpdateDownloads.state.progress > 0 }
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        fun posted() = manager.activeNotifications.firstOrNull { it.id == UpdateDownloadService.NOTIFICATION_ID }?.notification
+        await { (posted()?.extras?.getInt(android.app.Notification.EXTRA_PROGRESS) ?: 0) > 0 }
+        val initialProgress = posted()!!.extras.getInt(android.app.Notification.EXTRA_PROGRESS)
+        if (cn.wyu.timetable.reminder.LiveUpdatePlatform.isSupported()) {
+            assertEquals(true, cn.wyu.timetable.reminder.LiveUpdatePlatform.isEligible(posted()!!))
+            assertEquals("android.app.Notification\$ProgressStyle", posted()!!.extras.getString(android.app.Notification.EXTRA_TEMPLATE))
+        }
         main {
             assertNull("进度不再使用模态窗口", dialog())
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
@@ -90,11 +104,13 @@ class UpdateFlowTest {
         val previous = UpdateDownloads.state.progress
         Thread.sleep(600L)
         main { assertTrue(UpdateDownloads.state.progress > previous) }
+        await { (posted()?.extras?.getInt(android.app.Notification.EXTRA_PROGRESS) ?: 0) > initialProgress }
         context.startActivity(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         main { UpdateDownloads.cancel(context) }
         Thread.sleep(350L)
         main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
+        await { posted() == null }
     }
 
     @Test fun repeatedStartReusesDownloadAndFinishesWithoutSavingApk() {
