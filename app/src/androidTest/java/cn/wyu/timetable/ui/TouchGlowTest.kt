@@ -2,6 +2,8 @@ package cn.wyu.timetable.ui
 
 import android.app.Dialog
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,8 +12,15 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,18 +77,19 @@ class TouchGlowTest {
         main {
             glow.draw(Canvas(bitmap))
             assertTrue("触点中心最亮", alpha(80) >= 70)
-            val profile = listOf(80, 100, 120, 140).map(::alpha)
+            val profile = listOf(80, 110, 140, 170, 200).map(::alpha)
             assertTrue("光圈向外持续衰减: $profile", profile.zipWithNext().all { (a, b) -> a > b })
-            assertTrue("离触点40dp仍有柔和光感，不能只是小光点", alpha(120) > 8)
-            assertEquals("远端保持透明，不能整块发光", 0, alpha(180))
+            assertTrue("遮住中心后60dp处仍有可见光带", alpha(140) >= 30)
+            assertTrue("外侧90dp处仍有柔和衰减", alpha(170) > 10)
+            assertEquals("远端保持透明，不能整块发光", 0, alpha(230))
             assertEquals("圆角外不绘制光圈", 0, Color.alpha(bitmap.getPixel(0, 0)))
             bitmap.eraseColor(Color.TRANSPARENT)
             glow.move(dp(-24).toFloat(), dp(32).toFloat())
             glow.draw(Canvas(bitmap))
             val outsideCenter = alpha(0)
-            assertTrue("移出边界后中心继续跟手，不固定在边缘", outsideCenter in 1..60)
+            assertTrue("移出边界后中心继续跟手，不固定在边缘", outsideCenter in 1..79)
             assertEquals("光圈经过圆角时仍按轮廓裁切", 0, Color.alpha(bitmap.getPixel(0, 0)))
-            assertEquals(0, alpha(80))
+            assertEquals(0, alpha(180))
             glow.reset()
             bitmap.eraseColor(Color.TRANSPARENT)
             glow.draw(Canvas(bitmap))
@@ -154,6 +164,7 @@ class TouchGlowTest {
             // 主题过渡不能重新创建整块增亮的 pressed 底色。
             main { Widgets.retheme(content, ThemePalette(activity), 1f, mode != "dark", mode == "dark") }
             event(MotionEvent.ACTION_MOVE, rightX)
+            await { button.translationX > .5f }
             Thread.sleep(350)
             frame = capture("touch-glow-$label-moved")
             assertTrue("$mode 光圈应移动到新触点", difference(frame, rightX) > 15)
@@ -176,6 +187,120 @@ class TouchGlowTest {
                 assertEquals("普通点击功能保留", 1, clicks)
                 dialog!!.dismiss()
             }
+        }
+    }
+
+    @Test fun fieldsKeepNativeLongPressSelectionClipboardAndTypingWithVisualFeedback() {
+        lateinit var field: EditText
+        var selecting = false
+        main {
+            field = EditText(activity).apply {
+                setSingleLine(true)
+                setText("alpha beta gamma")
+                showSoftInputOnFocus = false
+                customSelectionActionModeCallback = object : ActionMode.Callback {
+                    override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean { selecting = true; return true }
+                    override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = false
+                    override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = false
+                    override fun onDestroyActionMode(mode: ActionMode) { selecting = false }
+                }
+                Widgets.styleField(this)
+                Widgets.styleField(this) // 重复应用样式也不能替换原生编辑行为或重复安装反馈。
+                minimumWidth = dp(300)
+            }
+            dialog = GlassDialog.show(activity, "输入框交互", content = field, positive = "关闭", negative = null,
+                scrollContent = false)
+        }
+        await { field.width > 0 && field.hasWindowFocus() &&
+            (field.parent.parent as View).scaleX >= .999f }
+        Thread.sleep(200)
+        val location = IntArray(2)
+        var x = 0f
+        var y = 0f
+        main {
+            field.getLocationOnScreen(location)
+            x = location[0] + field.paddingLeft + field.paint.measureText("alpha be")
+            y = location[1] + field.height / 2f
+        }
+        val down = SystemClock.uptimeMillis()
+        fun event(action: Int, dx: Int = 0, dy: Int = 0) = pointer(down, action, x + dp(dx), y + dp(dy))
+        event(MotionEvent.ACTION_DOWN)
+        Thread.sleep(100)
+        main { assertEquals("普通触摸先保留稳定的文字位置", 1f, field.scaleX, .001f) }
+        await { field.selectionStart != field.selectionEnd && field.scaleX > 1.01f }
+        capture("field-touch-held").recycle()
+        event(MotionEvent.ACTION_MOVE, 12, 8)
+        await { field.translationY > .1f }
+        event(MotionEvent.ACTION_UP, 12, 8)
+        await { selecting && abs(field.translationY) < .2f && abs(field.scaleX - 1f) < .001f }
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        main {
+            val originalClip = clipboard.primaryClip
+            try {
+                val selected = field.text.substring(minOf(field.selectionStart, field.selectionEnd), maxOf(field.selectionStart, field.selectionEnd))
+                assertTrue("长按选字仍由系统完成", selected.isNotEmpty())
+                assertTrue(field.onTextContextMenuItem(android.R.id.copy))
+                assertEquals(selected, clipboard.primaryClip!!.getItemAt(0).coerceToText(context).toString())
+                clipboard.setPrimaryClip(ClipData.newPlainText("输入框测试", "minute precision"))
+                field.selectAll()
+                assertTrue(field.onTextContextMenuItem(android.R.id.paste))
+                assertEquals("minute precision", field.text.toString())
+                field.setSelection(field.length())
+                assertTrue(field.onCreateInputConnection(EditorInfo())!!.commitText(" retained", 1))
+                assertEquals("minute precision retained", field.text.toString())
+            } finally {
+                if (originalClip == null) clipboard.clearPrimaryClip() else clipboard.setPrimaryClip(originalClip)
+            }
+        }
+    }
+
+    @Test fun swipingAFieldBeforeLongPressStillScrollsTheFormAndCancelsFeedback() {
+        lateinit var field: EditText
+        lateinit var scroll: ScrollView
+        main {
+            field = EditText(activity).apply {
+                setText("可滑动表单")
+                showSoftInputOnFocus = false
+                Widgets.styleField(this)
+            }
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                minimumWidth = dp(300)
+                addView(field, LinearLayout.LayoutParams(-1, dp(56)))
+                addView(View(activity), LinearLayout.LayoutParams(-1, dp(800)))
+            }
+            dialog = GlassDialog.show(activity, "输入框滑动", content = content, positive = "关闭", negative = null,
+                scrollFromStart = true)
+            fun find(view: View): ScrollView? = if (view is ScrollView) view else if (view is ViewGroup)
+                (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) } else null
+            scroll = find(dialog!!.window!!.decorView)!!
+        }
+        await { field.width > 0 && field.hasWindowFocus() && (scroll.parent.parent as View).scaleX >= .999f }
+        Thread.sleep(200)
+        val position = IntArray(2)
+        main { field.getLocationOnScreen(position) }
+        val x = position[0] + field.width * .8f
+        val y = position[1] + field.height / 2f
+        val down = SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        for (dy in listOf(10, 25, 45, 65)) {
+            pointer(down, MotionEvent.ACTION_MOVE, x, y - dp(dy))
+            Thread.sleep(30)
+        }
+        pointer(down, MotionEvent.ACTION_UP, x, y - dp(65))
+        await { scroll.scrollY > dp(10) }
+        Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 200)
+        main {
+            assertEquals("父容器接管滑动后不延迟触发鼓起", 1f, field.scaleX, .001f)
+            assertEquals(0f, field.translationY, .2f)
+        }
+    }
+
+    private fun pointer(down: Long, action: Int, x: Float, y: Float) {
+        MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).also {
+            it.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(it)
+            it.recycle()
         }
     }
 
