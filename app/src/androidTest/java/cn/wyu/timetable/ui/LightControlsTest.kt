@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.TimetableApplication
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,6 +35,7 @@ class LightControlsTest {
                 saved[it] = AppCore.prefs.getString(it)
             }
             AppCore.prefs.themeMode = "light"
+            TimetableApplication.applyTheme("light")
             AppCore.prefs.appFontPercent = 100
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -74,7 +76,18 @@ class LightControlsTest {
             reflection.draw(Canvas(image))
             assertEquals(0, Color.alpha(image.getPixel(image.width / 2, image.height / 2)))
             val top = (1..(4 * density).toInt()).map { image.getPixel(image.width / 2, it) }
-            assertTrue("白底应有可辨认的暗轮廓", top.any { Color.alpha(it) > 65 && Color.red(it) < 100 })
+            assertTrue("浅色玻璃应有柔白细边", top.any { Color.alpha(it) > 100 &&
+                Color.red(it) > 230 && Color.green(it) > 230 && Color.blue(it) > 230 })
+            assertTrue("浅色轮廓不叠加黑边", top.none { Color.alpha(it) > 20 && Color.red(it) < 180 })
+            reflection.setInteraction(.8f, -.4f, .08f)
+            val moving = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            reflection.draw(Canvas(moving))
+            assertEquals("受力反光不能覆盖玻璃中心", 0, Color.alpha(moving.getPixel(image.width / 2, image.height / 2)))
+            assertTrue("反光应随曲面受力变化", (0 until image.width).any {
+                image.getPixel(it, (2 * density).toInt()) != moving.getPixel(it, (2 * density).toInt())
+            })
+            moving.recycle()
+            reflection.setInteraction(0f, 0f, 0f)
             reflection.setNightFraction(1f)
             image.eraseColor(Color.TRANSPARENT)
             reflection.draw(Canvas(image))
@@ -133,7 +146,11 @@ class LightControlsTest {
             }
             capture("light-settings-slider")
         } finally {
-            main { activity.finish(); saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) } }
+            main {
+                activity.finish()
+                saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+                TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+            }
         }
     }
 }

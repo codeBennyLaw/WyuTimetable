@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
@@ -16,6 +17,13 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     private val rect = RectF()
     private val contourRect = RectF()
     private var night = nightFraction.coerceIn(0f, 1f)
+    private var drawableAlpha = 255
+    private var strain = 0f
+    private val reflectionMatrix = Matrix()
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f * density
+    }
     private val contour = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.85f * density
@@ -48,12 +56,24 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     override fun draw(canvas: Canvas) {
         if (rect.isEmpty) return
         val radius = rect.height() / 2f
-        // 浅色背景用内侧暗轮廓分离边界，不给玻璃中心加底色或改变光学参数。
-        contour.color = Color.argb((152 * (1f - night)).toInt(), 25, 57, 76)
-        contour.alpha = (contour.alpha * light.alpha / 255f).toInt()
+        // 浅色玻璃用柔白光晕和细亮边分离轮廓，中间不铺色，也不叠深色内圈。
+        val daylight = (1f - night) * drawableAlpha / 255f
+        halo.color = Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
+        contour.color = Color.argb(((184f + strain * 160f) * daylight).toInt().coerceAtMost(255), 255, 255, 255)
+        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
         canvas.drawRoundRect(rect, radius, radius, light)
         canvas.drawRoundRect(rect, radius, radius, reflected)
+    }
+
+    /** 曲面变形时反光随之偏移；只移动反光，不改玻璃采样位置。 */
+    fun setInteraction(x: Float, y: Float, deformation: Float) {
+        strain = deformation.coerceIn(0f, .2f)
+        reflectionMatrix.setTranslate(rect.width() * .08f * x.coerceIn(-1f, 1f),
+            rect.height() * .14f * y.coerceIn(-1f, 1f))
+        light.shader?.setLocalMatrix(reflectionMatrix)
+        reflected.shader?.setLocalMatrix(reflectionMatrix)
+        invalidateSelf()
     }
 
     fun setNightFraction(fraction: Float) {
@@ -64,6 +84,7 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     }
 
     override fun setAlpha(alpha: Int) {
+        drawableAlpha = alpha.coerceIn(0, 255)
         light.alpha = alpha
         reflected.alpha = alpha
         invalidateSelf()
@@ -73,6 +94,7 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         light.colorFilter = colorFilter
         reflected.colorFilter = colorFilter
         contour.colorFilter = colorFilter
+        halo.colorFilter = colorFilter
         invalidateSelf()
     }
 

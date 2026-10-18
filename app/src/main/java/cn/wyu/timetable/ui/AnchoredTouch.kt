@@ -32,6 +32,7 @@ internal class AnchoredTouch private constructor(
 ) : View.OnTouchListener, View.OnAttachStateChangeListener {
     private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
     private val glow = TouchGlow(view, cornerDp)
+    private val motion = onMotion?.let { GlassMaterial.MotionEnergy(it) }
     private var pressing = false
     private var dragged = false
     private var held = false
@@ -103,7 +104,7 @@ internal class AnchoredTouch private constructor(
                     1000f / dt / view.resources.displayMetrics.density
                 if (event.eventTime - motionAt >= 48L) {
                     motionAt = event.eventTime
-                    onMotion?.invoke(speed)
+                    motion?.setSpeed(speed)
                 }
                 lastX = event.rawX
                 lastY = event.rawY
@@ -135,7 +136,7 @@ internal class AnchoredTouch private constructor(
             pull.release()
             glow.hide()
         }
-        onMotion?.invoke(0f)
+        if (reset) motion?.reset() else motion?.release()
     }
 
     override fun onViewAttachedToWindow(v: View) {

@@ -77,6 +77,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private var lastMotionAt = 0L
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val glow = TouchGlow(surface, 24)
+    private val opticalMotion = GlassMaterial.MotionEnergy(::applyMotion)
     private var feedback = GlassMaterial.PullFrame()
     private val pull = GlassMaterial.dockPull(surface) { frame ->
         feedback = frame
@@ -160,7 +161,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 if (event.eventTime - lastMotionAt >= 48L) {
                     val speed = kotlin.math.hypot(event.rawX - lastX, event.rawY - lastY) *
                         1000f / dt / resources.displayMetrics.density
-                    applyMotion(speed)
+                    opticalMotion.setSpeed(speed)
                     lastMotionAt = event.eventTime
                 }
                 lastX = event.rawX; lastY = event.rawY
@@ -211,7 +212,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private fun finishInteraction(reset: Boolean = false) {
         pressing = false
         if (reset) { pull.reset(); glow.reset() } else { pull.release(); glow.hide() }
-        applyMotion()
+        if (reset) opticalMotion.reset() else opticalMotion.release()
     }
 
     override fun onAttachedToWindow() {
