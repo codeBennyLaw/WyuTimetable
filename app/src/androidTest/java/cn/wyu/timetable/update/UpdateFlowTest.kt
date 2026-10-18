@@ -481,6 +481,17 @@ class UpdateFlowTest {
         clickCheck()
         clickDialog("模拟有更新")
         await { dialog()?.window?.decorView?.let { text(it, "发现新版本") } != null }
+        main {
+            fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+                (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+            val body = descendants(dialog()!!.window!!.decorView).filterIsInstance<TextView>()
+                .single { it.text.contains("更新内容") }.text as android.text.Spanned
+            val spans = body.getSpans(0, body.length, Any::class.java).map { it.javaClass.simpleName }
+            for (kind in listOf("Heading", "StrongEmphasis", "Code")) {
+                assertTrue("检查更新按钮入口应渲染 $kind", spans.any { it.contains(kind) })
+            }
+            assertTrue(body.getSpans(0, body.length, android.text.style.ClickableSpan::class.java).isNotEmpty())
+        }
     }
 
     private fun clickCheck() = main { text(activity.window.decorView, "检查更新")!!.performClick() }

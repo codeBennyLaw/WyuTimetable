@@ -662,7 +662,14 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                         this[lastIndex] = (last().toInt() + 1).toString()
                     }.joinToString(".")
                     selected = ReleaseUpdates.Check.Available(ReleaseUpdates.Update(
-                        next, "优化界面显示与更新体验。", 0L, 0L, "", java.time.Instant.now()
+                        next, """
+                            ## 更新说明
+
+                            - **更新内容**与更新日志使用相同的 Markdown 排版。
+                            - 支持标题、列表、`行内代码`和可点击链接。
+
+                            [查看项目说明](${ReleaseUpdates.REPOSITORY})
+                        """.trimIndent(), 0L, 0L, "", java.time.Instant.now()
                     ))
                 }, negative = "模拟无更新", onNegative = { selected = ReleaseUpdates.Check.Current },
                 onDismissed = {
