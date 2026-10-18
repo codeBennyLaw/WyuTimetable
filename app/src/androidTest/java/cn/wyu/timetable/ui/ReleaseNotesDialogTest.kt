@@ -103,6 +103,7 @@ class ReleaseNotesDialogTest {
                 val views = descendants(directory.window!!.decorView)
                 assertFalse("目录不创建正文", views.filterIsInstance<TextView>().any { it.text.contains(tail) })
                 assertTrue("目录视图数量与版本数对应", views.size < 90)
+                assertNotNull("目录显示完整发布时间", text(directory.window!!.decorView, ReleaseTime.format(note(10).publishedAt)))
                 scroll = views.filterIsInstance<ScrollView>().single()
                 scroll.scrollTo(0, scroll.getChildAt(0).height)
                 anchor = scroll.scrollY
@@ -113,6 +114,7 @@ class ReleaseNotesDialogTest {
                 val bodyView = descendants(root()).filterIsInstance<TextView>().single { it.text.contains(tail) }
                 assertTrue("超过600字的内容完整保留", bodyView.text.length > 600)
                 assertMarkdown(bodyView)
+                assertNotNull(text(root(), "发布时间：${ReleaseTime.format(note(10).publishedAt)}"))
                 detailScroll = descendants(root()).filterIsInstance<ScrollView>().single()
                 assertEquals("详情打开时停留在顶部清晰区", 0, detailScroll.scrollY)
                 assertTrue("长版本日志可滚动", detailScroll.canScrollVertically(1))
@@ -134,35 +136,47 @@ class ReleaseNotesDialogTest {
         }
     }
 
-    @Test fun loadMoreRequestsOnlyTheNextPageKeepsBoundsAndDeduplicatesOverlappingVersions() {
+    @Test fun openingAutomaticallyLoadsEveryPageKeepsBoundsAndDeduplicatesOverlappingVersions() {
         val pending = mutableListOf<Runnable>()
         val calls = mutableListOf<Int>()
         lateinit var directory: Dialog
         lateinit var original: View
         var height = 0
+        var anchor = 0
+        lateinit var scroll: ScrollView
         main {
             directory = ReleaseNotesDialog.show(activity,
                 ReleaseUpdates.NotesPage((1L..10L).map(::note), 2), Executor { pending += it }) { page ->
                 calls += page
-                ReleaseUpdates.NotesPage(listOf(note(10), note(11)), null)
+                if (page == 2) ReleaseUpdates.NotesPage(listOf(note(10), note(11)), 3)
+                else ReleaseUpdates.NotesPage(listOf(note(11), note(12)), null)
             }
         }
-        await { directory.window!!.decorView.height > 0 }
+        await { descendants(directory.window!!.decorView).filterIsInstance<ScrollView>().single().height > 0 }
         main {
             original = described(directory, "查看 v2.1.0 更新日志")!!
             height = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height
-            click("加载更早版本"); click("加载中…")
-            assertEquals("重复点击不重复请求", 1, pending.size)
+            scroll = descendants(root()).filterIsInstance<ScrollView>().single()
+            scroll.scrollTo(0, scroll.getChildAt(0).height)
+            anchor = scroll.scrollY
+            assertEquals("打开即自动安排加载", 1, pending.size)
+            assertNull(text(root(), "加载更早版本"))
             assertTrue(calls.isEmpty())
         }
         pending.removeAt(0).run()
         await { described(directory, "查看 v2.11.0 更新日志") != null }
+        assertEquals("无需操作就继续加载下一页", 1, pending.size)
+        pending.removeAt(0).run()
+        await { described(directory, "查看 v2.12.0 更新日志") != null }
         main {
-            assertEquals(listOf(2), calls)
+            assertEquals(listOf(2, 3), calls)
+            assertTrue("最后一页后自动停止", pending.isEmpty())
             assertSame(original, described(directory, "查看 v2.1.0 更新日志"))
             assertEquals(1, descendants(root()).count { it.contentDescription == "查看 v2.10.0 更新日志" })
             assertEquals(height, descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height)
-            assertEquals(View.GONE, text(root(), "加载更早版本")!!.visibility)
+            assertEquals("自动追加版本不跳动浏览位置", anchor, scroll.scrollY)
+            assertEquals(View.GONE, text(root(), "重试加载")!!.visibility)
+            assertNotNull(text(root(), "共 12 个版本 · 点选查看更新说明"))
         }
     }
 
@@ -176,20 +190,24 @@ class ReleaseNotesDialogTest {
                 if (attempts++ == 0) error("模拟网络中断")
                 ReleaseUpdates.NotesPage(listOf(note(2)), 3)
             }
-            click("加载更早版本")
         }
         pending.removeAt(0).run()
-        await { text(root(), "重试加载更早版本") != null }
+        await { text(root(), "重试加载")?.visibility == View.VISIBLE }
         main {
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
-            click("重试加载更早版本")
+            click("重试加载"); click("重试加载")
+            assertEquals("重试也不能重复提交请求", 1, pending.size)
         }
         pending.removeAt(0).run()
         await { described(directory, "查看 v2.2.0 更新日志") != null }
-        main { click("加载更早版本"); directory.dismiss() }
+        main { directory.dismiss() }
+        await { dialogs().isEmpty() }
         pending.removeAt(0).run()
         instrumentation.waitForIdleSync()
-        main { assertTrue("后台结果不能重新打开已关闭目录", dialogs().isEmpty()) }
+        main {
+            assertEquals("关闭后不再发送已排队的请求", 2, attempts)
+            assertTrue("后台结果不能重新打开已关闭目录", dialogs().isEmpty())
+        }
     }
 
     @Test fun updatePromptRendersMarkdownBeyond600CharactersAndDownloadsOnlyAfterDismissal() {
@@ -197,7 +215,9 @@ class ReleaseNotesDialogTest {
         var downloads = 0
         main {
             UpdatePrompt.show(activity, ReleaseUpdates.Update("9.9.9", markdown + "\n\n" +
-                "- 更新细节。\n".repeat(150) + tail, 0, 0, "", Instant.now())) { downloads++ }
+                "- 更新细节。\n".repeat(150) + tail, 0, 0, "", note(10).publishedAt)) { downloads++ }
+            val information = descendants(root()).filterIsInstance<TextView>().single { it.text.startsWith("最新版本：") }
+            assertTrue(information.text.contains("发布时间：${ReleaseTime.format(note(10).publishedAt)}"))
             val body = descendants(root()).filterIsInstance<TextView>().single { it.text.contains(tail) }
             assertMarkdown(body)
             assertTrue(body.text.length > 600)

@@ -12,14 +12,11 @@ import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.update.ReleaseUpdates
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {
-    private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
-
     fun show(activity: Activity, first: ReleaseUpdates.NotesPage, io: Executor,
         loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog {
         val content = LinearLayout(activity).apply {
@@ -34,15 +31,17 @@ internal object ReleaseNotesDialog {
         }
         content.addView(status)
         content.addView(rows)
-        val more = Button(activity).apply {
+        val retry = Button(activity).apply {
             Widgets.styleButton(this)
             minHeight = Glass.dp(activity, 48)
-            contentDescription = "加载更早版本"
+            text = "重试加载"
+            visibility = View.GONE
         }
-        content.addView(more, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
+        content.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
         val seen = mutableSetOf<String>()
         var nextPage = first.nextPage
         var busy = false
+        val closed = AtomicBoolean(false)
         var details: Dialog? = null
         lateinit var dialog: Dialog
 
@@ -66,14 +65,13 @@ internal object ReleaseNotesDialog {
                         seen.size == 1 -> " · 最新发布"
                         else -> ""
                     }
-                    text = release.version + badge
+                    text = release.version + badge + " ›"
                     textSize = 15f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(activity.getColor(R.color.on_surface))
                 })
                 row.addView(TextView(activity).apply {
-                    val published = release.publishedAt?.atZone(ZoneId.systemDefault())?.format(dateFormat)
-                    text = listOfNotNull(published, "查看更新详情 ›").joinToString(" · ")
+                    text = ReleaseTime.format(release.publishedAt)
                     textSize = 12f
                     setTextColor(activity.getColor(R.color.on_surface_muted))
                 })
@@ -81,42 +79,51 @@ internal object ReleaseNotesDialog {
                     if (details?.isShowing == true) return@setOnClickListener
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     details = GlassDialog.show(activity, "${release.version} 更新日志",
+                        message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
                         content = ReleaseMarkdown.create(activity, release.notes), positive = "关闭", negative = null)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
             }
             nextPage = page.nextPage
-            status.text = if (seen.isEmpty() && nextPage == null) "暂无更新日志" else "点选版本查看完整更新说明"
+            status.text = when {
+                nextPage != null -> "正在加载全部版本…（已加载 ${seen.size} 个）"
+                seen.isEmpty() -> "暂无更新日志"
+                else -> "共 ${seen.size} 个版本 · 点选查看更新说明"
+            }
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
-            more.text = "加载更早版本"
-            more.visibility = if (nextPage != null) View.VISIBLE else View.GONE
-            more.isEnabled = true
+            retry.visibility = View.GONE
         }
 
-        more.setOnClickListener {
-            val page = nextPage ?: return@setOnClickListener
-            if (busy) return@setOnClickListener
+        fun loadRemaining() {
+            val page = nextPage ?: return
+            if (busy || closed.get()) return
             busy = true
-            more.isEnabled = false
-            more.text = "加载中…"
+            retry.visibility = View.GONE
+            status.text = "正在加载全部版本…（已加载 ${seen.size} 个）"
+            status.setTextColor(activity.getColor(R.color.on_surface_muted))
             io.execute {
+                if (closed.get()) return@execute
                 val result = runCatching { loadPage(page) }
                 activity.runOnUiThread {
                     busy = false
-                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    result.onSuccess(::append).onFailure {
+                    if (closed.get() || !dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    result.onSuccess {
+                        append(it)
+                        loadRemaining()
+                    }.onFailure {
                         status.text = "加载失败，已加载的版本仍可查看"
                         status.setTextColor(activity.getColor(R.color.countdown_next))
-                        more.text = "重试加载更早版本"
-                        more.isEnabled = true
+                        retry.visibility = View.VISIBLE
                     }
                 }
             }
         }
+        retry.setOnClickListener { loadRemaining() }
         append(first)
         dialog = GlassDialog.show(activity, "更新日志", content = content, positive = "关闭", negative = null,
-            fixedHeight = true, onDismissed = { details?.dismiss() })
+            fixedHeight = true, onDismissed = { closed.set(true); details?.dismiss() })
+        loadRemaining()
         return dialog
     }
 }

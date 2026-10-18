@@ -8,6 +8,7 @@ import org.junit.Test
 import java.time.Instant
 
 class ReleaseNotesRepositoryTest {
+    private val pageSize = ReleaseNotesRepository.PAGE_SIZE
     private fun body(count: Int, prefix: String = "v1", draft: Boolean = false) = JSONArray().apply {
         repeat(count) { index -> put(JSONObject().put("id", index + 1).put("tag_name", "$prefix.$index")
             .put("body", "## 更新\n\n- **完整说明**").put("draft", draft)
@@ -18,10 +19,10 @@ class ReleaseNotesRepositoryTest {
         val requests = mutableListOf<Int>()
         val repository = ReleaseNotesRepository({ 0L }) { page, _ ->
             requests += page
-            ReleaseNotesRepository.Response(body(if (page == 1) 10 else 3))
+            ReleaseNotesRepository.Response(body(if (page == 1) pageSize else 3))
         }
         val first = repository.load(1)
-        assertEquals(10, first.notes.size)
+        assertEquals(pageSize, first.notes.size)
         assertEquals(2, first.nextPage)
         assertEquals(listOf(1), requests)
         assertSame(first, repository.load(1))
@@ -35,7 +36,7 @@ class ReleaseNotesRepositoryTest {
         val repository = ReleaseNotesRepository({ time }) { page, etag ->
             requests += page to etag
             if (etag != null) ReleaseNotesRepository.Response(notModified = true)
-            else ReleaseNotesRepository.Response(body(10), "etag-$page")
+            else ReleaseNotesRepository.Response(body(pageSize), "etag-$page")
         }
         val first = repository.load(1)
         repository.load(2)
@@ -50,7 +51,7 @@ class ReleaseNotesRepositoryTest {
         var failures = 1
         val repository = ReleaseNotesRepository({ 0L }) { page, _ ->
             if (page == 2 && failures-- > 0) error("网络暂时不可用")
-            ReleaseNotesRepository.Response(body(if (page == 1) 10 else 1))
+            ReleaseNotesRepository.Response(body(if (page == 1) pageSize else 1))
         }
         val first = repository.load(1)
         assertTrue(runCatching { repository.load(2) }.isFailure)
@@ -63,7 +64,7 @@ class ReleaseNotesRepositoryTest {
         val requests = mutableListOf<Pair<Int, String?>>()
         val repository = ReleaseNotesRepository({ time }) { page, etag ->
             requests += page to etag
-            ReleaseNotesRepository.Response(body(10, if (time == 0L) "v1" else "v2"), "etag-$page-$time")
+            ReleaseNotesRepository.Response(body(pageSize, if (time == 0L) "v1" else "v2"), "etag-$page-$time")
         }
         repository.load(1)
         repository.load(2)
@@ -77,7 +78,7 @@ class ReleaseNotesRepositoryTest {
     @Test fun draftOnlyPagesDoNotHideLaterHistoryAndPublishedDatesAndFullMarkdownSurvive() {
         val markdown = "# 新增\n\n" + "- **长说明**与 `代码`。\n".repeat(300)
         val repository = ReleaseNotesRepository({ 0L }) { page, _ ->
-            val json = if (page == 1) body(10, draft = true) else JSONArray().put(JSONObject()
+            val json = if (page == 1) body(pageSize, draft = true) else JSONArray().put(JSONObject()
                 .put("id", 33).put("tag_name", "").put("name", "v2.3.4")
                 .put("body", markdown).put("published_at", "2026-10-17T10:13:46Z")).toString()
             ReleaseNotesRepository.Response(json)
