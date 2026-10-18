@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Activity
 import android.app.Dialog
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -98,6 +99,10 @@ object AgendaEditDialog {
                         setIs24HourView(true)
                         hour = initial.hour
                         minute = initial.minute
+                        // 初始化完成后再监听；只在实际切换刻度时反馈，滑动惯性也保持逐格轻触感。
+                        setOnTimeChangedListener { view, _, _ ->
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
                         // 首次打开不唤起键盘；仍可点数字直接输入。
                         isFocusableInTouchMode = true
                         requestFocus()
