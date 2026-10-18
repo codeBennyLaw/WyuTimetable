@@ -214,12 +214,13 @@ class ReleaseNotesDialogTest {
         val tail = "新版本日志末尾"
         var downloads = 0
         main {
-            UpdatePrompt.show(activity, ReleaseUpdates.Update("9.9.9", markdown + "\n\n" +
+            UpdatePrompt.show(activity, ReleaseUpdates.Update("9.9.9", "9.9.9 更新说明保留完整开头\n\n" + markdown + "\n\n" +
                 "- 更新细节。\n".repeat(150) + tail, 0, 0, "", note(10).publishedAt)) { downloads++ }
             val information = descendants(root()).filterIsInstance<TextView>().single { it.text.startsWith("最新版本：") }
             assertTrue(information.text.contains("发布时间：${ReleaseTime.format(note(10).publishedAt)}"))
             val body = descendants(root()).filterIsInstance<TextView>().single { it.text.contains(tail) }
             assertMarkdown(body)
+            assertTrue("与历史日志一样保留完整正文开头", body.text.startsWith("9.9.9 更新说明保留完整开头"))
             assertTrue(body.text.length > 600)
             click("下载更新")
             assertEquals("退出动画结束前不启动下载", 0, downloads)
