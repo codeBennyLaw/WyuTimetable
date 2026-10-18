@@ -156,8 +156,8 @@ class AgendaTagPickerTest {
             option("课程", false)!!.performClick()
             assertNotNull(option("日程", true))
             option("日程", true)!!.performClick()
-            option("课程", false)!!.performClick()
-            assertFalse(option("考试", false)!!.isEnabled)
+            option("考试", false)!!.performClick()
+            assertFalse(option("课程", false)!!.isEnabled)
             option("缓考", false)!!.performClick()
             assertFalse(option("已缓考", false)!!.isEnabled)
             assertFalse(option("补考", false)!!.isEnabled)
@@ -182,12 +182,12 @@ class AgendaTagPickerTest {
         main { assertEquals("空结果仍保持弹窗尺寸", originalBounds, pickerBounds()) }
         filter("")
         main {
-            assertNotNull(option("课程", true)); assertNotNull(option("缓考", true))
+            assertNotNull(option("考试", true)); assertNotNull(option("缓考", true))
             assertNotNull(option(unused, true))
             click("完成")
         }
         await { dialogs().size == 1 }
-        main { listOf("课程", "缓考", unused).forEach { assertNotNull(described(root(), "标签 $it")) } }
+        main { listOf("考试", "缓考", unused).forEach { assertNotNull(described(root(), "标签 $it")) } }
     }
 
     @Test fun formTagsOpenThePickerWithoutAnExtraButtonOrRemoveIconsAndEmptyTagsRemainEditable() {
@@ -231,6 +231,121 @@ class AgendaTagPickerTest {
         main { assertNotNull(described(root(), "标签 $unused")) }
         openPicker()
         main { assertNotNull(option(unused, true)) }
+    }
+
+    @Test fun courseAttributesAndExamStatesStayExclusiveAcrossFilteringAndDifferentSelectionOrders() {
+        main { AgendaEditDialog.show(activity, date) {} }
+        openPicker()
+        await { option(unused, false) != null }
+        val courseTags = listOf("免听", "课程", "重修", "调课", "线上", "实验")
+        val examTags = listOf("考试", "缓考", "已缓考", "补考")
+        main {
+            AgendaTags.BUILT_IN.filterNot { it == "日程" }.forEach { assertFalse(option(it, false)!!.isEnabled) }
+            option("日程", true)!!.performClick()
+            option("免听", false)!!.performClick()
+            examTags.forEach {
+                assertFalse(option(it, false)!!.isEnabled)
+                assertTrue(option(it, false)!!.contentDescription?.contains("免听") == true)
+            }
+            courseTags.drop(1).forEach { option(it, false)!!.performClick() }
+            courseTags.forEach { assertTrue(option(it, true)!!.isSelected) }
+            option(unused, false)!!.performClick()
+        }
+        filter("补考")
+        main {
+            assertFalse(option("补考", false)!!.isEnabled)
+            option("补考", false)!!.performClick()
+            assertNotNull(option("补考", false))
+        }
+        filter("")
+        main {
+            courseTags.forEach { option(it, true)!!.performClick() }
+            assertTrue(option("补考", false)!!.isEnabled)
+            option("补考", false)!!.performClick()
+            option("考试", false)!!.performClick()
+            courseTags.forEach { assertFalse(option(it, false)!!.isEnabled) }
+            listOf("日程", "缓考", "已缓考").forEach { assertFalse(option(it, false)!!.isEnabled) }
+            assertTrue(option(unused, true)!!.isEnabled)
+            click("完成")
+        }
+        await { dialogs().size == 1 }
+        main {
+            listOf(unused, "补考", "考试").forEach { assertNotNull(described(root(), "标签 $it")) }
+            courseTags.forEach { assertNull(described(root(), "标签 $it")) }
+        }
+    }
+
+    @Test fun legacyConflictsRemainEditableButCannotBeConfirmedOrSavedUntilRepaired() {
+        val task = seed("旧冲突组合", listOf("课程", "补考", unused))
+        var savedCount = 0
+        main {
+            AgendaEditDialog.show(activity, date, task) { savedCount++ }
+            click("保存")
+            assertEquals(1, dialogs().size)
+            assertNotNull(text(root(), AgendaTags.validationError(task.tags)!!))
+        }
+        assertEquals(task.tags, AppCore.agendaTasks.find(task.id)!!.tags)
+        openPicker()
+        main {
+            assertNotNull(text(root(), AgendaTags.validationError(task.tags)!!))
+            click("完成")
+            assertEquals("旧冲突组合不能直接完成", 2, dialogs().size)
+            assertTrue(option("课程", true)!!.isEnabled)
+            assertTrue(option("补考", true)!!.isEnabled)
+            option("课程", true)!!.performClick()
+            assertNull(text(root(), AgendaTags.validationError(task.tags)!!))
+            click("取消")
+        }
+        await { dialogs().size == 1 }
+        main { assertNotNull(described(root(), "标签 课程")); assertNotNull(described(root(), "标签 补考")) }
+        openPicker()
+        main { option("课程", true)!!.performClick(); click("完成") }
+        await { dialogs().size == 1 }
+        main {
+            assertNull(described(root(), "标签 课程"))
+            assertNull(text(root(), AgendaTags.validationError(task.tags)!!))
+            assertNotNull(described(root(), "标签 补考"))
+            click("保存")
+        }
+        await { savedCount == 1 && dialogs().isEmpty() }
+        assertEquals(listOf("补考", unused), AppCore.agendaTasks.find(task.id)!!.tags)
+    }
+
+    @Test fun reusingBuiltInNamesThroughNewTagCannotBypassExclusionRules() {
+        main { AgendaEditDialog.show(activity, date) {} }
+        openPicker()
+        main {
+            click("新建")
+            descendants(root()).filterIsInstance<EditText>().single { it.hint == "标签名称" }.setText("缓考")
+            click("添加")
+            assertEquals(3, dialogs().size)
+            assertNotNull(text(root(), "不能与「日程」同时选择"))
+            click("取消")
+        }
+        await { dialogs().size == 2 }
+        main {
+            option("日程", true)!!.performClick()
+            option("考试", false)!!.performClick()
+            click("新建")
+            descendants(root()).filterIsInstance<EditText>().single { it.hint == "标签名称" }.setText("调课")
+            click("添加")
+            assertEquals(3, dialogs().size)
+            assertNotNull(text(root(), "不能与「考试」同时选择"))
+            click("取消")
+        }
+        await { dialogs().size == 2 }
+        main {
+            click("新建")
+            descendants(root()).filterIsInstance<EditText>().single { it.hint == "标签名称" }.setText("缓考")
+            click("添加")
+        }
+        await { dialogs().size == 2 && option("缓考", true) != null }
+        main {
+            assertNotNull(option("考试", true))
+            assertFalse(option("课程", false)!!.isEnabled)
+            assertFalse(option("补考", false)!!.isEnabled)
+            assertFalse(library().contains("缓考"))
+        }
     }
 
     @Test fun fixedTagPickerSupportsBothThemesAndLargeText() {

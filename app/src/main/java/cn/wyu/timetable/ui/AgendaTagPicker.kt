@@ -37,9 +37,13 @@ internal object AgendaTagPicker {
             hint = "搜索标签"; contentDescription = "搜索标签"
         }
         content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 10) })
-        content.addView(text("锁定项与已选标签互斥；长按自建标签删除。").apply {
+        content.addView(text("锁定项与已选标签互斥；自建标签不限，长按删除。").apply {
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         })
+        val selectionError = text("", color = R.color.countdown_next).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }.also(content::addView)
         val groups = column().also(content::addView)
         var picker: Dialog? = null
         var adding: Dialog? = null
@@ -123,6 +127,9 @@ internal object AgendaTagPicker {
 
         render = {
             summary.text = "已选 ${pendingTags.size} 个 · 点选标签切换选择"
+            val conflict = AgendaTags.validationError(pendingTags)
+            selectionError.text = conflict.orEmpty()
+            selectionError.visibility = if (conflict == null) View.GONE else View.VISIBLE
             val query = search.text.toString().trim()
             val filtered = tags.filter { it.contains(query, ignoreCase = true) }
             val defaults = filtered.filter { it in AgendaTags.BUILT_IN }
@@ -213,7 +220,16 @@ internal object AgendaTagPicker {
         summary.requestFocus()
         picker = GlassDialog.show(activity, "选择标签", content = content,
             neutral = "新建", neutralColor = R.color.accent, dismissOnNeutral = false, onNeutral = { createTag() },
-            negative = "取消", positive = "完成", onPositive = { onSelected(pendingTags.toList()) },
+            negative = "取消", positive = "完成", dismissOnPositive = false, onPositive = {
+                if (AgendaTags.validationError(pendingTags) == null) {
+                    onSelected(pendingTags.toList())
+                    picker?.let(GlassDialog::dismiss)
+                } else {
+                    render()
+                    selectionError.requestRectangleOnScreen(android.graphics.Rect(0, 0,
+                        selectionError.width, selectionError.height))
+                }
+            },
             dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .56f, fixedHeight = true)
         render(); reload()
     }

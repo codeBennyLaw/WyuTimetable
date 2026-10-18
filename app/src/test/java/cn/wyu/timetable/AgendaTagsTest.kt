@@ -59,6 +59,7 @@ class AgendaTagsTest {
 
     @Test fun customTagsAndCompatibleBuiltInsCanAlwaysBeSelectedTogether() {
         val selection = listOf("课程", "重修", "免听", "线上", "实验", "自建甲")
+        assertNull(AgendaTags.validationError(selection))
         assertNull(AgendaTags.unavailableReason("自建乙", selection))
         assertEquals(selection + "自建乙", AgendaTags.toggle(selection, "自建乙"))
         assertEquals(selection.dropLast(1), AgendaTags.toggle(selection, "自建甲"))
@@ -78,5 +79,66 @@ class AgendaTagsTest {
         assertEquals(library.distinct(), library)
         AgendaTags.BUILT_IN.forEach { assertFalse(AgendaTags.canDelete(it, emptyMap(), emptyList())) }
         assertTrue(AgendaTags.BUILT_IN.containsAll(listOf("课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")))
+    }
+
+    @Test fun genericScheduleCannotMixWithAnyOtherBuiltInInEitherOrder() {
+        for (tag in AgendaTags.BUILT_IN.filterNot { it == "日程" }) {
+            for ((selected, next) in listOf("日程" to tag, tag to "日程")) {
+                assertNotNull("$selected / $next", AgendaTags.unavailableReason(next, listOf(selected)))
+                assertEquals(listOf(selected), AgendaTags.toggle(listOf(selected), next))
+                assertNotNull(AgendaTags.validationError(listOf(selected, next)))
+            }
+        }
+        assertNull(AgendaTags.validationError(listOf("日程", "课程设计", "复习")))
+    }
+
+    @Test fun courseAttributesAndExamStatesRejectEachOtherRegardlessOfWhichWasSelectedFirst() {
+        val courses = listOf("课程", "调课", "重修", "免听", "线上", "实验")
+        val exams = listOf("考试", "缓考", "已缓考", "补考")
+        for (course in courses) for (exam in exams) {
+            for ((selected, next) in listOf(course to exam, exam to course)) {
+                assertNotNull("$selected / $next", AgendaTags.unavailableReason(next, listOf(selected, "自建")))
+                assertEquals(listOf(selected, "自建"), AgendaTags.toggle(listOf(selected, "自建"), next))
+                assertNotNull(AgendaTags.validationError(listOf(selected, next)))
+            }
+        }
+        assertNull(AgendaTags.validationError(courses + listOf("自建甲", "自建乙")))
+    }
+
+    @Test fun examCanCarryOneStateAndRemovingItUnlocksTheOtherStates() {
+        val states = listOf("缓考", "已缓考", "补考")
+        for (state in states) {
+            val selected = listOf("考试", state, "复习")
+            assertNull(AgendaTags.validationError(selected))
+            for (other in states.filterNot { it == state }) {
+                assertNotNull(AgendaTags.unavailableReason(other, selected))
+                assertEquals(selected, AgendaTags.toggle(selected, other))
+                val removed = AgendaTags.toggle(selected, state)
+                assertEquals(listOf("考试", "复习"), removed)
+                assertNull(AgendaTags.unavailableReason(other, removed))
+                assertNull(AgendaTags.validationError(AgendaTags.toggle(removed, other)))
+            }
+        }
+    }
+
+    @Test fun legacyConflictsMustBeFixedBeforeConfirmationButRemainVisibleAndRemovable() {
+        val legacy = listOf("日程", "课程", "考试", "缓考", "已缓考", "自建")
+        val task = ManualAgenda(1, "旧日程", "2026-10-13", "09:00", "10:00", tags = legacy)
+        assertEquals(legacy, AgendaTags.initialSelection(task))
+        assertEquals(legacy, cn.wyu.timetable.data.AgendaEvent.from(task)!!.labels)
+        assertNotNull(AgendaTags.validationError(legacy))
+        legacy.forEach { assertNull(AgendaTags.unavailableReason(it, legacy)) }
+        val fixed = listOf("日程", "课程", "已缓考").fold(legacy) { tags, remove -> AgendaTags.toggle(tags, remove) }
+        assertEquals(listOf("考试", "缓考", "自建"), fixed)
+        assertNull(AgendaTags.validationError(fixed))
+    }
+
+    @Test fun emptySelectionsStandaloneAttributesAndCustomNamesRemainValid() {
+        listOf(emptyList(), listOf("缓考"), listOf("重修", "免听"),
+            listOf("课程设计", "期末考试复习"), listOf("考试", "考试", "补考", "复习", "复习"))
+            .forEach { assertNull(AgendaTags.validationError(it)) }
+        assertNull(AgendaTags.unavailableReason("考试", listOf("课程设计")))
+        assertNull(AgendaTags.unavailableReason("课程", listOf("期末考试复习")))
+        assertEquals(listOf("补考"), AgendaTags.toggle(emptyList(), "补考"))
     }
 }

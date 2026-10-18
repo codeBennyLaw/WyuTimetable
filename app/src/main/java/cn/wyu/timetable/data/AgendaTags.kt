@@ -4,12 +4,33 @@ package cn.wyu.timetable.data
 internal object AgendaTags {
     const val DEFAULT = "日程"
     val BUILT_IN = listOf(DEFAULT, "课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")
-    private val exclusiveGroups = listOf(setOf(DEFAULT, "课程", "考试"), setOf("缓考", "已缓考", "补考"))
+    private val courseTags = setOf("课程", "调课", "重修", "免听", "线上", "实验")
+    private val examStates = setOf("缓考", "已缓考", "补考")
+    private val examTags = examStates + "考试"
+
+    private fun exclusive(first: String, second: String): Boolean {
+        if (first == second || first !in BUILT_IN || second !in BUILT_IN) return false
+        // “日程”是通用类型；课程属性与考试状态分属不同类别。
+        // 考试可搭配一种考试状态，课程内部属性可组合，自建标签不参与互斥。
+        return first == DEFAULT || second == DEFAULT ||
+            first in courseTags && second in examTags || first in examTags && second in courseTags ||
+            first in examStates && second in examStates
+    }
 
     fun unavailableReason(tag: String, selected: List<String>): String? {
         if (tag in selected) return null // 已保存的旧组合仍可逐项取消，不悄悄丢失标签。
-        val group = exclusiveGroups.firstOrNull { tag in it } ?: return null
-        return selected.firstOrNull { it in group }?.let { "不能与「$it」同时选择" }
+        return selected.firstOrNull { exclusive(tag, it) }?.let { "不能与「$it」同时选择" }
+    }
+
+    /** 与禁选使用同一规则；旧数据保持可见、可取消，但不能直接确认冲突组合。 */
+    fun validationError(selected: List<String>): String? {
+        val builtIns = selected.filter { it in BUILT_IN }.distinct()
+        for (index in builtIns.indices) for (other in index + 1 until builtIns.size) {
+            val first = builtIns[index]
+            val second = builtIns[other]
+            if (exclusive(first, second)) return "「$first」与「$second」不能同时选择，请取消其中一个"
+        }
+        return null
     }
 
     fun toggle(selected: List<String>, tag: String): List<String> = when {
