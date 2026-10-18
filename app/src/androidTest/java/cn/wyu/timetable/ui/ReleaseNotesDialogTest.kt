@@ -1,0 +1,268 @@
+package cn.wyu.timetable.ui
+
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.ClickableSpan
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.update.ReleaseUpdates
+import io.noties.markwon.image.AsyncDrawableSpan
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.lang.ref.WeakReference
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.Executor
+
+@RunWith(AndroidJUnit4::class)
+class ReleaseNotesDialogTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private val context get() = instrumentation.targetContext
+    private val saved = mutableMapOf<String, String>()
+    private val markdown = """
+        ## 新增功能
+
+        - **粗体功能**与 *斜体说明*，支持 `HH:mm`。
+        - [查看说明](https://example.com/help)
+
+        > 引用说明
+
+        1. 第一步
+        2. 第二步
+
+        - [x] 已完成
+        - [ ] 待完成
+
+        ~~旧方式~~
+
+        | 功能 | 状态 |
+        | --- | --- |
+        | 分钟 | 支持 |
+
+        ```text
+        示例代码
+        ```
+    """.trimIndent()
+
+    @Before fun setUp() {
+        main {
+            listOf("themeMode", "appFontPercent", "examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+            }
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+    }
+
+    @After fun tearDown() = main {
+        dialogs().forEach { it.dismiss() }
+        saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        activity.finish()
+        AgendaPage.discardPrewarm()
+    }
+
+    private fun note(id: Long, notes: String = markdown) = ReleaseUpdates.ReleaseNote("v2.$id.0", notes, id,
+        Instant.parse("2026-10-17T10:13:46Z"))
+
+    @Test fun versionDirectoryDefersBodiesAndDetailKeepsAllMarkdownAndTheParentsScrollPosition() {
+        val tail = "最后一条完整说明"
+        val body = markdown + "\n\n" + "- 完整日志内容。\n".repeat(180) + "\n$tail"
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            lateinit var directory: Dialog
+            lateinit var scroll: ScrollView
+            lateinit var detailScroll: ScrollView
+            var anchor = 0
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                directory = ReleaseNotesDialog.show(activity,
+                    ReleaseUpdates.NotesPage((1L..10L).map { note(it, body) }, null), Executor { it.run() })
+            }
+            await { directory.window!!.decorView.height > 0 }
+            main {
+                val views = descendants(directory.window!!.decorView)
+                assertFalse("目录不创建正文", views.filterIsInstance<TextView>().any { it.text.contains(tail) })
+                assertTrue("目录视图数量与版本数对应", views.size < 90)
+                scroll = views.filterIsInstance<ScrollView>().single()
+                scroll.scrollTo(0, scroll.getChildAt(0).height)
+                anchor = scroll.scrollY
+                described(directory, "查看 v2.10.0 更新日志")!!.performClick()
+            }
+            await { dialogs().size == 2 && descendants(root()).filterIsInstance<ScrollView>().single().height > 0 }
+            main {
+                val bodyView = descendants(root()).filterIsInstance<TextView>().single { it.text.contains(tail) }
+                assertTrue("超过600字的内容完整保留", bodyView.text.length > 600)
+                assertMarkdown(bodyView)
+                detailScroll = descendants(root()).filterIsInstance<ScrollView>().single()
+                assertEquals("详情打开时停留在顶部清晰区", 0, detailScroll.scrollY)
+                assertTrue("长版本日志可滚动", detailScroll.canScrollVertically(1))
+            }
+            capture("release-detail-top-$mode-$font")
+            main {
+                detailScroll.scrollTo(0, detailScroll.getChildAt(0).height)
+                assertTrue(detailScroll.canScrollVertically(-1))
+            }
+            capture("release-detail-$mode-$font")
+            main { click("关闭") }
+            await { dialogs().size == 1 }
+            main {
+                assertTrue(directory.isShowing)
+                assertEquals("返回版本目录保留滚动位置", anchor, scroll.scrollY)
+            }
+            capture("release-directory-$mode-$font")
+            main { directory.dismiss() }
+        }
+    }
+
+    @Test fun loadMoreRequestsOnlyTheNextPageKeepsBoundsAndDeduplicatesOverlappingVersions() {
+        val pending = mutableListOf<Runnable>()
+        val calls = mutableListOf<Int>()
+        lateinit var directory: Dialog
+        lateinit var original: View
+        var height = 0
+        main {
+            directory = ReleaseNotesDialog.show(activity,
+                ReleaseUpdates.NotesPage((1L..10L).map(::note), 2), Executor { pending += it }) { page ->
+                calls += page
+                ReleaseUpdates.NotesPage(listOf(note(10), note(11)), null)
+            }
+        }
+        await { directory.window!!.decorView.height > 0 }
+        main {
+            original = described(directory, "查看 v2.1.0 更新日志")!!
+            height = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height
+            click("加载更早版本"); click("加载中…")
+            assertEquals("重复点击不重复请求", 1, pending.size)
+            assertTrue(calls.isEmpty())
+        }
+        pending.removeAt(0).run()
+        await { described(directory, "查看 v2.11.0 更新日志") != null }
+        main {
+            assertEquals(listOf(2), calls)
+            assertSame(original, described(directory, "查看 v2.1.0 更新日志"))
+            assertEquals(1, descendants(root()).count { it.contentDescription == "查看 v2.10.0 更新日志" })
+            assertEquals(height, descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height)
+            assertEquals(View.GONE, text(root(), "加载更早版本")!!.visibility)
+        }
+    }
+
+    @Test fun failedPageCanBeRetriedAndClosingWhileLoadingCannotReopenTheDirectory() {
+        val pending = mutableListOf<Runnable>()
+        var attempts = 0
+        lateinit var directory: Dialog
+        main {
+            directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(listOf(note(1)), 2),
+                Executor { pending += it }) {
+                if (attempts++ == 0) error("模拟网络中断")
+                ReleaseUpdates.NotesPage(listOf(note(2)), 3)
+            }
+            click("加载更早版本")
+        }
+        pending.removeAt(0).run()
+        await { text(root(), "重试加载更早版本") != null }
+        main {
+            assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
+            click("重试加载更早版本")
+        }
+        pending.removeAt(0).run()
+        await { described(directory, "查看 v2.2.0 更新日志") != null }
+        main { click("加载更早版本"); directory.dismiss() }
+        pending.removeAt(0).run()
+        instrumentation.waitForIdleSync()
+        main { assertTrue("后台结果不能重新打开已关闭目录", dialogs().isEmpty()) }
+    }
+
+    @Test fun updatePromptRendersMarkdownBeyond600CharactersAndDownloadsOnlyAfterDismissal() {
+        val tail = "新版本日志末尾"
+        var downloads = 0
+        main {
+            UpdatePrompt.show(activity, ReleaseUpdates.Update("9.9.9", markdown + "\n\n" +
+                "- 更新细节。\n".repeat(150) + tail, 0, 0, "", Instant.now())) { downloads++ }
+            val body = descendants(root()).filterIsInstance<TextView>().single { it.text.contains(tail) }
+            assertMarkdown(body)
+            assertTrue(body.text.length > 600)
+            click("下载更新")
+            assertEquals("退出动画结束前不启动下载", 0, downloads)
+        }
+        await { downloads == 1 && dialogs().isEmpty() }
+    }
+
+    @Test fun markdownImagesLoadAsNativeDrawablesWithoutAWebView() {
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.CYAN) }
+        val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        bitmap.recycle()
+        val encoded = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        lateinit var body: TextView
+        main {
+            body = ReleaseMarkdown.create(activity, "## 图片\n\n![图示](data:image/png;base64,$encoded)")
+            GlassDialog.show(activity, "图片日志", content = body, positive = "关闭", negative = null)
+        }
+        await {
+            (body.text as Spanned).getSpans(0, body.text.length, AsyncDrawableSpan::class.java)
+                .singleOrNull()?.drawable?.hasResult() == true
+        }
+        main { assertTrue(descendants(root()).none { it is android.webkit.WebView }) }
+    }
+
+    private fun assertMarkdown(view: TextView) {
+        val text = view.text as Spanned
+        val names = text.getSpans(0, text.length, Any::class.java).map { it.javaClass.simpleName }
+        assertFalse(text.contains("**粗体功能**"))
+        assertFalse(text.contains("## 新增功能"))
+        for (kind in listOf("Heading", "StrongEmphasis", "Emphasis", "Code", "TaskList", "Strikethrough", "Table")) {
+            assertTrue("应渲染 $kind: $names", names.any { it.contains(kind) })
+        }
+        assertTrue("说明链接可以点击", text.getSpans(0, text.length, ClickableSpan::class.java).isNotEmpty())
+    }
+
+    private fun capture(name: String) {
+        await { root().hasWindowFocus() &&
+            (descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f }
+        Thread.sleep(100)
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+    private fun root() = dialogs().last().window!!.decorView
+    private fun text(root: View, value: String) = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
+    private fun click(value: String) { text(root(), value)!!.performClick() }
+    private fun described(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).firstOrNull { it.contentDescription == value }
+    private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
+        (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
+    private fun dialogs(): List<Dialog> {
+        @Suppress("UNCHECKED_CAST") val refs = GlassDialog::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }
+            .get(GlassDialog) as List<WeakReference<Dialog>>
+        return refs.mapNotNull { it.get()?.takeIf(Dialog::isShowing) }
+    }
+    private fun await(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 8_000
+        while (SystemClock.uptimeMillis() < until) {
+            var ready = false
+            main { ready = condition() }
+            if (ready) return
+            Thread.sleep(30)
+        }
+        fail("等待更新日志操作完成超时")
+    }
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+}
