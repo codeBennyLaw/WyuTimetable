@@ -711,7 +711,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 releaseNotesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 val releases = result.getOrNull()
-                if (releases == null || releases.isEmpty()) {
+                if (releases == null || (releases.notes.isEmpty() && releases.nextPage == null)) {
                     GlassDialog.show(
                         context as android.app.Activity, "更新日志",
                         message = if (releases == null) "暂时无法获取更新日志" else "暂无更新日志",
@@ -719,31 +719,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                     )
                     return@post
                 }
-                val content = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    releases.forEachIndexed { index, release ->
-                        addView(TextView(context).apply {
-                            text = release.version
-                            textSize = 15f
-                            setTypeface(typeface, Typeface.BOLD)
-                            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-                        })
-                        addView(TextView(context).apply {
-                            text = release.notes.trim().ifBlank { "暂无文字说明" }
-                            textSize = 14f
-                            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-                        }, LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            topMargin = Glass.dp(context, 5)
-                            if (index != releases.lastIndex) bottomMargin = Glass.dp(context, 18)
-                        })
-                    }
-                }
-                GlassDialog.show(
-                    context as android.app.Activity, "更新日志",
-                    content = content, positive = "关闭", negative = null
-                )
+                ReleaseNotesDialog.show(context as android.app.Activity, releases, releaseIo)
             }
         }
     }

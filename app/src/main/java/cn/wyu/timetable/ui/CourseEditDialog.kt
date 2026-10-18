@@ -30,12 +30,12 @@ object CourseEditDialog {
         onSaved: () -> Unit): Dialog {
         if (existing == null) return editor(activity, semester, null, presetDay, presetPeriod,
             defaultWeek, displayedDate, onSaved)
-        val form = form(activity)
-        listOf("课程信息" to existing.name, "教师" to existing.teacher, "地点" to existing.location,
-            "课序号" to sequence(existing), "课程大类" to existing.courseType,
-            "考核方式" to existing.assessmentMethod).forEach { (caption, value) ->
-            label(activity, form, caption)
-            form.addView(TextView(activity).apply {
+        val form = form(activity).apply {
+            minimumWidth = (activity.resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(activity, 40)
+        }
+        fun field(parent: LinearLayout, caption: String, value: String) {
+            label(activity, parent, caption)
+            parent.addView(TextView(activity).apply {
                 text = value.ifBlank { "—" }; textSize = 15f
                 contentDescription = caption
                 setTextColor(activity.getColor(R.color.on_surface))
@@ -43,11 +43,26 @@ object CourseEditDialog {
                 setBackgroundResource(R.drawable.glass_field)
             })
         }
+        fun pair(first: Pair<String, String>, second: Pair<String, String>) {
+            val row = LinearLayout(activity).apply { isBaselineAligned = false }
+            listOf(first, second).forEachIndexed { index, (caption, value) ->
+                row.addView(form(activity).apply { field(this, caption, value) },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        if (index == 1) marginStart = Glass.dp(activity, 12)
+                    })
+            }
+            form.addView(row)
+        }
+        field(form, "课程信息", existing.name)
+        pair("教师" to existing.teacher, "地点" to existing.location)
+        pair("课序号" to sequence(existing), "课程大类" to existing.courseType)
+        field(form, "考核方式", existing.assessmentMethod)
         var detail: Dialog? = null
         var editing: Dialog? = null
         var confirmation: Dialog? = null
         var deleting = false
-        detail = GlassDialog.show(activity, title = "课程", content = form, negative = null,
+        // 固定六项详情按内容展开；只在长字段或极小屏幕确实放不下时滚动兜底。
+        detail = GlassDialog.show(activity, title = "课程", content = form, negative = null, maxHeightRatio = .82f,
             positive = "编辑", dismissOnPositive = false, onPositive = {
                 if (!deleting && editing?.isShowing != true) {
                     editing = editor(activity, semester, existing, presetDay, presetPeriod,
@@ -168,6 +183,7 @@ object CourseEditDialog {
         var saving = false
         var dialog: Dialog? = null
         dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
+            scrollFromStart = true,
             positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
             dismissOnPositive = false, onPositive = {
                 if (!saving) {

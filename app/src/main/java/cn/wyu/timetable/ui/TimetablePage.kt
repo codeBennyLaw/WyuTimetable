@@ -24,7 +24,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.CourseColorSlots
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.data.AgendaHeaderMarkers
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
@@ -138,7 +141,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 previousDates = previousDates,
                 currentDates = currentDates, nextDates = nextDates,
                 currentWeek = current, firstDate = if (requestedWeek == current) today else dates.firstOrNull(),
-                examDates = AppCore.exams.forSemester(requestedSemester).map { it.date }.toSet()
+                agendaMarkers = AgendaHeaderMarkers.labels(
+                    AppCore.exams.forSemester(requestedSemester).mapNotNull { AgendaEvent.from(it) } +
+                        AppCore.agendaTasks.all().mapNotNull { AgendaEvent.from(it) }
+                )
             )
         }
     }
@@ -162,6 +168,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val themePalette = ThemePalette(context)
     private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
     private var currentTeachingWeek: Int? = null
+    /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
+    private val colorSlotsBySemester = mutableMapOf<String, Map<String, Int>>()
     private var headerDates = arrayOf<Map<Int, String>>(emptyMap(), emptyMap(), emptyMap())
     private val headerSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var headerDownX = 0f
@@ -197,7 +205,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val nextDates: Map<Int, String>,
         val currentWeek: Int?,
         val firstDate: LocalDate?,
-        val examDates: Set<String>
+        val agendaMarkers: Map<String, List<String>>
     )
 
     // 背景由 Activity 统一绘制，页面保持透明。
@@ -633,15 +641,27 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
-        pager.currentGrid.setCourses(snapshot.current, animateConflict = animateConflict, colorScope = semester)
-        pager.previousGrid.setCourses(snapshot.previous, colorScope = semester)
-        pager.nextGrid.setCourses(snapshot.next, colorScope = semester)
+        val sharedColorSlots = CourseColorSlots.assign(
+            (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
+            CourseColorSlots.DEFAULT_PALETTE_SIZE,
+            colorSlotsBySemester[semester].orEmpty()
+        )
+        colorSlotsBySemester[semester] = sharedColorSlots
+        pager.currentGrid.setCourses(
+            snapshot.current, animateConflict = animateConflict, colorScope = semester,
+            sharedColorSlots = sharedColorSlots
+        )
+        pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
+            sharedColorSlots = sharedColorSlots)
+        pager.nextGrid.setCourses(snapshot.next, colorScope = semester,
+            sharedColorSlots = sharedColorSlots)
         pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
         currentTeachingWeek = snapshot.currentWeek
         headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
+        val agendaMarkers = AgendaBadge.markers(context, snapshot.agendaMarkers)
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
-            header.setExamDates(snapshot.examDates)
+            header.setAgendaMarkers(agendaMarkers)
         }
         pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
         weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
@@ -848,6 +868,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
                     weekdayHeaders[headerIndex].setWeekDates(dates)
+                    weekdayHeaders[headerIndex].setAgendaMarkers(AgendaBadge.markers(context, snapshot.agendaMarkers))
                     weekdayHeaders[headerIndex].visibility = View.VISIBLE
                     val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
                     pager.setNeighbourTodayHighlight(today.dayOfWeek.value, delta)

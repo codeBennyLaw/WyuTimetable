@@ -5,6 +5,7 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -48,6 +49,7 @@ class CourseEditDialogTest {
         original = insert(1); sibling = insert(2)
         AppCore.courses.saveWeekDates(semester, 1, (1..7).map { it to date.plusDays((it - 1).toLong()).toString() })
         main {
+            listOf("themeMode", "appFontPercent").forEach { preferences[it] = AppCore.prefs.getString(it) }
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 preferences[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -92,6 +94,68 @@ class CourseEditDialogTest {
         await { dialogs().size == 1 }
         assertEquals(original, AppCore.courses.find(original.id))
         main { assertNotNull(text(detail, "课程测试")) }
+    }
+
+    @Test fun fixedCourseDetailsFitWithoutScrollingAtNormalAndLargeFontSizes() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 130, "dark" to 150)) {
+            lateinit var dialog: Dialog
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                dialog = CourseEditDialog.create(activity, semester, original) {}
+            }
+            await {
+                val views = descendants(dialog.window!!.decorView)
+                views.filterIsInstance<ScrollView>().single().height > 0 &&
+                    (views.filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f
+            }
+            // 实时玻璃持续刷新，不等待消息队列空闲；以上布局和入场条件已经就绪。
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            java.io.File(context.getExternalFilesDir(null), "course-fixed-$mode-$font.png").outputStream().use {
+                screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+            screenshot.recycle()
+            main {
+                val root = dialog.window!!.decorView
+                val scroll = descendants(root).filterIsInstance<ScrollView>().single()
+                assertFalse("$mode/$font 固定六项详情应一次显示完整", scroll.canScrollVertically(1))
+                assertFalse(scroll.canScrollVertically(-1))
+                assertEquals("$mode/$font 没有溢出时禁止拉伸", View.OVER_SCROLL_NEVER, scroll.overScrollMode)
+                val last = described(root, "考核方式")!!
+                val item = IntArray(2).also(last::getLocationOnScreen)
+                val viewport = IntArray(2).also(scroll::getLocationOnScreen)
+                assertTrue("$mode/$font 最后一项完整位于清晰正文内: ${item[1] + last.height} / " +
+                    "${viewport[1] + scroll.height - scroll.paddingBottom}", item[1] + last.height <=
+                    viewport[1] + scroll.height - scroll.paddingBottom + Glass.dp(activity, 1))
+                val button = text(root, "编辑")!!
+                assertTrue(button.isShown && button.height > 0)
+                scroll.scrollTo(0, 10_000)
+                assertEquals(0, scroll.scrollY)
+            }
+            main { dialog.dismiss() }
+        }
+    }
+
+    @Test fun exceptionallyLongCourseDetailsRemainReadableAndKeepTheirActionsVisible() {
+        lateinit var dialog: Dialog
+        main {
+            dialog = CourseEditDialog.create(activity, semester, original.copy(name = "很长的课程信息。".repeat(300))) {}
+        }
+        await { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().height > 0 }
+        main {
+            val root = dialog.window!!.decorView
+            val scroll = descendants(root).filterIsInstance<ScrollView>().single()
+            assertTrue("实际超出屏幕时仍可查看全部信息", scroll.canScrollVertically(1))
+            assertEquals(View.OVER_SCROLL_IF_CONTENT_SCROLLS, scroll.overScrollMode)
+            scroll.scrollTo(0, scroll.getChildAt(0).height)
+            val last = described(root, "考核方式")!!
+            val position = IntArray(2).also(last::getLocationOnScreen)
+            val button = text(root, "编辑")!!
+            val actionPosition = IntArray(2).also(button::getLocationOnScreen)
+            assertTrue("最后一项可滑到按钮上方", position[1] + last.height <= actionPosition[1])
+            assertTrue(button.isShown && button.height > 0)
+        }
     }
 
     @Test fun savingUsesTheCalendarAndUpdatesSharedFieldsWithoutMovingOtherLessons() {

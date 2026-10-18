@@ -27,6 +27,26 @@ class CourseColorSlotsTest {
         assertEquals(switched, CourseColorSlots.assign(listOf("课程1"), 12, switched))
     }
 
+    @Test fun slidingWeekWindowsKeepColorsWhenAWeekIsRebuiltFromAnotherPage() {
+        val semesterSlots = CourseColorSlots.assign(
+            listOf("本周课程", "上周课程", "下周课程"),
+            CourseColorSlots.DEFAULT_PALETTE_SIZE
+        )
+        val nextWindow = CourseColorSlots.assign(
+            listOf("本周课程", "下周课程", "再下一周课程"),
+            CourseColorSlots.DEFAULT_PALETTE_SIZE,
+            semesterSlots
+        )
+        val returnedWindow = CourseColorSlots.assign(
+            listOf("上周课程", "本周课程", "下周课程"),
+            CourseColorSlots.DEFAULT_PALETTE_SIZE,
+            nextWindow
+        )
+        listOf("上周课程", "本周课程", "下周课程").forEach { name ->
+            assertEquals("同一学期换周后应保留课程颜色", semesterSlots.getValue(name), returnedWindow.getValue(name))
+        }
+    }
+
     @Test fun hashCollisionsAndInputOrderDoNotProduceDuplicateColors() {
         assertEquals("Aa".hashCode(), "BB".hashCode())
         val names = listOf("Aa", "BB", "课程")

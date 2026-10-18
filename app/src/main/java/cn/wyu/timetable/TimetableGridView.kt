@@ -15,6 +15,7 @@ import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
+import cn.wyu.timetable.ui.AgendaBadge
 
 /** 一周课表网格，每两节课组成一张课程卡片。 */
 class TimetableGridView(context: Context) : View(context) {
@@ -60,7 +61,7 @@ class TimetableGridView(context: Context) : View(context) {
     private val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = sp(11f)
     }
-    private val examMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val agendaMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val switchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -93,7 +94,8 @@ class TimetableGridView(context: Context) : View(context) {
     private val flipCamera = Camera().apply { setLocation(0f, 0f, -8f * density) }
     private val flipMatrix = Matrix()
     private var weekDates: Map<Int, String> = emptyMap()
-    private var examDates: Set<String> = emptySet()
+    private var agendaMarkers: Map<String, List<AgendaBadge.Tone>> = emptyMap()
+    private var agendaMarkerColors: Map<String, List<Int>> = emptyMap()
     var showWeekHeader = true
         set(value) {
             if (field == value) return
@@ -161,7 +163,7 @@ class TimetableGridView(context: Context) : View(context) {
         slotTimePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
         headerPaint.color = ContextCompat.getColor(context, R.color.accent)
         datePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
-        examMarkerPaint.color = ContextCompat.getColor(context, R.color.countdown_live)
+        updateAgendaMarkerColors(context::getColor)
         highlightPaint.color = ContextCompat.getColor(context, R.color.today_highlight)
         palette = intArrayOf(
             ContextCompat.getColor(context, R.color.course_1),
@@ -190,7 +192,7 @@ class TimetableGridView(context: Context) : View(context) {
         slotTimePaint.color = color(R.color.on_surface_muted)
         headerPaint.color = color(R.color.accent)
         datePaint.color = color(R.color.on_surface_muted)
-        examMarkerPaint.color = color(R.color.countdown_live)
+        updateAgendaMarkerColors(color)
         highlightPaint.color = color(R.color.today_highlight)
         palette = intArrayOf(
             color(R.color.course_1), color(R.color.course_2), color(R.color.course_3),
@@ -213,12 +215,24 @@ class TimetableGridView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setExamDates(dates: Set<String>) {
-        examDates = dates
+    internal fun setAgendaMarkers(markers: Map<String, List<AgendaBadge.Tone>>) {
+        agendaMarkers = markers
+        updateAgendaMarkerColors(context::getColor)
         invalidate()
     }
 
-    fun setCourses(value: List<Course>, animateConflict: Boolean = false, colorScope: String = courseColorScope) {
+    private fun updateAgendaMarkerColors(color: (Int) -> Int) {
+        agendaMarkerColors = agendaMarkers.mapValues { (_, tones) ->
+            tones.map { tone -> tone.resource?.let(color) ?: tone.color }.distinct()
+        }
+    }
+
+    fun setCourses(
+        value: List<Course>,
+        animateConflict: Boolean = false,
+        colorScope: String = courseColorScope,
+        sharedColorSlots: Map<String, Int>? = null
+    ) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
         if (next == courses && colorScope == courseColorScope) return
@@ -227,7 +241,10 @@ class TimetableGridView(context: Context) : View(context) {
         courses = next
         // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
         courseColorScope = colorScope
-        colorSlots = CourseColorSlots.assign(next.map { it.name }, palette.size, colorSlotsByScope[colorScope].orEmpty())
+        colorSlots = CourseColorSlots.assign(
+            next.map { it.name }, palette.size,
+            sharedColorSlots ?: colorSlotsByScope[colorScope].orEmpty()
+        )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
         if (animateConflict && width > 0 && height > 0) {
@@ -387,8 +404,14 @@ class TimetableGridView(context: Context) : View(context) {
                 } else {
                     drawCentered(canvas, "周$day", centerX, headerHeight * 0.34f, headerPaint)
                     drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
-                    if (date in examDates) canvas.drawCircle(centerX,
-                        headerHeight - 3f * density, 2f * density, examMarkerPaint)
+                    val colors = agendaMarkerColors[date].orEmpty()
+                    val spacing = minOf(6f * density, (dayWidth - 6f * density) / maxOf(1, colors.size - 1))
+                    val radius = minOf(2f * density, spacing / 2.6f)
+                    colors.forEachIndexed { marker, color ->
+                        agendaMarkerPaint.color = color
+                        canvas.drawCircle(centerX + (marker - (colors.size - 1) / 2f) * spacing,
+                            headerHeight - 3f * density, radius, agendaMarkerPaint)
+                    }
                 }
             }
         }

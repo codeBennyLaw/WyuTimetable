@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 /** 保留已出现课程的颜色；新课使用空槽，冲突切换不会给其他课重新上色。 */
 object CourseColorSlots {
+    const val DEFAULT_PALETTE_SIZE = 12
     fun assign(names: Collection<String>, paletteSize: Int, previous: Map<String, Int> = emptyMap()): Map<String, Int> {
         require(paletteSize > 0)
         val sorted = names.distinct().sorted()
