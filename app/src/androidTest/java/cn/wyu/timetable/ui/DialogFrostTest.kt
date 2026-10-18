@@ -301,6 +301,23 @@ class DialogFrostTest {
         }
     }
 
+    @Test fun naturalBodyUsesTheAvailablePanelHeightWithoutAnExtraScreenRatioLimit() {
+        lateinit var scroll: ScrollView
+        main {
+            val height = (activity.resources.displayMetrics.heightPixels * .48f).toInt()
+            val content = View(activity).apply { minimumHeight = height }
+            dialog = GlassDialog.show(activity, "固定信息", content = content, positive = "关闭", negative = null,
+                maxHeightRatio = .8f)
+            scroll = descendants(dialog!!.window!!.decorView).filterIsInstance<ScrollView>().single()
+        }
+        Thread.sleep(400)
+        main {
+            assertFalse("放得下的内容不应受原46%正文高度限制", scroll.canScrollVertically(1))
+            assertEquals(View.OVER_SCROLL_NEVER, scroll.overScrollMode)
+            dialog!!.dismiss()
+        }
+    }
+
     @Test fun shortDialogsBalanceBodyGapsAndCenterShortResultsInsideFixedHeight() {
         for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
             for (kind in listOf("static", "natural", "fixed")) {
