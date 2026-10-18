@@ -102,6 +102,13 @@ class DialogFrostTest {
                     val difference = abs(Color.red(a) - Color.red(b)) +
                         abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
                     assertTrue("$mode/$font 标题栏与按钮栏遮罩应镜像等高: $dy / $difference", difference <= 6)
+                    assertEquals("$mode/$font 右侧留白不应叠加遮罩: $dy", base, a)
+                    assertEquals("$mode/$font 右侧底部留白不应叠加遮罩: $dy", base, b)
+                    val leftX = position[0] + Glass.dp(activity, 4)
+                    assertEquals("$mode/$font 左侧留白不应叠加遮罩: $dy", base,
+                        bitmap.getPixel(leftX, position[1] + dy))
+                    assertEquals("$mode/$font 左侧底部留白不应叠加遮罩: $dy", base,
+                        bitmap.getPixel(leftX, position[1] + column.height - 1 - dy))
                 }
                 val body = bitmap.getPixel(position[0] + Glass.dp(activity, 5), position[1] + (scroll.top + scroll.bottom) / 2)
                 assertEquals("中间正文不增加遮罩", base, body)

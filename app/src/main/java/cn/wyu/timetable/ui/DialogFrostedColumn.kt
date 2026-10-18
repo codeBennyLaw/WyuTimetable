@@ -97,6 +97,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             val span = minOf(upperSpan, lowerSpan, height / 2).coerceAtLeast(0)
             val top = span
             val bottom = height - span
+            // 上下遮罩只覆盖正文宽度，左右留白不叠加色层或模糊。
+            val maskLeft = paddingLeft.coerceAtMost(width / 2)
+            val maskRight = (width - paddingRight).coerceAtLeast(maskLeft)
             val save = canvas.save()
             outline.rewind()
             outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
@@ -106,16 +109,16 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 // 系统滚动、惯性和边缘拉伸只绘制一次，清晰区和两端复用同一帧。
                 liveBodyFrame.layout(0, 0, width, height)
                 liveBodyFrame.invalidate()
-                renderer?.draw(canvas, width, height, top, bottom) { recording ->
+                renderer?.draw(canvas, width, height, top, bottom, maskLeft, maskRight) { recording ->
                     // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
                     bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
                 }
             }
             updateTints(top, bottom)
             tint.shader = topTint
-            canvas.drawRect(0f, 0f, width.toFloat(), top.toFloat(), tint)
+            canvas.drawRect(maskLeft.toFloat(), 0f, maskRight.toFloat(), top.toFloat(), tint)
             tint.shader = bottomTint
-            canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
+            canvas.drawRect(maskLeft.toFloat(), bottom.toFloat(), maskRight.toFloat(), height.toFloat(), tint)
             canvas.restoreToCount(save)
             frostedBody = if (liveFrost) viewport else null
         }
@@ -164,7 +167,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private val source = RenderNode("DialogLiveScroll")
 
         fun draw(canvas: Canvas, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int, drawBody: (Canvas) -> Unit) {
+            clearTop: Int, clearBottom: Int, maskLeft: Int, maskRight: Int, drawBody: (Canvas) -> Unit) {
             source.setPosition(0, 0, width, height)
             val recording = source.beginRecording(width, height)
             try { drawBody(recording) } finally { source.endRecording() }
@@ -173,9 +176,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.drawRenderNode(source)
             canvas.restoreToCount(save)
             top.draw(canvas, source, width, 0, clearTop,
-                0, min(height, clearTop + overscan), reverse = true)
+                0, min(height, clearTop + overscan), maskLeft, maskRight, reverse = true)
             bottom.draw(canvas, source, width, clearBottom, height,
-                (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
+                (clearBottom - overscan).coerceAtLeast(0), height, maskLeft, maskRight, reverse = false)
         }
 
         fun release() { source.discardDisplayList(); top.release(); bottom.release() }
@@ -185,7 +188,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             private var geometry: List<Int> = emptyList()
 
             fun draw(canvas: Canvas, source: RenderNode, width: Int,
-                start: Int, end: Int, sourceTop: Int, sourceBottom: Int, reverse: Boolean) {
+                start: Int, end: Int, sourceTop: Int, sourceBottom: Int,
+                maskLeft: Int, maskRight: Int, reverse: Boolean) {
                 if (end <= start || width <= 0) return
                 val sourceHeight = sourceBottom - sourceTop
                 val next = listOf(width, start, end, sourceTop, sourceBottom)
@@ -200,7 +204,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                     recording.drawRenderNode(source)
                 } finally { node.endRecording() }
                 val save = canvas.save()
-                canvas.clipRect(0, start, width, end)
+                canvas.clipRect(maskLeft, start, maskRight, end)
                 canvas.drawRenderNode(node)
                 canvas.restoreToCount(save)
             }

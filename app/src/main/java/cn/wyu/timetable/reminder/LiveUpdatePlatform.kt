@@ -30,6 +30,24 @@ object LiveUpdatePlatform {
         characteristics?.invoke(notification) as? Boolean
     }.getOrNull()
 
+    /** 百分比进度与课程倒计时共用同一套系统样式和提升兼容规则。 */
+    fun buildProgress(builder: Notification.Builder, progress: Int, shortText: String? = null): Notification {
+        if (isSupported()) {
+            runCatching {
+                val type = Class.forName("android.app.Notification\$ProgressStyle")
+                val style = type.getConstructor().newInstance()
+                type.getMethod("setProgress", Int::class.javaPrimitiveType)
+                    .invoke(style, progress.coerceIn(0, 100))
+                builder.setStyle(style as Notification.Style)
+            }.onFailure { Log.w("WyuLiveUpdate", "ProgressStyle 不可用，使用标准进度条", it) }
+            if (shortText != null) runCatching {
+                Notification.Builder::class.java.getMethod("setShortCriticalText", String::class.java)
+                    .invoke(builder, shortText)
+            }.onFailure { Log.w("WyuLiveUpdate", "无法设置实时通知摘要", it) }
+        }
+        return build(builder)
+    }
+
     fun build(builder: Notification.Builder): Notification {
         builder.setColorized(false)
         if (!isSupported()) return builder.build()
