@@ -147,8 +147,13 @@ object AgendaEditDialog {
         }
         openTags = {
             AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
+                val previousConflict = cn.wyu.timetable.data.AgendaTags.validationError(selectedTags)
                 selectedTags = tags
                 refreshTags()
+                if (previousConflict != null && error.text.toString() == previousConflict) {
+                    error.text = ""
+                    error.visibility = View.GONE
+                }
             }
         }
         refreshTags()
@@ -171,7 +176,7 @@ object AgendaEditDialog {
                 val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), date.toString(),
                     startInput.text.toString(), endInput.text.toString(), place.text.toString().trim(),
                     notes = existing?.notes.orEmpty(), tags = selectedTags)
-                task.validationError()?.let {
+                (task.validationError() ?: cn.wyu.timetable.data.AgendaTags.validationError(selectedTags))?.let {
                     error.text = it; error.visibility = View.VISIBLE
                     error.post { error.requestRectangleOnScreen(android.graphics.Rect(0, 0, error.width, error.height)) }
                 }
