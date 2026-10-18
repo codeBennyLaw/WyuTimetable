@@ -127,9 +127,9 @@ object GlassDialog {
                 clipChildren = false
                 clipToPadding = false
                 clipToOutline = false
-                // 两端各用 16dp 模糊过渡，再留 8dp，首末项完整落在清晰区。
-                setPadding(Glass.dp(context, 12), Glass.dp(context, 24),
-                    Glass.dp(context, 12), Glass.dp(context, 24))
+                // 保留 16dp 模糊过渡，只再留 2dp，让首末项靠近清晰区边界。
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 18),
+                    Glass.dp(context, 12), Glass.dp(context, 18))
             }
             scroller = view
             column.follow(view)
@@ -147,9 +147,9 @@ object GlassDialog {
             column.addView(contentView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 24)
-                // 加上按钮区自身的 10dp，正文到按钮的间距也为 24dp。
-                bottomMargin = Glass.dp(context, 14)
+                topMargin = Glass.dp(context, 16)
+                // 加上按钮区自身的 10dp，正文到按钮的间距也为 16dp。
+                bottomMargin = Glass.dp(context, 6)
             })
         }
 
@@ -197,7 +197,7 @@ object GlassDialog {
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
-            if (contentView == null) topMargin = Glass.dp(context, 24)
+            if (contentView == null) topMargin = Glass.dp(context, 16)
         })
         column.setActions(buttons)
 
