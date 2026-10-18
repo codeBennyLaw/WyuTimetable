@@ -88,10 +88,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
             val inset = if (liveFrost) min(transitionInset, viewport!!.height / 4) else 0
             val upperSpan = (viewport?.top ?: actions?.top ?: height) + inset
-            // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 8dp 清晰间距。
+            // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 2dp 清晰间距。
             val bottomInset = if (viewport is ScrollView &&
                 !viewport.canScrollVertically(-1) && !viewport.canScrollVertically(1))
-                min(inset, (viewport.paddingBottom - Glass.dp(context, 8)).coerceAtLeast(0)) else inset
+                min(inset, (viewport.paddingBottom - Glass.dp(context, 2)).coerceAtLeast(0)) else inset
             val lowerSpan = height - ((viewport?.bottom ?: upperSpan) - bottomInset)
             // 两端使用同一高度，取原有遮罩中较短的一端，避免加大对正文的遮挡。
             val span = minOf(upperSpan, lowerSpan, height / 2).coerceAtLeast(0)

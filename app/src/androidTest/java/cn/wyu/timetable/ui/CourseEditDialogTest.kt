@@ -110,7 +110,7 @@ class CourseEditDialogTest {
                 views.filterIsInstance<ScrollView>().single().height > 0 &&
                     (views.filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f
             }
-            instrumentation.waitForIdleSync()
+            // 实时玻璃持续刷新，不等待消息队列空闲；以上布局和入场条件已经就绪。
             val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
             java.io.File(context.getExternalFilesDir(null), "course-fixed-$mode-$font.png").outputStream().use {
                 screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
@@ -143,7 +143,6 @@ class CourseEditDialogTest {
             dialog = CourseEditDialog.create(activity, semester, original.copy(name = "很长的课程信息。".repeat(300))) {}
         }
         await { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().height > 0 }
-        instrumentation.waitForIdleSync()
         main {
             val root = dialog.window!!.decorView
             val scroll = descendants(root).filterIsInstance<ScrollView>().single()
