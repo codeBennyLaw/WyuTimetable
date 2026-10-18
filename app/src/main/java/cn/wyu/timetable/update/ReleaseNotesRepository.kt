@@ -3,13 +3,13 @@ package cn.wyu.timetable.update
 import org.json.JSONArray
 import java.time.Instant
 
-/** 日志按需逐页读取；每页独立短时缓存，失败不覆盖已经成功读取的内容。 */
+/** 日志按页读取，由窗口连续加载全部；每页独立缓存，失败保留已加载内容。 */
 internal class ReleaseNotesRepository(
     private val now: () -> Long,
     private val fetch: (page: Int, etag: String?) -> Response
 ) {
     companion object {
-        const val PAGE_SIZE = 10
+        const val PAGE_SIZE = 100
         private const val CACHE_MS = 2 * 60 * 1000L
     }
 

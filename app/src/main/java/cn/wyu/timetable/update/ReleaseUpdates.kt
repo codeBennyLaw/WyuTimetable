@@ -41,7 +41,7 @@ object ReleaseUpdates {
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
     data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?)
 
-    /** 首屏仅取十个版本，更早日志由用户按需加载；缓存过期后按页条件请求。 */
+    /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
     fun releaseNotes(page: Int = 1): NotesPage {
         check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
         return notesRepository.load(page)
