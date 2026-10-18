@@ -93,7 +93,7 @@ class AgendaTagsTest {
     }
 
     @Test fun courseAttributesAndExamStatesRejectEachOtherRegardlessOfWhichWasSelectedFirst() {
-        val courses = listOf("课程", "调课", "重修", "免听", "线上", "实验")
+        val courses = listOf("课程", "调课", "重修", "免听", "实验")
         val exams = listOf("考试", "缓考", "已缓考", "补考")
         for (course in courses) for (exam in exams) {
             for ((selected, next) in listOf(course to exam, exam to course)) {
@@ -103,6 +103,20 @@ class AgendaTagsTest {
             }
         }
         assertNull(AgendaTags.validationError(courses + listOf("自建甲", "自建乙")))
+    }
+
+    @Test fun onlineCanCombineWithExamsAndEveryExamStateInEitherSelectionOrder() {
+        for (exam in listOf("考试", "缓考", "已缓考", "补考")) {
+            for ((selected, next) in listOf("线上" to exam, exam to "线上")) {
+                assertNull(AgendaTags.unavailableReason(next, listOf(selected)))
+                assertEquals(listOf(selected, next), AgendaTags.toggle(listOf(selected), next))
+                assertNull(AgendaTags.validationError(listOf(selected, next)))
+            }
+            val selection = listOf("考试", exam, "线上", "复习").distinct()
+            assertNull(AgendaTags.validationError(selection))
+            assertNotNull(AgendaTags.unavailableReason("课程", selection))
+        }
+        assertNotNull(AgendaTags.validationError(listOf("线上", "缓考", "补考")))
     }
 
     @Test fun examCanCarryOneStateAndRemovingItUnlocksTheOtherStates() {

@@ -4,14 +4,14 @@ package cn.wyu.timetable.data
 internal object AgendaTags {
     const val DEFAULT = "日程"
     val BUILT_IN = listOf(DEFAULT, "课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")
-    private val courseTags = setOf("课程", "调课", "重修", "免听", "线上", "实验")
+    private val courseTags = setOf("课程", "调课", "重修", "免听", "实验")
     private val examStates = setOf("缓考", "已缓考", "补考")
     private val examTags = examStates + "考试"
 
     private fun exclusive(first: String, second: String): Boolean {
         if (first == second || first !in BUILT_IN || second !in BUILT_IN) return false
         // “日程”是通用类型；课程属性与考试状态分属不同类别。
-        // 考试可搭配一种考试状态，课程内部属性可组合，自建标签不参与互斥。
+        // 考试可搭配一种考试状态；“线上”也适用于考试，自建标签不参与互斥。
         return first == DEFAULT || second == DEFAULT ||
             first in courseTags && second in examTags || first in examTags && second in courseTags ||
             first in examStates && second in examStates
