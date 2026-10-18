@@ -237,7 +237,7 @@ class AgendaTagPickerTest {
         main { AgendaEditDialog.show(activity, date) {} }
         openPicker()
         await { option(unused, false) != null }
-        val courseTags = listOf("免听", "课程", "重修", "调课", "线上", "实验")
+        val courseTags = listOf("免听", "课程", "重修", "调课", "实验")
         val examTags = listOf("考试", "缓考", "已缓考", "补考")
         main {
             AgendaTags.BUILT_IN.filterNot { it == "日程" }.forEach { assertFalse(option(it, false)!!.isEnabled) }
@@ -249,6 +249,7 @@ class AgendaTagPickerTest {
             }
             courseTags.drop(1).forEach { option(it, false)!!.performClick() }
             courseTags.forEach { assertTrue(option(it, true)!!.isSelected) }
+            option("线上", false)!!.performClick()
             option(unused, false)!!.performClick()
         }
         filter("补考")
@@ -264,13 +265,17 @@ class AgendaTagPickerTest {
             option("补考", false)!!.performClick()
             option("考试", false)!!.performClick()
             courseTags.forEach { assertFalse(option(it, false)!!.isEnabled) }
+            assertTrue(option("线上", true)!!.isEnabled)
+            option("线上", true)!!.performClick()
+            assertTrue(option("线上", false)!!.isEnabled)
+            option("线上", false)!!.performClick()
             listOf("日程", "缓考", "已缓考").forEach { assertFalse(option(it, false)!!.isEnabled) }
             assertTrue(option(unused, true)!!.isEnabled)
             click("完成")
         }
         await { dialogs().size == 1 }
         main {
-            listOf(unused, "补考", "考试").forEach { assertNotNull(described(root(), "标签 $it")) }
+            listOf(unused, "补考", "考试", "线上").forEach { assertNotNull(described(root(), "标签 $it")) }
             courseTags.forEach { assertNull(described(root(), "标签 $it")) }
         }
     }
