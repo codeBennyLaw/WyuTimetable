@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
@@ -328,8 +329,9 @@ object LiveNotificationManager {
             true
         }.onFailure { android.util.Log.e("WyuLiveUpdate", "通知发布失败", it) }.getOrDefault(false)
 
-    /** 不读取课程和提醒偏好，正式版也可排查倒计时通知是否能显示。 */
+    /** 仅调试版可发送测试通知，不读取课程和提醒偏好。 */
     fun postTest(context: Context, live: Boolean): Boolean {
+        if (!BuildConfig.DEBUG) return false
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return false
         val channel = if (live) {
