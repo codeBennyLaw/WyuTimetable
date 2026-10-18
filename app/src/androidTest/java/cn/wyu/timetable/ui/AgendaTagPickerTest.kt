@@ -367,6 +367,8 @@ class AgendaTagPickerTest {
             main {
                 assertEquals("初始正文留在顶部清晰区", 0,
                     descendants(root()).filterIsInstance<android.widget.ScrollView>().single().scrollY)
+                assertTrue("标签弹窗打开时即可滚动",
+                    descendants(root()).filterIsInstance<android.widget.ScrollView>().single().canScrollVertically(1))
             }
             main { option("学习", false)!!.performClick() }
             capture("tag-picker-fixed-$mode-$font")
@@ -379,6 +381,16 @@ class AgendaTagPickerTest {
                 assertTrue(bounds.bottom <= activity.resources.displayMetrics.heightPixels)
                 assertTrue("初始标签弹窗缩短", bounds.height() < activity.resources.displayMetrics.heightPixels * .6f)
                 assertTrue("弹窗底部操作区完整显示", text(root(), "完成")!!.bottom > 0)
+            }
+            var initialBounds = Rect()
+            main { initialBounds = pickerBounds() }
+            filter("没有匹配的标签-${UUID.randomUUID()}")
+            await { text(root(), "没有找到标签") != null &&
+                !descendants(root()).filterIsInstance<android.widget.ScrollView>().single().canScrollVertically(1) }
+            main {
+                assertEquals("筛选为短内容后弹窗保持固定高度", initialBounds, pickerBounds())
+                assertFalse("短结果不制造额外滚动",
+                    descendants(root()).filterIsInstance<android.widget.ScrollView>().single().canScrollVertically(1))
                 dialogs().forEach { it.dismiss() }
             }
         }
