@@ -3,11 +3,15 @@ package cn.wyu.timetable.ui
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.ClickableSpan
 import android.view.View
 import android.view.ViewGroup
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -82,6 +86,87 @@ class ReleaseNotesDialogTest {
 
     private fun note(id: Long, notes: String = markdown) = ReleaseUpdates.ReleaseNote("v2.$id.0", notes, id,
         Instant.parse("2026-10-17T10:13:46Z"))
+
+    @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsScrollFromOpening() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            lateinit var directory: Dialog
+            lateinit var row: View
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                directory = ReleaseNotesDialog.show(activity,
+                    ReleaseUpdates.NotesPage((1L..10L).map {
+                        note(it, "本次优化弹窗显示。\n\n- 调整版本目录。\n- 修复圆角遮罩。\n- 保留按钮动效。")
+                    }, null), Executor { it.run() })
+                row = described(directory, "查看 v2.3.0 更新日志")!!
+            }
+            await { row.height > 0 && (descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f }
+            main {
+                assertTrue("保留至少48dp触摸区域", row.height >= Glass.dp(activity, 48))
+                if (font == 100) assertTrue("普通字号目录行应紧凑", row.height <= Glass.dp(activity, 52))
+                descendants(row).filterIsInstance<TextView>().forEach {
+                    assertTrue("大字号文字完整布局", it.bottom <= row.height - row.paddingBottom)
+                }
+            }
+            capture("release-directory-compact-$mode-$font")
+            // 实际窗口按住并向两边拉动，以高对比圆角底色检查 GPU 帧。
+            // 采样点随按钮矩阵移动，落在原布局边界以外；祖先裁切会令此检查失败。
+            main { row.background = GradientDrawable().apply {
+                setColor(Color.GREEN)
+                cornerRadius = Glass.dp(activity, 14).toFloat()
+            } }
+            for (direction in listOf(-1, 1)) {
+                assertDraggedEndVisible(row, direction, "release-row-$mode-$font-$direction")
+            }
+            main { row.performClick() }
+            await { dialogs().size == 2 && descendants(root()).filterIsInstance<ScrollView>().single().height > 0 }
+            main {
+                val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
+                assertEquals(0, scroll.scrollY)
+                assertTrue("短篇详细日志打开时也可直接滚动", scroll.canScrollVertically(1))
+            }
+            capture("release-short-detail-$mode-$font")
+            main { dialogs().forEach { it.dismiss() } }
+        }
+    }
+
+    private fun assertDraggedEndVisible(view: View, direction: Int, name: String) {
+        val origin = IntArray(2)
+        main { view.getLocationOnScreen(origin) }
+        val density = context.resources.displayMetrics.density
+        val x = origin[0] + view.width / 2f
+        val y = origin[1] + view.height / 2f
+        val down = SystemClock.uptimeMillis()
+        fun event(action: Int, dx: Float = 0f) {
+            MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x + dx, y, 0).also {
+                it.source = InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.sendPointerSync(it)
+                it.recycle()
+            }
+        }
+        event(MotionEvent.ACTION_DOWN)
+        Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 100)
+        event(MotionEvent.ACTION_MOVE, direction * 80 * density)
+        Thread.sleep(350)
+        try {
+            val point = floatArrayOf(if (direction < 0) density else view.width - density, view.height / 2f)
+            main {
+                assertTrue("按钮仍有横向跟手", view.translationX * direction > density)
+                view.matrix.mapPoints(point)
+                assertTrue("测试点确实越过原布局边界", if (direction < 0) point[0] < 0 else point[0] > view.width)
+            }
+            val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+            File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val color = bitmap.getPixel((origin[0] + point[0]).toInt(), (origin[1] + point[1]).toInt())
+            bitmap.recycle()
+            assertTrue("按压拖动时圆角按钮两端应完整可见: $direction/$color",
+                Color.green(color) - Color.red(color) > 80 && Color.green(color) - Color.blue(color) > 80)
+        } finally {
+            event(MotionEvent.ACTION_CANCEL, direction * 80 * density)
+            Thread.sleep(900)
+        }
+    }
 
     @Test fun versionDirectoryDefersBodiesAndDetailKeepsAllMarkdownAndTheParentsScrollPosition() {
         val tail = "最后一条完整说明"

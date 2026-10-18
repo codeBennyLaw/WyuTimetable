@@ -120,6 +120,10 @@ object GlassDialog {
             }.apply {
                 // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
                 addView(FrameLayout(context).apply {
+                    // 正文按钮的按压放大、横向跟手可以进入视口内的留白。
+                    // 最外层仍按面板圆角裁切，避免中间容器切掉按钮的两端。
+                    clipChildren = false
+                    clipToPadding = false
                     addView(contentView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
                 })
                 isFillViewport = true
