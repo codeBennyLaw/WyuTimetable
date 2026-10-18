@@ -554,7 +554,23 @@ class DialogFrostTest {
             confirm = views.filterIsInstance<TextView>().single { it.text == "确定" }
         }
         Thread.sleep(500)
-        main { scroll.scrollTo(0, Glass.dp(context, 300)) }
+        main {
+            // 避开棋盘格横向换色的接缝，否则垂直模糊会抵消横向条纹，
+            // 遮罩高度变化后原先固定的滚动位置恰好可能落在接缝上。
+            val band = Glass.dp(context, 80)
+            val initial = Glass.dp(context, 300)
+            val origin = scroll.top + scroll.paddingTop
+            val samples = listOf(Glass.dp(context, 8), scroll.top - Glass.dp(context, 2),
+                scroll.top + Glass.dp(context, 2), column.height - Glass.dp(context, 8),
+                scroll.bottom + Glass.dp(context, 2), column.height - scroll.top - Glass.dp(context, 2))
+            val offset = (0 until band).maxBy { candidate ->
+                samples.minOf { sample ->
+                    val phase = Math.floorMod(initial + candidate + sample - origin, band)
+                    minOf(phase, band - phase)
+                }
+            }
+            scroll.scrollTo(0, initial + offset)
+        }
         Thread.sleep(350)
         val bitmap = screenshot()
         val position = IntArray(2)
@@ -566,6 +582,9 @@ class DialogFrostTest {
             column.getLocationOnScreen(position)
             top = scroll.top; bottom = scroll.bottom; width = column.width; height = column.height
         }
+        File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
         val nearTop = position[1] + top - Glass.dp(context, 2)
         val farTop = position[1] + Glass.dp(context, 8)
         val nearBottom = position[1] + bottom + Glass.dp(context, 2)
@@ -574,7 +593,7 @@ class DialogFrostTest {
             val pixels = (position[0] + (width * left).toInt() until position[0] + (width * right).toInt())
                 .map { Color.red(bitmap.getPixel(it, y)) }
             val low = pixels.min(); val high = pixels.max()
-            assertTrue("条纹应透过遮罩显示", high - low > 12)
+            assertTrue("条纹应透过遮罩显示: y=$y, contrast=${high - low}", high - low > 12)
             return pixels.count { it > low + (high - low) * .15f && it < high - (high - low) * .15f }.toFloat() / pixels.size
         }
         val topNear = softness(nearTop, .57f, .9f)
@@ -585,14 +604,12 @@ class DialogFrostTest {
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
         val clear = softness(position[1] + top + Glass.dp(context, 40), .57f, .9f)
         assertTrue("正文仍应清晰: $clear", clear < .1f)
-        val innerTop = softness(position[1] + top + Glass.dp(context, 6), .57f, .9f)
+        // 过渡收窄后，在正文内 2dp 检查仍有模糊；更靠内的区域应恢复清晰。
+        val innerTop = softness(position[1] + top + Glass.dp(context, 2), .57f, .9f)
         // 操作区比标题区高；遮罩等高后按距面板边缘相同的位置取样。
-        val innerBottom = softness(position[1] + height - top - Glass.dp(context, 6), .1f, .38f)
+        val innerBottom = softness(position[1] + height - top - Glass.dp(context, 2), .1f, .38f)
         assertTrue("顶部模糊应在正文内开始，避免视口处硬截断: $innerTop", innerTop > clear + .08f)
         assertTrue("底部应与顶部使用等高的渐进模糊: $innerBottom", innerBottom > clear + .08f)
-        File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
         var oldScroll = 0
         main { oldScroll = scroll.scrollY; scroll.scrollBy(0, Glass.dp(context, 80)) }
         main { assertEquals("正文已滚动一行条纹", Glass.dp(context, 80), scroll.scrollY - oldScroll) }
