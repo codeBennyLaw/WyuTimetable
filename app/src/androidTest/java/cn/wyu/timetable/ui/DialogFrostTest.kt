@@ -292,13 +292,137 @@ class DialogFrostTest {
                 scroll.scrollTo(0, scroll.getChildAt(0).height)
                 // 构造刚好放得下原有短内容的边界，验证不会多出只用于滚动留白的距离。
                 marker.layoutParams = marker.layoutParams.apply {
-                    height = scroll.height - scroll.paddingTop - Glass.dp(activity, 8)
+                    height = scroll.height - scroll.paddingTop - scroll.paddingBottom
                 }
             }
             await { !scroll.canScrollVertically(1) && !scroll.canScrollVertically(-1) }
             checkBottom("height-limit")
             main { dialog!!.dismiss() }
         }
+    }
+
+    @Test fun shortDialogsBalanceBodyGapsAndCenterShortResultsInsideFixedHeight() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            for (kind in listOf("static", "natural", "fixed")) {
+                lateinit var marker: View
+                main {
+                    AppCore.prefs.themeMode = mode
+                    AppCore.prefs.appFontPercent = font
+                    activity.applyThemeInPlace(mode == "dark")
+                    marker = object : View(activity) {
+                        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec),
+                                resolveSize(Glass.dp(activity, 48), heightMeasureSpec))
+                        }
+                    }
+                    dialog = GlassDialog.show(activity, "均衡布局", content = marker, positive = "确定",
+                        scrollContent = kind != "static", fixedHeight = kind == "fixed", maxHeightRatio = .4f)
+                }
+                Thread.sleep(400)
+                main {
+                    val views = descendants(dialog!!.window!!.decorView)
+                    val title = views.filterIsInstance<TextView>().single { it.text == "均衡布局" }
+                    val button = views.filterIsInstance<TextView>().single { it.text == "确定" }
+                    val panel = views.filterIsInstance<DialogFrostedColumn>().single()
+                    assertTrue("面板宽度完整", panel.width >= Glass.dp(activity, 248))
+                    val titlePosition = IntArray(2).also(title::getLocationOnScreen)
+                    val bodyPosition = IntArray(2).also(marker::getLocationOnScreen)
+                    val buttonPosition = IntArray(2).also(button::getLocationOnScreen)
+                    val before = bodyPosition[1] - titlePosition[1] - title.height
+                    val after = buttonPosition[1] - bodyPosition[1] - marker.height
+                    val bar = button.parent as View
+                    assertTrue("$mode/$font/$kind 正文前后留白应均衡: $before / $after, " +
+                        "bar=${bar.height}/${bar.paddingTop}/${bar.paddingBottom}, button=${button.top}/${button.height}",
+                        abs(before - after) <= Glass.dp(activity, 1))
+                    views.filterIsInstance<ScrollView>().forEach {
+                        assertFalse("短内容无需人为滚动", it.canScrollVertically(1) || it.canScrollVertically(-1))
+                    }
+                }
+                val bitmap = screenshot()
+                File(context.getExternalFilesDir(null), "dialog-balanced-$mode-$font-$kind.png").outputStream().use {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+                bitmap.recycle()
+                main { dialog!!.dismiss() }
+            }
+        }
+    }
+
+    @Test fun expandableFormsScrollFromOpeningAndKeepTheirViewportWhenErrorsAppear() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            val examples: List<() -> Dialog> = listOf(
+                { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} },
+                { CourseEditDialog.create(activity, "202601", null, presetDay = 1, presetPeriod = 1) {} }
+            )
+            for ((index, show) in examples.withIndex()) {
+                lateinit var scroll: ScrollView
+                lateinit var column: DialogFrostedColumn
+                main {
+                    AppCore.prefs.themeMode = mode
+                    AppCore.prefs.appFontPercent = font
+                    activity.applyThemeInPlace(mode == "dark")
+                    dialog = show()
+                    val views = descendants(dialog!!.window!!.decorView)
+                    scroll = views.filterIsInstance<ScrollView>().single()
+                    column = views.filterIsInstance<DialogFrostedColumn>().single()
+                }
+                Thread.sleep(400)
+                var initialHeight = 0
+                var bodyHeight = 0
+                main {
+                    assertEquals("初始位于顶部", 0, scroll.scrollY)
+                    assertTrue("$mode/$font/$index 打开即允许向下滚动", scroll.canScrollVertically(1))
+                    initialHeight = column.height
+                    bodyHeight = scroll.height
+                    descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
+                }
+                Thread.sleep(450)
+                main {
+                    assertEquals("出现错误后面板不跳高", initialHeight, column.height)
+                    assertEquals("出现错误后正文视口不改变", bodyHeight, scroll.height)
+                    scroll.scrollTo(0, scroll.getChildAt(0).height)
+                    assertTrue("可向上返回正文顶部", scroll.canScrollVertically(-1))
+                    assertFalse("已到最底", scroll.canScrollVertically(1))
+                }
+                main { dialog!!.dismiss() }
+            }
+        }
+    }
+
+    @Test fun calendarUsesActualWeeksWithoutChangingPanelHeightBetweenMonths() {
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, LocalDate.of(2021, 2, 1))
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定",
+                scrollContent = false, maxHeightRatio = .92f)
+        }
+        Thread.sleep(450)
+        var originalHeight = 0
+        main { originalHeight = picker.height }
+        for ((index, count) in listOf(4, 5, 5, 6).withIndex()) {
+            if (index > 0) main { descendants(picker).single { it.contentDescription == "下个月" }.performClick() }
+            Thread.sleep(120)
+            main {
+                val rows = descendants(picker).filterIsInstance<TextView>()
+                    .filter { it.contentDescription?.toString()?.matches(Regex("2021年\\d+月\\d+日")) == true }
+                    .onEach { if ((it.parent as View).visibility == View.VISIBLE) {
+                        assertTrue("日期字号保持可读: ${it.textSize}, cell=${it.width}x${it.height}, " +
+                            "month=$index picker=${picker.width}x${picker.height}",
+                            it.textSize >= 12f * activity.resources.displayMetrics.scaledDensity)
+                        assertTrue("日期数字应完整显示: ${it.text} / ${it.width}",
+                            it.paint.measureText(it.text.toString()) <= it.width - it.compoundPaddingLeft - it.compoundPaddingRight)
+                    } }
+                    .map { it.parent as View }.distinct().filter { it.visibility == View.VISIBLE }
+                assertEquals("仅显示当月实际周数", count, rows.size)
+                assertEquals("月份切换不改变月历高度", originalHeight, picker.height)
+                assertTrue("周行均匀分配空间", rows.maxOf { it.height } - rows.minOf { it.height } <= 5)
+            }
+        }
+        val bitmap = screenshot()
+        File(context.getExternalFilesDir(null), "dialog-calendar-balanced.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bitmap.recycle()
     }
 
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
@@ -727,8 +851,24 @@ class DialogFrostTest {
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
         (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
-    private fun screenshot(): Bitmap = ParcelFileDescriptor.AutoCloseInputStream(
-        instrumentation.uiAutomation.executeShellCommand("screencap -p")
-    ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
+    private fun screenshot(): Bitmap {
+        // 模拟器和动画缩放会延后首帧，不能把仅有背景的入场前截图当作弹窗。
+        val until = SystemClock.uptimeMillis() + 6_000L
+        var ready = false
+        while (!ready && SystemClock.uptimeMillis() < until) {
+            main {
+                val panel = dialog?.window?.decorView?.let(::descendants)
+                    ?.filterIsInstance<DialogFrostedColumn>()?.singleOrNull()
+                ready = panel != null && panel.width > 0 && panel.height > 0 &&
+                    (panel.parent as View).alpha >= .999f
+            }
+            if (!ready) Thread.sleep(30)
+        }
+        assertTrue("截图前面板应已完成入场", ready)
+        Thread.sleep(70)
+        return ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("screencap -p")
+        ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
+    }
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
 }

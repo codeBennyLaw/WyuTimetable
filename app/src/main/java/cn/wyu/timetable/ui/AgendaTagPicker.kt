@@ -216,6 +216,7 @@ internal object AgendaTagPicker {
         }
         // 先选标签，只有主动点搜索框时才唤起输入法。
         // 焦点放在首行，避免小屏收紧视口时系统把整段长正文滚到顶部留白之外。
+        render()
         summary.isFocusableInTouchMode = true
         summary.requestFocus()
         picker = GlassDialog.show(activity, "选择标签", content = content,
@@ -230,7 +231,8 @@ internal object AgendaTagPicker {
                         selectionError.width, selectionError.height))
                 }
             },
-            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .56f, fixedHeight = true)
-        render(); reload()
+            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .56f, fixedHeight = true,
+            scrollFromStart = true)
+        reload()
     }
 }

@@ -83,6 +83,7 @@ class DataTransferController(
         lateinit var dialog: Dialog
         dialog = GlassDialog.show(activity, "导出数据", message = "选择要包含的数据，保存为可导入的备份文件。",
             content = form, positive = "导出", dismissOnPositive = false, dismissOnOutside = false,
+            scrollFromStart = true,
             dismissOnBack = false, onNegative = { cancelled = true },
             onPositive = positive@{
                 if (busy) return@positive
@@ -203,6 +204,7 @@ class DataTransferController(
         lateinit var dialog: Dialog
         dialog = GlassDialog.show(activity, "导入数据", message = "所选类别会替换本地同类内容，未选类别保持不变。",
             content = form, positive = "导入", dismissOnPositive = false, dismissOnOutside = false, dismissOnBack = false,
+            scrollFromStart = true,
             onPositive = positive@{
                 if (busy) return@positive
                 val selected = toggles.filterValues { it.isChecked }.keys

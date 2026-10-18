@@ -28,6 +28,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         private set
     private var visibleMonth = YearMonth.from(initial)
     private val dates = mutableListOf<TextView>()
+    private val weeks = mutableListOf<LinearLayout>()
+    private var gridHeight = 0
     private val datePaint = Paint()
     private val preferredDateSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
     private val selectedLabel = label(17, R.color.on_surface).apply {
@@ -46,6 +48,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         // Reserve room for the dialog title, actions, padding and calendar navigation.
         val availableDp = metrics.heightPixels * 0.92f / metrics.density
         val cellHeight = ((availableDp - 225) / 6).toInt().coerceIn(24, 44)
+        gridHeight = Glass.dp(context, cellHeight) * 6
         addView(selectedLabel, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 42)))
         val navigation = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         fun nav(symbol: String, description: String, months: Long) {
@@ -89,7 +92,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
                 dates += cell
                 line.addView(cell, LayoutParams(0, Glass.dp(context, cellHeight), 1f))
             }
-            addView(line)
+            weeks += line
+            addView(line, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, cellHeight)))
         }
         updateMonth()
     }
@@ -97,8 +101,13 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         // 全月使用同一字号；窄弹窗、大字号和较宽的厂商字体都以两位日期能完整显示为准。
-        val width = dates.minOf { it.measuredWidth - it.compoundPaddingLeft - it.compoundPaddingRight } - Glass.dp(context, 2)
-        val height = dates.minOf { it.measuredHeight - it.compoundPaddingTop - it.compoundPaddingBottom }
+        // 自适应宽度的首轮测量会按日期文字分配权重；确定月历宽度后再等分七列，
+        // 避免只剩一天的末行变窄，或新显示的周行被当作零宽度而缩小整月字号。
+        val resolvedWidthSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        super.onMeasure(resolvedWidthSpec, heightMeasureSpec)
+        val width = dates.filter { (it.parent as View).visibility != View.GONE }
+            .minOf { it.measuredWidth - it.compoundPaddingLeft - it.compoundPaddingRight } - Glass.dp(context, 2)
+        val height = weeks.filter { it.visibility == View.VISIBLE }.minOf { it.layoutParams.height }
         if (width <= 0 || height <= 0) return
         datePaint.set(dates.first().paint)
         datePaint.textSize = preferredDateSize
@@ -107,7 +116,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         val size = preferredDateSize * min(1f, min(width / widest, height / fontHeight))
         if (dates.any { abs(it.textSize - size) > 0.1f }) {
             dates.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, size) }
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            super.onMeasure(resolvedWidthSpec, heightMeasureSpec)
         }
     }
 
@@ -119,7 +128,20 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
     private fun updateMonth() {
         selectedLabel.text = "${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
         monthLabel.text = "${visibleMonth.year}/${visibleMonth.monthValue}"
-        monthDays(visibleMonth).forEachIndexed { index, date ->
+        val days = monthDays(visibleMonth)
+        val rowCount = days.indexOfLast { it != null } / 7 + 1
+        // 月历总高度不变，将空间均匀分给实际周数，底部不再保留整行空白。
+        weeks.forEachIndexed { index, row ->
+            row.visibility = if (index < rowCount) View.VISIBLE else View.GONE
+            val rowHeight = gridHeight / rowCount + if (index == rowCount - 1) gridHeight % rowCount else 0
+            row.layoutParams = row.layoutParams.apply {
+                height = rowHeight
+            }
+            for (cell in 0 until row.childCount) {
+                row.getChildAt(cell).layoutParams = row.getChildAt(cell).layoutParams.apply { height = rowHeight }
+            }
+        }
+        days.forEachIndexed { index, date ->
             dates[index].apply {
                 text = date?.dayOfMonth?.toString().orEmpty()
                 contentDescription = date?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }

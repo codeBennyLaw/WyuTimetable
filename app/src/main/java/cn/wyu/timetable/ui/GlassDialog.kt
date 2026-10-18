@@ -52,7 +52,8 @@ object GlassDialog {
         positiveColor: Int? = null,
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
-        fixedHeight: Boolean = false
+        fixedHeight: Boolean = false,
+        scrollFromStart: Boolean = false
     ): Dialog {
         val context = activity
         // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
@@ -101,7 +102,7 @@ object GlassDialog {
             TextView(context).apply {
                 text = message
                 textSize = 14f
-                setPadding(0, Glass.dp(context, 10), 0, 0)
+                setPadding(0, if (content != null) Glass.dp(context, 10) else 0, 0, 0)
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
             }
         }
@@ -111,15 +112,18 @@ object GlassDialog {
         val contentView = content ?: messageView
         if (contentView != null && scrollContent) {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
-                addView(contentView)
-                isFillViewport = false
+                // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
+                addView(FrameLayout(context).apply {
+                    addView(contentView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
+                })
+                isFillViewport = true
                 // 完整滚动画面交给共用容器：正文和模糊延伸区共享系统的边缘拉伸。
                 clipChildren = false
                 clipToPadding = false
                 clipToOutline = false
                 // 顶部 24dp 为模糊过渡，首项再留 8dp，打开时完整落在清晰区。
                 setPadding(Glass.dp(context, 12), Glass.dp(context, 32),
-                    Glass.dp(context, 12), Glass.dp(context, 8))
+                    Glass.dp(context, 12), Glass.dp(context, 32))
             }
             scroller = view
             column.follow(view)
@@ -129,12 +133,18 @@ object GlassDialog {
                 // 只抵消横向留白，滚动视口不与底部操作区重叠。
                 marginStart = -Glass.dp(context, 12)
                 marginEnd = -Glass.dp(context, 12)
+                // 与按钮区顶部的 10dp 对齐，使短正文的前后间距相等。
+                topMargin = Glass.dp(context, 10)
             })
         } else if (contentView != null) {
             column.follow(contentView)
             column.addView(contentView, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Glass.dp(context, 24)
+                // 加上按钮区自身的 10dp，正文到按钮的间距也为 24dp。
+                bottomMargin = Glass.dp(context, 14)
+            })
         }
 
         var closing = false
@@ -180,20 +190,28 @@ object GlassDialog {
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
-        column.addView(buttons)
+        column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
+            if (contentView == null) topMargin = Glass.dp(context, 24)
+        })
         column.setActions(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     // 窗口铺满屏幕，保证采样坐标与 Activity 对齐。
 
+        var initialBodyHeight: Int? = null
+        var initialWidth: Int? = null
         fun adapt() {
             // 先按自然高度测量，长日志不能在此时耗尽底部按钮的测量空间。
-            column.measure(
-                View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            )
-            val width = column.measuredWidth.coerceIn(minWidth.coerceAtMost(maxWidth), maxWidth)
+            // 宽度只在打开时确定；后续以确定宽度测量，避免布局回调中重新按文字宽度
+            // 测量月历等权重子项，留下与实际布局不一致的临时尺寸。
+            val width = initialWidth ?: run {
+                column.measure(
+                    View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                column.measuredWidth.coerceIn(minWidth.coerceAtMost(maxWidth), maxWidth).also { initialWidth = it }
+            }
             scroller?.let { view ->
                 column.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -201,20 +219,18 @@ object GlassDialog {
                 )
                 // 标题、消息、按钮及间距保持完整，滚动正文只使用剩余高度。
                 val chromeHeight = column.measuredHeight - view.measuredHeight
-                val contentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop
+                val contentHeight = (contentView?.measuredHeight ?: 0) + view.paddingTop + view.paddingBottom
                 val availableHeight = (maxHeight - chromeHeight).coerceAtLeast(0)
                 val contentLimit = if (fixedHeight) availableHeight else
                     minOf((metrics.heightPixels * MAX_CONTENT_RATIO).toInt(), availableHeight)
-                val baseBottom = Glass.dp(context, 8)
-                // 按原有 8dp 留白判断是否需要滚动，避免增加留白后在两种状态间反复切换。
-                val fits = contentHeight + baseBottom <= contentLimit
-                val bottomPadding = if (fits) minOf(Glass.dp(context, 32), availableHeight - contentHeight)
-                    else baseBottom
-                if (view.paddingBottom != bottomPadding) {
-                    view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, bottomPadding)
-                }
-                // 短内容的额外留白可超过常规正文比例，但仍遵守面板总高度上限。
-                val desired = if (fixedHeight) availableHeight else if (fits) contentHeight + bottomPadding else contentLimit
+                // 会展开错误、标签或密码栏的正文，打开时就留出实际可滚动的距离。
+                // 只在首次测量确定高度，后续内容增长不会把弹窗从静态突然切换成滚动。
+                val desired = if (scrollFromStart) {
+                    val initial = initialBodyHeight ?: minOf(contentLimit,
+                        (contentHeight - Glass.dp(context, 48)).coerceAtLeast(Glass.dp(context, 96)))
+                        .also { initialBodyHeight = it }
+                    minOf(initial, contentLimit)
+                } else if (fixedHeight) availableHeight else minOf(contentHeight, contentLimit)
                 if (view.layoutParams.height != desired) {
                     view.layoutParams = view.layoutParams.apply { height = desired }
                 }
@@ -295,8 +311,10 @@ object GlassDialog {
             renderHandler.post(renderer)
         }
         contentView?.post { if (dialog.isShowing) adapt() }
-        contentView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (dialog.isShowing) adapt()
+        contentView?.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                contentView.post { if (dialog.isShowing) adapt() }
+            }
         }
     // 弹窗放大进入，背景保持不动。
         glass.alpha = 0f

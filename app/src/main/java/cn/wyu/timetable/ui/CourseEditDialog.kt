@@ -168,6 +168,7 @@ object CourseEditDialog {
         var saving = false
         var dialog: Dialog? = null
         dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
+            scrollFromStart = true,
             positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
             dismissOnPositive = false, onPositive = {
                 if (!saving) {
