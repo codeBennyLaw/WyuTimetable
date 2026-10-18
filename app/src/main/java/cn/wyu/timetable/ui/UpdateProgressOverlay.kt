@@ -336,10 +336,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         label.setTextColor(color(R.color.on_surface))
         close.setTextColor(color(R.color.on_surface_muted))
         action.setTextColor(color(R.color.accent))
-        (action.background as? android.graphics.drawable.StateListDrawable)?.let { states ->
-            (states.getStateDrawable(0) as? GradientDrawable)?.setColor(color(R.color.button_fill_pressed))
-            (states.getStateDrawable(1) as? GradientDrawable)?.setColor(color(R.color.button_fill))
-        }
+        (action.background as? GradientDrawable)?.setColor(color(R.color.button_fill))
         progress.progressTintList = ColorStateList.valueOf(color(R.color.accent))
         progress.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
     }

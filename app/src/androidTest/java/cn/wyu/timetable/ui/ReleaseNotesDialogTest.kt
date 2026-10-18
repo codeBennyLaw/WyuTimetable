@@ -111,7 +111,7 @@ class ReleaseNotesDialogTest {
             }
             capture("release-directory-compact-$mode-$font")
             // 实际窗口按住并向两边拉动，以高对比圆角底色检查 GPU 帧。
-            // 采样点随按钮矩阵移动，落在原布局边界以外；祖先裁切会令此检查失败。
+            // 采样点落在原布局边界以外；祖先裁切会令此检查失败。
             main { row.background = GradientDrawable().apply {
                 setColor(Color.GREEN)
                 cornerRadius = Glass.dp(activity, 14).toFloat()
@@ -158,7 +158,10 @@ class ReleaseNotesDialogTest {
             }
             val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
             File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val color = bitmap.getPixel((origin[0] + point[0]).toInt(), (origin[1] + point[1]).toInt())
+            // 截图合成与弹簧矩阵可能相差一帧，取原边界外2dp的内部像素，
+            // 避免把移动中的圆角最外沿抗锯齿当成裁切；旧容器裁切仍无法通过。
+            val sampleX = origin[0] + if (direction < 0) -Glass.dp(context, 2) else view.width + Glass.dp(context, 2)
+            val color = bitmap.getPixel(sampleX, origin[1] + view.height / 2)
             bitmap.recycle()
             assertTrue("按压拖动时圆角按钮两端应完整可见: $direction/$color",
                 Color.green(color) - Color.red(color) > 80 && Color.green(color) - Color.blue(color) > 80)
