@@ -31,7 +31,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var topTint: Shader? = null
     private var bottomTint: Shader? = null
     private var tintBounds = Triple(0, 0, 0)
-    private val transitionInset = Glass.dp(context, 24)
+    private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
