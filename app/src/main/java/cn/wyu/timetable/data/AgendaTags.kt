@@ -34,8 +34,11 @@ internal object AgendaTags {
     }
 
     fun toggle(selected: List<String>, tag: String): List<String> = when {
+        // 状态属于考试：取消父标签时一起移除，取消状态则仍保留考试。
+        tag == "考试" && tag in selected -> selected.filterNot { it == "考试" || it in examStates }
         tag in selected -> selected.filterNot { it == tag }
         unavailableReason(tag, selected) != null -> selected
+        tag in examStates -> (selected + listOf("考试", tag)).distinct()
         else -> selected + tag
     }
 
