@@ -648,6 +648,7 @@ class MainActivity : AppCompatActivity() {
         TimetableApplication.applyTheme(mode)
         configureSystemBars(target)
         applyThemeInPlace(target)
+        scheduleWidgetRefresh()
     }
 
     /** 保留页面实例并原位过渡颜色。 */
@@ -725,6 +726,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
         applyThemeInPlace(isNight(newConfig))
+        scheduleWidgetRefresh()
     }
 
     private fun showStartupError(error: Throwable) {

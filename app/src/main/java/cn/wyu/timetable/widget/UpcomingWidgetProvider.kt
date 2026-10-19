@@ -17,6 +17,7 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         WidgetUpdater.scheduleMidnight(context)
         AppCore.init(context)
+        val theme = WidgetTheme.resolve(context)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val items = WidgetData.upcoming(
             AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all(), AppCore.agendaTasks.all())
@@ -26,7 +27,7 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
         val meta = header?.label ?: "放假"
         val agendaDate = header?.date
         ids.forEach { id ->
-            val views = RemoteViews(context.packageName, R.layout.widget_list).apply {
+            val views = RemoteViews(context.packageName, theme.containerLayout).apply {
                 setRemoteAdapter(R.id.widget_list, Intent(context, UpcomingWidgetService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                     putExtra(WidgetData.EXTRA_SNAPSHOT, snapshot)
@@ -40,6 +41,7 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
                 setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
+                theme.applyContainer(this)
             }
             manager.updateAppWidget(id, views)
         }

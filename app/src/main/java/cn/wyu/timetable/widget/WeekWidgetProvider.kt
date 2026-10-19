@@ -15,11 +15,12 @@ class WeekWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         WidgetUpdater.scheduleMidnight(context)
+        val theme = WidgetTheme.resolve(context)
         ids.forEach { id ->
-            val views = RemoteViews(context.packageName, R.layout.widget_list).apply {
+            val views = RemoteViews(context.packageName, theme.containerLayout).apply {
                 setRemoteAdapter(R.id.widget_list, Intent(context, WeekWidgetService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    data = android.net.Uri.parse("wyutimetable://widget/week/$id")
+                    data = android.net.Uri.parse("wyutimetable://widget/week/$id/${theme.key}")
                 })
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
                 setTextViewText(R.id.widget_empty, context.getString(R.string.widget_week_empty))
@@ -30,6 +31,7 @@ class WeekWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
                 setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
+                theme.applyContainer(this)
             }
             manager.updateAppWidget(id, views)
         }

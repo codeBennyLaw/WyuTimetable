@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
@@ -15,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.R
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.TimetableApplication
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -31,6 +33,7 @@ class WidgetCalendarRefreshTest {
     private lateinit var host: AppWidgetHost
     private lateinit var scenario: ActivityScenario<MainActivity>
     private lateinit var container: FrameLayout
+    private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
     private val views = mutableListOf<Pair<Int, AppWidgetHostView>>()
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
@@ -38,6 +41,7 @@ class WidgetCalendarRefreshTest {
     @Before fun setUp() {
         instrumentation.uiAutomation.adoptShellPermissionIdentity("android.permission.BIND_APPWIDGET")
         main {
+            saved["themeMode"] = AppCore.prefs.themeMode
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -45,6 +49,7 @@ class WidgetCalendarRefreshTest {
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity ->
+            this.activity = activity
             // Android 会延后向后台组件宿主推送回调，使用实际可见的宿主验证投递。
             container = FrameLayout(activity)
             activity.addContentView(container, FrameLayout.LayoutParams(600, 700))
@@ -68,6 +73,7 @@ class WidgetCalendarRefreshTest {
         if (::host.isInitialized) main { host.stopListening(); host.deleteHost() }
         if (::scenario.isInitialized) scenario.close()
         main { saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) } }
+        main { TimetableApplication.applyTheme(AppCore.prefs.themeMode) }
         instrumentation.uiAutomation.dropShellPermissionIdentity()
     }
 
@@ -99,6 +105,28 @@ class WidgetCalendarRefreshTest {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         main { assertEquals("${today.monthValue}.${today.dayOfMonth}", meta(views.first().second)) }
         assertNotNull(midnightPending(PendingIntent.FLAG_NO_CREATE))
+    }
+
+    @Test fun changingAppModeUpdatesBothExistingWidgetsAndReturningToSystemClearsFixedColors() {
+        awaitInitialUpdate()
+        for (mode in listOf("light", "dark", "light", "dark", "system")) {
+            main {
+                AppCore.prefs.themeMode = mode
+                MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java)
+                    .apply { isAccessible = true }.invoke(activity, mode)
+            }
+            val night = when (mode) {
+                "dark" -> true
+                "light" -> false
+                else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            }
+            val config = Configuration(context.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            }
+            val expected = context.createConfigurationContext(config).getColor(R.color.on_surface)
+            await { views.all { it.second.findViewById<TextView>(R.id.widget_title)?.currentTextColor == expected } }
+        }
     }
 
     private fun awaitInitialUpdate() {
