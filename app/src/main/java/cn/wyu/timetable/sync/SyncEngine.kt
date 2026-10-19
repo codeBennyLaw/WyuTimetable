@@ -13,6 +13,7 @@ import cn.wyu.timetable.net.withTask
 import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
+import cn.wyu.timetable.net.PortalWeekCalendar
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -177,7 +178,7 @@ class SyncEngine {
         // 批量课表已经打开过 week.page，日期接口直接复用上下文，避免重复 GET。
         val firstDates = client.fetchWeekDates(code, 1,
             "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$code&zc=1")
-        val anchor = requireNotNull(WeekMath.portalMonday(firstDates)) {
+        val calendar = requireNotNull(WeekMath.portalCalendar(firstDates)) {
             "学期日期不完整，已保留本地数据"
         }
         // 先展示课程安排。刷新旧课表时沿用已获取的元数据，避免后台补全期间字段闪空。
@@ -194,8 +195,8 @@ class SyncEngine {
                 isAttendanceExempt = course.isAttendanceExempt ?: previous?.isAttendanceExempt)
         }
         AppCore.db.withTransaction { _ ->
-            seedWeekDates(code, anchor, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            applyBulk(code, base, replaceLocal, anchor)
+            seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
+            applyBulk(code, base, replaceLocal, calendar)
         }
         val snapshotChanged = before != scheduleSnapshot(code)
         // 全量替换会重新分配行 ID，即使内容未变也要刷新卡片引用。
@@ -235,7 +236,7 @@ class SyncEngine {
         progress("正在写入课表…")
         // 后续只更新接口课程，不重复删除本地增删改记录。
         val written = AppCore.db.withTransaction { _ ->
-            val rows = applyBulk(code, enriched, false, anchor)
+            val rows = applyBulk(code, enriched, false, calendar)
             rows
         }
         val count = AppCore.courses.countVisible(code)
@@ -246,36 +247,11 @@ class SyncEngine {
     }
 
     /** 在一个事务中写入整个学期，并展开为逐周课程。 */
-    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean, anchor: LocalDate): Int {
+    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean, calendar: PortalWeekCalendar): Int {
         val repo = AppCore.courses
         require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
         require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
-        val incoming = mutableListOf<StoredCourse>()
-        for (course in bulk) {
-            for (week in course.weeks) {
-                val csv = course.periods.sorted().joinToString(",")
-                val date = anchor.plusDays(((week - 1) * 7 + course.dayOfWeek - 1).toLong()).toString()
-                val identity = CourseKeys.sourceIdentity(
-                    semester, week, course.dayOfWeek, course.periodStart, course.name, course.raw
-                )
-                val hash = CourseKeys.contentHash(
-                    course.periodEnd, course.teacher, course.location,
-                    course.startTime, course.endTime, csv, course.courseType, course.isRetake, course.assessmentMethod
-                )
-                incoming += StoredCourse(
-                    semester = semester, week = week,
-                    dayOfWeek = course.dayOfWeek, periodStart = course.periodStart,
-                    periodEnd = course.periodEnd, periods = course.periods,
-                    name = course.name, courseType = course.courseType,
-                    courseSequence = course.sequenceForWeek(week), isRetake = course.isRetake,
-                    assessmentMethod = course.assessmentMethod,
-                    isAttendanceExempt = course.isAttendanceExempt,
-                    teacher = course.teacher, location = course.location,
-                    date = date, startTime = course.startTime, endTime = course.endTime,
-                    raw = course.raw, identityKey = identity, contentHash = hash
-                )
-            }
-        }
+        val incoming = PortalCourseExpansion.expand(semester, bulk, calendar)
         AppCore.db.withTransaction { _ ->
             if (replaceLocal) repo.deleteSemesterCourses(semester)
         // 在同一事务内读取，避免覆盖并发编辑。

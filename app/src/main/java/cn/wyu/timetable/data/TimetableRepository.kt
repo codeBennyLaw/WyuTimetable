@@ -29,7 +29,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun weekCourses(semester: String, week: Int): List<StoredCourse> =
         db.readableDatabase.query(
             "courses", null,
-            "semester = ? AND (week = ? OR week = 0) AND user_state != ?",
+            "semester = ? AND (week = ? OR (week = 0 AND date = '')) AND user_state != ?",
             arrayOf(semester, week.toString(), StoredCourse.STATE_DELETED),
             null, null, "day_of_week, period_start"
         ).use { it.readList() }
