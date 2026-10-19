@@ -88,6 +88,30 @@ class LightControlsTest {
             })
             moving.recycle()
             reflection.setInteraction(0f, 0f, 0f)
+            if (thumb) {
+                // 用实际滑块尺寸合成到白底，避免只在透明画布上检查到“有白边”。
+                val compact = Bitmap.createBitmap((24 * density).toInt(), (18 * density).toInt(), Bitmap.Config.ARGB_8888)
+                reflection.setBounds(0, 0, compact.width, compact.height)
+                compact.eraseColor(Color.WHITE)
+                reflection.draw(Canvas(compact))
+                val lowerRim = ((compact.height - 4 * density).toInt() until compact.height).map {
+                    compact.getPixel(compact.width / 2, it)
+                }
+                assertTrue("小滑块边缘应在白底上有可辨识的珍珠银蓝层次", lowerRim.any {
+                    Color.red(it) < 235 && Color.blue(it) - Color.red(it) >= 5
+                })
+                assertTrue("小滑块不能恢复为深色描边", lowerRim.all { Color.red(it) > 180 })
+                assertEquals("滑块中心保持通透", Color.WHITE, compact.getPixel(compact.width / 2, compact.height / 2))
+                reflection.setNightFraction(1f)
+                compact.eraseColor(Color.WHITE)
+                reflection.draw(Canvas(compact))
+                val darkRim = ((compact.height - 4 * density).toInt() until compact.height).map {
+                    compact.getPixel(compact.width / 2, it)
+                }
+                assertTrue("银蓝轮廓只用于浅色主题", darkRim.all { Color.red(it) > 235 })
+                compact.recycle()
+                reflection.setBounds(0, 0, image.width, image.height)
+            }
             reflection.setNightFraction(1f)
             image.eraseColor(Color.TRANSPARENT)
             reflection.draw(Canvas(image))
