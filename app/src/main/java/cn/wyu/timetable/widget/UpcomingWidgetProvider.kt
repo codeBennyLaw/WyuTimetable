@@ -12,7 +12,10 @@ import java.time.ZoneId
 
 /** 桌面组件：显示未来最近一天的课程和考试。 */
 class UpcomingWidgetProvider : AppWidgetProvider() {
+    override fun onEnabled(context: Context) = WidgetUpdater.scheduleMidnight(context)
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        WidgetUpdater.scheduleMidnight(context)
         AppCore.init(context)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val items = WidgetData.upcoming(

@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private var deferredThemeTarget: Boolean? = null
     private var bottomInset = 0
     private var resumedOnce = false
+    private var calendarDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
     private var notificationPermissionGranted: (() -> Unit)? = null
     private val dataTransfer = DataTransferController(this) { restored ->
         if (BackupSection.ACCOUNT in restored) AppCore.cookieJar.clear()
@@ -318,7 +319,24 @@ class MainActivity : AppCompatActivity() {
         settingsPage?.refreshLiveCapability()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
-        if (resumedOnce) scheduleLiveRefresh() else resumedOnce = true
+        val dateChanged = refreshCalendarIfNeeded()
+        if (resumedOnce && !dateChanged) {
+            scheduleLiveRefresh()
+            scheduleWidgetRefresh()
+        }
+        resumedOnce = true
+    }
+
+    /** 页面可在后台留存数日；日期更新不改变用户正在浏览的学期和周次。 */
+    private fun refreshCalendarIfNeeded(force: Boolean = false): Boolean {
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        if (!force && today == calendarDate) return false
+        calendarDate = today
+        AgendaPage.discardPrewarm()
+        timetablePage?.refresh(recenter = false)
+        agendaPage?.refresh()
+        scheduleDataRefresh(refreshTimetable = false)
+        return true
     }
 
     override fun onPause() {
@@ -738,6 +756,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val calendarReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         runCatching {
@@ -746,10 +770,18 @@ class MainActivity : AppCompatActivity() {
                 addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED)
             })
         }
+        androidx.core.content.ContextCompat.registerReceiver(this, calendarReceiver,
+            android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_DATE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStop() {
         runCatching { unregisterReceiver(budgetReceiver) }
+        runCatching { unregisterReceiver(calendarReceiver) }
         super.onStop()
     }
 
