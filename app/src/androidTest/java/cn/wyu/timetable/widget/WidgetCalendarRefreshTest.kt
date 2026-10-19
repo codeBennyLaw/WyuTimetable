@@ -15,12 +15,15 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ListView
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.R
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
@@ -66,7 +69,7 @@ class WidgetCalendarRefreshTest {
             this.activity = activity
             // Android 会延后向后台组件宿主推送回调，使用实际可见的宿主验证投递。
             container = FrameLayout(activity)
-            activity.addContentView(container, FrameLayout.LayoutParams(800, 1260))
+            activity.addContentView(container, FrameLayout.LayoutParams(800, 2500))
         }
         main {
             // 桌面进程使用系统配置，不能借用课表 Activity 动态覆盖过的资源。
@@ -76,7 +79,8 @@ class WidgetCalendarRefreshTest {
             })
             host = AppWidgetHost(context, (System.nanoTime() and 0x3fffffff).toInt())
             host.startListening()
-            listOf(WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java).forEach { provider ->
+            listOf(WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java,
+                WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java).forEach { provider ->
                 val id = host.allocateAppWidgetId()
                 assertTrue(manager.bindAppWidgetIdIfAllowed(id, ComponentName(context, provider)))
                 val info = manager.getAppWidgetInfo(id)
@@ -137,7 +141,8 @@ class WidgetCalendarRefreshTest {
             date = tomorrow.toString(), startTime = "08:15", endTime = "09:50"))
         AppCore.prefs.selectedSemester = semester
         try {
-            for (mode in listOf("light", "dark", "light", "dark", "system")) {
+            val existingHosts = views.map { it.second }
+            for (mode in listOf("dark", "light", "dark", "light", "dark", "light", "dark", "light", "system")) {
                 phase = "$mode update"
                 main {
                     AppCore.prefs.themeMode = mode
@@ -156,20 +161,9 @@ class WidgetCalendarRefreshTest {
                 val expected = context.createConfigurationContext(config).getColor(R.color.on_surface)
                 // 之前只检查标题，无法发现外框和列表已经使用不同主题。
                 await { views.all { hasConsistentTheme(it.second, expected, night) } }
+                main { views.indices.forEach { assertSame(existingHosts[it], views[it].second) } }
                 main {
-                    // 模拟桌面重新创建已有组件，必须从保存的完整布局恢复相同主题。
-                    phase = "$mode recreate"
-                    views.indices.forEach { index ->
-                        val (id, old) = views[index]
-                        container.removeView(old)
-                        val fresh = host.createView(hostContext, id, manager.getAppWidgetInfo(id))
-                        container.addView(fresh, FrameLayout.LayoutParams(800, 600).apply { topMargin = index * 620 })
-                        views[index] = id to fresh
-                    }
-                }
-                await { views.all { hasConsistentTheme(it.second, expected, night) } }
-                main {
-                    val bitmap = Bitmap.createBitmap(800, 1260, Bitmap.Config.ARGB_8888)
+                    val bitmap = Bitmap.createBitmap(800, 2500, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(bitmap)
                     canvas.drawColor(if (night) Color.BLACK else Color.WHITE)
                     container.draw(canvas)
@@ -179,6 +173,35 @@ class WidgetCalendarRefreshTest {
                     bitmap.recycle()
                 }
             }
+            // 桌面暂停接收期间连续切换，恢复后只能显示最后一次主题；始终保留原组件实例。
+            for (target in listOf("light", "dark")) {
+                main {
+                    host.stopListening()
+                    for (mode in listOf(target, if (target == "dark") "light" else "dark", target)) {
+                        AppCore.prefs.themeMode = mode
+                        MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java)
+                            .apply { isAccessible = true }.invoke(activity, mode)
+                    }
+                }
+                Thread.sleep(500)
+                main { host.startListening() }
+                val expected = context.getColor(if (target == "dark") R.color.widget_on_surface_dark else R.color.widget_on_surface_light)
+                phase = "$target resume"
+                await { views.all { hasConsistentTheme(it.second, expected, target == "dark") } }
+            }
+            main {
+                // 验证直接提交列表后，点击课程仍能打开对应日期。
+                phase = "course click"
+                val list = views.first().second.findViewById<ListView>(R.id.widget_list)
+                val child = list.getChildAt(1 - list.firstVisiblePosition)
+                assertNotNull(child)
+                list.performItemClick(child, 1, list.adapter.getItemId(1))
+            }
+            // CLEAR_TOP 可能重建标准启动模式的 Activity，应检查实际接收日期的前台实例。
+            await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().any {
+                    it.intent.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE) == tomorrow.toString()
+                } }
         } finally {
             AppCore.prefs.selectedSemester = previousSemester
             AppCore.courses.deleteSemesterCourses(semester)

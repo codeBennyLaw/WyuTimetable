@@ -3,12 +3,8 @@ package cn.wyu.timetable.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.content.Intent
 import android.widget.RemoteViews
 import cn.wyu.timetable.R
-import cn.wyu.timetable.AppCore
-import java.time.LocalDate
-import java.time.ZoneId
 
 /** 桌面组件：显示未来最近一天的课程和考试。 */
 class UpcomingWidgetProvider : AppWidgetProvider() {
@@ -20,23 +16,13 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
     }
 
     internal fun update(context: Context, manager: AppWidgetManager, ids: IntArray, theme: WidgetTheme) {
-        AppCore.init(context)
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val items = WidgetData.upcoming(
-            AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all(), AppCore.agendaTasks.all())
-        val snapshot = WidgetData.encodeSnapshot(items)
-        val revision = java.util.UUID.randomUUID().toString()
+        val items = WidgetDataSource.upcoming(context)
         val header = items.firstOrNull() as? WidgetData.Item.Header
         val meta = header?.label ?: "放假"
         val agendaDate = header?.date
         ids.forEach { id ->
             val views = RemoteViews(context.packageName, theme.containerLayout).apply {
-                setRemoteAdapter(R.id.widget_list, Intent(context, UpcomingWidgetService::class.java).apply {
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    putExtra(WidgetData.EXTRA_SNAPSHOT, snapshot)
-                    theme.attachTo(this)
-                    data = android.net.Uri.parse("wyutimetable://widget/upcoming/$id/${theme.key}/$revision")
-                })
+                WidgetCollection.bind(context, this, id, theme, items, UpcomingWidgetService::class.java)
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
                 setTextViewText(R.id.widget_empty, if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty))
                 setTextViewText(R.id.widget_title, context.getString(R.string.widget_upcoming_title))
@@ -45,9 +31,10 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
                 setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
+                theme.applyContainer(this)
             }
             manager.updateAppWidget(id, views)
         }
-        manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        if (android.os.Build.VERSION.SDK_INT < 31) manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
     }
 }

@@ -4,7 +4,6 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -12,6 +11,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
+import android.widget.RemoteViewsService
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -71,28 +71,58 @@ class WidgetThemeTest {
 
     @Test fun delayedCollectionKeepsTheThemeOfItsContainerEvenAfterPreferencesChange() {
         val saved = AppCore.prefs.themeMode
-        val service = UpcomingWidgetService()
-        ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
-            .apply { isAccessible = true }.invoke(service, context)
         try {
-            for (mode in listOf("light", "dark", "system")) {
-                AppCore.prefs.themeMode = mode
-                val theme = WidgetTheme.resolve(context)
-                val intent = Intent().apply {
-                    theme.attachTo(this)
-                    putExtra(WidgetData.EXTRA_SNAPSHOT, WidgetData.encodeSnapshot(listOf(
-                        WidgetData.Item.Header("明天"), WidgetData.Item.CourseRow("1-2节", "同步测试课程", "测试教室"))))
+            for (service in listOf<RemoteViewsService>(WeekWidgetService(), UpcomingWidgetService())) {
+                ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+                    .apply { isAccessible = true }.invoke(service, context)
+                for (mode in listOf("light", "dark", "light", "dark", "system")) {
+                    AppCore.prefs.themeMode = mode
+                    val theme = WidgetTheme.resolve(context)
+                    val items = listOf(WidgetData.Item.Header("明天"), WidgetData.Item.CourseRow("1-2节", "同步测试课程", "测试教室"))
+                    val intent = WidgetCollection.serviceIntent(context, 1, theme, items, service.javaClass)
+                    val next = WidgetCollection.serviceIntent(context, 1, theme, items, service.javaClass)
+                    assertFalse("切回相同主题也不能复用旧连接", intent.filterEquals(next))
+                    // 外框已经投递，桌面尚未绑定服务，此时用户又切了一次主题。
+                    AppCore.prefs.themeMode = if (mode == "light") "dark" else "light"
+                    val factory = service.onGetViewFactory(intent)
+                    factory.onDataSetChanged()
+                    assertEquals(items.size, factory.count)
+                    assertEquals(theme.headerLayout, factory.getViewAt(0).layoutId)
+                    assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
+                    AppCore.prefs.themeMode = mode
+                    factory.onDataSetChanged()
+                    assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
+                    factory.onDestroy()
                 }
-                // 外框已经投递，桌面尚未绑定服务，此时用户又切了一次主题。
-                AppCore.prefs.themeMode = if (mode == "light") "dark" else "light"
-                val factory = service.onGetViewFactory(intent)
-                factory.onDataSetChanged()
-                assertEquals(theme.headerLayout, factory.getViewAt(0).layoutId)
-                assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
-                AppCore.prefs.themeMode = mode
-                factory.onDataSetChanged()
-                assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
-                factory.onDestroy()
+            }
+        } finally { AppCore.prefs.themeMode = saved }
+    }
+
+    @Test fun repeatedThemeUpdatesRecolorExistingHierarchiesWithoutReinflatingThem() {
+        val saved = AppCore.prefs.themeMode
+        try {
+            instrumentation.runOnMainSync {
+                AppCore.prefs.themeMode = "light"
+                val initial = WidgetTheme.resolve(context)
+                val shell = RemoteViews(context.packageName, initial.containerLayout).apply(context, FrameLayout(context))
+                val row = WidgetCollection.row(context, initial, WidgetData.Item.CourseRow("1-2节", "课程", "教室"))
+                    .apply(context, FrameLayout(context))
+                for (mode in listOf("dark", "light", "dark", "light", "dark")) {
+                    AppCore.prefs.themeMode = mode
+                    val theme = WidgetTheme.resolve(context)
+                    RemoteViews(context.packageName, theme.containerLayout).apply { theme.applyContainer(this) }
+                        .reapply(context, shell)
+                    WidgetCollection.row(context, theme, WidgetData.Item.CourseRow("1-2节", "课程", "教室"))
+                        .reapply(context, row)
+                    val night = mode == "dark"
+                    val expected = context.getColor(if (night) R.color.widget_on_surface_dark else R.color.widget_on_surface_light)
+                    assertEquals(expected, shell.findViewById<TextView>(R.id.widget_title).currentTextColor)
+                    assertEquals(expected, row.findViewById<TextView>(R.id.widget_course_name).currentTextColor)
+                    val background = sample(shell.findViewById(R.id.widget_root), Color.WHITE)
+                    val card = sample(row.findViewById(R.id.widget_course_card), background)
+                    assertTrue(if (night) Color.red(background) < 120 && Color.red(card) < 120
+                        else Color.red(background) > 200 && Color.red(card) > 200)
+                }
             }
         } finally { AppCore.prefs.themeMode = saved }
     }
