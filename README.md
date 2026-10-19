@@ -25,6 +25,7 @@
 
 - **一打开要等课表。** 以前首屏容易等网络请求。现在 `TimetableApplication` 启动时调用 `TimetablePage.prewarm()`，并行预读 SQLite；先画本地课表，再把教务比对放到后台。`ColdStartScheduleCheck` 只读远端安排，与本地教务课程对照，有变化才弹提示，不会偷偷改课或改动“最近刷新”。
 - **整学期同步慢，课程详情又不全。** `AcademicApiClient.fetchSemesterBulk()` 批量取课表；`SyncEngine` 先落库展示基本安排，再从上课任务补重修状态，并结合培养方案、成绩信息尽量补齐课程大类和考核方式。接口没给出的字段不会凭空补。`SyncMerger` 留住手动加课、编辑和删除记录，同步时不把这些操作冲掉；课表内容无变化时也避免多余的列表刷新。
+- **教务课表的周日被显示到晚一周。** 教务系统的周日期可能从上一个周日开始，应用仍按周一到周日展示。`PortalCourseExpansion` 依据接口日期表换算实际日期和展示周次，同步与启动对照共用这套规则；原始周次继续作为同步标识。刷新可原位修正旧的自动导入记录，保留手动编辑、删除和自建课程。学期首个周日只保留为该日的一次课程，不当作每周重复课程。
 - **切换冲突课，别的课也换颜色。** 冲突选择交给 `SemesterConflictProjection` 和 `TimetableRepository` 管，`CourseColorSlots.assign()` 保留已分配的颜色，新出现的课程再找空槽。这样换掉冲突位置的一门课，不会让周围卡片一起重新上色。
 - **临时加的课或已经在上的课，提醒没跟上。** `TimetableRepository.completeManualSchedule()` 为手动课补齐日期和时间；`MainActivity.scheduleLiveRefresh()` 把实时通知刷新放到独立队列，`LiveTickReceiver` 在课程时间边界重新检查。课中通知被划掉后，`LiveDismissReceiver` 会短暂静默并尝试恢复；再次划掉则尊重本节课的选择，不强行反复弹出。
 - **Android 16 有实时通知能力，却只收到普通通知。** `LiveUpdatePlatform` 按实际接口和系统资格检查适配初版及后续提升规则，不再仅用 16.1 的请求方法判断支持情况。普通倒计时使用系统文字和进度条布局；设置页会区分通知总开关与渠道关闭。Debug 版的“系统通知”和“胶囊提示”均提供“测试”按钮，正式版不创建这两个入口，也不发送测试通知。厂商原子岛、超级岛仍取决于系统支持及厂商准入。

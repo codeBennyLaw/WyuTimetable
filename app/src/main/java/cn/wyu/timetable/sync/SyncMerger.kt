@@ -42,12 +42,15 @@ object SyncMerger {
                 else -> {
                     when {
                         fresh == null -> deleteIds += row.id
-                        fresh.contentHash != row.contentHash || fresh.date != row.date ||
+                        fresh.contentHash != row.contentHash || fresh.date != row.date || fresh.week != row.week ||
+                            fresh.dayOfWeek != row.dayOfWeek ||
                             fresh.name != row.name || fresh.courseType != row.courseType ||
                             fresh.courseSequence != row.courseSequence || fresh.isRetake != row.isRetake ||
                             fresh.isAttendanceExempt != null && fresh.isAttendanceExempt != row.isAttendanceExempt ||
                             fresh.assessmentMethod != row.assessmentMethod || key != row.identityKey -> update += row.copy(
                             name = fresh.name,
+                            week = fresh.week,
+                            dayOfWeek = fresh.dayOfWeek,
                             courseType = fresh.courseType,
                             courseSequence = fresh.courseSequence,
                             isRetake = fresh.isRetake,

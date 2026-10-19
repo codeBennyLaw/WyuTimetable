@@ -31,7 +31,13 @@ object WeekMath {
     fun rangeOf(dates: List<LocalDate>): Pair<LocalDate, LocalDate>? =
         dates.takeIf { it.isNotEmpty() }?.let { it.minOrNull()!! to it.maxOrNull()!! }
 
-/** 门户周日数据按前一个周日历周处理。 */
+    /** 同时兼容门户的周日开头和周一开头日期表。 */
+    fun portalCalendar(dates: List<Pair<Int, String>>): PortalWeekCalendar? {
+        val monday = portalMonday(dates) ?: return null
+        return PortalWeekCalendar(monday, dates.first { it.first == 7 }.second == monday.minusDays(1).toString())
+    }
+
+/** 校验门户日期表并取得其中的周一；不改变周日实际归属。 */
     fun portalMonday(dates: List<Pair<Int, String>>): LocalDate? {
         if (dates.size != 7 || dates.map { it.first }.toSet() != (1..7).toSet()) return null
         val monday = dates.firstOrNull { it.first == 1 }?.second?.let(::parseDate) ?: return null
@@ -44,4 +50,15 @@ object WeekMath {
     }
 
     fun parseDate(value: String): LocalDate? = runCatching { LocalDate.parse(value) }.getOrNull()
+}
+
+/** 来源周次保留给同步身份，展示周次按应用周一到周日的顺序换算。 */
+data class PortalWeekCalendar(val firstMonday: LocalDate, val sundayFirst: Boolean) {
+    fun date(week: Int, day: Int): LocalDate {
+        require(week in 1..30 && day in 1..7)
+        val offset = if (sundayFirst && day == 7) -1 else day - 1
+        return firstMonday.plusWeeks((week - 1).toLong()).plusDays(offset.toLong())
+    }
+
+    fun displayWeek(week: Int, day: Int): Int = week - if (sundayFirst && day == 7) 1 else 0
 }
