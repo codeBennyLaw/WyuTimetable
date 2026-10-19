@@ -12,6 +12,7 @@ import cn.wyu.timetable.update.ReleaseUpdates
 import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.view.View
@@ -63,6 +64,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
     private var fontResizeGeneration = 0
+    private var systemTopInset = 0
     private val fontSliderLocation = IntArray(2)
     private val appearanceDivider = View(context).apply {
         setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
@@ -738,6 +740,18 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
 
     private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+
+    /** 安全距离参与滚动，首屏不遮住内容，上滑后卡片可进入透明状态栏区域。 */
+    fun applyTopInset(topInset: Int) {
+        systemTopInset = topInset
+        val top = topInset + Glass.dp(context, 12)
+        if (column.paddingTop != top) {
+            column.setPadding(column.paddingLeft, top, column.paddingRight, column.paddingBottom)
+        }
+    }
+
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
+        super.computeScrollDeltaToGetChildRectOnScreen(Rect(rect).apply { top -= systemTopInset })
 
     /** 为底部固定玻璃栏预留空间。 */
     fun alignWithDock(bottomInset: Int) {

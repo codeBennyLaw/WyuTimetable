@@ -89,7 +89,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pill: BottomPillBar
     private lateinit var rootView: FrameLayout
     private lateinit var updateProgress: UpdateProgressOverlay
-    private lateinit var statusBarScrim: android.view.View
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
     private var settingsPage: SettingsPage? = null
@@ -101,6 +100,9 @@ class MainActivity : AppCompatActivity() {
     private var animatingToNight: Boolean? = null
     private var deferredThemeTarget: Boolean? = null
     private var bottomInset = 0
+    private var topInset = 0
+    private var leftInset = 0
+    private var rightInset = 0
     private var resumedOnce = false
     private var calendarDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
     private var notificationPermissionGranted: (() -> Unit)? = null
@@ -366,14 +368,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun configureSystemBars(night: Boolean = isNight(resources.configuration)) {
-        val statusBarColor = if (::palette.isInitialized) {
-            palette.color(R.color.app_bg, 1f, night, night)
-        } else {
-            if (night) 0xFF101418.toInt() else 0xFFF5F7FA.toInt()
-        }
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        if (::statusBarScrim.isInitialized) statusBarScrim.setBackgroundColor(statusBarColor)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
@@ -383,7 +388,6 @@ class MainActivity : AppCompatActivity() {
         controller.isAppearanceLightNavigationBars = !night
         window.decorView.post {
             window.statusBarColor = Color.TRANSPARENT
-            if (::statusBarScrim.isInitialized) statusBarScrim.setBackgroundColor(statusBarColor)
             controller.isAppearanceLightStatusBars = !night
             controller.isAppearanceLightNavigationBars = !night
         }
@@ -417,13 +421,6 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(scene, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        // Android 15 状态栏由内容层绘制不透明背景。
-        statusBarScrim = android.view.View(this).apply {
-            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
-            importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        root.addView(statusBarScrim, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, 0).apply { gravity = Gravity.TOP })
         // 透明容器隔离底栏渲染器和页面采样源。
         val dockScene = FrameLayout(this)
         root.addView(dockScene, FrameLayout.LayoutParams(
@@ -445,8 +442,10 @@ class MainActivity : AppCompatActivity() {
         })
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            content.setPadding(0, bars.top, 0, 0)
-            statusBarScrim.updateLayoutParams<FrameLayout.LayoutParams> { height = bars.top }
+            topInset = bars.top
+            leftInset = bars.left
+            rightInset = bars.right
+            applyPageInsets()
             bottomInset = bars.bottom
             updateProgress.align(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             val dockMargin = bottomInset + Glass.dp(this@MainActivity, 14)
@@ -503,6 +502,24 @@ class MainActivity : AppCompatActivity() {
         }
         show(BottomPillBar.Tab.TIMETABLE)
         fontTransition = AppFontTransition(rootView) { settingsPage?.isFontSizePreview(it) == true }
+    }
+
+    /** 背景铺到系统栏后面；固定页避让顶部，设置页把安全距离放进可滚动正文。 */
+    private fun applyPageInsets() {
+        if (!::content.isInitialized) return
+        for (index in 0 until content.childCount) {
+            val page = content.getChildAt(index)
+            val top = if (page is SettingsPage) 0 else topInset
+            val params = page.layoutParams as FrameLayout.LayoutParams
+            if (params.topMargin != top || params.leftMargin != leftInset || params.rightMargin != rightInset) {
+                page.updateLayoutParams<FrameLayout.LayoutParams> {
+                    topMargin = top
+                    leftMargin = leftInset
+                    rightMargin = rightInset
+                }
+            }
+            if (page is SettingsPage) page.applyTopInset(topInset)
+        }
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -583,6 +600,7 @@ class MainActivity : AppCompatActivity() {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
+        applyPageInsets()
         // 快速连点时统一恢复缓存页面，避免留下半透明页面。
         for (index in 0 until content.childCount) {
             content.getChildAt(index).apply {
@@ -663,7 +681,6 @@ class MainActivity : AppCompatActivity() {
             rootView.setBackgroundColor(background)
             scene.setBackgroundColor(background)
             content.setBackgroundColor(background)
-            statusBarScrim.setBackgroundColor(background)
             configureSystemBars(targetNight)
             updateProgress.retheme(1f, targetNight, targetNight)
             return
@@ -680,7 +697,6 @@ class MainActivity : AppCompatActivity() {
                     rootView.setBackgroundColor(background)
                     scene.setBackgroundColor(background)
                     content.setBackgroundColor(background)
-                    statusBarScrim.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
                     timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     agendaPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
@@ -695,7 +711,6 @@ class MainActivity : AppCompatActivity() {
                     rootView.setBackgroundColor(background)
                     scene.setBackgroundColor(background)
                     content.setBackgroundColor(background)
-                    statusBarScrim.setBackgroundColor(background)
                     displayedNight = targetNight
                     timetablePage?.retheme(1f, startNight, targetNight)
                     agendaPage?.retheme(1f, startNight, targetNight)
