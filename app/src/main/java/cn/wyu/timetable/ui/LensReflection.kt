@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable
 class LensReflection(private val density: Float, nightFraction: Float = 1f) : Drawable() {
     private val rect = RectF()
     private val contourRect = RectF()
+    private val innerRimRect = RectF()
     private var night = nightFraction.coerceIn(0f, 1f)
     private var drawableAlpha = 255
     private var strain = 0f
@@ -29,6 +30,10 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     private val contour = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.85f * density
+    }
+    private val innerRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = .8f * density
     }
     private val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -44,12 +49,14 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         rect.inset(density, density)
         contourRect.set(bounds)
         contourRect.inset(1.8f * density, 1.8f * density)
-        // 小液滴的白边容易融进浅色轨道，用珍珠白到银蓝的细微明暗分出曲面。
+        innerRimRect.set(bounds)
+        innerRimRect.inset(3.1f * density, 3.1f * density)
+        // 小液滴需要连续的银灰外缘，白色高光放在内侧，避免白底上只剩轨道。
         compactRim = bounds.height() <= 24f * density
-        contour.strokeWidth = (if (compactRim) 1.05f else .85f) * density
+        contour.strokeWidth = (if (compactRim) 1.3f else .85f) * density
         contour.shader = if (compactRim && !contourRect.isEmpty) LinearGradient(
             0f, contourRect.top, 0f, contourRect.bottom,
-            intArrayOf(Color.rgb(230, 240, 246), Color.rgb(213, 228, 237), Color.rgb(182, 204, 218)),
+            intArrayOf(Color.rgb(177, 193, 205), Color.rgb(153, 173, 188), Color.rgb(137, 159, 176)),
             floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP
         ) else null
         if (rect.isEmpty) return
@@ -66,14 +73,18 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     override fun draw(canvas: Canvas) {
         if (rect.isEmpty) return
         val radius = rect.height() / 2f
-        // 大按钮保持柔白细边；小液滴用冷白轮廓和浅银蓝光晕在白底上分层。
+        // 小液滴用外侧银灰轮廓托住内侧白光；大按钮继续使用柔白细边。
         val daylight = (1f - night) * drawableAlpha / 255f
-        halo.color = if (compactRim) Color.argb(((52f + strain * 90f) * daylight).toInt(), 203, 221, 231)
+        halo.color = if (compactRim) Color.argb(((48f + strain * 90f) * daylight).toInt(), 105, 130, 149)
             else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
-        contour.color = Color.argb((((if (compactRim) 230f else 184f) + strain * 160f) * daylight)
+        contour.color = Color.argb((((if (compactRim) 245f else 184f) + strain * 160f) * daylight)
             .toInt().coerceAtMost(255), 255, 255, 255)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
+        if (compactRim && !innerRimRect.isEmpty) {
+            innerRim.color = Color.argb((220f * daylight).toInt(), 255, 255, 255)
+            canvas.drawRoundRect(innerRimRect, innerRimRect.height() / 2f, innerRimRect.height() / 2f, innerRim)
+        }
         canvas.drawRoundRect(rect, radius, radius, light)
         canvas.drawRoundRect(rect, radius, radius, reflected)
     }
@@ -107,6 +118,7 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         reflected.colorFilter = colorFilter
         contour.colorFilter = colorFilter
         halo.colorFilter = colorFilter
+        innerRim.colorFilter = colorFilter
         invalidateSelf()
     }
 
