@@ -1,6 +1,10 @@
 package cn.wyu.timetable.widget
 
 import android.content.res.Configuration
+import android.content.res.Resources
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,6 +19,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Before
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
@@ -22,10 +27,12 @@ class WidgetThemeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
 
-    @Test fun fixedAppModesOverrideOppositeHostResourcesForEveryWidgetSurfaceAndLabel() {
+    @Before fun init() { AppCore.init(context) }
+
+    @Test fun appModesKeepEverySurfaceAndLabelConsistentAcrossOppositeHostResources() {
         val saved = AppCore.prefs.themeMode
         try {
-            for (appMode in listOf("light", "dark")) for (hostNight in listOf(false, true)) {
+            for (appMode in listOf("light", "dark", "system")) for (hostNight in listOf(false, true)) {
                 AppCore.prefs.themeMode = appMode
                 instrumentation.runOnMainSync {
                     val config = Configuration(context.resources.configuration).apply {
@@ -33,25 +40,21 @@ class WidgetThemeTest {
                             if (hostNight) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
                     }
                     val host = context.createConfigurationContext(config)
-                    val night = appMode == "dark"
+                    val night = if (appMode == "system") hostNight else appMode == "dark"
                     val expectedConfig = Configuration(config).apply {
                         uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                             if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
                     }
                     val expected = context.createConfigurationContext(expectedConfig)
                     val palette = WidgetTheme.resolve(context)
-                    val shell = RemoteViews(context.packageName, palette.containerLayout).apply {
-                        palette.applyContainer(this)
-                    }.apply(host, FrameLayout(host))
+                    val shell = RemoteViews(context.packageName, palette.containerLayout).apply(host, FrameLayout(host))
                     assertEquals(expected.getColor(R.color.on_surface), shell.findViewById<TextView>(R.id.widget_title).currentTextColor)
                     assertEquals(expected.getColor(R.color.accent), shell.findViewById<TextView>(R.id.widget_meta).currentTextColor)
                     assertEquals(expected.getColor(R.color.on_surface_muted), shell.findViewById<TextView>(R.id.widget_empty).currentTextColor)
                     val background = sample(shell.findViewById(R.id.widget_root), Color.WHITE)
                     assertTrue("背景不能跟随相反的桌面模式", if (night) Color.red(background) < 100 else Color.red(background) > 200)
                     assertTrue(ColorUtils.calculateContrast(shell.findViewById<TextView>(R.id.widget_title).currentTextColor, background) >= 4.5)
-                    val row = RemoteViews(context.packageName, palette.courseLayout).apply {
-                        palette.applyCourse(this)
-                    }.apply(host, FrameLayout(host))
+                    val row = RemoteViews(context.packageName, palette.courseLayout).apply(host, FrameLayout(host))
                     listOf(R.id.widget_course_name to R.color.on_surface,
                         R.id.widget_course_when to R.color.accent, R.id.widget_course_clock to R.color.on_surface_muted,
                         R.id.widget_course_place to R.color.on_surface_muted).forEach { (id, color) ->
@@ -59,12 +62,51 @@ class WidgetThemeTest {
                     }
                     val card = sample(row.findViewById(R.id.widget_course_card), background)
                     assertTrue("列表卡片背景应与组件一致", if (night) Color.red(card) < 100 else Color.red(card) > 200)
-                    val header = RemoteViews(context.packageName, palette.headerLayout).apply {
-                        palette.applyHeader(this)
-                    }.apply(host, FrameLayout(host)) as TextView
+                    val header = RemoteViews(context.packageName, palette.headerLayout).apply(host, FrameLayout(host)) as TextView
                     assertEquals(expected.getColor(R.color.accent), header.currentTextColor)
                 }
             }
+        } finally { AppCore.prefs.themeMode = saved }
+    }
+
+    @Test fun delayedCollectionKeepsTheThemeOfItsContainerEvenAfterPreferencesChange() {
+        val saved = AppCore.prefs.themeMode
+        val service = UpcomingWidgetService()
+        ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+            .apply { isAccessible = true }.invoke(service, context)
+        try {
+            for (mode in listOf("light", "dark", "system")) {
+                AppCore.prefs.themeMode = mode
+                val theme = WidgetTheme.resolve(context)
+                val intent = Intent().apply {
+                    theme.attachTo(this)
+                    putExtra(WidgetData.EXTRA_SNAPSHOT, WidgetData.encodeSnapshot(listOf(
+                        WidgetData.Item.Header("明天"), WidgetData.Item.CourseRow("1-2节", "同步测试课程", "测试教室"))))
+                }
+                // 外框已经投递，桌面尚未绑定服务，此时用户又切了一次主题。
+                AppCore.prefs.themeMode = if (mode == "light") "dark" else "light"
+                val factory = service.onGetViewFactory(intent)
+                factory.onDataSetChanged()
+                assertEquals(theme.headerLayout, factory.getViewAt(0).layoutId)
+                assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
+                AppCore.prefs.themeMode = mode
+                factory.onDataSetChanged()
+                assertEquals(theme.courseLayout, factory.getViewAt(1).layoutId)
+                factory.onDestroy()
+            }
+        } finally { AppCore.prefs.themeMode = saved }
+    }
+
+    @Test fun systemModeUsesSystemConfigurationEvenIfTheCallingContextHasTheOppositeTheme() {
+        val saved = AppCore.prefs.themeMode
+        try {
+            AppCore.prefs.themeMode = "system"
+            val night = (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val config = Configuration(context.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    if (night) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
+            }
+            assertEquals(night, WidgetTheme.resolve(context.createConfigurationContext(config)).night)
         } finally { AppCore.prefs.themeMode = saved }
     }
 

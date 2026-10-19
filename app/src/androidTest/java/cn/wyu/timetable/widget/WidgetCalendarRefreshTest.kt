@@ -5,8 +5,16 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.TextView
@@ -17,6 +25,8 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
+import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.data.SemesterInfo
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -24,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class WidgetCalendarRefreshTest {
@@ -34,8 +45,11 @@ class WidgetCalendarRefreshTest {
     private lateinit var scenario: ActivityScenario<MainActivity>
     private lateinit var container: FrameLayout
     private lateinit var activity: MainActivity
+    private lateinit var hostContext: Context
     private val saved = mutableMapOf<String, String>()
     private val views = mutableListOf<Pair<Int, AppWidgetHostView>>()
+    private var phase = "initial"
+    private val themeChecks = mutableMapOf<Int, String>()
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
 
     @Before fun setUp() {
@@ -52,9 +66,14 @@ class WidgetCalendarRefreshTest {
             this.activity = activity
             // Android 会延后向后台组件宿主推送回调，使用实际可见的宿主验证投递。
             container = FrameLayout(activity)
-            activity.addContentView(container, FrameLayout.LayoutParams(600, 700))
+            activity.addContentView(container, FrameLayout.LayoutParams(800, 1260))
         }
         main {
+            // 桌面进程使用系统配置，不能借用课表 Activity 动态覆盖过的资源。
+            hostContext = activity.createConfigurationContext(Configuration(activity.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                    (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+            })
             host = AppWidgetHost(context, (System.nanoTime() and 0x3fffffff).toInt())
             host.startListening()
             listOf(WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java).forEach { provider ->
@@ -62,8 +81,8 @@ class WidgetCalendarRefreshTest {
                 assertTrue(manager.bindAppWidgetIdIfAllowed(id, ComponentName(context, provider)))
                 val info = manager.getAppWidgetInfo(id)
                 assertEquals("组件需保留系统定期更新兜底", 1_800_000, info.updatePeriodMillis)
-                val view = host.createView(container.context, id, info)
-                container.addView(view, FrameLayout.LayoutParams(600, 300).apply { topMargin = views.size * 320 })
+                val view = host.createView(hostContext, id, info)
+                container.addView(view, FrameLayout.LayoutParams(800, 600).apply { topMargin = views.size * 620 })
                 views += id to view
             }
         }
@@ -109,24 +128,96 @@ class WidgetCalendarRefreshTest {
 
     @Test fun changingAppModeUpdatesBothExistingWidgetsAndReturningToSystemClearsFixedColors() {
         awaitInitialUpdate()
-        for (mode in listOf("light", "dark", "light", "dark", "system")) {
-            main {
-                AppCore.prefs.themeMode = mode
-                MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java)
-                    .apply { isAccessible = true }.invoke(activity, mode)
+        val semester = "widget-theme-${System.nanoTime()}"
+        val previousSemester = AppCore.prefs.selectedSemester
+        val tomorrow = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1)
+        AppCore.courses.upsertSemester(SemesterInfo(semester, "组件主题测试", true, 1, 0))
+        AppCore.courses.insert(StoredCourse(semester = semester, week = 1, dayOfWeek = tomorrow.dayOfWeek.value,
+            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "组件主题测试课程", location = "测试教室",
+            date = tomorrow.toString(), startTime = "08:15", endTime = "09:50"))
+        AppCore.prefs.selectedSemester = semester
+        try {
+            for (mode in listOf("light", "dark", "light", "dark", "system")) {
+                phase = "$mode update"
+                main {
+                    AppCore.prefs.themeMode = mode
+                    MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java)
+                        .apply { isAccessible = true }.invoke(activity, mode)
+                }
+                val night = when (mode) {
+                    "dark" -> true
+                    "light" -> false
+                    else -> (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                }
+                val config = Configuration(context.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+                }
+                val expected = context.createConfigurationContext(config).getColor(R.color.on_surface)
+                // 之前只检查标题，无法发现外框和列表已经使用不同主题。
+                await { views.all { hasConsistentTheme(it.second, expected, night) } }
+                main {
+                    // 模拟桌面重新创建已有组件，必须从保存的完整布局恢复相同主题。
+                    phase = "$mode recreate"
+                    views.indices.forEach { index ->
+                        val (id, old) = views[index]
+                        container.removeView(old)
+                        val fresh = host.createView(hostContext, id, manager.getAppWidgetInfo(id))
+                        container.addView(fresh, FrameLayout.LayoutParams(800, 600).apply { topMargin = index * 620 })
+                        views[index] = id to fresh
+                    }
+                }
+                await { views.all { hasConsistentTheme(it.second, expected, night) } }
+                main {
+                    val bitmap = Bitmap.createBitmap(800, 1260, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    canvas.drawColor(if (night) Color.BLACK else Color.WHITE)
+                    container.draw(canvas)
+                    File(context.getExternalFilesDir(null), "widgets-synced-$mode.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bitmap.recycle()
+                }
             }
-            val night = when (mode) {
-                "dark" -> true
-                "light" -> false
-                else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            }
-            val config = Configuration(context.resources.configuration).apply {
-                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                    if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-            }
-            val expected = context.createConfigurationContext(config).getColor(R.color.on_surface)
-            await { views.all { it.second.findViewById<TextView>(R.id.widget_title)?.currentTextColor == expected } }
+        } finally {
+            AppCore.prefs.selectedSemester = previousSemester
+            AppCore.courses.deleteSemesterCourses(semester)
+            AppCore.courses.deleteSemesters(listOf(semester))
         }
+    }
+
+    private fun hasConsistentTheme(view: AppWidgetHostView, textColor: Int, night: Boolean): Boolean {
+        val title = view.findViewById<TextView>(R.id.widget_title) ?: return false
+        val names = descendants(view).filterIsInstance<TextView>().filter {
+            it.id == R.id.widget_course_name && it.text == "组件主题测试课程"
+        }.toList()
+        val cards = descendants(view).filter { it.id == R.id.widget_course_card }.toList()
+        val background = backgroundPixel(view.findViewById(R.id.widget_root), Color.WHITE) ?: return false
+        fun matches(color: Int) = if (night) Color.red(color) < 120 else Color.red(color) > 200
+        themeChecks[view.appWidgetId] = "night=$night expected=${Integer.toHexString(textColor)} bg=${Integer.toHexString(background)} cards=${cards.map { backgroundPixel(it, background)?.let(Integer::toHexString) }} names=${names.map { it.getGlobalVisibleRect(Rect()) }}"
+        return title.currentTextColor == textColor && names.isNotEmpty() &&
+            names.all { it.currentTextColor == textColor && it.getGlobalVisibleRect(Rect()) } &&
+            matches(background) && cards.isNotEmpty() &&
+            cards.all { card -> backgroundPixel(card, background)?.let(::matches) == true }
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+    }
+
+    private fun backgroundPixel(view: View, backdrop: Int): Int? {
+        val background = view.background ?: return null
+        val bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(backdrop)
+        val bounds = Rect(background.bounds)
+        background.setBounds(0, 0, 240, 160)
+        background.draw(canvas)
+        background.bounds = bounds
+        val pixel = bitmap.getPixel(120, 80)
+        bitmap.recycle()
+        return pixel
     }
 
     private fun awaitInitialUpdate() {
@@ -142,6 +233,6 @@ class WidgetCalendarRefreshTest {
             if (ready) return
             Thread.sleep(100)
         }
-        main { assertTrue("组件更新未完成，当前内容：${views.map { meta(it.second) }}", condition()) }
+        main { assertTrue("组件更新未完成（$phase），$themeChecks；当前内容：${views.map { (_, view) -> descendants(view).filterIsInstance<TextView>().map { "${it.id}:${it.text}:${Integer.toHexString(it.currentTextColor)}" }.toList() }}", condition()) }
     }
 }

@@ -39,12 +39,14 @@ object WidgetUpdater {
         )
     }
 
-    fun updateAll(context: Context) {
+    @Synchronized fun updateAll(context: Context) {
+        val theme = WidgetTheme.resolve(context)
         val manager = AppWidgetManager.getInstance(context)
         val weekIds = manager.getAppWidgetIds(ComponentName(context, WeekWidgetProvider::class.java))
-        if (weekIds.isNotEmpty()) WeekWidgetProvider().onUpdate(context, manager, weekIds)
+        if (weekIds.isNotEmpty()) WeekWidgetProvider().update(context, manager, weekIds, theme)
         val upcomingIds = manager.getAppWidgetIds(ComponentName(context, UpcomingWidgetProvider::class.java))
-        if (upcomingIds.isNotEmpty()) UpcomingWidgetProvider().onUpdate(context, manager, upcomingIds)
+        if (upcomingIds.isNotEmpty()) UpcomingWidgetProvider().update(context, manager, upcomingIds, theme)
+        if (weekIds.isNotEmpty() || upcomingIds.isNotEmpty()) scheduleMidnight(context)
         scheduleExamBoundary(context)
     }
 
