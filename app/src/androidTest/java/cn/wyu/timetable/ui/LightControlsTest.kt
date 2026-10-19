@@ -47,13 +47,32 @@ class LightControlsTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, tab, date)
         }
-        fun capture(name: String) {
+        fun luminance(color: Int) = .2126f * Color.red(color) + .7152f * Color.green(color) + .0722f * Color.blue(color)
+        fun capture(name: String, slider: GlassSeekBar? = null) {
             Thread.sleep(900)
             val bitmap = ParcelFileDescriptor.AutoCloseInputStream(
                 instrumentation.uiAutomation.executeShellCommand("screencap -p")
             ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
             File(activity.getExternalFilesDir(null), "$name.png").outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            if (slider != null) {
+                val position = IntArray(2)
+                var width = 0
+                var height = 0
+                main {
+                    val thumb = field(slider, "droplet") as View
+                    thumb.getLocationOnScreen(position)
+                    width = thumb.width
+                    height = thumb.height
+                }
+                val density = activity.resources.displayMetrics.density
+                val x = position[0] + width / 2
+                val backdrop = luminance(bitmap.getPixel(x, position[1] - (4 * density).toInt()))
+                listOf("上缘" to position[1], "下缘" to position[1] + height - (4 * density).toInt()).forEach { (edge, start) ->
+                    val darkest = (start until start + (4 * density).toInt()).minOf { luminance(bitmap.getPixel(x, it)) }
+                    assertTrue("$name 的$edge 应在实际画面及灰度下清楚可见：背景 $backdrop，边缘 $darkest", backdrop - darkest >= 30f)
+                }
             }
             bitmap.recycle()
         }
@@ -97,10 +116,17 @@ class LightControlsTest {
                 val lowerRim = ((compact.height - 4 * density).toInt() until compact.height).map {
                     compact.getPixel(compact.width / 2, it)
                 }
-                assertTrue("小滑块边缘应在白底上有可辨识的珍珠银蓝层次", lowerRim.any {
-                    Color.red(it) < 235 && Color.blue(it) - Color.red(it) >= 5
-                })
-                assertTrue("小滑块不能恢复为深色描边", lowerRim.all { Color.red(it) > 180 })
+                val reach = (4 * density).toInt()
+                val rims = listOf(
+                    (0 until reach).map { compact.getPixel(compact.width / 2, it) },
+                    lowerRim,
+                    (0 until reach).map { compact.getPixel(it, compact.height / 2) },
+                    (compact.width - reach until compact.width).map { compact.getPixel(it, compact.height / 2) }
+                )
+                rims.forEach { pixels ->
+                    assertTrue("四周轮廓都应在白底和灰度下可见", pixels.minOf(::luminance) <= 215f)
+                    assertTrue("银灰轮廓不能变成黑边", pixels.all { Color.red(it) > 120 })
+                }
                 assertEquals("滑块中心保持通透", Color.WHITE, compact.getPixel(compact.width / 2, compact.height / 2))
                 reflection.setNightFraction(1f)
                 compact.eraseColor(Color.WHITE)
@@ -169,6 +195,11 @@ class LightControlsTest {
                 }
             }
             capture("light-settings-slider")
+            val slider = field(field(activity, "settingsPage"), "fontSizeSlider") as GlassSeekBar
+            listOf("start" to 0, "middle" to slider.max / 2, "end" to slider.max).forEach { (name, progress) ->
+                main { slider.progress = progress }
+                capture("light-settings-slider-$name", slider)
+            }
         } finally {
             main {
                 activity.finish()
