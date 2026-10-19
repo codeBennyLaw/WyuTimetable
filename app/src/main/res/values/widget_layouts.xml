@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 区分主题布局身份，切回系统时重新加载 XML，清除上次固定主题的 RemoteViews 操作。 -->
+    <item type="layout" name="widget_list_light">@layout/widget_list</item>
+    <item type="layout" name="widget_list_dark">@layout/widget_list</item>
+    <item type="layout" name="widget_item_course_light">@layout/widget_item_course</item>
+    <item type="layout" name="widget_item_course_dark">@layout/widget_item_course</item>
+    <item type="layout" name="widget_item_header_light">@layout/widget_item_header</item>
+    <item type="layout" name="widget_item_header_dark">@layout/widget_item_header</item>
+</resources>
