@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 固定的组件调色板，桌面进程的 uiMode 不改变这些值。 -->
+    <color name="widget_on_surface_light">#182734</color>
+    <color name="widget_on_surface_muted_light">#5A6973</color>
+    <color name="widget_accent_light">#176B87</color>
+    <color name="widget_on_surface_dark">#E6EDF3</color>
+    <color name="widget_on_surface_muted_dark">#9AA7B0</color>
+    <color name="widget_accent_dark">#4FC3E8</color>
+</resources>

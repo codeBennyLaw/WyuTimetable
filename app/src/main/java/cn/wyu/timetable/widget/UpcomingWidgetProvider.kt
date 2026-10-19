@@ -16,8 +16,11 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         WidgetUpdater.scheduleMidnight(context)
+        update(context, manager, ids, WidgetTheme.resolve(context))
+    }
+
+    internal fun update(context: Context, manager: AppWidgetManager, ids: IntArray, theme: WidgetTheme) {
         AppCore.init(context)
-        val theme = WidgetTheme.resolve(context)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val items = WidgetData.upcoming(
             AppCore.courses.displayedDatedCourses(), today, System.currentTimeMillis(), AppCore.exams.all(), AppCore.agendaTasks.all())
@@ -31,7 +34,8 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                 setRemoteAdapter(R.id.widget_list, Intent(context, UpcomingWidgetService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                     putExtra(WidgetData.EXTRA_SNAPSHOT, snapshot)
-                    data = android.net.Uri.parse("wyutimetable://widget/upcoming/$id/$revision")
+                    theme.attachTo(this)
+                    data = android.net.Uri.parse("wyutimetable://widget/upcoming/$id/${theme.key}/$revision")
                 })
                 setEmptyView(R.id.widget_list, R.id.widget_empty)
                 setTextViewText(R.id.widget_empty, if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty))
@@ -41,7 +45,6 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_header, open)
                 setOnClickPendingIntent(R.id.widget_empty, open)
                 setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
-                theme.applyContainer(this)
             }
             manager.updateAppWidget(id, views)
         }
