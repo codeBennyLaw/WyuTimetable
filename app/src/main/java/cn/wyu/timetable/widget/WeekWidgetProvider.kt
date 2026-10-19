@@ -11,7 +11,10 @@ import java.time.ZoneId
 
 /** 桌面组件：按星期显示本周课程。 */
 class WeekWidgetProvider : AppWidgetProvider() {
+    override fun onEnabled(context: Context) = WidgetUpdater.scheduleMidnight(context)
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        WidgetUpdater.scheduleMidnight(context)
         ids.forEach { id ->
             val views = RemoteViews(context.packageName, R.layout.widget_list).apply {
                 setRemoteAdapter(R.id.widget_list, Intent(context, WeekWidgetService::class.java).apply {
