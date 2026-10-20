@@ -123,7 +123,7 @@ object LiveNotificationManager {
                 channel.group?.let { manager.getNotificationChannelGroup(it)?.isBlocked } == true)
     }
 
-    fun refresh(context: Context) {
+    @Synchronized fun refresh(context: Context) {
         AppCore.init(context)
         if ((!AppCore.prefs.liveNotificationEnabled && !AppCore.prefs.liveEndNotificationEnabled &&
             !AppCore.prefs.liveExamNotificationEnabled) ||
@@ -210,9 +210,13 @@ object LiveNotificationManager {
                 upcoming ?: Long.MAX_VALUE))
             return
         }
+        val session = LiveNotificationSession.prepare(context,
+            "$courseStart:$countdownTarget:$phase", window)
         val dismiss = PendingIntent.getBroadcast(
             context, NOTIFICATION_ID + if (current == null || next.exam) 0 else 1,
             Intent(context, LiveDismissReceiver::class.java)
+                .setData(android.net.Uri.parse("wyutimetable://live-dismiss/${session.tag}"))
+                .putExtra(LiveDismissReceiver.EXTRA_SESSION, session.tag)
                 .putExtra(LiveDismissReceiver.EXTRA_START, courseStart)
                 // 课前被划掉只屏蔽到开课；不要把下课提醒一起屏蔽。
                 .putExtra(LiveDismissReceiver.EXTRA_UNTIL,
@@ -231,7 +235,13 @@ object LiveNotificationManager {
             append(next.time)
             append(if (next.exam) " 考试" else if (current != null) " 下课" else " 上课")
         }
-        val timeout = (window.closesAt - System.currentTimeMillis()).coerceAtLeast(1L)
+        val publishNow = System.currentTimeMillis()
+        if (!window.isVisible(publishNow)) {
+            // 查询过程中刚好越过边界时重新选择，避免发布一个立刻超时的旧通知。
+            LiveTickReceiver.scheduleAt(context, publishNow + 1L)
+            return
+        }
+        val timeout = window.closesAt - publishNow
         val progressMax = (countdownTarget - window.opensAt).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val progress = (now - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
         val title = next.title
@@ -244,11 +254,21 @@ object LiveNotificationManager {
             buildStandardNotification(context, title, "$phase · $text", progressMax, progress,
                 countdownTarget, timeout, openApp, dismiss, exam = next.exam)
         }
-        if (!postNotification(context, NOTIFICATION_ID, notification)) {
+        var posted = postNotification(context, NOTIFICATION_ID, notification, session.tag)
+        if (!posted) {
             // 厂商系统拒绝实时样式时，仍尝试发布普通倒计时，不中断下一次提醒调度。
-            postNotification(context, NOTIFICATION_ID, buildStandardNotification(context, title,
+            posted = postNotification(context, NOTIFICATION_ID, buildStandardNotification(context, title,
                 "$phase · $text", progressMax, progress, countdownTarget, timeout, openApp, dismiss,
-                exam = next.exam))
+                exam = next.exam), session.tag)
+        }
+        if (posted) {
+            val oldTag = LiveNotificationSession.currentTag(context)
+            LiveNotificationSession.commit(context, session)
+            if (oldTag != null && oldTag != session.tag) {
+                context.getSystemService(NotificationManager::class.java).cancel(oldTag, NOTIFICATION_ID)
+            }
+            // 先发布新窗口，再移除旧窗口；旧系统超时只能命中旧的 tag。
+            clearOtherNotifications(context, session.tag)
         }
         // 课前展示到期由通知自身超时清理；下课提醒直接在开课时切换，
         // 不在两个相距很近的边界连续占用 Doze 精确闹钟限额。
@@ -323,9 +343,9 @@ object LiveNotificationManager {
         .setDeleteIntent(dismiss)
         .build()
 
-    private fun postNotification(context: Context, id: Int, notification: Notification): Boolean =
+    private fun postNotification(context: Context, id: Int, notification: Notification, tag: String? = null): Boolean =
         runCatching {
-            context.getSystemService(NotificationManager::class.java).notify(id, notification)
+            context.getSystemService(NotificationManager::class.java).notify(tag, id, notification)
             true
         }.onFailure { android.util.Log.e("WyuLiveUpdate", "通知发布失败", it) }.getOrDefault(false)
 
@@ -377,13 +397,25 @@ object LiveNotificationManager {
             30_000, 0, target, 30_000L, openApp, channel = channel))
     }
 
-    fun cancel(context: Context) {
+    @Synchronized fun cancel(context: Context) {
         clearNotification(context)
         LiveTickReceiver.cancel(context)
     }
 
     private fun clearNotification(context: Context) {
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        LiveNotificationSession.currentTag(context)?.let { manager.cancel(it, NOTIFICATION_ID) }
+        manager.cancel(NOTIFICATION_ID)
+        clearOtherNotifications(context)
+        LiveNotificationSession.clear(context)
+    }
+
+    private fun clearOtherNotifications(context: Context, keepTag: String? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.activeNotifications.filter { it.id == NOTIFICATION_ID && (keepTag == null || it.tag != keepTag) }
+            .forEach { manager.cancel(it.tag, it.id) }
+        // 同时清理升级前保存的无 tag 通知。
+        if (keepTag != null) manager.cancel(NOTIFICATION_ID)
     }
 
     fun startEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.startTime)

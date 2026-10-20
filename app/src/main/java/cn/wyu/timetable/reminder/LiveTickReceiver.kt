@@ -35,6 +35,9 @@ class LiveTickReceiver : BroadcastReceiver() {
                         Alarms.setProgress(context, nextProgress, it)
                     }
                 } else cancelProgress(context)
+            } else {
+                cancelProgress(context)
+                scheduleAt(context, now + 1L)
             }
         }
 

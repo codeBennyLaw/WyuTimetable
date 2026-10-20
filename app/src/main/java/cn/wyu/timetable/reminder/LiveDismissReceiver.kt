@@ -7,11 +7,13 @@ import android.content.SharedPreferences
 
 /** 划掉课中提醒后短暂静默一次，再自动恢复；再次划掉则尊重本节课的选择。 */
 class LiveDismissReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(context: Context, intent: Intent) = synchronized(LiveNotificationManager) {
         val start = intent.getLongExtra(EXTRA_START, 0L)
         val end = intent.getLongExtra(EXTRA_UNTIL, 0L)
         val now = System.currentTimeMillis()
-        if (start <= 0L || end <= now) return
+        // 系统超时也可能发送 deleteIntent；过期或旧窗口的回调不是当前窗口的手动划掉。
+        if (start <= 0L || end <= now ||
+            !LiveNotificationSession.isCurrent(context, intent.getStringExtra(EXTRA_SESSION), now)) return@synchronized
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val until = when {
             now < start -> start // 课前划掉不应屏蔽开课后的下课提醒。
@@ -28,6 +30,7 @@ class LiveDismissReceiver : BroadcastReceiver() {
         private const val RETRY_DELAY_MS = 2 * 60_000L
         const val EXTRA_START = "course_start"
         const val EXTRA_UNTIL = "course_end"
+        const val EXTRA_SESSION = "live_session"
 
         private fun retriedKey(start: Long) = "retried:$start"
         private fun migratedKey(start: Long) = "migrated:$start"
