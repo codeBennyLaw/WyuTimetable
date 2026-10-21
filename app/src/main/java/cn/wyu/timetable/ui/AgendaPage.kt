@@ -634,9 +634,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val previousNames = previousRows.map(::eventTransitionName)
         val names = rows.map(::eventTransitionName)
         val reordered = previousNames != names && previousNames.toSet() == names.toSet()
+        val stateChanged = pane.renderedState != state
         // 缓存页面刚重新挂载时会请求布局，但旧行尺寸仍可用于过渡快照。
         val motion = if (pane.renderedDate == selected && selected == day && list.width > 0 && list.height > 0 && isAttachedToWindow &&
-            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() && (addedIds.isNotEmpty() || removedIds.isNotEmpty() || reordered)) {
+            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
+            (stateChanged || addedIds.isNotEmpty() || removedIds.isNotEmpty() || reordered)) {
             pane.motion.capture(rows.map(::eventTransitionName).toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
