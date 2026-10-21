@@ -118,4 +118,17 @@ class LiveNotificationCompatibilityTest {
         assertTrue(posted!!.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
         assertTrue(posted!!.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
     }
+
+    @Test fun testOrdinaryCountdownShowsVisibleDigitsInTheActualSystemTemplate() {
+        val open = PendingIntent.getActivity(context, id, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val target = System.currentTimeMillis() + 95 * 60_000L
+        val notification = LiveNotificationManager.buildStandardNotification(context,
+            "操作系统", "北主楼802 · 11:45 下课", 100, 40, target, 60_000, open, channel = channel)
+        // BigTextStyle 的正文位于展开模板，折叠模板以系统 Chronometer 呈现时间。
+        assertNativeCountdownVisible(notification, "倒计时", "live-countdown-standard", expanded = true)
+        assertEquals(target, notification.`when`)
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    }
 }

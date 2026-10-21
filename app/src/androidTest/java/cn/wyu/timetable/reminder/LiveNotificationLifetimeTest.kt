@@ -517,6 +517,44 @@ class LiveNotificationLifetimeTest {
         assertEquals(examNotification.key, posted(other.name).key)
     }
 
+    @Test fun visibleDigitsTickIndependentlyForClassStartEndAndExamWithoutChangingKeys() {
+        enableMultiple()
+        val current = course("操作系统数字倒计时", -30, 5)
+        val next = course("上课数字倒计时", 20, 110, section = 3)
+        val exam = exam("考试数字倒计时", 30)
+        LiveNotificationManager.refresh(context)
+        val entries = listOf(Triple(current.name, "距离下课", "class-end"),
+            Triple(next.name, "距离上课", "class-start"), Triple(exam.name, "距离考试", "exam"))
+        val before = entries.associate { (name, label, artifact) ->
+            val notification = posted(name)
+            assertNativeCountdownVisible(notification.notification, label, "live-countdown-$artifact")
+            assertNativeCountdownVisible(notification.notification, label, "live-countdown-$artifact-expanded", expanded = true)
+            assertTrue(notification.notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertTrue(notification.notification.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+            if (LiveUpdatePlatform.isSupported()) {
+                assertEquals(true, LiveUpdatePlatform.isEligible(notification.notification))
+                assertNull("保留系统计时器，不用静态短文本覆盖它", Notification::class.java
+                    .getMethod("getShortCriticalText").invoke(notification.notification))
+            }
+            name to notification
+        }
+        fun seconds(notification: StatusBarNotification): Long {
+            val text = notification.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            val clock = Regex("\\d{2,}:\\d{2}:\\d{2}").find(text)!!.value.split(':').map { it.toLong() }
+            return clock[0] * 3_600L + clock[1] * 60L + clock[2]
+        }
+        // 依赖真实进度闹钟更新，不在测试中主动刷新来掩盖数字不递减的问题。
+        await(8_000) { before.all { (name, previous) ->
+            val updated = active().singleOrNull { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }
+            updated != null && updated.key == previous.key && seconds(updated) < seconds(previous)
+        } }
+        before.forEach { (name, previous) ->
+            val updated = posted(name)
+            assertEquals(previous.notification.`when`, updated.notification.`when`)
+            assertTrue(seconds(updated) >= 0)
+        }
+    }
+
     private fun await(timeout: Long = 5_000, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + timeout
         while (System.currentTimeMillis() < end) {
