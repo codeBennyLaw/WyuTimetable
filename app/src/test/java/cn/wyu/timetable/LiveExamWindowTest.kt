@@ -28,4 +28,20 @@ class LiveExamWindowTest {
         assertEquals("course", LiveNotificationWindow.visibleCandidate(listOf(course, exam), 95 * minute)?.course)
         assertNull(LiveNotificationWindow.nextOpening(listOf(course, exam), 95 * minute))
     }
+
+    @Test fun visibleDigitsIncludeHoursMinutesAndSecondsWithoutEarlyZero() {
+        assertEquals("01:35:00", LiveNotificationWindow.remainingTime(95 * minute, 0))
+        assertEquals("00:00:01", LiveNotificationWindow.remainingTime(1_001L, 1_000L))
+        assertEquals("00:00:01", LiveNotificationWindow.remainingTime(2_000L, 1_000L))
+        assertEquals("00:00:00", LiveNotificationWindow.remainingTime(1_000L, 1_000L))
+        assertEquals("00:00:00", LiveNotificationWindow.remainingTime(1_000L, 2_000L))
+    }
+
+    @Test fun visibleDigitsDecreaseAcrossSecondMinuteAndHourBoundaries() {
+        val target = 3_661_000L
+        assertEquals("01:01:01", LiveNotificationWindow.remainingTime(target, 0))
+        assertEquals("01:01:00", LiveNotificationWindow.remainingTime(target, 1_000L))
+        assertEquals("00:59:59", LiveNotificationWindow.remainingTime(target, 62_000L))
+        assertEquals("00:00:59", LiveNotificationWindow.remainingTime(target, 3_602_000L))
+    }
 }

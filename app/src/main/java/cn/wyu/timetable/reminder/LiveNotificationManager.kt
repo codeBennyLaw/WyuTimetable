@@ -241,18 +241,19 @@ object LiveNotificationManager {
         val notification = if (supportsLiveUpdates()) {
             buildAndroid16Notification(
                 context, title, text, progressMax,
-                progress, countdownTarget, timeout, openApp, dismiss, exam = entry.exam
+                progress, countdownTarget, timeout, openApp, dismiss, exam = entry.exam,
+                countdownLabel = entry.phase.label
             )
         } else {
-            buildStandardNotification(context, title, "${entry.phase.label} · $text", progressMax, progress,
-                countdownTarget, timeout, openApp, dismiss, exam = entry.exam)
+            buildStandardNotification(context, title, text, progressMax, progress,
+                countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
         }
         var posted = postNotification(context, session.notificationId, notification, session.tag)
         if (!posted) {
             // 厂商系统拒绝实时样式时，仍尝试发布普通倒计时，不中断下一次提醒调度。
             posted = postNotification(context, session.notificationId, buildStandardNotification(context, title,
-                "${entry.phase.label} · $text", progressMax, progress, countdownTarget, timeout, openApp, dismiss,
-                exam = entry.exam), session.tag)
+                text, progressMax, progress, countdownTarget, timeout, openApp, dismiss,
+                exam = entry.exam, countdownLabel = entry.phase.label), session.tag)
         }
         return posted
     }
@@ -269,12 +270,14 @@ object LiveNotificationManager {
         dismiss: PendingIntent? = null,
         channel: String = CHANNEL,
         exam: Boolean = false,
+        countdownLabel: String? = "倒计时",
     ): Notification {
+        val content = countdownContent(text, countdownTarget, countdownLabel)
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(appIcon)
             .setColor(0xFFE04444.toInt())
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(content)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
@@ -295,13 +298,15 @@ object LiveNotificationManager {
     internal fun buildStandardNotification(
         context: Context, title: String, text: CharSequence, max: Int, progress: Int,
         target: Long, timeout: Long, openApp: PendingIntent, dismiss: PendingIntent? = null,
-        channel: String = CHANNEL, exam: Boolean = false
-    ): Notification = NotificationCompat.Builder(context, channel)
+        channel: String = CHANNEL, exam: Boolean = false, countdownLabel: String? = "倒计时"
+    ): Notification {
+        val content = countdownContent(text, target, countdownLabel)
+        return NotificationCompat.Builder(context, channel)
         .setSmallIcon(appIcon)
         .setColor(0xFFE04444.toInt())
         .setContentTitle(title)
-        .setContentText(text)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+        .setContentText(content)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(content))
         .setProgress(max, progress, false)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
@@ -316,6 +321,11 @@ object LiveNotificationManager {
         .setContentIntent(openApp)
         .setDeleteIntent(dismiss)
         .build()
+    }
+
+    private fun countdownContent(details: CharSequence, target: Long, label: String?): CharSequence =
+        if (label == null) details
+        else "$label ${LiveNotificationWindow.remainingTime(target, System.currentTimeMillis())} · $details"
 
     private fun postNotification(context: Context, id: Int, notification: Notification, tag: String? = null): Boolean =
         runCatching {
@@ -347,10 +357,10 @@ object LiveNotificationManager {
         val target = System.currentTimeMillis() + 30_000L
         val notification = if (live && supportsLiveUpdates()) {
             buildAndroid16Notification(context, title, text, 30_000, 0,
-                target, 30_000L, openApp, channel = channel)
+                target, 30_000L, openApp, channel = channel, countdownLabel = null)
         } else if (live) {
             buildStandardNotification(context, title, text, 30_000, 0,
-                target, 30_000L, openApp, channel = channel)
+                target, 30_000L, openApp, channel = channel, countdownLabel = null)
         } else {
             NotificationCompat.Builder(context, channel)
                 .setSmallIcon(appIcon)
@@ -368,7 +378,7 @@ object LiveNotificationManager {
         val id = if (live) TEST_LIVE_ID else TEST_SYSTEM_ID
         if (postNotification(context, id, notification)) return true
         return live && postNotification(context, id, buildStandardNotification(context, title, text,
-            30_000, 0, target, 30_000L, openApp, channel = channel))
+            30_000, 0, target, 30_000L, openApp, channel = channel, countdownLabel = null))
     }
 
     @Synchronized fun cancel(context: Context) {
