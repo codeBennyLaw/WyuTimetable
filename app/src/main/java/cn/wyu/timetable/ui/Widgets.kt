@@ -3,7 +3,6 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -49,6 +48,7 @@ object Widgets {
         field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         field.textSize = 15f
+        FieldTouchFeedback.install(field)
     }
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
@@ -125,16 +125,11 @@ object Widgets {
                     child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
                 }
                 is Button -> {
-                    val states = child.background as? StateListDrawable ?: StateListDrawable().also {
-                        val radius = root.resources.getDimension(R.dimen.glass_button_radius)
-                        it.addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply {
-                            cornerRadius = radius
-                        })
-                        it.addState(intArrayOf(), GradientDrawable().apply { cornerRadius = radius })
+                    val background = child.background as? GradientDrawable ?: GradientDrawable().also {
+                        it.cornerRadius = root.resources.getDimension(R.dimen.glass_button_radius)
                         child.background = it
                     }
-                    (states.getStateDrawable(0) as? GradientDrawable)?.setColor(color(R.color.button_fill_pressed))
-                    (states.getStateDrawable(1) as? GradientDrawable)?.setColor(color(R.color.button_fill))
+                    background.setColor(color(R.color.button_fill))
                     child.setTextColor(color(R.color.accent))
                 }
                 is EditText -> {

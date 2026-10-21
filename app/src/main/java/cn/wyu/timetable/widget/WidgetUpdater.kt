@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import cn.wyu.timetable.reminder.Alarms
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.AgendaEvent
@@ -15,6 +16,7 @@ import java.time.ZonedDateTime
 
 /** 负责事件刷新和跨日刷新。 */
 object WidgetUpdater {
+    private val receiverExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private const val MIDNIGHT_REQUEST = 9201
     private const val EVENT_REQUEST = 9204
     const val EXTRA_AGENDA_DATE = "cn.wyu.timetable.extra.AGENDA_DATE"
@@ -37,12 +39,14 @@ object WidgetUpdater {
         )
     }
 
-    fun updateAll(context: Context) {
+    @Synchronized fun updateAll(context: Context) {
+        val theme = WidgetTheme.resolve(context)
         val manager = AppWidgetManager.getInstance(context)
         val weekIds = manager.getAppWidgetIds(ComponentName(context, WeekWidgetProvider::class.java))
-        if (weekIds.isNotEmpty()) WeekWidgetProvider().onUpdate(context, manager, weekIds)
+        if (weekIds.isNotEmpty()) WeekWidgetProvider().update(context, manager, weekIds, theme)
         val upcomingIds = manager.getAppWidgetIds(ComponentName(context, UpcomingWidgetProvider::class.java))
-        if (upcomingIds.isNotEmpty()) UpcomingWidgetProvider().onUpdate(context, manager, upcomingIds)
+        if (upcomingIds.isNotEmpty()) UpcomingWidgetProvider().update(context, manager, upcomingIds, theme)
+        if (weekIds.isNotEmpty() || upcomingIds.isNotEmpty()) scheduleMidnight(context)
         scheduleExamBoundary(context)
     }
 
@@ -70,17 +74,31 @@ object WidgetUpdater {
         )
         Alarms.setExact(context, trigger, pending)
     }
+
+    /** 广播返回后仍完成组件写入；先续约次日闹钟，避免某次刷新失败后永久停更。 */
+    internal fun refreshFromBroadcast(context: Context, pending: BroadcastReceiver.PendingResult?) {
+        val app = context.applicationContext
+        receiverExecutor.execute {
+            try {
+                scheduleMidnight(app)
+                updateAll(app)
+            } catch (error: Exception) {
+                Log.w("WyuTimetable", "Widget refresh failed", error)
+            } finally {
+                pending?.finish()
+            }
+        }
+    }
 }
 
 class MidnightWidgetReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        WidgetUpdater.updateAll(context)
-        WidgetUpdater.scheduleMidnight(context)
+        WidgetUpdater.refreshFromBroadcast(context, goAsync())
     }
 }
 
 class ExamWidgetReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        WidgetUpdater.updateAll(context)
+        WidgetUpdater.refreshFromBroadcast(context, goAsync())
     }
 }

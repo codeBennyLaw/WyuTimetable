@@ -3,6 +3,8 @@ package cn.wyu.timetable.ui
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
@@ -15,10 +17,23 @@ import android.graphics.drawable.Drawable
 class LensReflection(private val density: Float, nightFraction: Float = 1f) : Drawable() {
     private val rect = RectF()
     private val contourRect = RectF()
+    private val innerRimRect = RectF()
     private var night = nightFraction.coerceIn(0f, 1f)
+    private var drawableAlpha = 255
+    private var strain = 0f
+    private var compactRim = false
+    private val reflectionMatrix = Matrix()
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f * density
+    }
     private val contour = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 0.85f * density
+    }
+    private val innerRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = .8f * density
     }
     private val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -34,6 +49,16 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         rect.inset(density, density)
         contourRect.set(bounds)
         contourRect.inset(1.8f * density, 1.8f * density)
+        innerRimRect.set(bounds)
+        innerRimRect.inset(3.1f * density, 3.1f * density)
+        // 小液滴需要连续的银灰外缘，白色高光放在内侧，避免白底上只剩轨道。
+        compactRim = bounds.height() <= 24f * density
+        contour.strokeWidth = (if (compactRim) 1.3f else .85f) * density
+        contour.shader = if (compactRim && !contourRect.isEmpty) LinearGradient(
+            0f, contourRect.top, 0f, contourRect.bottom,
+            intArrayOf(Color.rgb(177, 193, 205), Color.rgb(153, 173, 188), Color.rgb(137, 159, 176)),
+            floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP
+        ) else null
         if (rect.isEmpty) return
         light.shader = RadialGradient(rect.left + rect.width() * 0.30f, rect.top,
             rect.width() * 0.52f,
@@ -48,12 +73,30 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     override fun draw(canvas: Canvas) {
         if (rect.isEmpty) return
         val radius = rect.height() / 2f
-        // 浅色背景用内侧暗轮廓分离边界，不给玻璃中心加底色或改变光学参数。
-        contour.color = Color.argb((152 * (1f - night)).toInt(), 25, 57, 76)
-        contour.alpha = (contour.alpha * light.alpha / 255f).toInt()
+        // 小液滴用外侧银灰轮廓托住内侧白光；大按钮继续使用柔白细边。
+        val daylight = (1f - night) * drawableAlpha / 255f
+        halo.color = if (compactRim) Color.argb(((48f + strain * 90f) * daylight).toInt(), 105, 130, 149)
+            else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
+        contour.color = Color.argb((((if (compactRim) 245f else 184f) + strain * 160f) * daylight)
+            .toInt().coerceAtMost(255), 255, 255, 255)
+        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
+        if (compactRim && !innerRimRect.isEmpty) {
+            innerRim.color = Color.argb((220f * daylight).toInt(), 255, 255, 255)
+            canvas.drawRoundRect(innerRimRect, innerRimRect.height() / 2f, innerRimRect.height() / 2f, innerRim)
+        }
         canvas.drawRoundRect(rect, radius, radius, light)
         canvas.drawRoundRect(rect, radius, radius, reflected)
+    }
+
+    /** 曲面变形时反光随之偏移；只移动反光，不改玻璃采样位置。 */
+    fun setInteraction(x: Float, y: Float, deformation: Float) {
+        strain = deformation.coerceIn(0f, .2f)
+        reflectionMatrix.setTranslate(rect.width() * .08f * x.coerceIn(-1f, 1f),
+            rect.height() * .14f * y.coerceIn(-1f, 1f))
+        light.shader?.setLocalMatrix(reflectionMatrix)
+        reflected.shader?.setLocalMatrix(reflectionMatrix)
+        invalidateSelf()
     }
 
     fun setNightFraction(fraction: Float) {
@@ -64,6 +107,7 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
     }
 
     override fun setAlpha(alpha: Int) {
+        drawableAlpha = alpha.coerceIn(0, 255)
         light.alpha = alpha
         reflected.alpha = alpha
         invalidateSelf()
@@ -73,6 +117,8 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         light.colorFilter = colorFilter
         reflected.colorFilter = colorFilter
         contour.colorFilter = colorFilter
+        halo.colorFilter = colorFilter
+        innerRim.colorFilter = colorFilter
         invalidateSelf()
     }
 

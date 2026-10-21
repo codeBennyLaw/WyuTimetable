@@ -52,7 +52,8 @@ class AgendaTagsTest {
             group.forEach { selected -> group.filterNot { it == selected }.forEach { other ->
                 assertNotNull(AgendaTags.unavailableReason(other, listOf(selected)))
                 assertEquals(listOf(selected), AgendaTags.toggle(listOf(selected), other))
-                assertEquals(listOf(other), AgendaTags.toggle(AgendaTags.toggle(listOf(selected), selected), other))
+                val expected = if (other in listOf("缓考", "已缓考", "补考")) listOf("考试", other) else listOf(other)
+                assertEquals(expected, AgendaTags.toggle(AgendaTags.toggle(listOf(selected), selected), other))
             } }
         }
     }
@@ -109,7 +110,8 @@ class AgendaTagsTest {
         for (exam in listOf("考试", "缓考", "已缓考", "补考")) {
             for ((selected, next) in listOf("线上" to exam, exam to "线上")) {
                 assertNull(AgendaTags.unavailableReason(next, listOf(selected)))
-                assertEquals(listOf(selected, next), AgendaTags.toggle(listOf(selected), next))
+                val expected = if (next in listOf("缓考", "已缓考", "补考")) listOf(selected, "考试", next) else listOf(selected, next)
+                assertEquals(expected, AgendaTags.toggle(listOf(selected), next))
                 assertNull(AgendaTags.validationError(listOf(selected, next)))
             }
             val selection = listOf("考试", exam, "线上", "复习").distinct()
@@ -153,6 +155,30 @@ class AgendaTagsTest {
             .forEach { assertNull(AgendaTags.validationError(it)) }
         assertNull(AgendaTags.unavailableReason("考试", listOf("课程设计")))
         assertNull(AgendaTags.unavailableReason("课程", listOf("期末考试复习")))
-        assertEquals(listOf("补考"), AgendaTags.toggle(emptyList(), "补考"))
+        assertEquals(listOf("考试", "补考"), AgendaTags.toggle(emptyList(), "补考"))
+    }
+
+    @Test fun choosingAnExamStateAlsoSelectsExamAndRemovingTheStateKeepsExam() {
+        listOf("缓考", "已缓考", "补考").forEach { state ->
+            val base = listOf("线上", "复习")
+            val selected = AgendaTags.toggle(base, state)
+            assertEquals(base + listOf("考试", state), selected)
+            assertNull(AgendaTags.validationError(selected))
+            assertEquals(base + "考试", AgendaTags.toggle(selected, state))
+            assertEquals(listOf("考试", state), AgendaTags.toggle(listOf("考试"), state))
+            assertEquals(base + "考试", AgendaTags.toggle(selected, "考试").let { AgendaTags.toggle(it, "考试") })
+        }
+    }
+
+    @Test fun removingExamClearsItsStateWithoutRemovingOnlineOrCustomLabels() {
+        listOf("缓考", "已缓考", "补考").forEach { state ->
+            val base = listOf("线上", "自建标签", "考试复习")
+            val selected = AgendaTags.toggle(base, state)
+            assertEquals(base, AgendaTags.toggle(selected, "考试"))
+            assertEquals(listOf("线上", "自建标签", "考试", state), AgendaTags.toggle(selected, "考试复习"))
+            listOf("日程", "课程", "重修", "免听", "实验").forEach { conflict ->
+                assertEquals(listOf(conflict), AgendaTags.toggle(listOf(conflict), state))
+            }
+        }
     }
 }

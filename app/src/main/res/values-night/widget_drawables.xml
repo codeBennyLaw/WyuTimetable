@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="drawable" name="widget_glass">@drawable/widget_glass_dark</item>
+    <item type="drawable" name="widget_course_card">@drawable/widget_course_card_dark</item>
+    <item type="drawable" name="widget_meta_pill">@drawable/widget_meta_pill_dark</item>
+    <item type="drawable" name="widget_refraction">@drawable/widget_refraction_dark</item>
+</resources>

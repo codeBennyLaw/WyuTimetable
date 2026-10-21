@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -120,6 +121,10 @@ object GlassDialog {
             }.apply {
                 // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
                 addView(FrameLayout(context).apply {
+                    // 正文按钮的按压放大、横向跟手可以进入视口内的留白。
+                    // 最外层仍按面板圆角裁切，避免中间容器切掉按钮的两端。
+                    clipChildren = false
+                    clipToPadding = false
                     addView(contentView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
                 })
                 isFillViewport = true
@@ -284,6 +289,18 @@ object GlassDialog {
         }
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
+            clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            statusBarColor = Color.TRANSPARENT
+            navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                isStatusBarContrastEnforced = false
+                isNavigationBarContrastEnforced = false
+            }
+            val controller = androidx.core.view.WindowInsetsControllerCompat(this, decorView)
+            val night = GlassMaterial.controlNightFraction(context) >= .5f
+            controller.isAppearanceLightStatusBars = !night
+            controller.isAppearanceLightNavigationBars = !night
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setDimAmount(if (nested) 0.32f else 0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {

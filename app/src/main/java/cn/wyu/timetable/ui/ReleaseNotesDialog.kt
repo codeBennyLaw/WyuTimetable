@@ -21,9 +21,15 @@ internal object ReleaseNotesDialog {
         loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog {
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             minimumWidth = (activity.resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(activity, 40)
         }
-        val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val rows = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
         val status = TextView(activity).apply {
             textSize = 13f
             setTextColor(activity.getColor(R.color.on_surface_muted))
@@ -52,9 +58,9 @@ internal object ReleaseNotesDialog {
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(Glass.dp(activity, 14), Glass.dp(activity, 12), Glass.dp(activity, 14), Glass.dp(activity, 12))
+                    setPadding(Glass.dp(activity, 14), Glass.dp(activity, 6), Glass.dp(activity, 14), Glass.dp(activity, 6))
                     setBackgroundResource(R.drawable.glass_row)
-                    minimumHeight = Glass.dp(activity, 64)
+                    minimumHeight = Glass.dp(activity, 48)
                     isClickable = true
                     isFocusable = true
                     contentDescription = "查看 ${release.version} 更新日志"
@@ -80,7 +86,8 @@ internal object ReleaseNotesDialog {
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     details = GlassDialog.show(activity, "${release.version} 更新日志",
                         message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
-                        content = ReleaseMarkdown.create(activity, release.notes), positive = "关闭", negative = null)
+                        content = ReleaseMarkdown.create(activity, release.notes), positive = "关闭", negative = null,
+                        scrollFromStart = true)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
