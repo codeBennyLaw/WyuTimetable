@@ -23,6 +23,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -114,7 +115,7 @@ class LiveNotificationLifetimeTest {
         AppCore.prefs.liveExamDurationMinutes = 60
     }
 
-    private fun active() = manager.activeNotifications.filter { it.id == 9001 }
+    private fun active() = manager.activeNotifications.filter { LiveNotificationSession.owns(it.tag, it.id) }
     private fun posted(name: String): StatusBarNotification {
         var result: StatusBarNotification? = null
         await { result = active().singleOrNull { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }; result != null }
@@ -282,6 +283,7 @@ class LiveNotificationLifetimeTest {
         assertTrue(rows[0].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("下课"))
         assertTrue(rows[1].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("上课"))
         assertEquals(3, rows.map { it.key }.toSet().size)
+        assertEquals("各倒计时的数字通知 ID 也必须独立，不能只依赖 tag", 3, rows.map { it.id }.toSet().size)
         assertEquals(3, rows.map { it.notification.deleteIntent }.toSet().size)
         repeat(2) {
             Thread.sleep(300)
@@ -415,6 +417,104 @@ class LiveNotificationLifetimeTest {
         assertNull(dismissed(row))
         assertEquals(inClass.key, posted(row.name).key)
         assertEquals(examKey, posted(other.name).key)
+    }
+
+    @Test fun realClassEndRemovesOnlyItselfWhileNextClassExamAndDownloadRemainVisible() {
+        val remaining = 60 - LocalDateTime.now(zone).second
+        if (remaining < 8) Thread.sleep((remaining + 1) * 1_000L)
+        enableMultiple()
+        val ending = course("真实下课边界", -30, 1)
+        val next = course("下课后继续显示的下一节", 20, 110, section = 3)
+        val other = exam("下课后继续显示的考试", 30)
+        manager.createNotificationChannel(NotificationChannel(downloadChannel, "下课共存检查", NotificationManager.IMPORTANCE_LOW))
+        manager.notify(downloadId, UpdateDownloadNotification.create(context, downloadChannel, "3.0.0", 37))
+        LiveNotificationManager.refresh(context)
+        val endNotification = posted(ending.name)
+        val nextNotification = posted(next.name)
+        val examNotification = posted(other.name)
+        val deadline = LiveNotificationManager.endEpochMillis(ending)!!
+        // 穿过真实下课时间连续观察；其余通知不能先被撤销再重建。
+        while (System.currentTimeMillis() < deadline + 2_000L) {
+            val keys = manager.activeNotifications.map { it.key }.toSet()
+            assertTrue("下课不能清掉下一节的上课倒计时", nextNotification.key in keys)
+            assertTrue("下课不能清掉考试倒计时", examNotification.key in keys)
+            assertTrue(manager.activeNotifications.any { it.id == downloadId })
+            Thread.sleep(100)
+        }
+        await { active().none { it.key == endNotification.key } }
+        // 补一次常规刷新并发送迟到的到期回调，也不能撤销幸存的通知。
+        LiveNotificationManager.refresh(context)
+        endNotification.notification.deleteIntent.send()
+        Thread.sleep(300)
+        assertEquals(nextNotification.key, posted(next.name).key)
+        assertEquals(examNotification.key, posted(other.name).key)
+        assertNull(dismissed(ending))
+        assertNull(dismissed(next))
+        assertEquals(37, manager.activeNotifications.single { it.id == downloadId }.notification.extras.getInt(Notification.EXTRA_PROGRESS))
+    }
+
+    @Test fun numericIdCleanupAndOldEndCallbackCannotClearOtherCountdownsOrRecreatedSessions() {
+        enableMultiple()
+        val ending = course("独立编号的下课倒计时", -30, 5)
+        val next = course("独立编号的下一节课", 20, 110, section = 3)
+        val other = exam("独立编号的考试", 30)
+        LiveNotificationManager.refresh(context)
+        val old = posted(ending.name)
+        val nextNotification = posted(next.name)
+        val examNotification = posted(other.name)
+        assertEquals("不能共用数字通知 ID", 3, setOf(old.id, nextNotification.id, examNotification.id).size)
+        AppCore.courses.deleteById(ending.id)
+        LiveNotificationManager.refresh(context)
+        // 覆盖只以数字 ID 定位的清理路径，不依赖 tag 区分不同倒计时。
+        manager.activeNotifications.filter { it.id == old.id }.forEach { manager.cancel(it.tag, it.id) }
+        old.notification.deleteIntent.send()
+        Thread.sleep(300)
+        assertEquals(nextNotification.key, posted(next.name).key)
+        assertEquals(examNotification.key, posted(other.name).key)
+        val oldIds = setOf(old.id, nextNotification.id, examNotification.id)
+        LiveNotificationManager.cancel(context)
+        LiveNotificationManager.refresh(context)
+        val recreated = listOf(posted(next.name), posted(other.name))
+        assertTrue("清空后重建也不能复用仍可能收到旧超时的 ID", recreated.none { it.id in oldIds })
+        manager.activeNotifications.filter { it.id in oldIds }.forEach { manager.cancel(it.tag, it.id) }
+        old.notification.deleteIntent.send()
+        Thread.sleep(300)
+        recreated.forEach { notification ->
+            assertEquals(notification.key, posted(notification.notification.extras.getString(Notification.EXTRA_TITLE)!!).key)
+        }
+    }
+
+    @Test fun upgradingSharedIdSessionKeepsOtherNotificationsAndRejectsLegacyTimeouts() {
+        enableMultiple()
+        val row = course("从共享编号升级的课程")
+        val other = exam("升级期间保留的考试")
+        LiveNotificationManager.refresh(context)
+        val current = posted(row.name)
+        val examNotification = posted(other.name)
+        val legacyTag = "course-live:legacy-${UUID.randomUUID()}"
+        synchronized(LiveNotificationManager) {
+            val prefs = context.getSharedPreferences("active_course_live_session", 0)
+            val rows = JSONArray(prefs.getString("sessions", "[]"))
+            for (index in 0 until rows.length()) {
+                val session = rows.getJSONObject(index)
+                if (session.getString("event") == LiveNotificationManager.courseEvent(row)) {
+                    session.remove("id") // 上一版 JSON 没有数字编号，默认共用 9001。
+                    session.put("tag", legacyTag)
+                }
+            }
+            prefs.edit().putString("sessions", rows.toString()).commit()
+            manager.cancel(current.tag, current.id)
+            manager.notify(legacyTag, 9001, current.notification.clone().apply { deleteIntent = null })
+            LiveNotificationManager.refresh(context)
+        }
+        val upgraded = posted(row.name)
+        assertNotEquals(9001, upgraded.id)
+        assertNotEquals(legacyTag, upgraded.tag)
+        await { active().none { it.tag == legacyTag } }
+        manager.cancel(legacyTag, 9001)
+        Thread.sleep(300)
+        assertEquals(upgraded.key, posted(row.name).key)
+        assertEquals(examNotification.key, posted(other.name).key)
     }
 
     private fun await(timeout: Long = 5_000, condition: () -> Boolean) {
