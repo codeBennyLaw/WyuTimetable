@@ -652,6 +652,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     /** 只有点击页脚才检查。 */
     private fun checkUpdates() {
+        if (UpdatePrompt.showDownloading(context as android.app.Activity)) return
         if (!checkingUpdate.compareAndSet(false, true)) return
         if (BuildConfig.DEBUG) {
             var selected: ReleaseUpdates.Check? = null

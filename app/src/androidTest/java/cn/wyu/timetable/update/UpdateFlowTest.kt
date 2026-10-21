@@ -61,6 +61,74 @@ class UpdateFlowTest {
         main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
     }
 
+    @Test fun checkingDuringDownloadShowsProgressAndKeepsTheOriginalTask() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        val selected = UpdateDownloads.state.update!!
+        val task = field(UpdateDownloads, "generation")
+        val before = UpdateDownloads.state.progress
+        clickCheck()
+        assertDownloadingPrompt(selected)
+        clickDialog("确定")
+        await { UpdateDownloads.state.progress > before }
+        main {
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            UpdateDownloads.cancel(context)
+        }
+        available() // 取消后不能被旧的“正在下载”状态拦住。
+        main { assertNotNull(text(dialog()!!.window!!.decorView, "下载更新")) }
+    }
+
+    @Test fun checkResultArrivingAfterDownloadStartsShowsTheActualRunningVersion() {
+        clickCheck()
+        val selected = ReleaseUpdates.Update("9.9.8", "已有下载", 0L, 0L, "", null)
+        main { UpdateDownloads.start(context, selected) }
+        await { UpdateDownloads.state.progress > 0 }
+        val task = field(UpdateDownloads, "generation")
+        clickDialog("模拟有更新")
+        assertDownloadingPrompt(selected)
+        main {
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+        }
+    }
+
+    @Test fun confirmingAnOldPromptAfterDownloadStartsDoesNotInvokeDownloadAgain() {
+        val selected = ReleaseUpdates.Update("9.9.8", "正在下载的版本", 0L, 0L, "", null)
+        val detected = selected.copy(version = "9.9.9", notes = "后来发现的版本")
+        var starts = 0
+        main {
+            cn.wyu.timetable.ui.UpdatePrompt.show(activity, detected) { starts++ }
+            UpdateDownloads.start(context, selected)
+        }
+        // 在服务首个进度回调前就确认旧弹窗，也应按已经建立的下载任务处理。
+        val task = field(UpdateDownloads, "generation")
+        clickDialog("下载更新")
+        assertDownloadingPrompt(selected)
+        main {
+            assertEquals(0, starts)
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+        }
+    }
+
+    private fun assertDownloadingPrompt(update: ReleaseUpdates.Update) {
+        await { dialog()?.window?.decorView?.let { text(it, "正在下载更新") } != null }
+        main {
+            val root = dialog()!!.window!!.decorView
+            assertNull(text(root, "下载更新"))
+            assertNull(text(root, "发现新版本"))
+            fun hasVersion(view: View): Boolean =
+                view is TextView && view.text.contains("版本：${update.version}") ||
+                    view is ViewGroup && (0 until view.childCount).any { hasVersion(view.getChildAt(it)) }
+            assertTrue("提示应显示已有任务的版本", hasVersion(root))
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+        }
+    }
+
     @Test fun downloadingClosesPromptSurvivesPageAndBackgroundAndCanBeCancelled() {
         main {
             listOf("liveNotifEnabled", "liveEndNotifEnabled", "liveExamNotifEnabled").forEach {
