@@ -25,7 +25,6 @@ import java.time.format.DateTimeFormatter
 /** 使用标准 Android API 的课程倒计时通知。 */
 object LiveNotificationManager {
     const val CHANNEL = "class_live_v2"
-    private const val NOTIFICATION_ID = 9001
     private const val TEST_SYSTEM_ID = 9101
     private const val TEST_LIVE_ID = 9102
     private const val TEST_CHANNEL = "notification_test"
@@ -93,7 +92,7 @@ object LiveNotificationManager {
             return "课程与考试胶囊提示的通知渠道已关闭，请到系统通知设置开启"
         }
         val active = manager.activeNotifications.filter { it.packageName == context.packageName }
-        val notifications = active.filter { it.id == NOTIFICATION_ID || it.id == TEST_LIVE_ID }
+        val notifications = active.filter { LiveNotificationSession.owns(it.tag, it.id) || it.id == TEST_LIVE_ID }
             .map { it.notification }
         if (!supportsLiveUpdates()) return "本机未提供标准实时通知接口；当前显示 ${notifications.size} 条普通倒计时通知，厂商胶囊尚未接入"
         if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前显示 ${notifications.size} 条普通倒计时通知"
@@ -185,7 +184,7 @@ object LiveNotificationManager {
                 return@forEach
             }
             visible += entry
-            val session = LiveNotificationSession.prepare(previous, entry.identity, entry.event, entry.window)
+            val session = LiveNotificationSession.prepare(context, previous, entry.identity, entry.event, entry.window)
             if (postEntry(context, entry, session)) {
                 sessions += session
             } else {
@@ -197,7 +196,7 @@ object LiveNotificationManager {
         }
         // 一批发布完后统一保留所有有效窗口；旧超时只能撤销其自己的 tag。
         LiveNotificationSession.replace(context, sessions)
-        clearOtherNotifications(context, sessions.map { it.tag }.toSet())
+        clearOtherNotifications(context, previous, sessions)
         val transition = boundaries.filter { it > now }.minOrNull()
         val progressUntil = visible.minOfOrNull { it.window.closesAt }
         if (progressUntil != null && transition != null) {
@@ -211,7 +210,7 @@ object LiveNotificationManager {
 
     private fun postEntry(context: Context, entry: LiveEntry, session: LiveNotificationSession.Session): Boolean {
         val dismiss = PendingIntent.getBroadcast(
-            context, NOTIFICATION_ID,
+            context, session.notificationId,
             Intent(context, LiveDismissReceiver::class.java)
                 .setData(android.net.Uri.parse("wyutimetable://live-dismiss/${session.tag}"))
                 .putExtra(LiveDismissReceiver.EXTRA_SESSION, session.tag)
@@ -248,10 +247,10 @@ object LiveNotificationManager {
             buildStandardNotification(context, title, "${entry.phase.label} · $text", progressMax, progress,
                 countdownTarget, timeout, openApp, dismiss, exam = entry.exam)
         }
-        var posted = postNotification(context, NOTIFICATION_ID, notification, session.tag)
+        var posted = postNotification(context, session.notificationId, notification, session.tag)
         if (!posted) {
             // 厂商系统拒绝实时样式时，仍尝试发布普通倒计时，不中断下一次提醒调度。
-            posted = postNotification(context, NOTIFICATION_ID, buildStandardNotification(context, title,
+            posted = postNotification(context, session.notificationId, buildStandardNotification(context, title,
                 "${entry.phase.label} · $text", progressMax, progress, countdownTarget, timeout, openApp, dismiss,
                 exam = entry.exam), session.tag)
         }
@@ -378,19 +377,19 @@ object LiveNotificationManager {
     }
 
     private fun clearNotification(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        LiveNotificationSession.all(context).forEach { manager.cancel(it.tag, NOTIFICATION_ID) }
-        manager.cancel(NOTIFICATION_ID)
-        clearOtherNotifications(context)
+        clearOtherNotifications(context, LiveNotificationSession.all(context), emptyList())
         LiveNotificationSession.clear(context)
     }
 
-    private fun clearOtherNotifications(context: Context, keepTags: Set<String> = emptySet()) {
+    private fun clearOtherNotifications(context: Context,
+        previous: List<LiveNotificationSession.Session>, keep: List<LiveNotificationSession.Session>) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag !in keepTags }
-            .forEach { manager.cancel(it.tag, it.id) }
-        // 同时清理升级前保存的无 tag 通知。
-        manager.cancel(NOTIFICATION_ID)
+        val keepKeys = keep.map { it.tag to it.notificationId }.toSet()
+        val obsolete = previous.map { it.tag to it.notificationId } + manager.activeNotifications
+            .filter { LiveNotificationSession.owns(it.tag, it.id) }
+            .map { it.tag to it.id }
+        // 仅按已退出窗口的完整键清理；不发送共享 ID 或整组的兜底撤销。
+        obsolete.distinct().filter { it !in keepKeys }.forEach { (tag, id) -> manager.cancel(tag, id) }
     }
 
     fun startEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.startTime)
