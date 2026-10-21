@@ -68,9 +68,7 @@ class UpdateFlowTest {
         val selected = UpdateDownloads.state.update!!
         val task = field(UpdateDownloads, "generation")
         val before = UpdateDownloads.state.progress
-        clickCheck()
-        assertDownloadingPrompt(selected)
-        clickDialog("确定")
+        assertDownloadingFeedback(selected) { clickCheck() }
         await { UpdateDownloads.state.progress > before }
         main {
             assertEquals(task, field(UpdateDownloads, "generation"))
@@ -86,10 +84,9 @@ class UpdateFlowTest {
         clickCheck()
         val selected = ReleaseUpdates.Update("9.9.8", "已有下载", 0L, 0L, "", null)
         main { UpdateDownloads.start(context, selected) }
-        await { UpdateDownloads.state.progress > 0 }
+        // 检查结果先于首个进度回调返回时，也必须识别已经建立的下载任务。
         val task = field(UpdateDownloads, "generation")
-        clickDialog("模拟有更新")
-        assertDownloadingPrompt(selected)
+        assertDownloadingFeedback(selected) { clickDialog("模拟有更新") }
         main {
             assertEquals(task, field(UpdateDownloads, "generation"))
             assertEquals(selected, UpdateDownloads.state.update)
@@ -106,8 +103,7 @@ class UpdateFlowTest {
         }
         // 在服务首个进度回调前就确认旧弹窗，也应按已经建立的下载任务处理。
         val task = field(UpdateDownloads, "generation")
-        clickDialog("下载更新")
-        assertDownloadingPrompt(selected)
+        assertDownloadingFeedback(selected) { clickDialog("下载更新") }
         main {
             assertEquals(0, starts)
             assertEquals(task, field(UpdateDownloads, "generation"))
@@ -115,16 +111,15 @@ class UpdateFlowTest {
         }
     }
 
-    private fun assertDownloadingPrompt(update: ReleaseUpdates.Update) {
-        await { dialog()?.window?.decorView?.let { text(it, "正在下载更新") } != null }
+    private fun assertDownloadingFeedback(update: ReleaseUpdates.Update, trigger: () -> Unit) {
+        val event = instrumentation.uiAutomation.executeAndWaitForEvent(
+            { trigger() },
+            { event -> event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                event.text.any { it.contains("正在下载更新 ${update.version}") && it.contains("%") } }, 5_000L)
+        @Suppress("DEPRECATION")
+        event.recycle()
         main {
-            val root = dialog()!!.window!!.decorView
-            assertNull(text(root, "下载更新"))
-            assertNull(text(root, "发现新版本"))
-            fun hasVersion(view: View): Boolean =
-                view is TextView && view.text.contains("版本：${update.version}") ||
-                    view is ViewGroup && (0 until view.childCount).any { hasVersion(view.getChildAt(it)) }
-            assertTrue("提示应显示已有任务的版本", hasVersion(root))
+            assertNull("下载中只显示短提示，不增加模态弹窗", dialog())
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
         }
     }
