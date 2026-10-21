@@ -25,17 +25,15 @@ object ColdStartScheduleCheck {
         val client = AppCore.apiClient()
         val bulk = client.fetchSemesterBulk(semester)
         if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return null
-        val anchor = WeekMath.portalMonday(client.fetchWeekDates(semester, 1,
+        val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
             "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1")) ?: return null
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
             .map { CourseKeys.upgradedIdentity(it) }.toSet()
         val local = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associate { CourseKeys.upgradedIdentity(it) to row(it.name, it.date, it.startTime, it.endTime, it.location) }
-        val remote = bulk.flatMap { course -> course.weeks.map { week ->
-            val key = CourseKeys.sourceIdentity(semester, week, course.dayOfWeek, course.periodStart, course.name, course.raw)
-            key to row(course.name, anchor.plusDays(((week - 1) * 7 + course.dayOfWeek - 1).toLong()).toString(),
-                course.startTime, course.endTime, course.location)
-        } }.filter { it.first !in ignored }.toMap()
+        val remote = PortalCourseExpansion.expand(semester, bulk, calendar).associate { course ->
+            course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location)
+        }.filterKeys { it !in ignored }
         val lines = buildList {
             (remote.keys - local.keys).sorted().forEach { add("新增：${remote.getValue(it)}") }
             (local.keys - remote.keys).sorted().forEach { add("取消：${local.getValue(it)}") }
@@ -61,7 +59,7 @@ object ColdStartScheduleCheck {
         val client = AppCore.apiClient()
         val bulk = client.fetchSemesterBulk(semester)
         if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return false
-        val anchor = WeekMath.portalMonday(client.fetchWeekDates(semester, 1,
+        val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
             "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1"))
             ?: return false
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
@@ -69,16 +67,10 @@ object ColdStartScheduleCheck {
         val local = saved.asSequence().filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associate { CourseKeys.upgradedIdentity(it) to listOf(it.name, it.teacher, it.location,
                 it.date, it.startTime, it.endTime, it.periodEnd.toString(), it.periodsCsv()) }
-        val remote = bulk.asSequence().flatMap { course ->
-            course.weeks.asSequence().map { week ->
-                val key = CourseKeys.sourceIdentity(semester, week, course.dayOfWeek,
-                    course.periodStart, course.name, course.raw)
-                key to listOf(course.name, course.teacher, course.location,
-                    anchor.plusDays(((week - 1) * 7 + course.dayOfWeek - 1).toLong()).toString(),
-                    course.startTime, course.endTime, course.periodEnd.toString(),
-                    course.periods.sorted().joinToString(","))
-            }
-        }.filter { it.first !in ignored }.toMap()
+        val remote = PortalCourseExpansion.expand(semester, bulk, calendar).associate { course ->
+            course.identityKey to listOf(course.name, course.teacher, course.location,
+                course.date, course.startTime, course.endTime, course.periodEnd.toString(), course.periodsCsv())
+        }.filterKeys { it !in ignored }
         return local != remote
     }
 }

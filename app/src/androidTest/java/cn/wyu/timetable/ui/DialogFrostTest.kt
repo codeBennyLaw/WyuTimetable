@@ -93,7 +93,7 @@ class DialogFrostTest {
                 val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(activity, 5))
                 assertTrue("$mode/$font 顶部遮罩必须与实际正文底色有可见区别", distance(top) > 22)
                 assertTrue("$mode/$font 底部遮罩必须与实际正文底色有可见区别", distance(bottom) > 22)
-                // 在正文横向范围外比较同一距离的像素，排除内容、标题和按钮的干扰。
+                // 遮罩必须延伸到两侧圆角内，不能在正文横向边界留下方形侧缝。
                 val sideX = position[0] + column.width - Glass.dp(activity, 4)
                 val extent = minOf(scroll.top + Glass.dp(activity, 36), column.height / 2)
                 for (dy in Glass.dp(activity, 18)..extent step Glass.dp(activity, 3)) {
@@ -102,12 +102,14 @@ class DialogFrostTest {
                     val difference = abs(Color.red(a) - Color.red(b)) +
                         abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
                     assertTrue("$mode/$font 标题栏与按钮栏遮罩应镜像等高: $dy / $difference", difference <= 6)
-                    assertEquals("$mode/$font 右侧留白不应叠加遮罩: $dy", base, a)
-                    assertEquals("$mode/$font 右侧底部留白不应叠加遮罩: $dy", base, b)
+                    if (dy == Glass.dp(activity, 18)) {
+                        assertTrue("$mode/$font 上遮罩应覆盖右侧留白", distance(a) > 10)
+                        assertTrue("$mode/$font 下遮罩应覆盖右侧留白", distance(b) > 10)
+                    }
                     val leftX = position[0] + Glass.dp(activity, 4)
-                    assertEquals("$mode/$font 左侧留白不应叠加遮罩: $dy", base,
+                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy", a,
                         bitmap.getPixel(leftX, position[1] + dy))
-                    assertEquals("$mode/$font 左侧底部留白不应叠加遮罩: $dy", base,
+                    assertEquals("$mode/$font 下遮罩两侧应连续: $dy", b,
                         bitmap.getPixel(leftX, position[1] + column.height - 1 - dy))
                 }
                 val body = bitmap.getPixel(position[0] + Glass.dp(activity, 5), position[1] + (scroll.top + scroll.bottom) / 2)

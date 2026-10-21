@@ -58,7 +58,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     /** 课表滚动时降低底栏玻璃强度。 */
     var onScrolling: ((Boolean) -> Unit)? = null
 
-    private data class BootSnapshot(val semester: String, val week: Int, val snapshot: GridSnapshot)
+    private data class BootSnapshot(val semester: String, val week: Int, val snapshot: GridSnapshot, val capturedDate: LocalDate)
 
     companion object {
         /** 底栏高度、边距和额外留白。 */
@@ -76,7 +76,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
                 val savedWeek = prefs.lastWeek(semester)
                 val week = if (savedWeek > 0) savedWeek else computeCurrentWeek(repo, semester) ?: 1
-                BootSnapshot(semester, week, snapshotFor(repo, semester, week))
+                BootSnapshot(semester, week, snapshotFor(repo, semester, week), today)
             }
         }
 
@@ -455,6 +455,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         refreshFabMaterial()
         refreshExecutor.execute {
             val warmed = runCatching { prewarmed?.get() }.getOrNull()
+                ?.takeIf { it.capturedDate == LocalDate.now(ZoneId.of("Asia/Shanghai")) }
             prewarmed = null
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
             val savedWeek = prefs.lastWeek(selectedSemester)

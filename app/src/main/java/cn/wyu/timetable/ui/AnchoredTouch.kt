@@ -1,6 +1,8 @@
 package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Matrix
@@ -11,9 +13,11 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.RippleDrawable
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import cn.wyu.timetable.R
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.hypot
@@ -28,6 +32,7 @@ internal class AnchoredTouch private constructor(
 ) : View.OnTouchListener, View.OnAttachStateChangeListener {
     private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
     private val glow = TouchGlow(view, cornerDp)
+    private val motion = onMotion?.let { GlassMaterial.MotionEnergy(it) }
     private var pressing = false
     private var dragged = false
     private var held = false
@@ -61,6 +66,15 @@ internal class AnchoredTouch private constructor(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // 跟手光圈负责按压反馈，避免再叠加扩散到整行的系统水波纹。
+                // 其他状态仍沿用原色，保留键盘聚焦反馈。
+                (view.background as? RippleDrawable)?.let { ripple ->
+                    ripple.setColor(ColorStateList(
+                        arrayOf(intArrayOf(android.R.attr.state_pressed),
+                            intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                        intArrayOf(Color.TRANSPARENT, view.context.getColor(R.color.row_ripple), Color.TRANSPARENT)
+                    ))
+                }
                 pressing = true
                 dragged = false
                 held = false
@@ -90,7 +104,7 @@ internal class AnchoredTouch private constructor(
                     1000f / dt / view.resources.displayMetrics.density
                 if (event.eventTime - motionAt >= 48L) {
                     motionAt = event.eventTime
-                    onMotion?.invoke(speed)
+                    motion?.setSpeed(speed)
                 }
                 lastX = event.rawX
                 lastY = event.rawY
@@ -122,7 +136,7 @@ internal class AnchoredTouch private constructor(
             pull.release()
             glow.hide()
         }
-        onMotion?.invoke(0f)
+        if (reset) motion?.reset() else motion?.release()
     }
 
     override fun onViewAttachedToWindow(v: View) {
@@ -149,7 +163,7 @@ internal class AnchoredTouch private constructor(
     }
 }
 
-    /** 在现有表面内绘制柔和高光。 */
+/** 触点最亮、向四周连续衰减的跟手光圈，始终限制在控件圆角内。 */
 internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
     private val density = view.resources.displayMetrics.density
     private val corner = cornerDp * density
@@ -172,8 +186,9 @@ internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
     }
 
     fun move(x: Float, y: Float) {
-        this.x = x.coerceIn(0f, view.width.toFloat())
-        this.y = y.coerceIn(0f, view.height.toFloat())
+        // 手指移出控件时，光圈也继续跟随，让落在表面内的部分自然减弱。
+        this.x = x
+        this.y = y
         invalidateSelf()
     }
 
@@ -188,6 +203,11 @@ internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
 
     private fun animateTo(target: Float, durationMs: Long) {
         animator?.cancel()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            strength = target
+            invalidateSelf()
+            return
+        }
         animator = ValueAnimator.ofFloat(strength, target).apply {
             duration = durationMs
             addUpdateListener {
@@ -200,12 +220,14 @@ internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
 
     override fun draw(canvas: Canvas) {
         if (strength <= 0f || !view.isEnabled) return
-        val nextRadius = min(26f * density, min(view.width, view.height) * 0.62f).coerceAtLeast(1f)
+        // 扩大可见光带，手指遮住中心后，周围仍能看见逐渐衰减的亮度。
+        // 半径不随长按钮的宽度增长，避免铺成整块增亮。
+        val nextRadius = (min(view.width, view.height) * 2.2f).coerceIn(96f * density, 144f * density)
         if (radius != nextRadius || gradient == null) {
             radius = nextRadius
             gradient = RadialGradient(
-                0f, 0f, radius, intArrayOf(0x30FFFFFF, 0x13FFFFFF, 0x00FFFFFF),
-                floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
+                0f, 0f, radius, intArrayOf(0x50FFFFFF, 0x43FFFFFF, 0x28FFFFFF, 0x0FFFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.16f, 0.40f, 0.72f, 1f), Shader.TileMode.CLAMP
             )
             paint.shader = gradient
         }

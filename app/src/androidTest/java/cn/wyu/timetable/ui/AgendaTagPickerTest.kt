@@ -263,7 +263,7 @@ class AgendaTagPickerTest {
             courseTags.forEach { option(it, true)!!.performClick() }
             assertTrue(option("补考", false)!!.isEnabled)
             option("补考", false)!!.performClick()
-            option("考试", false)!!.performClick()
+            assertNotNull(option("考试", true))
             courseTags.forEach { assertFalse(option(it, false)!!.isEnabled) }
             assertTrue(option("线上", true)!!.isEnabled)
             option("线上", true)!!.performClick()
@@ -278,6 +278,46 @@ class AgendaTagPickerTest {
             listOf(unused, "补考", "考试", "线上").forEach { assertNotNull(described(root(), "标签 $it")) }
             courseTags.forEach { assertNull(described(root(), "标签 $it")) }
         }
+    }
+
+    @Test fun examStatesSelectTheirParentAndCancelOrSaveKeepsTheExpectedTags() {
+        val task = seed("考试联动", listOf("线上", unused))
+        var saves = 0
+        main { AgendaEditDialog.show(activity, date, task) { saves++ } }
+        openPicker()
+        await { option(unused, true) != null }
+        main {
+            listOf("缓考", "已缓考", "补考").forEach { state ->
+                option(state, false)!!.performClick()
+                assertNotNull(option(state, true))
+                assertNotNull(option("考试", true))
+                assertNotNull(text(root(), "已选 4 个 · 点选标签切换选择"))
+                option(state, true)!!.performClick()
+                assertNotNull(option("考试", true))
+                option(state, false)!!.performClick()
+                option("考试", true)!!.performClick()
+                assertNotNull(option(state, false))
+                assertNotNull(option("考试", false))
+                assertNotNull(option("线上", true)); assertNotNull(option(unused, true))
+            }
+            option("缓考", false)!!.performClick()
+            click("取消")
+        }
+        await { dialogs().size == 1 }
+        main { assertNull(described(root(), "标签 考试")); assertNull(described(root(), "标签 缓考")) }
+        assertEquals(task.tags, AppCore.agendaTasks.find(task.id)!!.tags)
+        openPicker()
+        filter("补考")
+        main { option("补考", false)!!.performClick() }
+        filter("")
+        main { assertNotNull(option("考试", true)); assertNotNull(option("补考", true)); click("完成") }
+        await { dialogs().size == 1 }
+        main {
+            listOf("考试", "补考", "线上", unused).forEach { assertNotNull(described(root(), "标签 $it")) }
+            click("保存")
+        }
+        await { saves == 1 && dialogs().isEmpty() }
+        assertEquals(listOf("线上", unused, "考试", "补考"), AppCore.agendaTasks.find(task.id)!!.tags)
     }
 
     @Test fun legacyConflictsRemainEditableButCannotBeConfirmedOrSavedUntilRepaired() {

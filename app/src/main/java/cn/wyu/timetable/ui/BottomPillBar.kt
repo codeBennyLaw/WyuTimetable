@@ -70,6 +70,10 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         capsule, maxStretch = 0.065f, pressSwell = 0.085f, damping = 0.52f, maxDragDp = 4f,
         onFrame = { capsuleFrame = it; syncCapsule() }
     )
+    private val opticalMotion = GlassMaterial.MotionEnergy { speed ->
+        GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, speed)
+        GlassMaterial.applyDockDropletRefraction(capsule, context, speed)
+    }
 
     /** 固定标签宽度。 */
     private val tabWidth = Glass.dp(context, TAB_WIDTH_DP)
@@ -243,8 +247,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun releaseDragFeel() {
         dockPull.release()
         capsulePull.release()
-        GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, 0f)
-        GlassMaterial.applyDockDropletRefraction(capsule, context)
+        opticalMotion.release()
     }
 
     /** 主题或省电状态变化后重新应用材质。 */
@@ -459,8 +462,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                     1000f / dt / resources.displayMetrics.density
                 if (event.eventTime - lastMotionAt >= 48L) {
                     lastMotionAt = event.eventTime
-                    GlassMaterial.applyInteractiveMotion(this, GlassMaterial.Tier.BASE, context, speedDp)
-                    GlassMaterial.applyDockDropletRefraction(capsule, context, speedDp)
+                    opticalMotion.setSpeed(speedDp)
                 }
                 lastRawX = event.rawX
                 lastRawY = event.rawY
@@ -514,6 +516,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         springX = null
         dockPull.reset()
         capsulePull.reset()
+        opticalMotion.reset()
         anchorReady = false
         super.onDetachedFromWindow()
     }

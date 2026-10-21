@@ -22,8 +22,8 @@ object Alarms {
         }
     }
 
-    /** 进度刷新不占用 Doze 下精确唤醒的限额，边界仍使用 setExactAndAllowWhileIdle。 */
-    fun setProgress(context: Context, triggerAtMillis: Long, pending: PendingIntent) {
+    /** 低频恢复不占用 Doze 下精确唤醒限额；显示期间的秒级刷新不使用闹钟。 */
+    fun setRecovery(context: Context, triggerAtMillis: Long, pending: PendingIntent) {
         val alarm = context.getSystemService(AlarmManager::class.java) ?: return
         runCatching { alarm.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending) }
             .onFailure { runCatching { alarm.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending) } }

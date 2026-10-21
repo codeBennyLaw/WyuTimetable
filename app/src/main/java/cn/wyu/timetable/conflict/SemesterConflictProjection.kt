@@ -33,7 +33,7 @@ class SemesterConflictProjection(
             while (parents.getValue(current) != current) current = parents.getValue(current)
             return current
         }
-        // 只比较同一周的安排；周次 0 是跨周课程，需额外和各周比较。
+        // 只有无日期的周次 0 才是跨周课程；学期首个周日前移后可有具体日期的第 0 周课次。
         // 旧实现把同一天整个学期的课程两两比较，首屏会随周数平方增长。
         fun compare(day: List<StoredCourse>) {
             for (i in day.indices) for (j in i + 1 until day.size) {
@@ -50,11 +50,12 @@ class SemesterConflictProjection(
             }
         }
         rows.groupBy { it.semester to it.dayOfWeek }.values.forEach { day ->
-            val timeless = day.filter { it.week == 0 }
-            day.filter { it.week > 0 }.groupBy { it.week }.values.forEach { week ->
+            val timeless = day.filter { it.week == 0 && it.date.isBlank() }
+            val dated = day.filterNot { it.week == 0 && it.date.isBlank() }
+            dated.groupBy { it.week }.values.forEach { week ->
                 compare(week + timeless)
             }
-            if (day.none { it.week > 0 }) compare(timeless)
+            if (dated.isEmpty()) compare(timeless)
         }
         groups = parents.keys.groupBy(::root).values.map { members ->
             val candidates = members.sorted()
@@ -63,18 +64,19 @@ class SemesterConflictProjection(
         groupByCandidate = groups.flatMap { group -> group.candidates.map { it to group } }.toMap()
     }
 
-    fun week(week: Int): List<ProjectedCourse> = project(rows.filter { it.week == 0 || it.week == week })
+    fun week(week: Int): List<ProjectedCourse> = project(rows.filter { it.week == week || it.week == 0 && it.date.isBlank() })
 
     fun all(): List<ProjectedCourse> {
     // 周次为 0 的课程不能屏蔽其他周的具体课程。
-        val weeks = rows.map { it.week }.filter { it > 0 }.toSet().ifEmpty { setOf(0) }
+        val weeks = rows.filterNot { it.week == 0 && it.date.isBlank() }
+            .map { it.week }.toSet().ifEmpty { setOf(0) }
         return weeks.flatMap { week(it) }.distinctBy { it.course }
     }
 
 /** 优先选择当前周实际存在的候选课程。 */
     fun nextSelection(groupKey: String, week: Int, current: StoredCourse): String? {
         val group = groups.firstOrNull { it.key == groupKey } ?: return null
-        val present = rows.filter { (it.week == 0 || it.week == week) && sameOccurrence(current, it) }
+        val present = rows.filter { (it.week == week || it.week == 0 && it.date.isBlank()) && sameOccurrence(current, it) }
             .map { candidateByRow.getValue(it) }.toSet()
         val candidates = group.candidates.filter { it in present }
         if (candidates.size < 2) return null
@@ -120,7 +122,7 @@ class SemesterConflictProjection(
 
         private fun sameOccurrence(a: StoredCourse, b: StoredCourse): Boolean {
             if (a.semester != b.semester || a.dayOfWeek != b.dayOfWeek) return false
-            if (a.week == 0 || b.week == 0) return true
+            if (a.week == 0 && a.date.isBlank() || b.week == 0 && b.date.isBlank()) return true
             if (a.date.isNotBlank() && b.date.isNotBlank()) return a.date == b.date
             return a.week == b.week
         }

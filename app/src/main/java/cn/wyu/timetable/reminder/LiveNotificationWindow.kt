@@ -54,6 +54,14 @@ object LiveNotificationWindow {
         return (remaining / MINUTE + if (remaining % MINUTE == 0L) 0 else 1).toInt()
     }
 
+    /** 数字兜底与系统倒计时共用绝对目标；不足一秒向上取整，不提前显示归零。 */
+    fun remainingTime(targetMillis: Long, now: Long): String {
+        val remaining = (targetMillis - now).coerceAtLeast(0L)
+        val seconds = remaining / 1_000L + if (remaining % 1_000L == 0L) 0 else 1
+        return listOf(seconds / 3_600L, seconds / 60L % 60L, seconds % 60L)
+            .joinToString(":") { it.toString().padStart(2, '0') }
+    }
+
     fun migrateDurationMinutes(leadMinutes: Int, oldDismissMinutes: Int): Int {
         val lead = leadMinutes.coerceIn(10, 60)
     // 旧版空窗口按最短一分钟处理。

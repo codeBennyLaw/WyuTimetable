@@ -143,6 +143,60 @@ class DirectionalDragTest {
         checkButtonDragAndCancel(button)
     }
 
+    @Test fun directionalStretchConservesAreaAndReversesWithoutResettingMomentum() {
+        lateinit var surface: View
+        lateinit var pull: GlassMaterial.AnchoredPull
+        main {
+            surface = View(activity).apply { layout(0, 0, dp(80f).toInt(), dp(60f).toInt()) }
+            pull = GlassMaterial.AnchoredPull(surface, maxStretch = .12f, pressSwell = 0f)
+            pull.pull(dp(120f), 0f)
+        }
+        Thread.sleep(450)
+        var before = 0f
+        main {
+            assertTrue("受力方向拉长", surface.scaleX > 1.06f)
+            assertTrue("横向相应收缩", surface.scaleY < .95f)
+            assertEquals("拖拽形变不能把整个液滴越拉越大", 1f, surface.scaleX * surface.scaleY, .001f)
+            before = surface.translationX
+            pull.pull(-dp(120f), 0f)
+            assertEquals("反向拖动保留当前位置，不跳回原点", before, surface.translationX, .001f)
+        }
+        Thread.sleep(450)
+        main {
+            assertTrue(surface.translationX < -dp(2f))
+            assertEquals(1f, surface.scaleX * surface.scaleY, .001f)
+            pull.release()
+        }
+        Thread.sleep(1500)
+        main { assertResting(surface); pull.reset() }
+    }
+
+    @Test fun opticalResponseDecaysAfterReleaseAndResetsWhenDetached() {
+        var speed = 0f
+        lateinit var energy: GlassMaterial.MotionEnergy
+        main {
+            energy = GlassMaterial.MotionEnergy { speed = it }
+            energy.setSpeed(2600f)
+        }
+        Thread.sleep(250)
+        var before = 0f
+        main {
+            assertTrue(speed > 1600f)
+            before = speed
+            energy.release()
+            assertEquals("松手不能把折射强度瞬间切为零", before, speed, .01f)
+        }
+        Thread.sleep(100)
+        main { assertTrue("折射强度应逐渐减弱", speed > 0f && speed < before) }
+        Thread.sleep(1500)
+        main {
+            assertEquals(0f, speed, 2f)
+            energy.setSpeed(2000f)
+            energy.reset()
+            assertEquals(0f, speed, 0f)
+        }
+    }
+
     private fun checkButtonDragAndCancel(button: View) {
         main {
             assertTrue(button.isShown)

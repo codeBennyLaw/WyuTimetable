@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.content.Context
+import android.animation.ValueAnimator
 import android.content.res.Configuration
 import android.os.Build
 import android.os.PowerManager
@@ -15,6 +16,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.tanh
+import kotlin.math.sqrt
 
 /** 统一管理玻璃材质和设备性能档位。 */
 object GlassMaterial {
@@ -182,7 +184,7 @@ object GlassMaterial {
     fun applyDockDropletRefraction(view: LiquidGlassView, context: Context, speedDpPerSecond: Float = 0f) {
         val boost = (speedDpPerSecond / 2600f).coerceIn(0f, 1f)
         view.setRefractionHeight(Glass.dp(context, 14).toFloat())
-        view.setRefractionOffset(Glass.dp(context, 60 + (boost * 16).toInt()).toFloat())
+        view.setRefractionOffset(Glass.dp(context, 60) + boost * Glass.dp(context, 16))
         view.setDispersion(0.44f + boost * 0.12f)
     }
 
@@ -211,7 +213,7 @@ object GlassMaterial {
         val boost = (speedDpPerSecond / 2600f).coerceIn(0f, 1f)
         val baseOffset = if (tier == Tier.BASE) 38 else 34
         runCatching {
-            view.setRefractionOffset(Glass.dp(context, baseOffset + 4 + (boost * 16).toInt()).toFloat())
+            view.setRefractionOffset(Glass.dp(context, baseOffset + 4) + boost * Glass.dp(context, 16))
             view.setDispersion(if (budget == 0) (0.34f + boost * 0.16f) else 0.22f)
         }
     }
@@ -223,6 +225,29 @@ object GlassMaterial {
         val scaleX: Float = 1f,
         val scaleY: Float = 1f
     )
+
+    /** 光学响应保留少量惯性，跟随速度变化并平滑消退，避免松手时折射突然切回。 */
+    internal class MotionEnergy(private val onSpeed: (Float) -> Unit) {
+        private val spring = SpringAnimation(FloatValueHolder(0f)).apply {
+            this.spring = SpringForce(0f).apply { stiffness = 260f; dampingRatio = .90f }
+            setMinimumVisibleChange(2f)
+            addUpdateListener { _, speed, _ -> onSpeed(speed.coerceIn(0f, 3200f)) }
+        }
+
+        fun setSpeed(speed: Float) {
+            if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            spring.animateToFinalPosition(speed.coerceIn(0f, 3200f))
+        }
+
+        fun release() = setSpeed(0f)
+
+        fun reset() {
+            spring.cancel()
+            spring.setStartValue(0f)
+            spring.setStartVelocity(0f)
+            onSpeed(0f)
+        }
+    }
 
     /** Dock 与下载浮窗共用整体跟手的阻尼、幅度和回弹。 */
     fun dockPull(view: View, onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
@@ -240,6 +265,7 @@ object GlassMaterial {
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
+        private val restDamping = damping.coerceIn(.15f, 1f)
         private var x = 0f
         private var y = 0f
         private var swell = 0f
@@ -247,6 +273,7 @@ object GlassMaterial {
         private val xSpring = makeSpring(damping) { x = it }
         private val ySpring = makeSpring(damping) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
+        private val travelSpring = makeSpring(.82f) { travel = it }
 
         private fun makeSpring(damping: Float, set: (Float) -> Unit): SpringAnimation =
             SpringAnimation(FloatValueHolder(0f)).apply {
@@ -261,13 +288,23 @@ object GlassMaterial {
                 }
             }
 
+        private fun positionResponse(stiffness: Float, damping: Float) {
+            xSpring.spring?.apply { this.stiffness = stiffness; dampingRatio = damping }
+            ySpring.spring?.apply { this.stiffness = stiffness; dampingRatio = damping }
+        }
+
         fun press() {
+            if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            swellSpring.spring?.apply { stiffness = 400f; dampingRatio = .82f }
             xSpring.animateToFinalPosition(0f)
             ySpring.animateToFinalPosition(0f)
             swellSpring.animateToFinalPosition(pressSwell.coerceIn(0f, 0.22f))
         }
 
         fun pull(dxPx: Float, dyPx: Float) {
+            if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            // 跟手时响应较快；释放后用较柔的弹簧耗散已有动量。
+            positionResponse(420f, (restDamping + .14f).coerceAtMost(.95f))
             // 径向阻尼，限制斜向拉伸。
             val distance = hypot(dxPx, dyPx)
             val resistance = if (distance > 0f) tanh(distance / (64f * density)) / distance else 0f
@@ -276,9 +313,13 @@ object GlassMaterial {
         }
 
         fun release() {
+            if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            positionResponse(240f, restDamping)
+            swellSpring.spring?.apply { stiffness = 240f; dampingRatio = (restDamping + .10f).coerceAtMost(1f) }
             xSpring.animateToFinalPosition(0f)
             ySpring.animateToFinalPosition(0f)
             swellSpring.animateToFinalPosition(0f)
+            travelSpring.animateToFinalPosition(0f)
         }
 
         fun pullFromAnchor(dxPx: Float, dyPx: Float, grabX: Float, width: Int) {
@@ -289,12 +330,14 @@ object GlassMaterial {
 
         /** 设置底栏移动速度。 */
         fun setTravelVelocity(velocityPxPerSecond: Float) {
-            travel = (velocityPxPerSecond / density / 3000f).coerceIn(-1f, 1f) * 0.16f
-            render()
+            if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            travelSpring.animateToFinalPosition((velocityPxPerSecond / density / 3000f).coerceIn(-1f, 1f) * .16f)
         }
 
         fun reset() {
-            listOf(xSpring, ySpring, swellSpring).forEach { it.cancel(); it.setStartValue(0f) }
+            listOf(xSpring, ySpring, swellSpring, travelSpring).forEach {
+                it.cancel(); it.setStartValue(0f); it.setStartVelocity(0f)
+            }
             x = 0f; y = 0f; swell = 0f; travel = 0f
             render()
         }
@@ -306,13 +349,18 @@ object GlassMaterial {
             val nx = if (magnitude > 0.001f) x / magnitude else 0f
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
             val stretch = bounded * maxStretch
-            val base = 1f + swell.coerceIn(-0.06f, 0.14f) - stretch * 0.28f
+            val base = 1f + swell.coerceIn(-0.06f, 0.14f)
+            // 拖拽沿受力方向拉长，并向横向收缩，保持投影面积；按压鼓起单独处理。
+            val alongX = 1f + stretch * 2f * nx * nx + abs(travel) * .5f
+            val alongY = 1f + stretch * 2f * ny * ny
+            val conserveArea = 1f / sqrt(alongX * alongY)
             val frame = PullFrame(
                 nx * bounded * maxDragDp * density,
                 ny * bounded * maxDragDp * density,
-                base + stretch * nx * nx + abs(travel) * 0.25f,
-                base + stretch * ny * ny - abs(travel) * 0.08f
+                base * alongX * conserveArea,
+                base * alongY * conserveArea
             )
+            (view.foreground as? LensReflection)?.setInteraction(nx * bounded, ny * bounded, stretch + abs(travel))
             if (onFrame != null) onFrame.invoke(frame) else {
                 view.translationX = frame.offsetX
                 view.translationY = frame.offsetY

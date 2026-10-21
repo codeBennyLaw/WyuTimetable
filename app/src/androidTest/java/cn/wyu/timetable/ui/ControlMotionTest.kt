@@ -73,8 +73,10 @@ class ControlMotionTest {
         lateinit var button: Button
         var clicks = 0
         main {
-            val test = field(settings, "testLiveButton") as Button
             val restore = field(settings, "restoreLiveButton") as Button
+            val content = restore.parent as ViewGroup
+            val test = (0 until content.childCount).map { content.getChildAt(it) }.filterIsInstance<Button>()
+                .single { it.text == "测试" }
             val login = field(settings, "loginButton") as Button
             assertTrue("常规按钮恢复紧凑高度", test.height < dp(40f))
             assertEquals(login.height, test.height)
@@ -176,7 +178,18 @@ class ControlMotionTest {
                 original.set(at[0], at[1], at[0] + view.width, at[1] + view.height)
             }
             down(view)
-            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 80L)
+            // 等实际长按进入捕获阶段；慢帧下单纯 sleep 可能赶在长按回调前注入拖动。
+            @Suppress("UNCHECKED_CAST")
+            val controllers = AnchoredTouch::class.java.getDeclaredField("installed").apply { isAccessible = true }
+                .get(null) as Map<View, java.lang.ref.WeakReference<*>>
+            val controller = controllers[view]!!.get()!!
+            val holdDeadline = SystemClock.uptimeMillis() + 3000L
+            var held = false
+            while (!held && SystemClock.uptimeMillis() < holdDeadline) {
+                main { held = field(controller, "held") as Boolean }
+                if (!held) Thread.sleep(30L)
+            }
+            assertTrue("长按应取得跟手手势", held)
             move(dx, dy)
             Thread.sleep(280L)
             val sample = FloatArray(2)
@@ -187,6 +200,9 @@ class ControlMotionTest {
                 sample[1] = if (dy < 0f) original.top - dp(1f) else if (dy > 0f) original.bottom + dp(1f) else original.exactCenterY()
             }
             val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            java.io.File(context.getExternalFilesDir(null), "control-drag-${dx.toInt()}-${dy.toInt()}.png").outputStream().use {
+                screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
             val color = screenshot.getPixel(sample[0].toInt(), sample[1].toInt())
             screenshot.recycle()
             assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${view.translationX},${view.translationY}",
