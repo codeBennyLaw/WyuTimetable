@@ -34,10 +34,20 @@ object LiveNotificationManager {
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val courseTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
+    private enum class Phase(val label: String, val action: String) {
+        START("距离上课", "上课"), END("距离下课", "下课"), EXAM("距离考试", "考试")
+    }
+
     private data class LiveEntry(
-        val title: String, val location: String, val time: String,
-        val start: Long, val end: Long, val exam: Boolean
-    )
+        val event: String, val title: String, val location: String, val time: String,
+        val start: Long, val target: Long, val phase: Phase, val window: LiveNotificationWindow.Window
+    ) {
+        val exam: Boolean get() = phase == Phase.EXAM
+        val identity: String get() = "$event:${phase.name}"
+    }
+
+    internal fun courseEvent(course: StoredCourse): String = "course:${course.id}:${startEpochMillis(course)}"
+    internal fun examEvent(exam: Exam): String = "exam:${exam.id}:${examStart(exam)}"
 
     private fun examStart(exam: Exam): Long? = runCatching {
         LocalDateTime.parse("${exam.date} ${exam.startTime.take(5)}", courseTimeFormatter)
@@ -82,18 +92,19 @@ object LiveNotificationManager {
         if (isChannelBlocked(manager, CHANNEL)) {
             return "课程与考试胶囊提示的通知渠道已关闭，请到系统通知设置开启"
         }
-        if (!supportsLiveUpdates()) return "本机未提供标准实时通知接口；使用普通倒计时通知，厂商胶囊尚未接入"
-        if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前只会显示普通通知"
         val active = manager.activeNotifications.filter { it.packageName == context.packageName }
-        val notification = (active.firstOrNull { it.id == NOTIFICATION_ID }
-            ?: active.firstOrNull { it.id == TEST_LIVE_ID })
-            ?.notification ?: return "已授权；目前没有正在显示的胶囊通知"
+        val notifications = active.filter { it.id == NOTIFICATION_ID || it.id == TEST_LIVE_ID }
+            .map { it.notification }
+        if (!supportsLiveUpdates()) return "本机未提供标准实时通知接口；当前显示 ${notifications.size} 条普通倒计时通知，厂商胶囊尚未接入"
+        if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前显示 ${notifications.size} 条普通倒计时通知"
+        if (notifications.isEmpty()) return "已授权；目前没有正在显示的胶囊通知"
         val flag = runCatching { Notification::class.java.getField("FLAG_PROMOTED_ONGOING").getInt(null) }
             .getOrDefault(0)
-        if (flag != 0 && notification.flags and flag != 0) return "胶囊通知已被系统提升；状态栏展示还取决于设备"
-        val eligible = LiveUpdatePlatform.isEligible(notification)
-        return if (eligible == false) "胶囊通知不符合系统提升条件；目前只显示普通通知"
-        else "胶囊通知已按本机规则提交，但系统尚未提升；厂商岛展示由系统决定"
+        val promoted = notifications.count { flag != 0 && it.flags and flag != 0 }
+        if (promoted > 0) return "正在显示 ${notifications.size} 条胶囊通知，$promoted 条已被系统提升；状态栏展示取决于设备"
+        return if (notifications.all { LiveUpdatePlatform.isEligible(it) == false })
+            "${notifications.size} 条胶囊通知不符合系统提升条件；目前只显示普通通知"
+        else "已提交 ${notifications.size} 条胶囊通知，系统尚未提升；厂商岛展示由系统决定"
     }
 
     fun ensureChannel(context: Context) {
@@ -135,92 +146,80 @@ object LiveNotificationManager {
         val prefs = AppCore.prefs
         val courses = AppCore.courses.displayedDatedCourses(LocalDate.now(zone))
         val now = System.currentTimeMillis()
-        val lead = prefs.liveLeadMinutes
-        val duration = prefs.liveDurationMinutes
-        val candidates = buildList {
-            if (prefs.liveNotificationEnabled) courses.forEach { course ->
+        val entries = buildList {
+            courses.forEach { course ->
                 val start = startEpochMillis(course) ?: return@forEach
-                val window = LiveNotificationWindow.forClass(start, lead, duration)
-                if (window.closesAt > now) add(LiveNotificationWindow.Candidate(
-                    LiveEntry(course.name, course.location, course.startTime.take(5), start,
-                        endEpochMillis(course) ?: start, false), start, window))
+                val event = courseEvent(course)
+                if (prefs.liveNotificationEnabled) {
+                    val window = LiveNotificationWindow.forClass(start, prefs.liveLeadMinutes, prefs.liveDurationMinutes)
+                    if (window.closesAt > now) add(LiveEntry(event, course.name, course.location,
+                        course.startTime.take(5), start, start, Phase.START, window))
+                }
+                if (prefs.liveEndNotificationEnabled) {
+                    val end = endEpochMillis(course) ?: return@forEach
+                    if (end > start && end > now) add(LiveEntry(event, course.name, course.location,
+                        course.endTime.take(5), start, end, Phase.END, LiveNotificationWindow.Window(start, end)))
+                }
             }
             if (prefs.liveExamNotificationEnabled) AppCore.exams.all().forEach { exam ->
                 val start = examStart(exam) ?: return@forEach
                 val window = LiveNotificationWindow.forClass(start,
                     prefs.liveExamLeadMinutes, prefs.liveExamDurationMinutes)
-                if (window.closesAt > now) add(LiveNotificationWindow.Candidate(
-                    LiveEntry(exam.name, exam.location, exam.startTime.take(5), start, start, true),
-                    start, window))
+                if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
+                    exam.startTime.take(5), start, start, Phase.EXAM, window))
             }
         }
-        val upcoming = LiveNotificationWindow.nextOpening(candidates, now)
-        val nextClass = if (prefs.liveEndNotificationEnabled) nextClassStart(courses, now) else null
-        fun scheduleUpcoming() {
-            clearNotification(context)
-            val next = listOfNotNull(upcoming, nextClass).minOrNull()
-            if (next != null) LiveTickReceiver.scheduleAt(context, next) else LiveTickReceiver.cancel(context)
+        val previous = LiveNotificationSession.all(context)
+        val sessions = mutableListOf<LiveNotificationSession.Session>()
+        val visible = mutableListOf<LiveEntry>()
+        val boundaries = mutableListOf<Long>()
+        entries.forEach { entry ->
+            if (entry.window.opensAt > now) boundaries += entry.window.opensAt
+            // 课前的提前到期交给系统超时，开课时再用边界闹钟切换下课提醒。
+            boundaries += if (entry.phase == Phase.START && prefs.liveEndNotificationEnabled)
+                entry.start else entry.window.closesAt
+            if (!entry.window.isVisible(now)) return@forEach
+            val mutedUntil = LiveDismissReceiver.dismissedUntil(context, entry.event, entry.start, now)
+            if (mutedUntil != null) {
+                boundaries += mutedUntil
+                return@forEach
+            }
+            visible += entry
+            val session = LiveNotificationSession.prepare(previous, entry.identity, entry.event, entry.window)
+            if (postEntry(context, entry, session)) {
+                sessions += session
+            } else {
+                // 单条发布失败时，保留它仍有效的旧通知，不影响其他倒计时。
+                previous.firstOrNull { it.identity == entry.identity && it.window == entry.window }
+                    ?.let { sessions += it }
+                if (!entry.window.isVisible(System.currentTimeMillis())) boundaries += System.currentTimeMillis() + 1L
+            }
         }
-
-        // 考试窗口优先；否则保持当前课程的下课倒计时。
-        val current = if (prefs.liveEndNotificationEnabled) {
-            courses.asSequence().mapNotNull { course ->
-                val start = startEpochMillis(course) ?: return@mapNotNull null
-                val end = endEpochMillis(course) ?: return@mapNotNull null
-                if (start <= now && now < end) Triple(course, start, end) else null
-            }.minWithOrNull(compareBy<Triple<StoredCourse, Long, Long>> { it.third }.thenBy { it.second })
-        } else null
-
-        val next: LiveEntry
-        val countdownTarget: Long
-        val window: LiveNotificationWindow.Window
-        val phase: String
-        val visibleExam = LiveNotificationWindow.visibleCandidate(candidates.filter { it.course.exam }, now)
-        if (visibleExam != null) {
-            next = visibleExam.course
-            countdownTarget = visibleExam.startMillis
-            window = visibleExam.window
-            phase = "距离考试"
-        } else if (current != null) {
-            next = LiveEntry(current.first.name, current.first.location, current.first.endTime.take(5),
-                current.second, current.third, false)
-            countdownTarget = current.third
-            window = LiveNotificationWindow.Window(current.second, current.third)
-            phase = "距离下课"
+        // 一批发布完后统一保留所有有效窗口；旧超时只能撤销其自己的 tag。
+        LiveNotificationSession.replace(context, sessions)
+        clearOtherNotifications(context, sessions.map { it.tag }.toSet())
+        val transition = boundaries.filter { it > now }.minOrNull()
+        val progressUntil = visible.minOfOrNull { it.window.closesAt }
+        if (progressUntil != null && transition != null) {
+            LiveTickReceiver.scheduleNext(context, LiveNotificationWindow.Window(now, progressUntil), transition)
         } else {
-            val candidate = LiveNotificationWindow.visibleCandidate(candidates, now)
-            if (candidate == null) {
-                scheduleUpcoming()
-                return
-            }
-            next = candidate.course
-            countdownTarget = candidate.startMillis
-            window = candidate.window
-            phase = if (next.exam) "距离考试" else "距离上课"
+            LiveTickReceiver.cancel(context)
+            if (transition != null) LiveTickReceiver.scheduleAt(context,
+                transition.coerceAtLeast(System.currentTimeMillis() + 1L))
         }
+    }
 
-        val courseStart = next.start + if (next.exam) 1L else 0L
-        val dismissedUntil = LiveDismissReceiver.dismissedUntil(context, courseStart, now)
-        if (dismissedUntil != null) {
-            clearNotification(context)
-            // 静默结束、开课和下课都要重新检查，不能让后一次刷新覆盖补发闹钟。
-            val phaseBoundary = if (current != null && !next.exam) current.third
-                else if (prefs.liveEndNotificationEnabled && !next.exam) countdownTarget else window.closesAt
-            LiveTickReceiver.scheduleAt(context, minOf(dismissedUntil, phaseBoundary,
-                upcoming ?: Long.MAX_VALUE))
-            return
-        }
-        val session = LiveNotificationSession.prepare(context,
-            "$courseStart:$countdownTarget:$phase", window)
+    private fun postEntry(context: Context, entry: LiveEntry, session: LiveNotificationSession.Session): Boolean {
         val dismiss = PendingIntent.getBroadcast(
-            context, NOTIFICATION_ID + if (current == null || next.exam) 0 else 1,
+            context, NOTIFICATION_ID,
             Intent(context, LiveDismissReceiver::class.java)
                 .setData(android.net.Uri.parse("wyutimetable://live-dismiss/${session.tag}"))
                 .putExtra(LiveDismissReceiver.EXTRA_SESSION, session.tag)
-                .putExtra(LiveDismissReceiver.EXTRA_START, courseStart)
+                .putExtra(LiveDismissReceiver.EXTRA_EVENT, entry.event)
+                .putExtra(LiveDismissReceiver.EXTRA_START, entry.start)
                 // 课前被划掉只屏蔽到开课；不要把下课提醒一起屏蔽。
                 .putExtra(LiveDismissReceiver.EXTRA_UNTIL,
-                    if (current == null || next.exam) courseStart else next.end),
+                    if (entry.phase == Phase.END) entry.target else entry.start),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
@@ -228,60 +227,36 @@ object LiveNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         // 紧凑区域显示系统倒计时，课程详情放在展开内容中。
-        val text = buildString {
-            // 课程名已在标题显示，内容优先保证教室可见。
-            append(next.location.ifBlank { "地点待定" })
-            append(" · ")
-            append(next.time)
-            append(if (next.exam) " 考试" else if (current != null) " 下课" else " 上课")
-        }
+        val text = "${entry.location.ifBlank { "地点待定" }} · ${entry.time} ${entry.phase.action}"
+        val window = entry.window
+        val countdownTarget = entry.target
         val publishNow = System.currentTimeMillis()
         if (!window.isVisible(publishNow)) {
             // 查询过程中刚好越过边界时重新选择，避免发布一个立刻超时的旧通知。
-            LiveTickReceiver.scheduleAt(context, publishNow + 1L)
-            return
+            return false
         }
         val timeout = window.closesAt - publishNow
         val progressMax = (countdownTarget - window.opensAt).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val progress = (now - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
-        val title = next.title
+        val progress = (publishNow - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
+        val title = entry.title
         val notification = if (supportsLiveUpdates()) {
             buildAndroid16Notification(
                 context, title, text, progressMax,
-                progress, countdownTarget, timeout, openApp, dismiss, exam = next.exam
+                progress, countdownTarget, timeout, openApp, dismiss, exam = entry.exam
             )
         } else {
-            buildStandardNotification(context, title, "$phase · $text", progressMax, progress,
-                countdownTarget, timeout, openApp, dismiss, exam = next.exam)
+            buildStandardNotification(context, title, "${entry.phase.label} · $text", progressMax, progress,
+                countdownTarget, timeout, openApp, dismiss, exam = entry.exam)
         }
         var posted = postNotification(context, NOTIFICATION_ID, notification, session.tag)
         if (!posted) {
             // 厂商系统拒绝实时样式时，仍尝试发布普通倒计时，不中断下一次提醒调度。
             posted = postNotification(context, NOTIFICATION_ID, buildStandardNotification(context, title,
-                "$phase · $text", progressMax, progress, countdownTarget, timeout, openApp, dismiss,
-                exam = next.exam), session.tag)
+                "${entry.phase.label} · $text", progressMax, progress, countdownTarget, timeout, openApp, dismiss,
+                exam = entry.exam), session.tag)
         }
-        if (posted) {
-            val oldTag = LiveNotificationSession.currentTag(context)
-            LiveNotificationSession.commit(context, session)
-            if (oldTag != null && oldTag != session.tag) {
-                context.getSystemService(NotificationManager::class.java).cancel(oldTag, NOTIFICATION_ID)
-            }
-            // 先发布新窗口，再移除旧窗口；旧系统超时只能命中旧的 tag。
-            clearOtherNotifications(context, session.tag)
-        }
-        // 课前展示到期由通知自身超时清理；下课提醒直接在开课时切换，
-        // 不在两个相距很近的边界连续占用 Doze 精确闹钟限额。
-        val transition = listOfNotNull(
-            if (current == null && prefs.liveEndNotificationEnabled && !next.exam) countdownTarget else window.closesAt,
-            upcoming, nextClass?.takeIf { it > now }
-        ).filter { it > now }.minOrNull() ?: window.closesAt
-        LiveTickReceiver.scheduleNext(context, window, transition)
+        return posted
     }
-
-    private fun nextClassStart(courses: List<StoredCourse>, now: Long): Long? =
-        courses.asSequence().mapNotNull { startEpochMillis(it) }
-            .filter { it > now }.minOrNull()
 
     private fun buildAndroid16Notification(
         context: Context,
@@ -404,18 +379,18 @@ object LiveNotificationManager {
 
     private fun clearNotification(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        LiveNotificationSession.currentTag(context)?.let { manager.cancel(it, NOTIFICATION_ID) }
+        LiveNotificationSession.all(context).forEach { manager.cancel(it.tag, NOTIFICATION_ID) }
         manager.cancel(NOTIFICATION_ID)
         clearOtherNotifications(context)
         LiveNotificationSession.clear(context)
     }
 
-    private fun clearOtherNotifications(context: Context, keepTag: String? = null) {
+    private fun clearOtherNotifications(context: Context, keepTags: Set<String> = emptySet()) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.activeNotifications.filter { it.id == NOTIFICATION_ID && (keepTag == null || it.tag != keepTag) }
+        manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag !in keepTags }
             .forEach { manager.cancel(it.tag, it.id) }
         // 同时清理升级前保存的无 tag 通知。
-        if (keepTag != null) manager.cancel(NOTIFICATION_ID)
+        manager.cancel(NOTIFICATION_ID)
     }
 
     fun startEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.startTime)

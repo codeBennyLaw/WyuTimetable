@@ -2,6 +2,7 @@ package cn.wyu.timetable.reminder
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
@@ -15,6 +16,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.update.UpdateDownloadNotification
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -40,6 +43,8 @@ class LiveNotificationLifetimeTest {
     private val saved = mutableMapOf<String, String>()
     private var savedDismissals: Map<String, *> = emptyMap<String, Any>()
     private var hadPermission = true
+    private val downloadId = 29210
+    private val downloadChannel = "live_multiple_download_test"
 
     @Before fun setUp() {
         AppCore.init(context)
@@ -63,6 +68,9 @@ class LiveNotificationLifetimeTest {
     @After fun tearDown() {
         LiveNotificationManager.cancel(context)
         AppCore.courses.deleteSemesterCourses(semester)
+        AppCore.exams.replace(semester, emptyList())
+        manager.cancel(downloadId)
+        manager.deleteNotificationChannel(downloadChannel)
         LiveDismissReceiver.restore(context)
         context.getSharedPreferences("dismissed_course_live_updates", 0).edit().apply {
             savedDismissals.forEach { (key, value) -> when (value) {
@@ -76,12 +84,34 @@ class LiveNotificationLifetimeTest {
         if (!hadPermission) shell("pm revoke ${context.packageName} android.permission.POST_NOTIFICATIONS")
     }
 
-    private fun course(name: String, offset: Long = 10): StoredCourse {
+    private fun course(name: String, offset: Long = 10, endOffset: Long = offset + 90,
+        section: Int = 1): StoredCourse {
         val start = LocalDateTime.now(zone).withSecond(0).withNano(0).plusMinutes(offset)
         val row = StoredCourse(semester = semester, week = 1, dayOfWeek = start.dayOfWeek.value,
-            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = name, location = "测试教室",
-            date = start.toLocalDate().toString(), startTime = start.format(clock), endTime = start.plusMinutes(90).format(clock))
+            periodStart = section, periodEnd = section + 1, periods = setOf(section, section + 1), name = name, location = "测试教室",
+            date = start.toLocalDate().toString(), startTime = start.format(clock),
+            endTime = start.plusMinutes(endOffset - offset).format(clock))
         return AppCore.courses.find(AppCore.courses.insert(row))!!
+    }
+
+    private fun exam(name: String, offset: Long = 20, at: LocalDateTime? = null): Exam {
+        val start = at ?: LocalDateTime.now(zone).withSecond(0).withNano(0).plusMinutes(offset)
+        val exam = Exam(UUID.randomUUID().toString(), semester, name, "期末考试",
+            start.toLocalDate().toString(), start.format(clock), start.plusMinutes(90).format(clock), "测试考场")
+        AppCore.exams.replace(semester, AppCore.exams.forSemester(semester) + exam)
+        return exam
+    }
+
+    private fun dismissed(row: StoredCourse): Long? = LiveDismissReceiver.dismissedUntil(context,
+        LiveNotificationManager.courseEvent(row), LiveNotificationManager.startEpochMillis(row)!!, System.currentTimeMillis())
+
+    private fun enableMultiple() {
+        AppCore.prefs.liveLeadMinutes = 45
+        AppCore.prefs.liveDurationMinutes = 45
+        AppCore.prefs.liveEndNotificationEnabled = true
+        AppCore.prefs.liveExamNotificationEnabled = true
+        AppCore.prefs.liveExamLeadMinutes = 60
+        AppCore.prefs.liveExamDurationMinutes = 60
     }
 
     private fun active() = manager.activeNotifications.filter { it.id == 9001 }
@@ -106,7 +136,7 @@ class LiveNotificationLifetimeTest {
         LiveNotificationManager.refresh(context)
         val notification = posted(row.name).notification
         assertEquals(start, notification.`when`)
-        assertNull(LiveDismissReceiver.dismissedUntil(context, start, System.currentTimeMillis()))
+        assertNull(dismissed(row))
     }
 
     @Test fun foregroundMinuteTickRestoresAMissedNotificationWithoutChangingPages() {
@@ -161,7 +191,7 @@ class LiveNotificationLifetimeTest {
             gate.countDown()
             tasks.forEach { it.get(10, TimeUnit.SECONDS) }
             val current = posted(row.name)
-            await { active().size == 1 && active().single().tag == LiveNotificationSession.currentTag(context) }
+            await { active().size == 1 && active().single().tag == LiveNotificationSession.all(context).single().tag }
             LiveNotificationManager.refresh(context)
             assertEquals(current.key, posted(row.name).key)
         } finally { workers.shutdownNow() }
@@ -182,7 +212,7 @@ class LiveNotificationLifetimeTest {
         manager.cancel(old.tag, old.id)
         old.notification.deleteIntent.send()
         Thread.sleep(400)
-        assertNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationManager.startEpochMillis(row)!!, System.currentTimeMillis()))
+        assertNull(dismissed(row))
         LiveNotificationManager.refresh(context)
         assertEquals(current.key, posted(row.name).key)
     }
@@ -199,8 +229,7 @@ class LiveNotificationLifetimeTest {
         Thread.sleep(400)
         LiveNotificationManager.refresh(context)
         assertEquals(current.key, posted(replacement.name).key)
-        assertNull(LiveDismissReceiver.dismissedUntil(context,
-            LiveNotificationManager.startEpochMillis(replacement)!!, System.currentTimeMillis()))
+        assertNull(dismissed(replacement))
     }
 
     @Test fun deliberateDismissalOfTheCurrentCountdownStillSuppressesIt() {
@@ -210,27 +239,182 @@ class LiveNotificationLifetimeTest {
         manager.cancel(current.tag, current.id)
         current.notification.deleteIntent.send()
         val start = LiveNotificationManager.startEpochMillis(row)!!
-        await { LiveDismissReceiver.dismissedUntil(context, start, System.currentTimeMillis()) == start }
+        await { dismissed(row) == start }
         LiveNotificationManager.refresh(context)
         await { active().isEmpty() }
     }
 
-    @Test fun realCountdownStaysUntilConfiguredExpiryAndTimeoutDoesNotCountAsASwipe() {
+    @Test fun realCountdownExpiryKeepsTheOtherLiveUpdateAndDoesNotCountAsASwipe() {
         // 课程接口按分钟记录；保留至少八秒，真实等待最短的一分钟展示窗口到期。
         val remaining = 60 - LocalDateTime.now(zone).second
         if (remaining < 8) Thread.sleep((remaining + 1) * 1_000L)
         val row = course("真实到期检查")
         AppCore.prefs.liveDurationMinutes = 1
+        AppCore.prefs.liveExamNotificationEnabled = true
+        AppCore.prefs.liveExamLeadMinutes = 60
+        AppCore.prefs.liveExamDurationMinutes = 60
+        val other = exam("到期后继续显示的考试")
         val start = LiveNotificationManager.startEpochMillis(row)!!
         val deadline = LiveNotificationWindow.forClass(start, 10, 1).closesAt
         LiveNotificationManager.refresh(context)
         val first = posted(row.name)
+        val otherKey = posted(other.name).key
         while (System.currentTimeMillis() < deadline - 750) {
             assertTrue("配置的显示窗口结束前通知不能消失", active().any { it.key == first.key })
             Thread.sleep(200)
         }
-        await(5_000) { active().isEmpty() }
-        assertNull("到期关闭不能记录成手动划掉", LiveDismissReceiver.dismissedUntil(context, start, System.currentTimeMillis()))
+        await(5_000) { active().none { it.key == first.key } }
+        assertEquals(otherKey, posted(other.name).key)
+        assertNull("到期关闭不能记录成手动划掉", dismissed(row))
+    }
+
+    @Test fun classEndNextStartExamAndDownloadCoexistAndSwitchesOnlyRemoveTheirOwnNotifications() {
+        enableMultiple()
+        val current = course("本节课下课", -30, 5)
+        val next = course("下一节课上课", 20, 110, section = 3)
+        val exam = exam("同时提醒的考试", 30)
+        manager.createNotificationChannel(NotificationChannel(downloadChannel, "下载共存检查", NotificationManager.IMPORTANCE_LOW))
+        manager.notify(downloadId, UpdateDownloadNotification.create(context, downloadChannel, "3.0.0", 37))
+        LiveNotificationManager.refresh(context)
+        val rows = listOf(posted(current.name), posted(next.name), posted(exam.name))
+        assertEquals(LiveNotificationManager.endEpochMillis(current), rows[0].notification.`when`)
+        assertEquals(LiveNotificationManager.startEpochMillis(next), rows[1].notification.`when`)
+        assertTrue(rows[0].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("下课"))
+        assertTrue(rows[1].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("上课"))
+        assertEquals(3, rows.map { it.key }.toSet().size)
+        assertEquals(3, rows.map { it.notification.deleteIntent }.toSet().size)
+        repeat(2) {
+            Thread.sleep(300)
+            LiveNotificationManager.refresh(context)
+            rows.forEach { old -> assertEquals(old.key, posted(old.notification.extras.getString(Notification.EXTRA_TITLE)!!).key) }
+        }
+        rows.forEach { row ->
+            assertEquals(0, row.notification.flags and Notification.FLAG_GROUP_SUMMARY)
+            if (LiveUpdatePlatform.isSupported()) assertEquals(true, LiveUpdatePlatform.isEligible(row.notification))
+        }
+        assertTrue(LiveNotificationManager.liveUpdateStatus(context).contains("3 条"))
+        AppCore.prefs.liveNotificationEnabled = false
+        LiveNotificationManager.refresh(context)
+        await { active().size == 2 }
+        assertEquals(rows[0].key, posted(current.name).key)
+        assertEquals(rows[2].key, posted(exam.name).key)
+        AppCore.prefs.liveEndNotificationEnabled = false
+        LiveNotificationManager.refresh(context)
+        await { active().size == 1 }
+        assertEquals(rows[2].key, posted(exam.name).key)
+        AppCore.prefs.liveExamNotificationEnabled = false
+        LiveNotificationManager.refresh(context)
+        await { active().isEmpty() }
+        assertEquals(37, manager.activeNotifications.single { it.id == downloadId }.notification.extras.getInt(Notification.EXTRA_PROGRESS))
+    }
+
+    @Test fun dismissingOneSimultaneousExamDoesNotHideTheOtherExamOrCourse() {
+        enableMultiple()
+        val course = course("同一时刻的课程", 12)
+        val start = LocalDateTime.parse("${course.date}T${course.startTime}")
+        val first = exam("同一时刻考试一", at = start)
+        val second = exam("同一时刻考试二", at = start)
+        LiveNotificationManager.refresh(context)
+        val courseKey = posted(course.name).key
+        val examKey = posted(second.name).key
+        val hidden = posted(first.name)
+        manager.cancel(hidden.tag, hidden.id)
+        hidden.notification.deleteIntent.send()
+        await { active().size == 2 }
+        LiveNotificationManager.refresh(context)
+        assertEquals(courseKey, posted(course.name).key)
+        assertEquals(examKey, posted(second.name).key)
+        assertNull(dismissed(course))
+        assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationManager.examEvent(first),
+            LiveNotificationManager.startEpochMillis(course)!!, System.currentTimeMillis()))
+    }
+
+    @Test fun dismissingEndCountdownLeavesTheNextClassAndExamActive() {
+        enableMultiple()
+        val current = course("暂时隐藏下课倒计时", -30, 5)
+        val next = course("下课静默期间的上课提醒", 20, 110, section = 3)
+        val other = exam("下课静默期间的考试")
+        LiveNotificationManager.refresh(context)
+        val hidden = posted(current.name)
+        val nextKey = posted(next.name).key
+        val examKey = posted(other.name).key
+        val before = System.currentTimeMillis()
+        manager.cancel(hidden.tag, hidden.id)
+        hidden.notification.deleteIntent.send()
+        await { dismissed(current) != null && active().none { it.key == hidden.key } }
+        val until = dismissed(current)!!
+        assertTrue("首次隐藏下课倒计时仍应只静默两分钟", until in before + 120_000L..System.currentTimeMillis() + 120_000L)
+        LiveNotificationManager.refresh(context)
+        assertEquals(nextKey, posted(next.name).key)
+        assertEquals(examKey, posted(other.name).key)
+        assertEquals(2, active().size)
+    }
+
+    @Test fun changingOneWindowPreservesOtherSessionsAndIgnoresTheOldDeleteCallback() {
+        enableMultiple()
+        val row = course("调整窗口的课程")
+        val other = exam("窗口不变的考试")
+        AppCore.prefs.liveDurationMinutes = 2
+        // 提前 45 分钟、显示两分钟的窗口尚不可见；先使用 10 分钟提前量打开它。
+        AppCore.prefs.liveLeadMinutes = 10
+        LiveNotificationManager.refresh(context)
+        val old = posted(row.name)
+        val otherKey = posted(other.name).key
+        AppCore.prefs.liveDurationMinutes = 10
+        LiveNotificationManager.refresh(context)
+        await { active().none { it.key == old.key } }
+        val updated = posted(row.name)
+        assertNotEquals(old.key, updated.key)
+        manager.cancel(old.tag, old.id)
+        old.notification.deleteIntent.send()
+        Thread.sleep(300)
+        LiveNotificationManager.refresh(context)
+        assertEquals(updated.key, posted(row.name).key)
+        assertEquals(otherKey, posted(other.name).key)
+        assertNull(dismissed(row))
+        assertEquals(2, LiveNotificationSession.all(context).size)
+    }
+
+    @Test fun deletingOneCoursePreservesTheOtherCountdownKey() {
+        enableMultiple()
+        val first = course("稍后上课一", 12, 15)
+        val second = course("稍后上课二", 20, 110, section = 3)
+        LiveNotificationManager.refresh(context)
+        posted(first.name)
+        val remaining = posted(second.name)
+        AppCore.courses.deleteById(first.id)
+        LiveNotificationManager.refresh(context)
+        await { active().size == 1 }
+        assertEquals(remaining.key, posted(second.name).key)
+        assertEquals(setOf(remaining.tag), LiveNotificationSession.all(context).map { it.tag }.toSet())
+    }
+
+    @Test fun dismissedUpcomingClassBecomesEndCountdownWithoutReplacingOtherUpdates() {
+        val remaining = 60 - LocalDateTime.now(zone).second
+        if (remaining < 8) Thread.sleep((remaining + 1) * 1_000L)
+        enableMultiple()
+        val row = course("开课切换检查", 1, 30)
+        val other = exam("开课时继续显示的考试")
+        LiveNotificationManager.refresh(context)
+        val preClass = posted(row.name)
+        val examKey = posted(other.name).key
+        val start = LiveNotificationManager.startEpochMillis(row)!!
+        manager.cancel(preClass.tag, preClass.id)
+        preClass.notification.deleteIntent.send()
+        await { dismissed(row) == start && active().none { it.key == preClass.key } }
+        assertEquals(examKey, posted(other.name).key)
+        // 真实等待开课边界闹钟，不能依赖页面刷新来恢复下课倒计时。
+        await(start - System.currentTimeMillis() + 5_000L) {
+            active().any { it.notification.extras.getString(Notification.EXTRA_TITLE) == row.name }
+        }
+        val inClass = posted(row.name)
+        assertNotEquals(preClass.key, inClass.key)
+        assertEquals(LiveNotificationManager.endEpochMillis(row), inClass.notification.`when`)
+        preClass.notification.deleteIntent.send()
+        Thread.sleep(300)
+        assertNull(dismissed(row))
+        assertEquals(inClass.key, posted(row.name).key)
+        assertEquals(examKey, posted(other.name).key)
     }
 
     private fun await(timeout: Long = 5_000, condition: () -> Boolean) {
