@@ -14,13 +14,16 @@ import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
+import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnPreDraw
 import kotlin.math.roundToInt
 
 /** 文字保持原尺寸：退场淡出、相邻行平移、分区背景变形在同一次动画中进行。 */
 internal class AgendaListMotion(private val root: ViewGroup) {
     data class Before(val rows: Map<String, Rect>, val sections: Map<String, Rect>,
-        val ghosts: List<Pair<BitmapDrawable, Rect>>, val surfaces: Map<String, GradientDrawable>)
+        val ghosts: List<Pair<BitmapDrawable, Rect>>, val surfaces: Map<String, GradientDrawable>,
+        val textColors: Map<String, List<Pair<String, Int>>>, val minimumHeight: Int)
 
     private var animator: ValueAnimator? = null
     private var cleanup: (() -> Unit)? = null
@@ -44,9 +47,16 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             view.draw(Canvas(bitmap))
             BitmapDrawable(root.resources, bitmap) to bounds(view)
         }
-        cleanup = { ghosts.forEach { (drawable, _) -> drawable.bitmap.recycle() } }
+        val minimumHeight = root.minimumHeight
+        // 先缩短列表会让 ScrollView 按新边界裁掉仍在旧位置的行；过渡结束再收回空间。
+        root.minimumHeight = maxOf(minimumHeight, root.height)
+        cleanup = {
+            root.minimumHeight = minimumHeight
+            ghosts.forEach { (drawable, _) -> drawable.bitmap.recycle() }
+        }
         return Before(rows.mapValues { bounds(it.value) }, sections.mapValues { bounds(it.value) }, ghosts,
-            sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap())
+            sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap(),
+            rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }, minimumHeight)
     }
 
     fun play(before: Before, reordered: Boolean = false) {
@@ -59,6 +69,12 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val previous = before.rows[name]
                 val offset = previous?.let { (it.top - bounds(view).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
                 Triple(view, offset, previous == null)
+            }
+            val textColors = rows.flatMap { (name, row) ->
+                textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
+                    if (view.text.toString() != old.first || view.currentTextColor == old.second) null
+                    else Triple(view, old.second, view.currentTextColor)
+                }
             }
             val surfaces = views.filterKeys { it.startsWith("agenda:section:") }.mapNotNull { (name, view) ->
                 val shape = view.background as? GradientDrawable ?: return@mapNotNull null
@@ -74,12 +90,15 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             before.ghosts.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
             removedSurfaces.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
             cleanup = {
+                root.minimumHeight = before.minimumHeight
                 moves.forEach { (view, _, _) -> view.translationX = 0f; view.translationY = 0f; view.alpha = 1f }
+                textColors.forEach { (view, _, target) -> view.setTextColor(target) }
                 surfaces.forEach { (view, surface, _) -> view.background = surface.shape }
                 before.ghosts.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.bitmap.recycle() }
                 removedSurfaces.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.alpha = 255 }
             }
             fun frame(fraction: Float) {
+                textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
                 moves.forEach { (view, offset, added) ->
                     view.translationY = offset * (1f - fraction)
                     // 位移完成大部分后再显示新文字，继续共享同一时间线。
@@ -136,6 +155,14 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             if (view is ViewGroup) (0 until view.childCount).forEach { visit(view.getChildAt(it)) }
         }
         visit(root)
+    }
+
+    private fun textViews(view: View): List<TextView> = buildList {
+        fun visit(child: View) {
+            if (child is TextView) add(child)
+            if (child is ViewGroup) (0 until child.childCount).forEach { visit(child.getChildAt(it)) }
+        }
+        visit(view)
     }
 
     private class MovingSurface(val shape: GradientDrawable) : Drawable() {
