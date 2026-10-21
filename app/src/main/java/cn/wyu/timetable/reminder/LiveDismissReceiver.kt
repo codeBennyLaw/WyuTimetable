@@ -20,7 +20,8 @@ class LiveDismissReceiver : BroadcastReceiver() {
             prefs.getBoolean(retriedKey(start), false) -> end
             else -> minOf(end, now + RETRY_DELAY_MS)
         }
-        saveDismissal(prefs, start, until, migrated = now >= start)
+        saveDismissal(prefs, start, until, migrated = now >= start,
+            session = intent.getStringExtra(EXTRA_SESSION))
         // 不依赖应用重新打开；与课程边界使用同一个闹钟，由 refresh 统一安排下一次检查。
         LiveTickReceiver.scheduleAt(context, until)
     }
@@ -34,6 +35,7 @@ class LiveDismissReceiver : BroadcastReceiver() {
 
         private fun retriedKey(start: Long) = "retried:$start"
         private fun migratedKey(start: Long) = "migrated:$start"
+        private fun sessionKey(start: Long) = "session:$start"
 
         /** 返回静默截止时间；旧版“屏蔽到下课”的记录也会一次性缩短。 */
         fun dismissedUntil(context: Context, start: Long, now: Long): Long? {
@@ -41,6 +43,13 @@ class LiveDismissReceiver : BroadcastReceiver() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             var until = prefs.getLong(start.toString(), 0L)
             if (until == 0L) return null
+            // 旧版无法区分系统超时与手动划掉；其课前记录不能继续屏蔽新版本。
+            // 新记录只在当前有效窗口的删除回调通过校验后写入来源标记。
+            if (now < start && prefs.getString(sessionKey(start), null) == null) {
+                prefs.edit().remove(start.toString()).remove(retriedKey(start))
+                    .remove(migratedKey(start)).apply()
+                return null
+            }
             if (until <= now) {
                 saveDismissal(
                     prefs, start, until = null,
@@ -61,10 +70,15 @@ class LiveDismissReceiver : BroadcastReceiver() {
             start: Long,
             until: Long? = null,
             retried: Boolean = false,
-            migrated: Boolean = false
+            migrated: Boolean = false,
+            session: String? = null
         ) {
             prefs.edit().apply {
-                if (until == null) remove(start.toString()) else putLong(start.toString(), until)
+                if (until == null) {
+                    remove(start.toString())
+                    remove(sessionKey(start))
+                } else putLong(start.toString(), until)
+                if (session != null) putString(sessionKey(start), session)
                 if (retried) putBoolean(retriedKey(start), true)
                 if (migrated) putBoolean(migratedKey(start), true)
             }.apply()
