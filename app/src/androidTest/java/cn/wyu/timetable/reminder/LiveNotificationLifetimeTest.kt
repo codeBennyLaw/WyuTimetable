@@ -4,12 +4,16 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import android.content.BroadcastReceiver
+import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.service.notification.StatusBarNotification
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
 import org.junit.After
 import org.junit.Assert.*
@@ -44,7 +48,8 @@ class LiveNotificationLifetimeTest {
         if (!hadPermission) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
         assertTrue(manager.areNotificationsEnabled())
         listOf("liveNotifEnabled", "liveEndNotifEnabled", "liveExamNotifEnabled", "liveLeadMinutes",
-            "liveDurationMinutes", "liveDismissMinutes").forEach { saved[it] = AppCore.prefs.getString(it) }
+            "liveDurationMinutes", "liveDismissMinutes", "liveExamLeadMinutes", "liveExamDurationMinutes",
+            "examCheckedDate", "scheduleCheckedDate").forEach { saved[it] = AppCore.prefs.getString(it) }
         savedDismissals = context.getSharedPreferences("dismissed_course_live_updates", 0).all.toMap()
         LiveNotificationManager.cancel(context)
         LiveDismissReceiver.restore(context)
@@ -63,6 +68,7 @@ class LiveNotificationLifetimeTest {
             savedDismissals.forEach { (key, value) -> when (value) {
                 is Long -> putLong(key, value)
                 is Boolean -> putBoolean(key, value)
+                is String -> putString(key, value)
             } }
         }.apply()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
@@ -84,6 +90,48 @@ class LiveNotificationLifetimeTest {
         await { result = active().singleOrNull { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }; result != null }
         return result!!
     }
+
+    @Test fun legacySilenceCannotHideClassTwelveMinutesBeforeStartWithFortyFiveMinuteSettings() {
+        val row = course("软件工程课程设计", 12)
+        val prefs = AppCore.prefs
+        prefs.liveLeadMinutes = 45
+        prefs.liveDurationMinutes = 45
+        prefs.liveEndNotificationEnabled = true
+        prefs.liveExamNotificationEnabled = true
+        prefs.liveExamLeadMinutes = 60
+        prefs.liveExamDurationMinutes = 45
+        val start = LiveNotificationManager.startEpochMillis(row)!!
+        // 上一版超时/删除回调可能写下这种没有来源标记的课前记录。
+        context.getSharedPreferences("dismissed_course_live_updates", 0).edit().putLong(start.toString(), start).apply()
+        LiveNotificationManager.refresh(context)
+        val notification = posted(row.name).notification
+        assertEquals(start, notification.`when`)
+        assertNull(LiveDismissReceiver.dismissedUntil(context, start, System.currentTimeMillis()))
+    }
+
+    @Test fun foregroundMinuteTickRestoresAMissedNotificationWithoutChangingPages() {
+        val row = course("前台补发检查", 12)
+        AppCore.prefs.liveLeadMinutes = 45
+        AppCore.prefs.liveDurationMinutes = 45
+        val today = LocalDateTime.now(zone).toLocalDate().toString()
+        listOf("examCheckedDate", "scheduleCheckedDate").forEach { AppCore.prefs.putString(it, today) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            lateinit var activity: MainActivity
+            scenario.onActivity { activity = it }
+            posted(row.name)
+            await { !field(activity, "liveQueued").let { it as java.util.concurrent.atomic.AtomicBoolean }.get() }
+            LiveNotificationManager.cancel(context)
+            Thread.sleep(500)
+            assertTrue(active().isEmpty())
+            instrumentation.runOnMainSync {
+                (field(activity, "calendarReceiver") as BroadcastReceiver).onReceive(activity, Intent(Intent.ACTION_TIME_TICK))
+            }
+            assertEquals(LiveNotificationManager.startEpochMillis(row), posted(row.name).notification.`when`)
+        }
+    }
+
+    private fun field(target: Any, name: String): Any = target.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(target)!!
 
     @Test fun repeatedProgressRefreshKeepsTheOriginalDeadlineAndSystemKey() {
         val row = course("持续时间检查")

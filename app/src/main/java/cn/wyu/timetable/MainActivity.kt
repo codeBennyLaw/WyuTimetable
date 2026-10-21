@@ -175,6 +175,12 @@ class MainActivity : AppCompatActivity() {
                 do {
                     liveRequested.set(false)
                     runCatching { LiveNotificationManager.refresh(this) }
+                    runOnUiThread {
+                        // notify 异步交给系统；发布后再更新设置页的实际通知状态。
+                        settingsPage?.postDelayed({
+                            if (!isDestroyed) settingsPage?.refreshLiveCapability()
+                        }, 250L)
+                    }
                 } while (liveRequested.get())
             } finally {
                 liveQueued.set(false)
@@ -320,11 +326,11 @@ class MainActivity : AppCompatActivity() {
         agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (::updateProgress.isInitialized) updateProgress.resume()
-        // 首次打开等首屏完成后再读提醒；从后台返回则立即补发。
+        // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
-        if (resumedOnce && !dateChanged) {
+        if (!dateChanged) {
             scheduleLiveRefresh()
-            scheduleWidgetRefresh()
+            if (resumedOnce) scheduleWidgetRefresh()
         }
         resumedOnce = true
     }
@@ -775,7 +781,9 @@ class MainActivity : AppCompatActivity() {
 
     private val calendarReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
+            val dateChanged = refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
+            // 同一天的分钟更新也要补查：边界闹钟漏触发后，停留当前页即可恢复。
+            if (!dateChanged) scheduleLiveRefresh()
         }
     }
 
