@@ -32,6 +32,7 @@ object LiveNotificationManager {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
     private val courseTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val lastPublished = mutableMapOf<Int, Pair<String?, String?>>()
 
     private enum class Phase(val label: String, val action: String) {
         START("距离上课", "上课"), END("距离下课", "下课"), EXAM("距离考试", "考试")
@@ -92,7 +93,7 @@ object LiveNotificationManager {
             return "课程与考试胶囊提示的通知渠道已关闭，请到系统通知设置开启"
         }
         val active = manager.activeNotifications.filter { it.packageName == context.packageName }
-        val notifications = active.filter { LiveNotificationSession.owns(it.tag, it.id) || it.id == TEST_LIVE_ID }
+        val notifications = active.filter { LiveNotificationSession.owns(it.tag, it.id, it.notification) || it.id == TEST_LIVE_ID }
             .map { it.notification }
         if (!supportsLiveUpdates()) return "本机未提供标准实时通知接口；当前显示 ${notifications.size} 条普通倒计时通知，厂商胶囊尚未接入"
         if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前显示 ${notifications.size} 条普通倒计时通知"
@@ -170,6 +171,7 @@ object LiveNotificationManager {
         }
         val previous = LiveNotificationSession.all(context)
         val sessions = mutableListOf<LiveNotificationSession.Session>()
+        val foreground = mutableListOf<Pair<Int, Notification>>()
         val visible = mutableListOf<LiveEntry>()
         val boundaries = mutableListOf<Long>()
         entries.forEach { entry ->
@@ -185,18 +187,28 @@ object LiveNotificationManager {
             }
             visible += entry
             val session = LiveNotificationSession.prepare(context, previous, entry.identity, entry.event, entry.window)
-            if (postEntry(context, entry, session)) {
+            val notification = postEntry(context, entry, session)
+            if (notification != null) {
                 sessions += session
+                foreground += session.notificationId to notification
             } else {
                 // 单条发布失败时，保留它仍有效的旧通知，不影响其他倒计时。
                 previous.firstOrNull { it.identity == entry.identity && it.window == entry.window }
-                    ?.let { sessions += it }
+                    ?.let { old ->
+                        sessions += old
+                        context.getSystemService(NotificationManager::class.java).activeNotifications
+                            .firstOrNull { it.id == old.notificationId && it.tag == old.systemTag }
+                            ?.let { foreground += old.notificationId to it.notification }
+                    }
                 if (!entry.window.isVisible(System.currentTimeMillis())) boundaries += System.currentTimeMillis() + 1L
             }
         }
-        // 一批发布完后统一保留所有有效窗口；旧超时只能撤销其自己的 tag。
+        // 一批发布完后统一保留所有有效窗口；旧超时只能命中旧通知编号。
         LiveNotificationSession.replace(context, sessions)
+        // 先交接/解除前台通知，再撤销已结束项，避免前台服务标志阻止清理。
+        LiveCountdownService.reconcile(context, foreground)
         clearOtherNotifications(context, previous, sessions)
+        lastPublished.keys.retainAll(sessions.map { it.notificationId }.toSet())
         val transition = boundaries.filter { it > now }.minOrNull()
         val progressUntil = visible.minOfOrNull { it.window.closesAt }
         if (progressUntil != null && transition != null) {
@@ -208,7 +220,7 @@ object LiveNotificationManager {
         }
     }
 
-    private fun postEntry(context: Context, entry: LiveEntry, session: LiveNotificationSession.Session): Boolean {
+    private fun postEntry(context: Context, entry: LiveEntry, session: LiveNotificationSession.Session): Notification? {
         val dismiss = PendingIntent.getBroadcast(
             context, session.notificationId,
             Intent(context, LiveDismissReceiver::class.java)
@@ -232,9 +244,11 @@ object LiveNotificationManager {
         val publishNow = System.currentTimeMillis()
         if (!window.isVisible(publishNow)) {
             // 查询过程中刚好越过边界时重新选择，避免发布一个立刻超时的旧通知。
-            return false
+            return null
         }
-        val timeout = window.closesAt - publishNow
+        // Android 16 的共享 TTL 队列会在旧到期广播与主动清理竞争时，误撤销下一条。
+        // 实际通知由独立边界闹钟和显示期间的任务按绝对窗口清理，避免重复到期来源。
+        val timeout = if (Build.VERSION.SDK_INT >= 36) 0L else window.closesAt - publishNow
         val progressMax = (countdownTarget - window.opensAt).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val progress = (publishNow - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
         val title = entry.title
@@ -248,14 +262,20 @@ object LiveNotificationManager {
             buildStandardNotification(context, title, text, progressMax, progress,
                 countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
         }
-        var posted = postNotification(context, session.notificationId, notification, session.tag)
-        if (!posted) {
-            // 厂商系统拒绝实时样式时，仍尝试发布普通倒计时，不中断下一次提醒调度。
-            posted = postNotification(context, session.notificationId, buildStandardNotification(context, title,
-                text, progressMax, progress, countdownTarget, timeout, openApp, dismiss,
-                exam = entry.exam, countdownLabel = entry.phase.label), session.tag)
+        fun publish(candidate: Notification): Boolean {
+            candidate.extras.putString(LiveNotificationSession.EXTRA_SESSION, session.tag)
+            val signature = candidate.extras.getString(Notification.EXTRA_TITLE) to
+                candidate.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            // 多个刷新来源落在同一显示秒时只投递一次，减少系统通知更新限流。
+            if (lastPublished[session.notificationId] == signature) return true
+            return postNotification(context, session.notificationId, candidate, session.systemTag).also {
+                if (it) lastPublished[session.notificationId] = signature
+            }
         }
-        return posted
+        if (publish(notification)) return notification
+        val fallback = buildStandardNotification(context, title, text, progressMax, progress,
+            countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
+        return fallback.takeIf { publish(it) }
     }
 
     private fun buildAndroid16Notification(
@@ -387,16 +407,18 @@ object LiveNotificationManager {
     }
 
     private fun clearNotification(context: Context) {
+        LiveCountdownService.reconcile(context, emptyList())
         clearOtherNotifications(context, LiveNotificationSession.all(context), emptyList())
         LiveNotificationSession.clear(context)
+        lastPublished.clear()
     }
 
     private fun clearOtherNotifications(context: Context,
         previous: List<LiveNotificationSession.Session>, keep: List<LiveNotificationSession.Session>) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val keepKeys = keep.map { it.tag to it.notificationId }.toSet()
-        val obsolete = previous.map { it.tag to it.notificationId } + manager.activeNotifications
-            .filter { LiveNotificationSession.owns(it.tag, it.id) }
+        val keepKeys = keep.map { it.systemTag to it.notificationId }.toSet()
+        val obsolete = previous.map { it.systemTag to it.notificationId } + manager.activeNotifications
+            .filter { LiveNotificationSession.owns(it.tag, it.id, it.notification) }
             .map { it.tag to it.id }
         // 仅按已退出窗口的完整键清理；不发送共享 ID 或整组的兜底撤销。
         obsolete.distinct().filter { it !in keepKeys }.forEach { (tag, id) -> manager.cancel(tag, id) }

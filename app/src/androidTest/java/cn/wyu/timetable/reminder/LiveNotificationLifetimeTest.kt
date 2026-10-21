@@ -4,14 +4,17 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.AlarmManager
 import android.content.pm.PackageManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
+import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
@@ -58,6 +61,9 @@ class LiveNotificationLifetimeTest {
             "examCheckedDate", "scheduleCheckedDate").forEach { saved[it] = AppCore.prefs.getString(it) }
         savedDismissals = context.getSharedPreferences("dismissed_course_live_updates", 0).all.toMap()
         LiveNotificationManager.cancel(context)
+        // 中断的设备测试可能来不及执行 tearDown，只清理本测试前缀的夹具。
+        AppCore.db.writableDatabase.delete("courses", "semester LIKE ?", arrayOf("live-lifetime-%"))
+        AppCore.db.writableDatabase.delete("exams", "semester LIKE ?", arrayOf("live-lifetime-%"))
         LiveDismissReceiver.restore(context)
         AppCore.prefs.liveNotificationEnabled = true
         AppCore.prefs.liveEndNotificationEnabled = false
@@ -115,7 +121,7 @@ class LiveNotificationLifetimeTest {
         AppCore.prefs.liveExamDurationMinutes = 60
     }
 
-    private fun active() = manager.activeNotifications.filter { LiveNotificationSession.owns(it.tag, it.id) }
+    private fun active() = manager.activeNotifications.filter { LiveNotificationSession.owns(it.tag, it.id, it.notification) }
     private fun posted(name: String): StatusBarNotification {
         var result: StatusBarNotification? = null
         await { result = active().singleOrNull { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }; result != null }
@@ -169,14 +175,20 @@ class LiveNotificationLifetimeTest {
         LiveNotificationManager.refresh(context)
         val first = posted(row.name)
         val deadline = LiveNotificationManager.startEpochMillis(row)!!
-        assertNotNull(first.tag)
+        assertNotNull(first.notification.extras.getString(LiveNotificationSession.EXTRA_SESSION))
         repeat(3) {
             Thread.sleep(250)
             LiveNotificationManager.refresh(context)
             val updated = posted(row.name)
             assertEquals(first.key, updated.key)
-            val expectedExpiry = updated.postTime + updated.notification.timeoutAfter
-            assertTrue("刷新不能缩短或延长绝对截止时间", expectedExpiry in deadline - 1_000..deadline + 2_000)
+            assertEquals(deadline, LiveNotificationSession.all(context).single().window.closesAt)
+            if (Build.VERSION.SDK_INT < 36) {
+                val expectedExpiry = updated.postTime + updated.notification.timeoutAfter
+                assertTrue("刷新不能缩短或延长绝对截止时间", expectedExpiry in deadline - 1_000..deadline + 2_000)
+            } else {
+                // 系统可能自动补三天 TTL，但不能再安排课程边界的共享队列超时。
+                assertTrue(updated.notification.timeoutAfter == 0L || updated.notification.timeoutAfter >= 86_400_000L)
+            }
         }
     }
 
@@ -192,7 +204,7 @@ class LiveNotificationLifetimeTest {
             gate.countDown()
             tasks.forEach { it.get(10, TimeUnit.SECONDS) }
             val current = posted(row.name)
-            await { active().size == 1 && active().single().tag == LiveNotificationSession.all(context).single().tag }
+            await { active().size == 1 && active().single().id == LiveNotificationSession.all(context).single().notificationId }
             LiveNotificationManager.refresh(context)
             assertEquals(current.key, posted(row.name).key)
         } finally { workers.shutdownNow() }
@@ -205,7 +217,7 @@ class LiveNotificationLifetimeTest {
         val old = posted(row.name)
         AppCore.prefs.liveDurationMinutes = 10
         LiveNotificationManager.refresh(context)
-        await { active().singleOrNull()?.tag?.let { it != old.tag } == true }
+        await { active().singleOrNull()?.key?.let { it != old.key } == true }
         val current = posted(row.name)
         assertNotEquals(old.key, current.key)
         assertNotEquals(old.notification.deleteIntent, current.notification.deleteIntent)
@@ -388,7 +400,8 @@ class LiveNotificationLifetimeTest {
         LiveNotificationManager.refresh(context)
         await { active().size == 1 }
         assertEquals(remaining.key, posted(second.name).key)
-        assertEquals(setOf(remaining.tag), LiveNotificationSession.all(context).map { it.tag }.toSet())
+        assertEquals(setOf(remaining.tag to remaining.id), LiveNotificationSession.all(context)
+            .map { it.systemTag to it.notificationId }.toSet())
     }
 
     @Test fun dismissedUpcomingClassBecomesEndCountdownWithoutReplacingOtherUpdates() {
@@ -499,12 +512,16 @@ class LiveNotificationLifetimeTest {
                 val session = rows.getJSONObject(index)
                 if (session.getString("event") == LiveNotificationManager.courseEvent(row)) {
                     session.remove("id") // 上一版 JSON 没有数字编号，默认共用 9001。
+                    session.remove("untagged")
                     session.put("tag", legacyTag)
                 }
             }
             prefs.edit().putString("sessions", rows.toString()).commit()
             manager.cancel(current.tag, current.id)
-            manager.notify(legacyTag, 9001, current.notification.clone().apply { deleteIntent = null })
+            manager.notify(legacyTag, 9001, current.notification.clone().apply {
+                deleteIntent = null
+                flags = flags and Notification.FLAG_FOREGROUND_SERVICE.inv()
+            })
             LiveNotificationManager.refresh(context)
         }
         val upgraded = posted(row.name)
@@ -543,7 +560,7 @@ class LiveNotificationLifetimeTest {
             val clock = Regex("\\d{2,}:\\d{2}:\\d{2}").find(text)!!.value.split(':').map { it.toLong() }
             return clock[0] * 3_600L + clock[1] * 60L + clock[2]
         }
-        // 依赖真实进度闹钟更新，不在测试中主动刷新来掩盖数字不递减的问题。
+        // 依赖真实后台任务更新，不在测试中主动刷新来掩盖数字不递减的问题。
         await(8_000) { before.all { (name, previous) ->
             val updated = active().singleOrNull { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }
             updated != null && updated.key == previous.key && seconds(updated) < seconds(previous)
@@ -553,6 +570,74 @@ class LiveNotificationLifetimeTest {
             assertEquals(previous.notification.`when`, updated.notification.`when`)
             assertTrue(seconds(updated) >= 0)
         }
+    }
+
+    @Test fun countdownCadenceRemainsOneSecondInBackgroundWithoutExtraNotifications() {
+        enableMultiple()
+        val current = course("后台秒级下课", -30, 5)
+        val next = course("后台秒级上课", 20, 110, section = 3)
+        val exam = exam("后台秒级考试", 30)
+        val today = LocalDateTime.now(zone).toLocalDate().toString()
+        listOf("examCheckedDate", "scheduleCheckedDate").forEach { AppCore.prefs.putString(it, today) }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val names = listOf(current.name, next.name, exam.name)
+            val original = names.associateWith { posted(it) }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            Thread.sleep(2_000)
+            val observed = names.associateWith { mutableListOf<Long>() }
+            val last = names.associateWith { posted(it).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString() }.toMutableMap()
+            val start = SystemClock.elapsedRealtime()
+            while (SystemClock.elapsedRealtime() - start < 12_000L) {
+                val rows = active()
+                assertEquals("保持三条倒计时，不添加额外的服务通知", 3, rows.size)
+                names.forEach { name ->
+                    val row = rows.single { it.notification.extras.getString(Notification.EXTRA_TITLE) == name }
+                    assertEquals(original.getValue(name).key, row.key)
+                    val text = row.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                    if (text != last[name]) {
+                        observed.getValue(name) += SystemClock.elapsedRealtime()
+                        last[name] = text
+                    }
+                }
+                Thread.sleep(50)
+            }
+            observed.forEach { (name, times) ->
+                val gaps = times.zipWithNext { a, b -> b - a }
+                android.util.Log.i("WyuLiveCadence", "$name: changes=${times.size}, gapsMs=$gaps")
+                assertTrue("$name 在 12 秒内应至少有 9 次真实数字更新，实际 ${times.size} 次，间隔 $gaps", times.size >= 9)
+                assertTrue("$name 的平均间隔应接近一秒：$gaps", gaps.average() in 750.0..1_400.0)
+                assertTrue("$name 不应再有数秒停顿：$gaps", gaps.all { it <= 2_200L })
+            }
+            assertEquals("复用一条已有倒计时承载前台任务", 1,
+                active().count { it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 })
+        }
+    }
+
+    @Test fun recoveryAlarmRestartsStoppedTicksWithoutReplacingVisibleNotifications() {
+        enableMultiple()
+        val current = course("恢复检查下课", -30, 5)
+        val next = course("恢复检查上课", 20, 110, section = 3)
+        val exam = exam("恢复检查考试", 30)
+        LiveNotificationManager.refresh(context)
+        val original = listOf(current.name, next.name, exam.name).associateWith { posted(it).key }
+        await { active().any { it.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 } }
+        synchronized(LiveNotificationManager) { LiveCountdownTicker.stop() }
+        Thread.sleep(300) // 等最后一批已交给系统的通知完成入队。
+        val frozen = posted(current.name).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        val stoppedAt = SystemClock.elapsedRealtime()
+        Thread.sleep(1_500)
+        assertEquals(frozen, posted(current.name).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // 不主动调用 refresh；无精确闹钟授权时，恢复检查允许系统批处理延迟。
+        val exact = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        val recoveryLimit = if (exact) 35_000L else 80_000L
+        await(recoveryLimit) { posted(current.name).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString() != frozen }
+        val elapsed = SystemClock.elapsedRealtime() - stoppedAt
+        android.util.Log.i("WyuLiveCadence", "recoveryAfterMs=$elapsed, exactAlarmAllowed=$exact")
+        assertTrue("恢复应来自低频检查，而非旧的一秒闹钟：$elapsed", elapsed in 20_000L..recoveryLimit)
+        val resumed = posted(current.name).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        await(3_000) { posted(current.name).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString() != resumed }
+        original.forEach { (name, key) -> assertEquals(key, posted(name).key) }
+        assertEquals(3, active().size)
     }
 
     private fun await(timeout: Long = 5_000, condition: () -> Boolean) {

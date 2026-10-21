@@ -1,6 +1,7 @@
 package cn.wyu.timetable.reminder
 
 import android.content.Context
+import android.app.Notification
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -11,13 +12,15 @@ internal object LiveNotificationSession {
     private const val LEGACY_ID = 9001
     private const val FIRST_ID = 40_000
     private const val TAG_PREFIX = "course-live:"
+    const val EXTRA_SESSION = "cn.wyu.timetable.LIVE_SESSION"
 
     data class Session(val identity: String, val event: String, val tag: String, val notificationId: Int,
-        val window: LiveNotificationWindow.Window)
+        val window: LiveNotificationWindow.Window, val systemTag: String? = null)
 
-    fun owns(tag: String?, id: Int): Boolean =
+    fun owns(tag: String?, id: Int, notification: Notification): Boolean =
         (id == LEGACY_ID && tag == null) ||
-            (tag?.startsWith(TAG_PREFIX) == true && (id == LEGACY_ID || id >= FIRST_ID))
+            (tag?.startsWith(TAG_PREFIX) == true && (id == LEGACY_ID || id >= FIRST_ID)) ||
+            (tag == null && id >= FIRST_ID && notification.extras.getString(EXTRA_SESSION)?.startsWith(TAG_PREFIX) == true)
 
     fun all(context: Context): List<Session> {
         val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("sessions", null)
@@ -27,7 +30,8 @@ internal object LiveNotificationSession {
             List(rows.length()) { index ->
                 val row = rows.getJSONObject(index)
                 Session(row.getString("identity"), row.getString("event"), row.getString("tag"), row.optInt("id", LEGACY_ID),
-                    LiveNotificationWindow.Window(row.getLong("opens"), row.getLong("closes")))
+                    LiveNotificationWindow.Window(row.getLong("opens"), row.getLong("closes")),
+                    if (row.optBoolean("untagged")) null else row.getString("tag"))
             }
         }.getOrDefault(emptyList())
     }
@@ -35,7 +39,8 @@ internal object LiveNotificationSession {
     fun prepare(context: Context, previous: List<Session>, identity: String, event: String,
         window: LiveNotificationWindow.Window): Session =
         previous.firstOrNull {
-            it.identity == identity && it.event == event && it.window == window && it.notificationId >= FIRST_ID
+            it.identity == identity && it.event == event && it.window == window &&
+                it.notificationId >= FIRST_ID && it.systemTag == null
         } ?: Session(identity, event, "$TAG_PREFIX${UUID.randomUUID()}", allocateId(context), window)
 
     private fun allocateId(context: Context): Int {
@@ -55,6 +60,7 @@ internal object LiveNotificationSession {
         sessions.forEach { session -> rows.put(JSONObject().apply {
             put("identity", session.identity); put("event", session.event); put("tag", session.tag)
             put("id", session.notificationId)
+            put("untagged", session.systemTag == null)
             put("opens", session.window.opensAt); put("closes", session.window.closesAt)
         }) }
         val json = rows.toString()

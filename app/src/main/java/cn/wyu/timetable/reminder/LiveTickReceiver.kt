@@ -5,16 +5,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** 边界闹钟负责准点切换，进度闹钟只更新正在显示的通知。 */
+/** 闹钟只负责边界和恢复；显示期间由进程内逐秒任务更新通知。 */
 class LiveTickReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        recoveryAt = 0L
         LiveNotificationManager.refresh(context)
     }
 
     companion object {
         private const val BOUNDARY = 9101
-        private const val PROGRESS = 9103
-        private const val PROGRESS_STEP_MS = 1_000L
+        private const val RECOVERY = 9103
+        private const val RECOVERY_INTERVAL_MS = 30_000L
+        @Volatile private var recoveryAt = 0L
 
         private fun pending(context: Context, code: Int, flags: Int) = PendingIntent.getBroadcast(
             context, code, Intent(context, LiveTickReceiver::class.java),
@@ -25,18 +27,21 @@ class LiveTickReceiver : BroadcastReceiver() {
             val now = System.currentTimeMillis()
             if (now < window.opensAt) {
                 scheduleAt(context, window.opensAt)
-                cancelProgress(context)
+                cancelRecovery(context)
             } else if (now < window.closesAt) {
                 scheduleAt(context, transitionAt.coerceAtLeast(now + 1))
-                // Live Update 的进度值不会自行变化；每秒刷新一次通知，保证进度条与时间同步。
-                val nextProgress = now + PROGRESS_STEP_MS
-                if (nextProgress < minOf(window.closesAt, transitionAt)) {
-                    pending(context, PROGRESS, PendingIntent.FLAG_UPDATE_CURRENT)?.let {
-                        Alarms.setProgress(context, nextProgress, it)
+                LiveCountdownTicker.start(context)
+                // 非空闲唤醒只用于进程意外退出后的恢复，不消耗 Doze 边界闹钟配额。
+                val nextRecovery = now + RECOVERY_INTERVAL_MS
+                if (nextRecovery < minOf(window.closesAt, transitionAt)) {
+                    if (recoveryAt <= now) pending(context, RECOVERY, PendingIntent.FLAG_UPDATE_CURRENT)?.let {
+                        Alarms.setRecovery(context, nextRecovery, it)
+                        recoveryAt = nextRecovery
                     }
-                } else cancelProgress(context)
+                } else cancelRecovery(context)
             } else {
-                cancelProgress(context)
+                cancelRecovery(context)
+                LiveCountdownTicker.start(context)
                 scheduleAt(context, now + 1L)
             }
         }
@@ -47,15 +52,19 @@ class LiveTickReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun cancelProgress(context: Context) = cancelPending(context, PROGRESS)
+        private fun cancelRecovery(context: Context) {
+            recoveryAt = 0L
+            cancelPending(context, RECOVERY)
+        }
 
         private fun cancelPending(context: Context, code: Int) {
             pending(context, code, PendingIntent.FLAG_NO_CREATE)?.let { Alarms.cancel(context, it); it.cancel() }
         }
 
         fun cancel(context: Context) {
+            LiveCountdownTicker.stop()
             cancelPending(context, BOUNDARY)
-            cancelPending(context, PROGRESS)
+            cancelRecovery(context)
         }
     }
 }
