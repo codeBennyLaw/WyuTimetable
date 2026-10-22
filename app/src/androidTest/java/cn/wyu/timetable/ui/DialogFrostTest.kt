@@ -724,6 +724,7 @@ class DialogFrostTest {
         listOf("light", "dark").forEach { mode ->
             lateinit var scroll: ScrollView
             lateinit var save: TextView
+            lateinit var panel: View
             main {
                 AppCore.prefs.themeMode = mode
                 AppCore.prefs.appFontPercent = 150
@@ -735,11 +736,20 @@ class DialogFrostTest {
                 scroll = views.filterIsInstance<ScrollView>().single()
                 save = views.filterIsInstance<TextView>().single { it.text == "保存" }
                 val column = views.filterIsInstance<DialogFrostedColumn>().single()
+                panel = column.parent as View
                 column.isFocusableInTouchMode = true
                 column.requestFocus()
                 scroll.scrollTo(0, 0)
             }
             Thread.sleep(400)
+            // 动作栏的像素坐标应在入场结束后取基准，不能把慢帧中的缩放误判成滚动位移。
+            val settleDeadline = SystemClock.uptimeMillis() + 3000L
+            var settled = false
+            while (!settled && SystemClock.uptimeMillis() < settleDeadline) {
+                main { settled = panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f }
+                if (!settled) Thread.sleep(20L)
+            }
+            assertTrue("等待面板入场完成", settled)
             val position = IntArray(2)
             val actionPosition = IntArray(2)
             var viewportHeight = 0

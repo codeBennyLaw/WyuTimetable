@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity() {
     private var agendaPage: AgendaPage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
+    private val pageBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { show(BottomPillBar.Tab.TIMETABLE) }
+    }
     private var pageTransition: android.animation.AnimatorSet? = null
     private lateinit var fontTransition: AppFontTransition
     private var displayedNight = false
@@ -207,6 +210,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, pageBack)
         dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
@@ -532,6 +536,7 @@ class MainActivity : AppCompatActivity() {
         val from = tab
         val cachedTimetable = timetablePage
         tab = target
+        pageBack.isEnabled = target != BottomPillBar.Tab.TIMETABLE
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage

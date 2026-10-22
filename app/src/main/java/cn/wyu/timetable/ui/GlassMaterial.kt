@@ -5,6 +5,7 @@ import android.animation.ValueAnimator
 import android.content.res.Configuration
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.View
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
@@ -230,7 +231,7 @@ object GlassMaterial {
     internal class MotionEnergy(private val onSpeed: (Float) -> Unit) {
         private val spring = SpringAnimation(FloatValueHolder(0f)).apply {
             this.spring = SpringForce(0f).apply { stiffness = 260f; dampingRatio = .90f }
-            setMinimumVisibleChange(2f)
+            setMinimumVisibleChange(8f)
             addUpdateListener { _, speed, _ -> onSpeed(speed.coerceIn(0f, 3200f)) }
         }
 
@@ -270,18 +271,22 @@ object GlassMaterial {
         private var y = 0f
         private var swell = 0f
         private var travel = 0f
-        private val xSpring = makeSpring(damping) { x = it }
-        private val ySpring = makeSpring(damping) { y = it }
+        private var tracking = false
+        private var inputAt = 0L
+        private var velocityX = 0f
+        private var velocityY = 0f
+        private val xSpring = makeSpring(damping, .006f) { x = it }
+        private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
         private val travelSpring = makeSpring(.82f) { travel = it }
 
-        private fun makeSpring(damping: Float, set: (Float) -> Unit): SpringAnimation =
+        private fun makeSpring(damping: Float, minimumChange: Float = .001f, set: (Float) -> Unit): SpringAnimation =
             SpringAnimation(FloatValueHolder(0f)).apply {
                 spring = SpringForce(0f).apply {
                     stiffness = 220f
                     dampingRatio = damping.coerceIn(0.15f, 1f)
                 }
-                setMinimumVisibleChange(0.001f)
+                setMinimumVisibleChange(minimumChange)
                 addUpdateListener { _, value, _ ->
                     set(value)
                     render()
@@ -295,27 +300,41 @@ object GlassMaterial {
 
         fun press() {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
+            xSpring.cancel(); ySpring.cancel()
+            tracking = true
+            inputAt = SystemClock.uptimeMillis()
+            velocityX = 0f; velocityY = 0f
             swellSpring.spring?.apply { stiffness = 400f; dampingRatio = .82f }
-            xSpring.animateToFinalPosition(0f)
-            ySpring.animateToFinalPosition(0f)
             swellSpring.animateToFinalPosition(pressSwell.coerceIn(0f, 0.22f))
         }
 
         fun pull(dxPx: Float, dyPx: Float) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
-            // 跟手时响应较快；释放后用较柔的弹簧耗散已有动量。
-            positionResponse(420f, (restDamping + .14f).coerceAtMost(.95f))
-            // 径向阻尼，限制斜向拉伸。
+            // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
             val resistance = if (distance > 0f) tanh(distance / (64f * density)) / distance else 0f
-            xSpring.animateToFinalPosition(dxPx * resistance)
-            ySpring.animateToFinalPosition(dyPx * resistance)
+            val nextX = dxPx * resistance
+            val nextY = dyPx * resistance
+            val now = SystemClock.uptimeMillis()
+            val elapsed = (now - inputAt).coerceIn(8L, 64L)
+            velocityX = (.5f * velocityX + .5f * (nextX - x) * 1000f / elapsed).coerceIn(-10f, 10f)
+            velocityY = (.5f * velocityY + .5f * (nextY - y) * 1000f / elapsed).coerceIn(-10f, 10f)
+            inputAt = now
+            xSpring.cancel(); ySpring.cancel()
+            x = nextX; y = nextY
+            render()
         }
 
         fun release() {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             positionResponse(240f, restDamping)
             swellSpring.spring?.apply { stiffness = 240f; dampingRatio = (restDamping + .10f).coerceAtMost(1f) }
+            if (tracking) {
+                if (SystemClock.uptimeMillis() - inputAt > 64L) { velocityX = 0f; velocityY = 0f }
+                xSpring.setStartValue(x).setStartVelocity(velocityX)
+                ySpring.setStartValue(y).setStartVelocity(velocityY)
+                tracking = false
+            }
             xSpring.animateToFinalPosition(0f)
             ySpring.animateToFinalPosition(0f)
             swellSpring.animateToFinalPosition(0f)
@@ -339,6 +358,8 @@ object GlassMaterial {
                 it.cancel(); it.setStartValue(0f); it.setStartVelocity(0f)
             }
             x = 0f; y = 0f; swell = 0f; travel = 0f
+            tracking = false
+            velocityX = 0f; velocityY = 0f
             render()
         }
 

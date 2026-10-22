@@ -188,6 +188,79 @@ class CourseCardTransitionTest {
         }
     }
 
+    @Test fun backPreviewFollowsInputWithoutDistortingTextAndCancellationRestoresDetail() {
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        lateinit var motion: DialogOriginMotion
+        lateinit var content: DialogFrostedColumn
+        main {
+            content = descendants(trace.dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+            motion = DialogOriginMotion(trace.panel, content, DialogOrigin(grid) { grid.courseCardBounds(course) })
+            assertTrue(motion.enter())
+        }
+        await { resting(trace.panel) }
+        main {
+            motion.beginBack()
+            motion.updateBack(.5f)
+            assertTrue("手势事件内直接缩小", trace.panel.scaleX < .9f)
+            assertEquals("文字保持等比", trace.panel.scaleX * content.scaleX,
+                trace.panel.scaleY * content.scaleY, .0001f)
+            val beforeCancel = trace.panel.scaleX
+            motion.cancelBack()
+            assertEquals("取消手势不跳帧", beforeCancel, trace.panel.scaleX, .0001f)
+        }
+        await { resting(trace.panel) }
+        main {
+            assertEquals(1f, content.scaleX, 0f)
+            assertEquals(1f, content.scaleY, 0f)
+            assertTrue(trace.dialog.isShowing)
+        }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeEdgeBackGesturePreviewsAndCancelsWithoutClosingTheCourse() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        val width = activity.resources.displayMetrics.widthPixels.toFloat()
+        val y = activity.resources.displayMetrics.heightPixels * .5f
+        val downAt = SystemClock.uptimeMillis()
+        fun touch(action: Int, x: Float) {
+            val finger = MotionEvent.PointerProperties().apply {
+                id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+            val point = MotionEvent.PointerCoords().apply {
+                this.x = x; this.y = y; pressure = 1f; size = 1f
+            }
+            MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 1,
+                arrayOf(finger), arrayOf(point), 0, 0, 1f, 1f, 0, 0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0).also {
+                assertTrue(instrumentation.uiAutomation.injectInputEvent(it, true))
+                it.recycle()
+            }
+        }
+        touch(MotionEvent.ACTION_DOWN, 1f)
+        for (step in 1..8) {
+            touch(MotionEvent.ACTION_MOVE, width * .035f * step)
+            Thread.sleep(20)
+        }
+        Thread.sleep(80)
+        var previewed = false
+        main { previewed = trace.panel.scaleX < .99f }
+        for (step in 7 downTo 0) {
+            touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
+            Thread.sleep(20)
+        }
+        touch(MotionEvent.ACTION_UP, 1f)
+        assertTrue("系统手势进行中即预览缩小", previewed)
+        await { resting(trace.panel) }
+        main { assertTrue("取消系统返回仍保留详情", trace.dialog.isShowing) }
+    }
+
     @Test fun disabledAnimationsShowFullDetailsAndDismissImmediately() {
         shell("settings put global animator_duration_scale 0")
         await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
