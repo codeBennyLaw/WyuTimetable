@@ -12,6 +12,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.reminder.LiveUpdatePlatform
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -24,7 +26,7 @@ class UpdateDownloadService : Service() {
     private var worker: java.util.concurrent.Future<*>? = null
     private var update: ReleaseUpdates.Update? = null
     private var lastNotificationAt = 0L
-    private var lastNotificationProgress = 0
+    private var progressChannel = CHANNEL
     private val notifications get() = getSystemService(NotificationManager::class.java)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -42,7 +44,13 @@ class UpdateDownloadService : Service() {
             UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
         }.getOrNull() ?: run { stopSelf(); return START_NOT_STICKY }
         update = selected
-        lastNotificationProgress = 0
+        lastNotificationAt = 0L
+        // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
+        // 复用课程胶囊渠道；通知 ID 和下载任务仍然独立。
+        progressChannel = if (LiveUpdatePlatform.requiresSharedProgressChannel()) {
+            LiveNotificationManager.ensureChannel(this)
+            LiveNotificationManager.CHANNEL
+        } else CHANNEL
         notifications.createNotificationChannel(NotificationChannel(
             CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
         ).apply { setShowBadge(false) })
@@ -50,8 +58,6 @@ class UpdateDownloadService : Service() {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else startForeground(NOTIFICATION_ID, notification(0))
-            // 首条通知也计入间隔，为系统授权卡片留出稳定的点击时间。
-            lastNotificationAt = SystemClock.elapsedRealtime()
         } catch (_: Exception) {
             UpdateDownloads.failed(selected)
             stopSelf()
@@ -96,18 +102,16 @@ class UpdateDownloadService : Service() {
             if (!running || task != requestedTask || !UpdateDownloads.isCurrentTask(requestedTask)) return@post
             UpdateDownloads.progress(selected, percent)
             val now = SystemClock.elapsedRealtime()
-            val progress = percent.coerceIn(0, 99)
-            // 部分 ROM 在刷新通知时会重建授权区域；合并进度，避免持续打断交互。
-            if (progress != lastNotificationProgress && now - lastNotificationAt >= NOTIFICATION_INTERVAL_MS) {
+            if (now - lastNotificationAt >= 600L) {
                 lastNotificationAt = now
-                runCatching { notifications.notify(NOTIFICATION_ID, notification(progress)) }
-                    .onSuccess { lastNotificationProgress = progress }
+                runCatching { notifications.notify(NOTIFICATION_ID, notification(percent.coerceAtMost(99))) }
             }
         }
     }
 
     private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification =
-        UpdateDownloadNotification.create(this, CHANNEL, update?.version.orEmpty(), percent, finished, failed)
+        UpdateDownloadNotification.create(this, if (finished || failed) CHANNEL else progressChannel,
+            update?.version.orEmpty(), percent, finished, failed)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         interruptDownload()
@@ -130,7 +134,6 @@ class UpdateDownloadService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 22010
-        private const val NOTIFICATION_INTERVAL_MS = 2_000L
         private const val CHANNEL = "app_updates"
     }
 }
