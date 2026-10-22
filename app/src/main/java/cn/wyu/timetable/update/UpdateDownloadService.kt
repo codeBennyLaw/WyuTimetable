@@ -12,6 +12,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.reminder.LiveUpdatePlatform
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -24,6 +26,7 @@ class UpdateDownloadService : Service() {
     private var worker: java.util.concurrent.Future<*>? = null
     private var update: ReleaseUpdates.Update? = null
     private var lastNotificationAt = 0L
+    private var progressChannel = CHANNEL
     private val notifications get() = getSystemService(NotificationManager::class.java)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -42,6 +45,12 @@ class UpdateDownloadService : Service() {
         }.getOrNull() ?: run { stopSelf(); return START_NOT_STICKY }
         update = selected
         lastNotificationAt = 0L
+        // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
+        // 复用课程胶囊渠道；通知 ID 和下载任务仍然独立。
+        progressChannel = if (LiveUpdatePlatform.requiresSharedProgressChannel()) {
+            LiveNotificationManager.ensureChannel(this)
+            LiveNotificationManager.CHANNEL
+        } else CHANNEL
         notifications.createNotificationChannel(NotificationChannel(
             CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
         ).apply { setShowBadge(false) })
@@ -101,7 +110,8 @@ class UpdateDownloadService : Service() {
     }
 
     private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification =
-        UpdateDownloadNotification.create(this, CHANNEL, update?.version.orEmpty(), percent, finished, failed)
+        UpdateDownloadNotification.create(this, if (finished || failed) CHANNEL else progressChannel,
+            update?.version.orEmpty(), percent, finished, failed)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         interruptDownload()

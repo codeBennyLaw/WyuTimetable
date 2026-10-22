@@ -26,6 +26,10 @@ object LiveUpdatePlatform {
         permission?.invoke(manager) as? Boolean ?: false
     }.getOrDefault(false)
 
+    /** MagicOS 11 / Android 17 未正确绑定同一应用第二个实时渠道的授权按钮。 */
+    fun requiresSharedProgressChannel(): Boolean = Build.VERSION.SDK_INT == 37 &&
+        Build.MANUFACTURER.equals("HONOR", ignoreCase = true)
+
     fun isEligible(notification: Notification): Boolean? = runCatching {
         characteristics?.invoke(notification) as? Boolean
     }.getOrNull()
