@@ -56,7 +56,8 @@ import java.lang.ref.WeakReference;
 public class LiquidGlass extends FrameLayout {
     private Impl impl;
     private ViewGroup target;
-    private boolean listenerAdded = false;
+    private ViewTreeObserver sourceObserver;
+    private ViewTreeObserver hostObserver;
     private final Config config;
     private float outlineRadius = Float.NaN;
     private final RectF clipRect = new RectF();
@@ -66,9 +67,11 @@ public class LiquidGlass extends FrameLayout {
 
     private static class PreDrawListener implements ViewTreeObserver.OnPreDrawListener {
         private final WeakReference<LiquidGlass> liquidGlassRef;
+        private final boolean sourceFrame;
 
-        public PreDrawListener(LiquidGlass liquidGlass) {
+        public PreDrawListener(LiquidGlass liquidGlass, boolean sourceFrame) {
             this.liquidGlassRef = new WeakReference<>(liquidGlass);
+            this.sourceFrame = sourceFrame;
         }
 
         @Override
@@ -77,7 +80,13 @@ public class LiquidGlass extends FrameLayout {
             if (liquidGlass != null && liquidGlass.impl != null && liquidGlass.isShown()
                     && liquidGlass.getWindowVisibility() == VISIBLE) {
                 try {
-                    liquidGlass.impl.onPreDraw();
+                    if (sourceFrame && liquidGlass.hostObserver != liquidGlass.sourceObserver) {
+                        // Across windows, a changed source schedules one host frame.
+                        // Sampling happens in the host's pre-draw, after its transforms settle.
+                        liquidGlass.invalidate();
+                    } else {
+                        liquidGlass.impl.onPreDraw();
+                    }
                 } catch (Throwable error) {
                     // The device cannot run the AGSL effect: degrade silently.
                     liquidGlass.failSoft();
@@ -100,7 +109,8 @@ public class LiquidGlass extends FrameLayout {
         }
     }
 
-    private final PreDrawListener preDrawListener = new PreDrawListener(this);
+    private final PreDrawListener sourcePreDrawListener = new PreDrawListener(this, true);
+    private final PreDrawListener hostPreDrawListener = new PreDrawListener(this, false);
 
     public LiquidGlass(Context c, Config config) {
         super(c);
@@ -218,16 +228,24 @@ public class LiquidGlass extends FrameLayout {
     }
 
     private void addPreDrawListener() {
-        if (target != null && !listenerAdded) {
-            target.getViewTreeObserver().addOnPreDrawListener(preDrawListener);
-            listenerAdded = true;
-        }
+        if (target == null || !isAttachedToWindow()) return;
+        ViewTreeObserver source = target.getViewTreeObserver();
+        ViewTreeObserver host = getViewTreeObserver();
+        if (sourceObserver == source && hostObserver == host) return;
+        removePreDrawListener();
+        sourceObserver = source;
+        hostObserver = host;
+        sourceObserver.addOnPreDrawListener(sourcePreDrawListener);
+        // In-window surfaces share a traversal and need only one callback.
+        if (hostObserver != sourceObserver) hostObserver.addOnPreDrawListener(hostPreDrawListener);
     }
 
     private void removePreDrawListener() {
-        if (target != null && listenerAdded) {
-            target.getViewTreeObserver().removeOnPreDrawListener(preDrawListener);
-            listenerAdded = false;
-        }
+        if (sourceObserver != null && sourceObserver.isAlive())
+            sourceObserver.removeOnPreDrawListener(sourcePreDrawListener);
+        if (hostObserver != null && hostObserver != sourceObserver && hostObserver.isAlive())
+            hostObserver.removeOnPreDrawListener(hostPreDrawListener);
+        sourceObserver = null;
+        hostObserver = null;
     }
 }

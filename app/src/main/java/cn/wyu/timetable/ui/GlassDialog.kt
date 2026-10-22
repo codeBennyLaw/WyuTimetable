@@ -8,8 +8,6 @@ import android.graphics.Typeface
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -71,8 +69,6 @@ object GlassDialog {
         val nested = openDialogs.any { it.get()?.ownerActivity === activity }
         dialog.setOwnerActivity(activity)
         val backdrop = BackdropTransition(dialog, Glass.dp(context, 28), nested)
-        val renderHandler = Handler(Looper.getMainLooper())
-        var realtimeRender: Runnable? = null
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -160,14 +156,14 @@ object GlassDialog {
             })
         }
 
-        val originMotion = origin?.let { DialogOriginMotion(glass, column, it) }
+        val originMotion = origin?.let { DialogOriginMotion(glass, column, it, backdrop::follow) }
         var closing = false
         fun closeDialog() {
             if (closing || !dialog.isShowing) return
             closing = true
             val returned = originMotion?.exit { runCatching { dialog.dismiss() } } == true
-            backdrop.animateTo(0f, if (returned) 300L else 190L)
             if (!returned) {
+                backdrop.animateTo(0f, 190L)
                 originMotion?.cancel()
                 dismissAnimated(dialog, glass)
             }
@@ -289,8 +285,6 @@ object GlassDialog {
             }
         }
         dialog.setOnDismissListener {
-            realtimeRender?.let(renderHandler::removeCallbacks)
-            realtimeRender = null
             openDialogs.removeAll { it.get() == null || it.get() === dialog }
             onDismissed?.invoke()
         }
@@ -318,9 +312,20 @@ object GlassDialog {
             }
         }
         dialog.show()
-        if (origin != null && Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 33) {
             // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
-            val callback = android.window.OnBackInvokedCallback {
+            val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
+                override fun onBackStarted(event: android.window.BackEvent) {
+                    if (allowBackDismiss && !closing) originMotion?.beginBack()
+                }
+                override fun onBackProgressed(event: android.window.BackEvent) {
+                    if (allowBackDismiss && !closing) originMotion?.updateBack(event.progress)
+                }
+                override fun onBackCancelled() {
+                    if (!closing) originMotion?.cancelBack()
+                }
+                override fun onBackInvoked() { if (allowBackDismiss) closeDialog() }
+            } else android.window.OnBackInvokedCallback {
                 if (allowBackDismiss) closeDialog()
             }
             dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -341,20 +346,6 @@ object GlassDialog {
         Glass.bindToScene(glass)
         glass.invalidate()
         adapt()
-        if (Glass.canGlass()) {
-            val renderer = object : Runnable {
-                override fun run() {
-                    if (!dialog.isShowing) return
-                    // LiquidGlass samples the Activity view tree during pre-draw;
-                    // keep both windows producing frames while the dialog is open.
-                    Glass.scene()?.invalidate()
-                    glass.invalidate()
-                    renderHandler.postDelayed(this, 32L)
-                }
-            }
-            realtimeRender = renderer
-            renderHandler.post(renderer)
-        }
         contentView?.post { if (dialog.isShowing) adapt() }
         contentView?.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
@@ -365,8 +356,8 @@ object GlassDialog {
         glass.alpha = 0f
         glass.doOnPreDraw {
             if (!closing && dialog.isShowing) {
-                backdrop.animateTo(1f, if (originMotion != null) 360L else 200L)
                 if (originMotion?.enter() != true) {
+                    backdrop.animateTo(1f, 200L)
                     column.alpha = 1f
                     glass.scaleX = 0.93f
                     glass.scaleY = 0.93f
@@ -392,6 +383,13 @@ object GlassDialog {
         private var fraction = if (nested) 1f else 0f
         private var animator: ValueAnimator? = null
         private var lastBlurRadius = if (nested) maxBlurRadius else 0
+        private var lastDim = if (nested) .32f else 0f
+
+        fun follow(value: Float) {
+            animator?.cancel()
+            animator = null
+            if (dialog.isShowing) apply(if (nested) 1f else value.coerceIn(0f, 1f))
+        }
 
         fun animateTo(target: Float, duration: Long) {
             animator?.cancel()
@@ -417,7 +415,11 @@ object GlassDialog {
         private fun apply(value: Float) {
             fraction = value
             dialog.window?.apply {
-                setDimAmount(0.32f * value)
+                val dim = (0.32f * value * 255f).toInt() / 255f
+                if (dim != lastDim) {
+                    lastDim = dim
+                    setDimAmount(dim)
+                }
                 if (Build.VERSION.SDK_INT >= 31) {
                     val radius = (maxBlurRadius * value).toInt()
                     if (radius != lastBlurRadius) {
@@ -432,7 +434,7 @@ object GlassDialog {
 /** 淡出面板后关闭，避免突兀消失。 */
     private fun dismissAnimated(dialog: Dialog, panel: View) {
         if (!dialog.isShowing) return
-        panel.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f)
+        panel.animate().alpha(0f).scaleX(panel.scaleX * 0.96f).scaleY(panel.scaleY * 0.96f)
             .setDuration(190L)
             .withEndAction { runCatching { dialog.dismiss() } }
             .start()
