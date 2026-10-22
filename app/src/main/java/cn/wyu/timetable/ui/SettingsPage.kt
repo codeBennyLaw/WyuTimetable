@@ -121,6 +121,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
+    private val loginHint = TextView(context).apply {
+        text = "请使用“统一认证登录”的账号与密码"
+        textSize = 13f
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+    }
     private val username = EditText(context).apply { hint = "学号"; textSize = 15f }
     private val password = EditText(context).apply {
         hint = "密码"; textSize = 15f; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -195,6 +200,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         foreground = null
         addView(column)
         card("登录教务系统") { card ->
+            card.addView(loginHint)
             card.addView(username)
             card.addView(password)
             captchaRow.addView(captchaImage)
@@ -582,7 +588,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
-                view.setTextColor(color(if (view === status || view === semesterStatus ||
+                view.setTextColor(color(if (view === loginHint || view === status || view === semesterStatus ||
                     view === liveCapability || view.textSize <= 13.5f) R.color.on_surface_muted
                 else R.color.on_surface))
             }
