@@ -355,7 +355,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             postDelayed(scrollStop, 120L)
         }
         pager.setOnGridCallbacks(
-            onCourse = { course -> handleCourseTap(course) },
+            onCourse = { course, origin -> handleCourseTap(course, origin) },
             onEmpty = { day, period -> handleEmptyTap(day, period) },
             onConflict = { course -> handleConflictTap(course) }
         )
@@ -759,7 +759,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         return super.dispatchTouchEvent(event)
     }
 
-    private fun handleCourseTap(course: cn.wyu.timetable.Course) {
+    private fun handleCourseTap(course: cn.wyu.timetable.Course, origin: DialogOrigin) {
         if (!claimTap()) return
         val selectedSemester = semester
         val selectedWeek = viewedWeek
@@ -768,7 +768,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             post {
                 if (semester != selectedSemester) return@post
                 showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
-                    displayedDate = WeekMath.parseDate(course.date)) {
+                    displayedDate = WeekMath.parseDate(course.date), origin = origin) {
                     refresh()
                     onDataChanged?.invoke()
                 })

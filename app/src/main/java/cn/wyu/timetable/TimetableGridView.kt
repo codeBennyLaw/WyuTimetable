@@ -123,6 +123,10 @@ class TimetableGridView(context: Context) : View(context) {
     var onCourseClick: ((Course) -> Unit)? = null
     var onConflictClick: ((Course) -> Unit)? = null
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
+
+    /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
+    fun courseCardBounds(course: Course): RectF? =
+        cardHits.lastOrNull { it.course == course }?.rect?.let(::RectF)
     private val days = listOf("一", "二", "三", "四", "五", "六", "日")
 
     fun headerDayAt(x: Float): Int? = if (x >= labelWidth && x < width) {
