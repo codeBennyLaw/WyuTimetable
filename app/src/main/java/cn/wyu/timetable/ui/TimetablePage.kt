@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -999,7 +1000,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val list = repo.semestersWithData()
             post {
                 if (list.isEmpty()) {
-                    showDialog(GlassDialog.show(context as Activity, "提示", message = "还没有已同步的学期，请到设置页登录后同步"))
+                    Toast.makeText(
+                        context, "还没有已同步的学期，请到设置页登录后同步", Toast.LENGTH_SHORT
+                    ).show()
                     return@post
                 }
                 showDialog(
