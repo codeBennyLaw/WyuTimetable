@@ -24,6 +24,7 @@ class UpdateDownloadService : Service() {
     private var worker: java.util.concurrent.Future<*>? = null
     private var update: ReleaseUpdates.Update? = null
     private var lastNotificationAt = 0L
+    private var lastNotificationProgress = 0
     private val notifications get() = getSystemService(NotificationManager::class.java)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -41,7 +42,7 @@ class UpdateDownloadService : Service() {
             UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
         }.getOrNull() ?: run { stopSelf(); return START_NOT_STICKY }
         update = selected
-        lastNotificationAt = 0L
+        lastNotificationProgress = 0
         notifications.createNotificationChannel(NotificationChannel(
             CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
         ).apply { setShowBadge(false) })
@@ -49,6 +50,8 @@ class UpdateDownloadService : Service() {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else startForeground(NOTIFICATION_ID, notification(0))
+            // 首条通知也计入间隔，为系统授权卡片留出稳定的点击时间。
+            lastNotificationAt = SystemClock.elapsedRealtime()
         } catch (_: Exception) {
             UpdateDownloads.failed(selected)
             stopSelf()
@@ -93,9 +96,12 @@ class UpdateDownloadService : Service() {
             if (!running || task != requestedTask || !UpdateDownloads.isCurrentTask(requestedTask)) return@post
             UpdateDownloads.progress(selected, percent)
             val now = SystemClock.elapsedRealtime()
-            if (now - lastNotificationAt >= 600L) {
+            val progress = percent.coerceIn(0, 99)
+            // 部分 ROM 在刷新通知时会重建授权区域；合并进度，避免持续打断交互。
+            if (progress != lastNotificationProgress && now - lastNotificationAt >= NOTIFICATION_INTERVAL_MS) {
                 lastNotificationAt = now
-                runCatching { notifications.notify(NOTIFICATION_ID, notification(percent.coerceAtMost(99))) }
+                runCatching { notifications.notify(NOTIFICATION_ID, notification(progress)) }
+                    .onSuccess { lastNotificationProgress = progress }
             }
         }
     }
@@ -124,6 +130,7 @@ class UpdateDownloadService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 22010
+        private const val NOTIFICATION_INTERVAL_MS = 2_000L
         private const val CHANNEL = "app_updates"
     }
 }
