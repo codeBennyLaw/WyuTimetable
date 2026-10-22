@@ -143,7 +143,16 @@ class UpdateFlowTest {
         await { UpdateDownloads.state.progress > 0 }
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         fun posted() = manager.activeNotifications.firstOrNull { it.id == UpdateDownloadService.NOTIFICATION_ID }?.notification
-        await { (posted()?.extras?.getInt(android.app.Notification.EXTRA_PROGRESS) ?: 0) > 0 }
+        await { posted() != null }
+        val firstPost = manager.activeNotifications.first { it.id == UpdateDownloadService.NOTIFICATION_ID }
+        val appProgress = UpdateDownloads.state.progress
+        Thread.sleep(700L)
+        main {
+            assertTrue("应用内进度持续更新", UpdateDownloads.state.progress > appProgress)
+            assertEquals("首条系统通知留出稳定交互时间", firstPost.postTime,
+                manager.activeNotifications.first { it.id == UpdateDownloadService.NOTIFICATION_ID }.postTime)
+        }
+        await(5_000L) { (posted()?.extras?.getInt(android.app.Notification.EXTRA_PROGRESS) ?: 0) > 0 }
         val initialProgress = posted()!!.extras.getInt(android.app.Notification.EXTRA_PROGRESS)
         if (cn.wyu.timetable.reminder.LiveUpdatePlatform.isSupported()) {
             assertEquals(true, cn.wyu.timetable.reminder.LiveUpdatePlatform.isEligible(posted()!!))
