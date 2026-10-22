@@ -56,9 +56,79 @@ class UpdateFlowTest {
     @Test fun noUpdateChoiceShowsCurrentVersionWithoutStartingDownload() {
         clickCheck()
         main { assertNotNull(text(dialog()!!.window!!.decorView, "模拟有更新")) }
-        clickDialog("模拟无更新")
-        await { dialog()?.window?.decorView?.let { text(it, "当前已是最新版本") } != null }
-        main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
+        val event = instrumentation.uiAutomation.executeAndWaitForEvent(
+            { clickDialog("模拟无更新") },
+            { event -> event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                event.text.any { it.contains("当前已是最新版本") } }, 5_000L)
+        @Suppress("DEPRECATION")
+        event.recycle()
+        main {
+            assertNull("最新版本只显示短提示，不增加模态弹窗", dialog())
+            assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage)
+        }
+    }
+
+    @Test fun checkingDuringDownloadShowsProgressAndKeepsTheOriginalTask() {
+        available()
+        clickDialog("下载更新")
+        await { UpdateDownloads.state.progress > 0 }
+        val selected = UpdateDownloads.state.update!!
+        val task = field(UpdateDownloads, "generation")
+        val before = UpdateDownloads.state.progress
+        assertDownloadingFeedback(selected) { clickCheck() }
+        await { UpdateDownloads.state.progress > before }
+        main {
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            UpdateDownloads.cancel(context)
+        }
+        available() // 取消后不能被旧的“正在下载”状态拦住。
+        main { assertNotNull(text(dialog()!!.window!!.decorView, "下载更新")) }
+    }
+
+    @Test fun checkResultArrivingAfterDownloadStartsShowsTheActualRunningVersion() {
+        clickCheck()
+        val selected = ReleaseUpdates.Update("9.9.8", "已有下载", 0L, 0L, "", null)
+        main { UpdateDownloads.start(context, selected) }
+        // 检查结果先于首个进度回调返回时，也必须识别已经建立的下载任务。
+        val task = field(UpdateDownloads, "generation")
+        assertDownloadingFeedback(selected) { clickDialog("模拟有更新") }
+        main {
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+        }
+    }
+
+    @Test fun confirmingAnOldPromptAfterDownloadStartsDoesNotInvokeDownloadAgain() {
+        val selected = ReleaseUpdates.Update("9.9.8", "正在下载的版本", 0L, 0L, "", null)
+        val detected = selected.copy(version = "9.9.9", notes = "后来发现的版本")
+        var starts = 0
+        main {
+            cn.wyu.timetable.ui.UpdatePrompt.show(activity, detected) { starts++ }
+            UpdateDownloads.start(context, selected)
+        }
+        // 在服务首个进度回调前就确认旧弹窗，也应按已经建立的下载任务处理。
+        val task = field(UpdateDownloads, "generation")
+        assertDownloadingFeedback(selected) { clickDialog("下载更新") }
+        main {
+            assertEquals(0, starts)
+            assertEquals(task, field(UpdateDownloads, "generation"))
+            assertEquals(selected, UpdateDownloads.state.update)
+        }
+    }
+
+    private fun assertDownloadingFeedback(update: ReleaseUpdates.Update, trigger: () -> Unit) {
+        val event = instrumentation.uiAutomation.executeAndWaitForEvent(
+            { trigger() },
+            { event -> event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                event.text.any { it.contains("正在下载更新 ${update.version}") && it.contains("%") } }, 5_000L)
+        @Suppress("DEPRECATION")
+        event.recycle()
+        main {
+            assertNull("下载中只显示短提示，不增加模态弹窗", dialog())
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+        }
     }
 
     @Test fun downloadingClosesPromptSurvivesPageAndBackgroundAndCanBeCancelled() {
