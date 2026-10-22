@@ -111,8 +111,11 @@ object LiveNotificationManager {
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "课程与考试胶囊提示", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "课前、下课和考试倒计时胶囊通知"
+                NotificationChannel(CHANNEL,
+                    if (LiveUpdatePlatform.requiresSharedProgressChannel()) "实时通知" else "课程与考试胶囊提示",
+                    NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = if (LiveUpdatePlatform.requiresSharedProgressChannel())
+                        "课程、考试倒计时和应用更新下载进度" else "课前、下课和考试倒计时胶囊通知"
                     setShowBadge(false)
                     setSound(null, null)
                     enableVibration(false)
