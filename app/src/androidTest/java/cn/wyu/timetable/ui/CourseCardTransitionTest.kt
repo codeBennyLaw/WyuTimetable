@@ -1,0 +1,279 @@
+package cn.wyu.timetable.ui
+
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.RectF
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.Course
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.data.StoredCourse
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.lang.ref.WeakReference
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 真实点击网格卡片，记录最终渲染边界，覆盖展开、回收和来源失效。 */
+@RunWith(AndroidJUnit4::class)
+class CourseCardTransitionTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val semester = "999302"
+    private val saved = mutableMapOf<String, String>()
+    private lateinit var animationScale: String
+    private lateinit var activity: MainActivity
+    private lateinit var page: TimetablePage
+    private val grid get() = (field(page, "pager") as WeekPager).currentGrid
+    private var ownsFixture = false
+
+    @Before fun setUp() {
+        animationScale = shell("settings get global animator_duration_scale").trim()
+        shell("settings put global animator_duration_scale 1.0")
+        main {
+            assertNull(AppCore.courses.semesterLabel(semester))
+            ownsFixture = true
+            (listOf("selectedSemester", "examCheckedDate", "scheduleCheckedDate", "themeMode") +
+                "lastWeek:$semester").forEach { saved[it] = AppCore.prefs.getString(it) }
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+            AppCore.prefs.themeMode = "light"
+            AppCore.courses.upsertSemester(SemesterInfo(semester, "卡片过渡测试", true, 2, 0))
+            val monday = LocalDate.of(2042, 3, 3)
+            for ((day, period) in listOf(1 to 1, 7 to 9)) {
+                AppCore.courses.insert(StoredCourse(semester = semester, week = 1, dayOfWeek = day,
+                    periodStart = period, periodEnd = period + 1, periods = setOf(period, period + 1),
+                    name = "展开课程$day", date = monday.plusDays((day - 1).toLong()).toString(),
+                    teacher = "测试教师", location = "测试教室"))
+            }
+            AppCore.courses.saveWeekDates(semester, 1, (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() })
+            AppCore.prefs.selectedSemester = semester
+            AppCore.prefs.setLastWeek(semester, 1)
+        }
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main { page = field(activity, "timetablePage") as TimetablePage }
+        await { field(page, "displayedSemester") == semester && courses().size == 2 && grid.width > 0 }
+        await { android.animation.ValueAnimator.areAnimatorsEnabled() }
+    }
+
+    @After fun tearDown() {
+        main {
+            dialogs().forEach { it.dismiss() }
+            if (::activity.isInitialized) activity.finish()
+            if (ownsFixture) {
+                AppCore.courses.deleteSemesterCourses(semester)
+                AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(semester))
+                AppCore.courses.deleteSemesters(listOf(semester))
+            }
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        }
+        shell(if (animationScale == "null") "settings delete global animator_duration_scale"
+            else "settings put global animator_duration_scale $animationScale")
+    }
+
+    @Test fun leftAndScrolledRightCardsExpandAndReturnToTheirOwnPositions() {
+        for (day in listOf(1, 7)) {
+            lateinit var course: Course
+            main {
+                activity.applyThemeInPlace(day == 7)
+                course = courses().single { it.dayOfWeek == day }
+                val scroll = field(page, "gridScroll") as ScrollView
+                val rect = grid.courseCardBounds(course)!!
+                scroll.scrollTo(0, if (day == 1) 0 else (rect.top - scroll.height / 3).toInt())
+            }
+            Thread.sleep(100)
+            val trace = open(course)
+            await { trace.openFrames.size >= 2 && resting(trace.panel) }
+            main {
+                assertNotNull(text(trace.dialog.window!!.decorView, "展开课程$day"))
+                assertTrue("从卡片的位置放大 day=$day: ${trace.openFrames}",
+                    trace.openFrames.any { it.width() < trace.panel.width * .99f })
+                assertPath(trace.openFrames, trace.origin, settled(trace.panel))
+                trace.closing = true
+                // 分别验证系统返回键与外部点击，二者都应沿来源回收。
+                if (day == 7) (trace.panel.parent as View).performClick()
+            }
+            if (day == 1) shell("input keyevent 4")
+            await { !trace.dialog.isShowing }
+            main {
+                assertTrue("关闭时向对应卡片收缩", trace.closeFrames.any { it.width() < trace.panel.width * .6f })
+                assertPath(trace.closeFrames, trace.origin, settled(trace.panel))
+                assertTrue("原课程仍在原位置", grid.courseCardBounds(course) != null)
+            }
+        }
+    }
+
+    @Test fun closingDuringExpansionContinuesWithoutJumpingOrOpeningTwice() {
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { trace.openFrames.any { it.width() < trace.panel.width * .85f } }
+        main {
+            trace.closing = true
+            GlassDialog.dismiss(trace.dialog)
+            GlassDialog.dismiss(trace.dialog)
+            grid.onCourseClick?.invoke(course)
+            assertEquals("入场和退出期间都只保留一个详情", 1, dialogs().size)
+        }
+        await { !trace.dialog.isShowing }
+        assertTrue(trace.closeFrames.isNotEmpty())
+        main { assertPath(trace.closeFrames, trace.origin, settled(trace.panel)) }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
+    fun sourceCoordinatesIncludeAncestorScaleTranslationAndWindowOffset() {
+        main {
+            val course = courses().first { it.dayOfWeek == 1 }
+            val container = grid.parent as View
+            container.scaleX = .8f; container.scaleY = .9f
+            container.translationX = 17f; container.translationY = 23f
+            val parent = activity.window.decorView
+            val expected = grid.courseCardBounds(course)!!
+            val visible = android.graphics.Rect()
+            assertTrue(grid.getLocalVisibleRect(visible))
+            assertTrue(expected.intersect(RectF(visible)))
+            val matrix = android.graphics.Matrix()
+            grid.transformMatrixToGlobal(matrix)
+            matrix.mapRect(expected)
+            matrix.reset()
+            parent.transformMatrixToGlobal(matrix)
+            val inverse = android.graphics.Matrix()
+            assertTrue(matrix.invert(inverse))
+            inverse.mapRect(expected)
+            val actual = DialogOrigin(grid) { grid.courseCardBounds(course) }.boundsIn(parent)!!
+            assertEquals(expected.left, actual.left, 2f)
+            assertEquals(expected.top, actual.top, 2f)
+            assertEquals(expected.right, actual.right, 2f)
+            assertEquals(expected.bottom, actual.bottom, 2f)
+        }
+    }
+
+    @Test fun missingSourceFallsBackAndNestedEditingKeepsTheDetailOpen() {
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main { text(trace.dialog.window!!.decorView, "编辑")!!.performClick() }
+        await { dialogs().size == 2 }
+        main { text(dialogs().last().window!!.decorView, "取消")!!.performClick() }
+        await { dialogs().size == 1 }
+        main {
+            assertTrue(trace.dialog.isShowing)
+            assertTrue(resting(trace.panel))
+            grid.setCourses(emptyList())
+            trace.closing = true
+            GlassDialog.dismiss(trace.dialog)
+        }
+        await { !trace.dialog.isShowing }
+        main {
+            assertTrue("来源消失后保持普通居中退场", trace.closeFrames.all {
+                kotlin.math.abs(it.centerX() - settled(trace.panel).centerX()) < 2f
+            })
+        }
+    }
+
+    @Test fun disabledAnimationsShowFullDetailsAndDismissImmediately() {
+        shell("settings put global animator_duration_scale 0")
+        await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main {
+            assertTrue("关闭动画后的可见帧不缩放：${trace.openFrames.map { it.width() }} / ${trace.panel.width}",
+                trace.openFrames.all { kotlin.math.abs(it.width() - trace.panel.width) < 1f })
+            GlassDialog.dismiss(trace.dialog)
+            assertFalse(trace.dialog.isShowing)
+        }
+    }
+
+    private class Trace(val dialog: Dialog, val panel: View, val origin: RectF) {
+        var closing = false
+        val openFrames = mutableListOf<RectF>()
+        val closeFrames = mutableListOf<RectF>()
+    }
+
+    private fun open(course: Course): Trace {
+        main {
+            val rect = grid.courseCardBounds(course)!!
+            val visible = android.graphics.Rect()
+            assertTrue(grid.getLocalVisibleRect(visible))
+            assertTrue(RectF(visible).intersect(rect))
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                MotionEvent.obtain(now, now, action, rect.centerX(), rect.centerY(), 0).also {
+                    grid.onTouchEvent(it); it.recycle()
+                }
+            }
+        }
+        await { dialogs().isNotEmpty() }
+        lateinit var trace: Trace
+        main {
+            val dialog = dialogs().last()
+            val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
+            val origin = DialogOrigin(grid) { grid.courseCardBounds(course) }.boundsIn(panel.parent as View)!!
+            trace = Trace(dialog, panel, origin)
+            panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (panel.width == 0 || panel.alpha == 0f) return true
+                    val rect = RectF(0f, 0f, panel.width.toFloat(), panel.height.toFloat())
+                    panel.matrix.mapRect(rect)
+                    rect.offset(panel.left.toFloat(), panel.top.toFloat())
+                    (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
+                    return true
+                }
+            })
+        }
+        return trace
+    }
+
+    private fun assertPath(frames: List<RectF>, source: RectF, target: RectF) {
+        assertTrue("采集到实际动画帧", frames.isNotEmpty())
+        frames.forEach { frame ->
+            val progress = (frame.width() - source.width()) / (target.width() - source.width())
+            assertEquals(source.centerX() + (target.centerX() - source.centerX()) * progress, frame.centerX(), 3f)
+            assertEquals(source.centerY() + (target.centerY() - source.centerY()) * progress, frame.centerY(), 3f)
+        }
+    }
+    private fun settled(panel: View) = RectF(panel.left.toFloat(), panel.top.toFloat(), panel.right.toFloat(), panel.bottom.toFloat())
+    private fun resting(panel: View) = panel.width > 0 && panel.alpha == 1f && panel.scaleX == 1f &&
+        panel.scaleY == 1f && panel.translationX == 0f && panel.translationY == 0f
+    @Suppress("UNCHECKED_CAST") private fun courses() = field(grid, "courses") as List<Course>
+    private fun dialogs(): List<Dialog> {
+        @Suppress("UNCHECKED_CAST") val refs = field(GlassDialog, "openDialogs") as List<WeakReference<Dialog>>
+        return refs.mapNotNull { it.get()?.takeIf(Dialog::isShowing) }
+    }
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun text(view: View, value: String) = descendants(view).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(instance)
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun await(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 6_000L
+        while (SystemClock.uptimeMillis() < until) {
+            var ready = false
+            main { ready = condition() }
+            if (ready) return
+            Thread.sleep(15)
+        }
+        fail("等待课程卡片过渡超时")
+    }
+    private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+}

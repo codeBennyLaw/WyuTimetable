@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -53,7 +54,8 @@ object GlassDialog {
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
         fixedHeight: Boolean = false,
-        scrollFromStart: Boolean = false
+        scrollFromStart: Boolean = false,
+        origin: DialogOrigin? = null
     ): Dialog {
         val context = activity
         // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
@@ -158,12 +160,17 @@ object GlassDialog {
             })
         }
 
+        val originMotion = origin?.let { DialogOriginMotion(glass, column, it) }
         var closing = false
         fun closeDialog() {
             if (closing || !dialog.isShowing) return
             closing = true
-            backdrop.animateTo(0f, 190L)
-            dismissAnimated(dialog, glass)
+            val returned = originMotion?.exit { runCatching { dialog.dismiss() } } == true
+            backdrop.animateTo(0f, if (returned) 300L else 190L)
+            if (!returned) {
+                originMotion?.cancel()
+                dismissAnimated(dialog, glass)
+            }
         }
 
         val buttons = LinearLayout(context).apply {
@@ -311,6 +318,20 @@ object GlassDialog {
             }
         }
         dialog.show()
+        if (origin != null && Build.VERSION.SDK_INT >= 33) {
+            // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
+            val callback = android.window.OnBackInvokedCallback {
+                if (allowBackDismiss) closeDialog()
+            }
+            dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = Unit
+                override fun onViewDetachedFromWindow(view: View) {
+                    dialog.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+                }
+            })
+        }
         openDialogs.add(java.lang.ref.WeakReference(dialog))
         dialog.window?.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -342,13 +363,20 @@ object GlassDialog {
         }
     // 弹窗放大进入，背景保持不动。
         glass.alpha = 0f
-        glass.scaleX = 0.93f
-        glass.scaleY = 0.93f
-        backdrop.animateTo(1f, 200L)
-        glass.animate().alpha(1f).scaleX(1f).scaleY(1f)
-            .setDuration(300L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
-            .start()
+        glass.doOnPreDraw {
+            if (!closing && dialog.isShowing) {
+                backdrop.animateTo(1f, if (originMotion != null) 360L else 200L)
+                if (originMotion?.enter() != true) {
+                    column.alpha = 1f
+                    glass.scaleX = 0.93f
+                    glass.scaleY = 0.93f
+                    glass.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                        .setDuration(300L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f))
+                        .start()
+                }
+            }
+        }
         return dialog
     }
 

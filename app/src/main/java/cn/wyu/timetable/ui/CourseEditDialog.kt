@@ -27,6 +27,7 @@ object CourseEditDialog {
 
     fun create(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int = 0,
         presetPeriod: Int = 0, defaultWeek: Int = 1, displayedDate: LocalDate? = null,
+        origin: DialogOrigin? = null,
         onSaved: () -> Unit): Dialog {
         if (existing == null) return editor(activity, semester, null, presetDay, presetPeriod,
             defaultWeek, displayedDate, onSaved)
@@ -63,6 +64,7 @@ object CourseEditDialog {
         var deleting = false
         // 固定六项详情按内容展开；只在长字段或极小屏幕确实放不下时滚动兜底。
         detail = GlassDialog.show(activity, title = "课程", content = form, negative = null, maxHeightRatio = .82f,
+            origin = origin,
             positive = "编辑", dismissOnPositive = false, onPositive = {
                 if (!deleting && editing?.isShowing != true) {
                     editing = editor(activity, semester, existing, presetDay, presetPeriod,
