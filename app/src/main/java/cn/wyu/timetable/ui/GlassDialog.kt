@@ -39,6 +39,7 @@ object GlassDialog {
         var requestClose: () -> Unit = { dismiss() }
         var cover: (Boolean) -> Unit = {}
         var cancelMotion: () -> Unit = {}
+        var scene: DialogPanelLayout? = null
         private val completions = mutableListOf<() -> Unit>()
 
         fun afterDismiss(action: () -> Unit) {
@@ -65,6 +66,7 @@ object GlassDialog {
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            scene = null
             layers.remove(this)
             openDialogs.removeAll { it.get() == null || it.get() === this }
             updateLayers()
@@ -317,6 +319,7 @@ object GlassDialog {
         }.apply {
             setOnClickListener { if (allowOutsideDismiss) closeDialog() }
         }
+        dialog.scene = outer
     // 弹窗内部点击不向下传递。
         glass.isClickable = true
 
@@ -338,6 +341,7 @@ object GlassDialog {
         dialog.cover = { value ->
             if (covered != value) {
                 covered = value
+                backdrop.setCovered(value)
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
                 column.importantForAccessibility = if (value) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else accessibility
             }
@@ -385,7 +389,7 @@ object GlassDialog {
             }
         }
         // 子层采样实际父窗口，避免收回按钮时折射成原始页面上的透明洞。
-        val parentScene = dialog.parent?.window?.decorView as? ViewGroup
+        val parentScene = dialog.parent?.scene
         if (parentScene != null) Glass.bind(glass, parentScene) else Glass.bindToScene(glass)
         dialog.show()
         layers.add(dialog)
@@ -443,7 +447,7 @@ object GlassDialog {
         // 不在不同窗口之间撤销/迁移遮罩，避免窗口合成先后顺序造成空白帧。
         val dimAmount = .32f
         val blurRadius = maxBlurRadius
-        private val entranceFloor = if (inherited) 1f else 0f
+        private var entranceFloor = if (inherited) 1f else 0f
         private var fraction = entranceFloor
         private var entering = true
         private var animator: ValueAnimator? = null
@@ -477,6 +481,13 @@ object GlassDialog {
         }
 
         fun beginExit() { entering = false }
+
+        fun setCovered(covered: Boolean) {
+            // 子层可能在父层首次绘制或入场完成前出现。此时父层必须先拥有
+            // 完整遮罩，不能在子层退出后暴露尚未建立遮罩的父窗口。
+            if (covered) entranceFloor = 1f
+            if (dialog.isShowing) apply(fraction)
+        }
 
         fun cancel() { animator?.cancel(); animator = null }
 

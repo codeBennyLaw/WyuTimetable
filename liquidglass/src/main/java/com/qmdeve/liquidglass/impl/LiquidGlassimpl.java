@@ -224,8 +224,15 @@ public final class LiquidGlassimpl implements Impl {
         rec.drawColor(config.SAMPLE_BACKGROUND_COLOR);
         rec.translate(margin, margin);
         rec.concat(sourceToHost);
-        target.draw(rec);
-        node.endRecording();
+        try {
+            if (target instanceof com.qmdeve.liquidglass.GlassSource) {
+                ((com.qmdeve.liquidglass.GlassSource) target).drawGlassSource(rec);
+            } else {
+                target.draw(rec);
+            }
+        } finally {
+            node.endRecording();
+        }
     }
 
     @Override

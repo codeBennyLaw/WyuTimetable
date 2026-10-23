@@ -97,6 +97,22 @@ class DialogLayerStateTest {
         }
     }
 
+    @Test fun childOpenedBeforeTheParentsFirstFrameEstablishesTheParentsBackdrop() {
+        lateinit var parent: Dialog
+        lateinit var child: Dialog
+        main {
+            parent = GlassDialog.show(activity, "刚打开的父层", message = "正文", negative = null, positive = "关闭")
+            child = GlassDialog.show(activity, "立即打开的子层", message = "正文", negative = null, positive = "关闭")
+            assertEquals("父层首帧之前也建立暗色遮罩", .32f, parent.window!!.attributes.dimAmount, .005f)
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                assertTrue("父层首帧之前也建立模糊", parent.window!!.attributes.blurBehindRadius > 0)
+            child.dismiss()
+            assertEquals("立即关闭子层后保留遮罩", .32f, parent.window!!.attributes.dimAmount, .005f)
+        }
+        await { resting(panel(parent)) }
+        main { assertEquals(.32f, parent.window!!.attributes.dimAmount, .005f) }
+    }
+
     @Test fun closingAParentWaitsForItsChildAndLeavesNoOrphanWindow() {
         val events = mutableListOf<String>()
         lateinit var parent: Dialog

@@ -209,6 +209,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     init {
         background = null
         foreground = null
+        isFocusableInTouchMode = true
+        descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         addView(column)
         card("登录教务系统") { card ->
             card.addView(loginHint)
@@ -341,7 +343,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
                 .forEachIndexed { index, (label, action) ->
-                    actions.addView(Button(context).apply { text = label; setOnDialogClickListener { action() } },
+                    actions.addView(Button(context).apply { text = label; setOnDialogClickListener {
+                        // 登录框即使已滚出屏幕也可能保留焦点。打开新窗口前把焦点
+                        // 交给页面，避免窗口/输入法切换重新定位到旧输入框。
+                        this@SettingsPage.requestFocus()
+                        action()
+                    } },
                         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                             if (index > 0) marginStart = Glass.dp(context, 8)
                         })
