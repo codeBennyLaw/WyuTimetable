@@ -8,6 +8,9 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.os.SystemClock
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,6 +23,8 @@ import cn.wyu.timetable.TimetableApplication
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.GlassSwitch
+import cn.wyu.timetable.ui.SettingsPage
+import android.widget.ScrollView
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -99,6 +104,69 @@ class BackupFlowTest {
         assertEquals(expected.getJSONObject("sections").toString(), exported.getJSONObject("sections").toString())
     }
 
+    @Test fun openingExportKeepsThePageAndInitialFormAtTheirOriginalPositions() {
+        val account = AppCore.account.get()
+        try {
+            instrumentation.setInTouchMode(true)
+            for (withAccount in listOf(false, true)) {
+                lateinit var page: SettingsPage
+                var position = 0
+                val sourcePosition = IntArray(2)
+                var tapX = 0f
+                var tapY = 0f
+                main {
+                    if (withAccount) AppCore.account.save("export-fixture", "", null, null)
+                    else AppCore.db.writableDatabase.delete("account", null, null)
+                    page = descendants(activity.window.decorView).filterIsInstance<SettingsPage>().single()
+                    edits(page).first().requestFocus()
+                    page.scrollTo(0, (page.getChildAt(0).height - page.height -
+                        cn.wyu.timetable.ui.Glass.dp(activity, 48)).coerceAtLeast(0))
+                }
+                Thread.sleep(250)
+                main {
+                    position = page.scrollY
+                    val source = text(activity.window.decorView, "导出数据")!!
+                    source.getLocationOnScreen(sourcePosition)
+                    tapX = sourcePosition[0] + source.width / 2f
+                    tapY = sourcePosition[1] + source.height / 2f
+                }
+                val down = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, tapX, tapY, 0).apply {
+                        source = InputDevice.SOURCE_TOUCHSCREEN
+                    }
+                    try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) }
+                    finally { event.recycle() }
+                }
+                await { dialog()?.window?.decorView?.width?.let { it > 0 } == true }
+                Thread.sleep(700)
+                main {
+                    assertEquals("打开导出不移动设置页 withAccount=$withAccount", position, page.scrollY)
+                    val after = IntArray(2)
+                    text(activity.window.decorView, "导出数据")!!.getLocationOnScreen(after)
+                    assertArrayEquals("页面整体也不发生窗口平移", sourcePosition, after)
+                    assertSame("设置页不再保留屏幕外登录框的焦点", page, page.findFocus())
+                    val scroll = descendants(dialog()!!.window!!.decorView).filterIsInstance<ScrollView>().single()
+                    assertEquals("导出初始显示第一项 withAccount=$withAccount focus=${dialog()!!.currentFocus}", 0, scroll.scrollY)
+                    assertFalse("初始焦点不落在密码框", dialog()!!.currentFocus is EditText)
+                    if (withAccount) {
+                        val password = edits(dialog()!!.window!!.decorView).first()
+                        assertTrue("用户仍能主动进入密码输入", password.requestFocus())
+                        assertSame(password, dialog()!!.currentFocus)
+                    }
+                    dialog()!!.dismiss()
+                }
+                Thread.sleep(250)
+                main { assertEquals("关闭导出也不移动设置页", position, page.scrollY) }
+            }
+        } finally {
+            main {
+                if (account == null) AppCore.db.writableDatabase.delete("account", null, null)
+                else AppCore.account.save(account.username, account.displayName, account.passwordCipher, account.passwordIv)
+            }
+        }
+    }
+
     @Test fun settingsImportPreviewsThenRecreatesWithTheImportedFontSize() {
         val payload = repository.capture(setOf(BackupSection.SETTINGS))
         payload.getJSONObject("sections").getJSONObject("settings").getJSONObject("preferences").put("appFontPercent", "125")
@@ -168,6 +236,8 @@ class BackupFlowTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) text(view.getChildAt(i), value)?.let { return it }
         return null
     }
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun dialog(): Dialog? {
         @Suppress("UNCHECKED_CAST")
         val dialogs = GlassDialog::class.java.getDeclaredField("openDialogs").apply { isAccessible = true }

@@ -67,16 +67,16 @@ internal class AgendaTagChip(
                 info.isChecked = checkedState
             }
         }
-        if (onSelect != null) setOnClickListener {
+        if (onSelect != null) setOnDialogClickListener {
             if (isEnabled) {
                 performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 onSelect()
             }
         }
         if (onLongPress != null) {
-            setOnLongClickListener { onLongPress(); true }
+            setOnDialogLongClickListener { onLongPress(); true }
             ViewCompat.replaceAccessibilityAction(this, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
-                "删除标签 $value") { _, _ -> onLongPress(); true }
+                "删除标签 $value") { _, _ -> performLongClick() }
         }
         updateState(checked, unavailableReason, animate = false)
     }

@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity() {
     private var agendaPage: AgendaPage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
+    private val pageBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { show(BottomPillBar.Tab.TIMETABLE) }
+    }
     private var pageTransition: android.animation.AnimatorSet? = null
     private lateinit var fontTransition: AppFontTransition
     private var displayedNight = false
@@ -135,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private data class StartupPrompt(val priority: Int, val order: Long, val show: () -> android.app.Dialog)
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
     private var startupPromptActive = false
+    private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
@@ -207,6 +211,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, pageBack)
         dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
@@ -243,9 +248,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun drainStartupPrompts() {
         if (startupPromptActive || startupPrompts.isEmpty() || isFinishing || isDestroyed) return
+        if (GlassDialog.hasOpenDialogs(this)) {
+            if (!startupPromptWaiting) {
+                startupPromptWaiting = true
+                GlassDialog.whenIdle(this) { startupPromptWaiting = false; drainStartupPrompts() }
+            }
+            return
+        }
         startupPromptActive = true
         val dialog = startupPrompts.remove().show()
-        dialog.setOnDismissListener {
+        GlassDialog.onDismissed(dialog) {
             startupPromptActive = false
             drainStartupPrompts()
         }
@@ -481,28 +493,28 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterSnapshot = { dataChanged() }
         AppCore.syncEngine.afterSync = { semester ->
+            val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
             dataChanged()
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
-                if (!isFinishing && !isDestroyed) GlassDialog.show(
-                    this, "该学期有课程冲突",
-                    message = "点击课程卡片右下角可切换。",
-                    positive = "知道了", negative = null
-                )
+                if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
+                    GlassDialog.show(this, "该学期有课程冲突", origin = origin,
+                        message = "点击课程卡片右下角可切换。", positive = "知道了", negative = null)
+                }
             }
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
+            val origin = settingsPage?.takeSyncDialogOrigin()
             dataChanged()
             val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) GlassDialog.show(
-                        this, "有 ${conflicts.size} 个学期存在课程冲突",
-                        message = conflicts.joinToString("\n") { labels[it] ?: it },
-                        positive = "知道了", negative = null
-                    )
+                    if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
+                        GlassDialog.show(this, "有 ${conflicts.size} 个学期存在课程冲突", origin = origin,
+                            message = conflicts.joinToString("\n") { labels[it] ?: it }, positive = "知道了", negative = null)
+                    }
                 }
             }
         }
@@ -532,6 +544,7 @@ class MainActivity : AppCompatActivity() {
         val from = tab
         val cachedTimetable = timetablePage
         tab = target
+        pageBack.isEnabled = target != BottomPillBar.Tab.TIMETABLE
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage
@@ -655,6 +668,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()
         super.onDestroy()
     }

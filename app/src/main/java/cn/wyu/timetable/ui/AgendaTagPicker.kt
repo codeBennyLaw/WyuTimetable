@@ -223,8 +223,8 @@ internal object AgendaTagPicker {
             neutral = "新建", neutralColor = R.color.accent, dismissOnNeutral = false, onNeutral = { createTag() },
             negative = "取消", positive = "完成", dismissOnPositive = false, onPositive = {
                 if (AgendaTags.validationError(pendingTags) == null) {
-                    onSelected(pendingTags.toList())
                     picker?.let(GlassDialog::dismiss)
+                    onSelected(pendingTags.toList())
                 } else {
                     render()
                     selectionError.requestRectangleOnScreen(android.graphics.Rect(0, 0,

@@ -60,6 +60,12 @@ public class LiquidGlassView extends ViewGroup {
 
     private LiquidGlass glass;
     private ViewGroup customSource;
+    private boolean samplingEnabled = true;
+    private boolean ensureGlassQueued;
+    private final Runnable ensureGlassTask = () -> {
+        ensureGlassQueued = false;
+        if (isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) ensureGlass();
+    };
     private final Context context;
     private float cornerRadius = Utils.dp2px(getResources(), 40), refractionHeight = Utils.dp2px(getResources(), 20), refractionOffset = -Utils.dp2px(getResources(), 70), tintAlpha = 0.0f, tintColorRed = 1.0f, tintColorGreen = 1.0f, tintColorBlue = 1.0f, blurRadius = 0.01f, dispersion = 0.5f, surfaceAlpha = 1.0f, downX, downY, startTx, startTy;
     private boolean draggableEnabled = false;
@@ -189,15 +195,23 @@ public class LiquidGlassView extends ViewGroup {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-
-        // Measure all child views
+        int contentWidth = 0, contentHeight = 0, state = 0;
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
-            if (child.getVisibility() != GONE) {
-                measureChild(child, widthMeasureSpec, heightMeasureSpec);
-            }
+            // The sampling layer fills the final surface; it must not make a
+            // WRAP_CONTENT dialog as tall as the whole available window.
+            if (child == glass || child.getVisibility() == GONE) continue;
+            measureChild(child, widthMeasureSpec, heightMeasureSpec);
+            contentWidth = Math.max(contentWidth, child.getMeasuredWidth());
+            contentHeight = Math.max(contentHeight, child.getMeasuredHeight());
+            state = combineMeasuredStates(state, child.getMeasuredState());
         }
+        setMeasuredDimension(
+                resolveSizeAndState(Math.max(getSuggestedMinimumWidth(), contentWidth + getPaddingLeft() + getPaddingRight()), widthMeasureSpec, state),
+                resolveSizeAndState(Math.max(getSuggestedMinimumHeight(), contentHeight + getPaddingTop() + getPaddingBottom()), heightMeasureSpec, state << MEASURED_HEIGHT_STATE_SHIFT));
+        if (glass != null) glass.measure(
+                MeasureSpec.makeMeasureSpec(Math.max(0, getMeasuredWidth() - getPaddingLeft() - getPaddingRight()), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(Math.max(0, getMeasuredHeight() - getPaddingTop() - getPaddingBottom()), MeasureSpec.EXACTLY));
     }
 
     /**
@@ -214,6 +228,12 @@ public class LiquidGlassView extends ViewGroup {
      *
      * @param source ViewGroup
      */
+    /** A covered dialog keeps its last sample without continuing background capture. */
+    public void setSamplingEnabled(boolean enabled) {
+        samplingEnabled = enabled;
+        if (glass != null) glass.setSamplingEnabled(enabled);
+    }
+
     public void bind(ViewGroup source) {
         this.customSource = source;
         if (glass != null && source != null) {
@@ -410,11 +430,13 @@ public class LiquidGlassView extends ViewGroup {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        post(this::ensureGlass);
+        scheduleGlass();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(ensureGlassTask);
+        ensureGlassQueued = false;
         removeGlass();
         super.onDetachedFromWindow();
     }
@@ -429,14 +451,20 @@ public class LiquidGlassView extends ViewGroup {
                     cornerRadius = maxPx;
                 }
                 invalidateOutline();
-                rebuild();
+                // Preserve the shader and RenderNode across content/IME resizing.
+                // The child receives its own final size during the same layout.
+                updateConfig();
             }
         }
     }
 
-    private void rebuild() {
-        removeGlass();
-        post(this::ensureGlass);
+    private void rebuild() { scheduleGlass(); }
+
+    private void scheduleGlass() {
+        if (!ensureGlassQueued && isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
+            ensureGlassQueued = true;
+            post(ensureGlassTask);
+        }
     }
 
     private void ensureGlass() {
@@ -468,6 +496,7 @@ public class LiquidGlassView extends ViewGroup {
         config.SURFACE_ALPHA = surfaceAlpha;
 
         glass = new LiquidGlass(getContext(), config);
+        glass.setSamplingEnabled(samplingEnabled);
 
         LayoutParams lp = new LayoutParams(
                 LayoutParams.MATCH_PARENT,

@@ -39,6 +39,7 @@
         <!-- 原位处理深浅色切换，避免重建页面和丢失滚动位置。 -->
         <activity
             android:name=".MainActivity"
+            android:enableOnBackInvokedCallback="true"
             android:screenOrientation="portrait"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|layoutDirection"
             android:exported="true">

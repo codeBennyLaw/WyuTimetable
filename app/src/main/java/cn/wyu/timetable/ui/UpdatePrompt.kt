@@ -9,7 +9,7 @@ import cn.wyu.timetable.update.UpdateDownloads
 object UpdatePrompt {
     private var downloadingToast: Toast? = null
 
-    fun show(activity: Activity, update: ReleaseUpdates.Update, onDownload: () -> Unit) {
+    fun show(activity: Activity, update: ReleaseUpdates.Update, origin: DialogOrigin? = DialogOrigin.current, onDownload: () -> Unit) {
         // 检查结果异步返回时，下载可能已经从另一入口开始。
         if (showDownloading(activity)) return
         var downloadRequested = false
@@ -17,7 +17,7 @@ object UpdatePrompt {
         // 与更新日志详情使用同一份完整 Markdown，不按版本号裁掉正文开头。
         val notes = ReleaseMarkdown.create(activity, update.notes, "可以下载新版本了。")
         GlassDialog.show(
-            activity, "发现新版本",
+            activity, "发现新版本", origin = origin,
             message = "最新版本：${update.version}\n发布时间：$published",
             content = notes,
             positive = "下载更新", onPositive = { downloadRequested = true }, negative = "稍后",

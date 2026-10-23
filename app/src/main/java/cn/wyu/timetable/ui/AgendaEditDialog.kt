@@ -28,7 +28,7 @@ object AgendaEditDialog {
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
-        onSaved: () -> Unit): Dialog {
+        origin: DialogOrigin? = DialogOrigin.current, onSaved: () -> Unit): Dialog {
         val form = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -58,7 +58,7 @@ object AgendaEditDialog {
             AnchoredTouch.install(this, cornerDp = 24)
         }
         form.addView(dateButton)
-        dateButton.setOnClickListener {
+        dateButton.setOnDialogClickListener {
             val picker = CalendarDatePicker(activity, date)
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
@@ -88,8 +88,8 @@ object AgendaEditDialog {
                 text = LocalTime.parse(value).format(timeFormat)
                 contentDescription = caption
                 androidx.core.view.ViewCompat.setStateDescription(this, text)
-                setOnClickListener {
-                    if (timeDialog?.isShowing == true) return@setOnClickListener
+                setOnDialogClickListener {
+                    if (timeDialog?.isShowing == true) return@setOnDialogClickListener
                     performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     activity.getSystemService(InputMethodManager::class.java)
                         .hideSoftInputFromWindow(windowToken, 0)
@@ -170,13 +170,13 @@ object AgendaEditDialog {
                 val result = runCatching { if (deleteId != null) AppCore.agendaTasks.delete(deleteId) else AppCore.agendaTasks.save(task!!) }
                 activity.runOnUiThread {
                     saving = false
-                    if (result.isSuccess) { dialog?.dismiss(); onSaved() }
+                    if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved() }
                     else Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
                 }
             }
         }
         dialog = GlassDialog.show(activity, if (existing == null) "新增日程" else "编辑日程",
-            content = form, dismissOnOutside = false, dismissOnBack = false, scrollFromStart = true,
+            content = form, origin = origin, dismissOnOutside = false, dismissOnBack = false, scrollFromStart = true,
             positive = "保存", dismissOnPositive = false, onPositive = {
                 val task = ManualAgenda(existing?.id ?: 0, name.text.toString().trim(), date.toString(),
                     startInput.text.toString(), endInput.text.toString(), place.text.toString().trim(),

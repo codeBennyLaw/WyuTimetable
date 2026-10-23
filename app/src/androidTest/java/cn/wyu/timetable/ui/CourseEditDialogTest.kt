@@ -171,6 +171,10 @@ class CourseEditDialogTest {
             described(picker, "2041年4月23日")!!.performClick()
             text(picker, "确定")!!.performClick()
             assertEquals("2041-04-23", (described(editor, "选择日期") as TextView).text.toString())
+        }
+        // 子层退出期间仍拦截输入，真实点击不能穿透到下面的保存按钮。
+        await { dialogs().size == 2 }
+        main {
             input(editor, "课程名称").setText("新课程名称")
             input(editor, "教师").setText("新教师")
             input(editor, "地点").setText("新地点")
