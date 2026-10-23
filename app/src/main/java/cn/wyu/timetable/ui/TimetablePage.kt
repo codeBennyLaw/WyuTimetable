@@ -599,7 +599,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun showSwapPicker(source: String) {
-        val origin = DialogOrigin.current
         val picker = CalendarDatePicker(context, LocalDate.parse(source))
         showDialog(GlassDialog.show(context as Activity, "与哪一天调换课表", content = picker,
             positive = "调换", onPositive = {
@@ -629,8 +628,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     }
                     if (error == null) AppCore.daySwaps.save(base.add(source, target) ?: base)
                     post {
-                        if (error != null) showDialog(GlassDialog.show(context as Activity, "无法调换", message = error,
-                            positive = "确定", origin = origin))
+                        if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                         else { refresh(); onDataChanged?.invoke() }
                     }
                 }
