@@ -211,6 +211,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handledShortcutRequest = savedInstanceState?.getString(KEY_SHORTCUT_REQUEST)
         onBackPressedDispatcher.addCallback(this, pageBack)
         dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
@@ -222,13 +223,29 @@ class MainActivity : AppCompatActivity() {
             settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
         }
-        handleWidgetIntent(intent)
+        handleLaunchIntent(intent)
         if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private var handledShortcutRequest: String? = null
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        val shortcutTab = LauncherShortcutActivity.tabFor(intent?.action)
+        if (shortcutTab != null) {
+            val request = intent?.getStringExtra(LauncherShortcutActivity.EXTRA_REQUEST)
+            // 新点击需要跳转；旋转、字号变化和进程恢复不能再次重放旧快捷操作。
+            if (request == null || request != handledShortcutRequest) {
+                handledShortcutRequest = request
+                show(shortcutTab)
+            }
+            return
+        }
         handleWidgetIntent(intent)
     }
 
@@ -368,6 +385,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         dataTransfer.saveState(outState)
+        outState.putString(KEY_SHORTCUT_REQUEST, handledShortcutRequest)
         outState.putString(KEY_TAB, when (tab) {
             BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
@@ -850,6 +868,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_TAB = "selected_tab"
+        const val KEY_SHORTCUT_REQUEST = "handled_shortcut_request"
         const val KEY_SETTINGS_ANCHOR = "settings_scroll_anchor"
         const val KEY_SETTINGS_OFFSET = "settings_scroll_offset"
         const val TAB_SETTINGS = "settings"
