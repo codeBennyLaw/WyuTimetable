@@ -37,12 +37,16 @@ class DataTransferController(
     }
     private val repository get() = BackupRepository(AppCore.db, AppCore.daySwaps)
     private var pendingExport: String? = null
+    private var importOrigin: DialogOrigin? = null
+    private var exportOrigin: DialogOrigin? = null
     private val createDocument = activity.activityResultRegistry.register("backup.create", activity,
         ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val file = pendingFile()
+        val origin = exportOrigin
+        exportOrigin = null
         pendingExport = null
         if (uri == null) file?.delete()
-        else if (file == null || !file.isFile) error("导出已中断，请重新选择要导出的数据")
+        else if (file == null || !file.isFile) error("导出已中断，请重新选择要导出的数据", origin)
         else io.execute {
             val result = runCatching {
                 requireNotNull(activity.contentResolver.openOutputStream(uri, "wt")) { "无法写入所选文件" }.use { output ->
@@ -50,11 +54,13 @@ class DataTransferController(
                 }
             }
             file.delete()
-            deliver { result.fold({ toast("数据已导出") }, { error("无法保存备份，请重新选择保存位置") }) }
+            deliver { result.fold({ toast("数据已导出") }, { error("无法保存备份，请重新选择保存位置", origin) }) }
         }
     }
     private val openDocument = activity.activityResultRegistry.register("backup.open", activity, ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) readBackup(uri)
+        val origin = importOrigin
+        importOrigin = null
+        if (uri != null) readBackup(uri, origin)
     }
 
     fun saveState(state: Bundle) { state.putString(PENDING_FILE, pendingExport) }
@@ -62,10 +68,12 @@ class DataTransferController(
 
     fun chooseImport() {
         if (AppCore.syncEngine.isRunning) { toast("请等待课表刷新完成后再导入"); return }
-        runCatching { openDocument.launch(arrayOf("*/*")) }.onFailure { error("无法打开系统文件选择器") }
+        importOrigin = DialogOrigin.current
+        runCatching { openDocument.launch(arrayOf("*/*")) }.onFailure { error("无法打开系统文件选择器", importOrigin); importOrigin = null }
     }
 
     fun showExport() {
+        val origin = DialogOrigin.current
         val form = newForm()
         val toggles = BackupSection.entries.associateWith { section ->
             option(form, section, section.description, section != BackupSection.ACCOUNT || AppCore.account.get() != null)
@@ -82,7 +90,7 @@ class DataTransferController(
         var cancelled = false
         lateinit var dialog: Dialog
         dialog = GlassDialog.show(activity, "导出数据", message = "选择要包含的数据，保存为可导入的备份文件。",
-            content = form, positive = "导出", dismissOnPositive = false, dismissOnOutside = false,
+            content = form, origin = origin, positive = "导出", dismissOnPositive = false, dismissOnOutside = false,
             scrollFromStart = true,
             dismissOnBack = false, onNegative = { cancelled = true },
             onPositive = positive@{
@@ -113,10 +121,11 @@ class DataTransferController(
                         result.fold({ file ->
                             password.text.clear(); repeat.text.clear()
                             pendingExport = file.name
+                            exportOrigin = origin
                             closeThen(dialog) {
                                 val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.now())
                                 runCatching { createDocument.launch("WyuTimetable-$stamp.wyubak") }.onFailure {
-                                    file.delete(); pendingExport = null; error("无法打开系统文件选择器")
+                                    file.delete(); pendingExport = null; exportOrigin = null; error("无法打开系统文件选择器", origin)
                                 }
                             }
                         }, { failure ->
@@ -128,7 +137,7 @@ class DataTransferController(
             })
     }
 
-    private fun readBackup(uri: Uri) {
+    private fun readBackup(uri: Uri, origin: DialogOrigin?) {
         io.execute {
             val result = runCatching {
                 val bytes = requireNotNull(activity.contentResolver.openInputStream(uri)) { "无法读取文件" }.use { input ->
@@ -145,13 +154,13 @@ class DataTransferController(
                 BackupCodec.envelope(bytes)
             }
             deliver { result.fold({ envelope ->
-                if (envelope.getBoolean("encrypted")) unlock(envelope)
-                else decodeAndPreview(envelope)
-            }, { error("无法读取备份，请确认选择的是完整的五邑课表备份文件") }) }
+                if (envelope.getBoolean("encrypted")) unlock(envelope, origin)
+                else decodeAndPreview(envelope, origin)
+            }, { error("无法读取备份，请确认选择的是完整的五邑课表备份文件", origin) }) }
         }
     }
 
-    private fun unlock(envelope: JSONObject) {
+    private fun unlock(envelope: JSONObject, origin: DialogOrigin?) {
         val form = newForm()
         val password = passwordField(form, "备份密码")
         val status = note("").apply { visibility = View.GONE }.also(form::addView)
@@ -159,7 +168,7 @@ class DataTransferController(
         var cancelled = false
         lateinit var dialog: Dialog
         dialog = GlassDialog.show(activity, "打开备份", message = "请输入导出此备份时设置的备份密码。",
-            content = form, positive = "继续", dismissOnPositive = false, dismissOnOutside = false,
+            content = form, origin = origin, positive = "继续", dismissOnPositive = false, dismissOnOutside = false,
             dismissOnBack = false, onNegative = { cancelled = true },
             onPositive = positive@{
                 if (busy) return@positive
@@ -173,7 +182,7 @@ class DataTransferController(
                         if (cancelled || !dialog.isShowing) return@deliver
                         result.fold({ payload ->
                             password.text.clear()
-                            closeThen(dialog) { preview(payload) }
+                            closeThen(dialog) { preview(payload, origin) }
                         }, { failure ->
                             busy = false; password.isEnabled = true; findText(dialog.window!!.decorView, "继续")?.isEnabled = true
                             status(status, failure.message ?: "无法打开此备份", true)
@@ -183,14 +192,14 @@ class DataTransferController(
             })
     }
 
-    private fun decodeAndPreview(envelope: JSONObject) {
+    private fun decodeAndPreview(envelope: JSONObject, origin: DialogOrigin?) {
         io.execute {
             val result = runCatching { BackupCodec.decode(envelope).also(repository::validate) }
-            deliver { result.fold(::preview, { error("备份格式不完整或版本不受支持，未导入数据") }) }
+            deliver { result.fold({ preview(it, origin) }, { error("备份格式不完整或版本不受支持，未导入数据", origin) }) }
         }
     }
 
-    private fun preview(payload: JSONObject) {
+    private fun preview(payload: JSONObject, origin: DialogOrigin?) {
         val form = newForm()
         val created = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
             .format(Instant.parse(payload.getString("createdAt")))
@@ -203,7 +212,7 @@ class DataTransferController(
         var busy = false
         lateinit var dialog: Dialog
         dialog = GlassDialog.show(activity, "导入数据", message = "所选类别会替换本地同类内容，未选类别保持不变。",
-            content = form, positive = "导入", dismissOnPositive = false, dismissOnOutside = false, dismissOnBack = false,
+            content = form, origin = origin, positive = "导入", dismissOnPositive = false, dismissOnOutside = false, dismissOnBack = false,
             scrollFromStart = true,
             onPositive = positive@{
                 if (busy) return@positive
@@ -270,15 +279,14 @@ class DataTransferController(
     private fun pendingFile(): File? = pendingExport?.takeIf { it.matches(Regex("[a-f0-9-]+\\.wyubak")) }
         ?.let { File(File(activity.cacheDir, "backups"), it) }
     private fun closeThen(dialog: Dialog, action: () -> Unit) {
-        GlassDialog.dismiss(dialog)
-        activity.window.decorView.postDelayed({ if (alive()) action() }, 220L)
+        GlassDialog.dismissThen(dialog) { if (alive()) action() }
     }
     private fun deliver(onDropped: () -> Unit = {}, action: () -> Unit) {
         activity.runOnUiThread { if (alive()) action() else onDropped() }
     }
     private fun alive() = !activity.isFinishing && !activity.isDestroyed
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
-    private fun error(message: String) {
-        GlassDialog.show(activity, "数据备份", message = message, positive = "知道了", negative = null)
+    private fun error(message: String, origin: DialogOrigin? = DialogOrigin.current) {
+        GlassDialog.show(activity, "数据备份", message = message, origin = origin, positive = "知道了", negative = null)
     }
 }

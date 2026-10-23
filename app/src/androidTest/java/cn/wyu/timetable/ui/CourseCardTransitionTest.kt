@@ -276,6 +276,54 @@ class CourseCardTransitionTest {
         }
     }
 
+    @Test fun emptyCellEditorAndLongPressedWeekdayReturnToTheirOwnCanvasRegions() {
+        val cell = grid.emptyCellBounds(2, 3)!!
+        main {
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                MotionEvent.obtain(now, now, action, cell.centerX(), cell.centerY(), 0).also {
+                    grid.onTouchEvent(it); it.recycle()
+                }
+            }
+        }
+        await { dialogs().isNotEmpty() }
+        val editor = observe(DialogOrigin(grid) { grid.emptyCellBounds(2, 3) })
+        await { resting(editor.panel) }
+        main {
+            assertNotNull(text(editor.dialog.window!!.decorView, "新增课程"))
+            assertPath(editor.openFrames, editor.origin, settled(editor.panel))
+            editor.closing = true
+            text(editor.dialog.window!!.decorView, "取消")!!.performClick()
+        }
+        await { !editor.dialog.isShowing }
+        main { assertPath(editor.closeFrames, editor.origin, settled(editor.panel)) }
+
+        @Suppress("UNCHECKED_CAST")
+        val header = (field(page, "weekdayHeaders") as Array<TimetableGridView>)[1]
+        val bounds = header.headerDayBounds(2)!!
+        val host = field(page, "weekdayHost") as View
+        val now = SystemClock.uptimeMillis()
+        fun touch(action: Int) = main {
+            MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.centerX(), bounds.centerY(), 0).also {
+                host.dispatchTouchEvent(it); it.recycle()
+            }
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        val picker = try {
+            await { dialogs().isNotEmpty() }
+            observe(DialogOrigin(header) { header.headerDayBounds(2) })
+        } finally { touch(MotionEvent.ACTION_CANCEL) }
+        await { resting(picker.panel) }
+        main {
+            assertNotNull(text(picker.dialog.window!!.decorView, "与哪一天调换课表"))
+            assertPath(picker.openFrames, picker.origin, settled(picker.panel))
+            picker.closing = true
+            text(picker.dialog.window!!.decorView, "取消")!!.performClick()
+        }
+        await { !picker.dialog.isShowing }
+        main { assertPath(picker.closeFrames, picker.origin, settled(picker.panel)) }
+    }
+
     private class Trace(val dialog: Dialog, val panel: View, val origin: RectF) {
         var closing = false
         val openFrames = mutableListOf<RectF>()
@@ -296,11 +344,15 @@ class CourseCardTransitionTest {
             }
         }
         await { dialogs().isNotEmpty() }
+        return observe(DialogOrigin(grid) { grid.courseCardBounds(course) })
+    }
+
+    private fun observe(source: DialogOrigin): Trace {
         lateinit var trace: Trace
         main {
             val dialog = dialogs().last()
             val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
-            val origin = DialogOrigin(grid) { grid.courseCardBounds(course) }.boundsIn(panel.parent as View)!!
+            val origin = source.boundsIn(panel.parent as View)!!
             trace = Trace(dialog, panel, origin)
             panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {

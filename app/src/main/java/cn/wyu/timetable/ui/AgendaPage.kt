@@ -130,7 +130,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         includeFontPadding = false
         isSoundEffectsEnabled = false
         contentDescription = "课程与考试倒计时"
-        if (BuildConfig.DEBUG) setOnLongClickListener { showCountdownDebugDialog(); true }
+        if (BuildConfig.DEBUG) setOnDialogLongClickListener { showCountdownDebugDialog(); true }
     }
     private val fabHolder = FrameLayout(context).apply {
         visibility = GONE
@@ -174,7 +174,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
         addView(weekTitle)
         addView(dateTitle)
-        setOnClickListener {
+        setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showDatePicker()
         }
@@ -364,7 +364,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed)
             }
         })
-        addButton.setOnClickListener {
+        addButton.setOnDialogClickListener {
             addButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showAgendaEditor()
         }
@@ -429,11 +429,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val color = resource?.let { theme.color(it, toneFraction, toneFromNight, toneNight) } ?: colors.getValue(label)
         return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(resource, colors.getValue(label)) }
     }
-    private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null) {
+    private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null,
+        origin: DialogOrigin? = DialogOrigin.current) {
         val activity = context as? Activity ?: return
         if (agendaEditor?.isShowing == true) return
         try {
-            agendaEditor = AgendaEditDialog.show(activity, day, existing) {
+            agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) {
                 refresh()
                 onDataChanged?.invoke()
             }
@@ -444,10 +445,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun editAgenda(event: AgendaEvent) {
+        val origin = DialogOrigin.current
         val id = event.manualId ?: return
         executor.execute {
             val task = AppCore.agendaTasks.find(id) ?: return@execute
-            post { if (isAttachedToWindow) showAgendaEditor(task) }
+            post { if (isAttachedToWindow) showAgendaEditor(task, origin) }
         }
     }
     private fun showDatePicker() {
@@ -719,7 +721,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         contentDescription = "编辑日程"
                         AnchoredTouch.install(this)
                         setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
-                        setOnClickListener {
+                        setOnDialogClickListener {
                             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                             editAgenda(event)
                         }

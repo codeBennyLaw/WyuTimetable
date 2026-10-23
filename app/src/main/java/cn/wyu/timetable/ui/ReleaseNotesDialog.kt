@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {
     fun show(activity: Activity, first: ReleaseUpdates.NotesPage, io: Executor,
+        origin: DialogOrigin? = DialogOrigin.current,
         loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog {
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,8 +82,8 @@ internal object ReleaseNotesDialog {
                     textSize = 12f
                     setTextColor(activity.getColor(R.color.on_surface_muted))
                 })
-                row.setOnClickListener {
-                    if (details?.isShowing == true) return@setOnClickListener
+                row.setOnDialogClickListener {
+                    if (details?.isShowing == true) return@setOnDialogClickListener
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     details = GlassDialog.show(activity, "${release.version} 更新日志",
                         message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
@@ -126,9 +127,9 @@ internal object ReleaseNotesDialog {
                 }
             }
         }
-        retry.setOnClickListener { loadRemaining() }
+        retry.setOnDialogClickListener { loadRemaining() }
         append(first)
-        dialog = GlassDialog.show(activity, "更新日志", content = content, positive = "关闭", negative = null,
+        dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, positive = "关闭", negative = null,
             fixedHeight = true, onDismissed = { closed.set(true); details?.dismiss() })
         loadRemaining()
         return dialog

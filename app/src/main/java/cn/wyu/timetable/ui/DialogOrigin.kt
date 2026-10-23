@@ -12,19 +12,36 @@ import androidx.dynamicanimation.animation.SpringForce
 import java.lang.ref.WeakReference
 
 /** 在打开和关闭时分别读取来源位置，兼容滚动、分页位移和窗口边距。 */
-class DialogOrigin(view: View, private val localBounds: () -> RectF?) {
+class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) {
+    companion object {
+        /** 只在当前操作的调用栈内传递；异步入口需要显式保存，避免串到后来的操作。 */
+        internal var current: DialogOrigin? = null
+            private set
+
+        internal fun <T> withOrigin(origin: DialogOrigin?, action: () -> T): T {
+            val previous = current
+            current = origin
+            return try { action() } finally { current = previous }
+        }
+    }
     private val source = WeakReference(view)
 
     internal fun boundsIn(parent: View): RectF? {
         val view = source.get() ?: return null
         if (!view.isAttachedToWindow || !view.isShown || !parent.isAttachedToWindow) return null
         val visible = Rect()
-        if (!view.getLocalVisibleRect(visible)) return null
-        val bounds = localBounds()?.let(::RectF) ?: return null
-        if (!bounds.intersect(RectF(visible)) || bounds.width() < 1f || bounds.height() < 1f) return null
+        // 不使用带有控件自身 scrollX/Y 的局部内容坐标，单行文字滚动也不改变入口外框。
+        if (!view.getGlobalVisibleRect(visible)) return null
+        val visibleOnScreen = RectF(visible)
+        val rootToScreen = Matrix()
+        screenMatrix(view.rootView, rootToScreen)
+        rootToScreen.mapRect(visibleOnScreen)
+        val bounds = if (localBounds == null) RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+            else localBounds.invoke()?.let(::RectF) ?: return null
         val toScreen = Matrix()
         screenMatrix(view, toScreen)
         toScreen.mapRect(bounds)
+        if (!bounds.intersect(visibleOnScreen) || bounds.width() < 1f || bounds.height() < 1f) return null
         val parentToScreen = Matrix()
         screenMatrix(parent, parentToScreen)
         val toParent = Matrix()
@@ -206,4 +223,13 @@ internal class DialogOriginMotion(
         onComplete = null
         backStart = Float.NaN
     }
+}
+
+/** 点击、键盘和无障碍激活共用实际控件的位置，不接管原生触摸分发。 */
+internal fun View.setOnDialogClickListener(action: (View) -> Unit) {
+    setOnClickListener { clicked -> DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) } }
+}
+
+internal fun View.setOnDialogLongClickListener(action: (View) -> Boolean) {
+    setOnLongClickListener { clicked -> DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) } }
 }
