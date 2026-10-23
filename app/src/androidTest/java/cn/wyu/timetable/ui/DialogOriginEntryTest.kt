@@ -156,14 +156,16 @@ class DialogOriginEntryTest {
         val trigger = described(field(activity, "settingsPage") as View, "更新日志")!!
         reveal(trigger)
         lateinit var directory: Dialog
+        lateinit var directoryTrace: Trace
         main {
             DialogOrigin.withOrigin(DialogOrigin(trigger)) {
                 directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(listOf(
                     ReleaseUpdates.ReleaseNote("v9.0.0", "## 更新内容\n\n- 示例更新。", 1, java.time.Instant.now())
                 ), null), Executor { it.run() })
             }
+            // 同一次主线程操作内记录，避免在第一帧之后才挂载观察者。
+            directoryTrace = traceOnMain(directory, DialogOrigin(trigger))
         }
-        val directoryTrace = trace(directory, DialogOrigin(trigger))
         assertOpening(directoryTrace)
         val row = described(directoryTrace.root, "查看 v9.0.0 更新日志")!!
         close(openFrom(row, "v9.0.0 更新日志"), "关闭")

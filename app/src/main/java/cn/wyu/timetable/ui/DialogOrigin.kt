@@ -74,7 +74,7 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
 /** 只改变面板的渲染变换，不在每帧重新测量正文或玻璃。 */
 internal class DialogOriginMotion(
     private val panel: View,
-    private val content: View,
+    private val content: DialogFrostedColumn,
     private val origin: DialogOrigin,
     private val onProgress: (Float) -> Unit = {}
 ) {
@@ -206,10 +206,8 @@ internal class DialogOriginMotion(
         panel.translationY = bounds.top - panel.top + panel.pivotY * (panel.scaleY - 1f)
         // 玻璃可改变宽高比，文字始终等比缩放，避免狭窄卡片展开时字形被拉长。
         val scale = minOf(panel.scaleX, panel.scaleY)
-        content.scaleX = scale / panel.scaleX
-        content.scaleY = scale / panel.scaleY
+        content.setContentMotion(scale / panel.scaleX, scale / panel.scaleY, smooth((fraction - .1f) / .75f))
         panel.alpha = smooth(fraction / .12f)
-        content.alpha = smooth((fraction - .1f) / .75f)
         onProgress(fraction)
     }
 
@@ -218,8 +216,8 @@ internal class DialogOriginMotion(
     private fun reset() {
         panel.scaleX = 1f; panel.scaleY = 1f
         panel.translationX = 0f; panel.translationY = 0f
-        panel.alpha = 1f; content.alpha = 1f
-        content.scaleX = 1f; content.scaleY = 1f
+        panel.alpha = 1f
+        content.setContentMotion(1f, 1f, 1f)
         progress = 1f; velocity = 0f
         onProgress(1f)
     }

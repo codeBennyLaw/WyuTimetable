@@ -205,8 +205,12 @@ class CourseCardTransitionTest {
             motion.beginBack()
             motion.updateBack(.5f)
             assertTrue("手势事件内直接缩小", trace.panel.scaleX < .9f)
-            assertEquals("文字保持等比", trace.panel.scaleX * content.scaleX,
-                trace.panel.scaleY * content.scaleY, .0001f)
+            val title = descendants(content).filterIsInstance<TextView>().first()
+            assertEquals("文字保持等比", trace.panel.scaleX * title.scaleX,
+                trace.panel.scaleY * title.scaleY, .0001f)
+            assertEquals("材料层保持完整宽度", 1f, content.scaleX, 0f)
+            assertEquals("材料层保持完整高度", 1f, content.scaleY, 0f)
+            assertEquals("材料层不随文字淡出", 1f, content.alpha, 0f)
             val beforeCancel = trace.panel.scaleX
             motion.cancelBack()
             assertEquals("取消手势不跳帧", beforeCancel, trace.panel.scaleX, .0001f)
