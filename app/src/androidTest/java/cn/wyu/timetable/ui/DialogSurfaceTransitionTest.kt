@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.drawable.ColorDrawable
 import android.graphics.RectF
 import android.os.Bundle
 import android.os.Handler
@@ -252,6 +253,79 @@ class DialogSurfaceTransitionTest {
         main { assertFalse(child.isShowing) }
     }
 
+    @Test fun scrollingParentsKeepBothChromeBandsAcrossRepeatedChildTransitions() {
+        lateinit var parent: Dialog
+        main {
+            val body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                repeat(35) { addView(TextView(activity).apply { text = "滚动正文 $it"; textSize = 18f }) }
+            }
+            parent = GlassDialog.show(activity, "父层遮罩", content = body, negative = null, positive = "关闭", origin = DialogOrigin(card))
+            opened += parent
+        }
+        await { resting(panel(parent)) }
+        main { column(parent).setBackgroundColor(Color.rgb(210, 30, 30)) }
+        repeat(6) { iteration ->
+            instrumentation.sendStatus(2, Bundle().apply { putInt("nestedChromeIteration", iteration) })
+            main {
+                val scroll = descendants(parent.window!!.decorView).filterIsInstance<ScrollView>().single()
+                scroll.scrollTo(0, if (iteration % 2 == 0) dp(200) else 0)
+            }
+            val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
+            lateinit var child: Dialog
+            main {
+                child = GlassDialog.show(activity, "第二层", message = "测试子层", positive = "关闭", negative = null, origin = DialogOrigin(button))
+                opened += child
+            }
+            await { resting(panel(child)) }
+            main { GlassDialog.dismiss(child) }
+            await { !child.isShowing }
+            val frame = windowFrame(parent)
+            val bounds = RectF()
+            main {
+                val p = panel(parent)
+                val location = IntArray(2); p.getLocationInWindow(location)
+                bounds.set(location[0].toFloat(), location[1].toFloat(), (location[0] + p.width).toFloat(), (location[1] + p.height).toFloat())
+            }
+            val x = (bounds.left + bounds.width() * .8f).toInt()
+            val top = frame.getPixel(x, (bounds.top + dp(7)).toInt())
+            val bottom = frame.getPixel(x, (bounds.bottom - dp(7)).toInt())
+            frame.recycle()
+            assertTrue("第 $iteration 次子层关闭后顶部遮罩丢失 ${Integer.toHexString(top)}", Color.green(top) > 65)
+            assertTrue("第 $iteration 次子层关闭后底部遮罩丢失 ${Integer.toHexString(bottom)}", Color.green(bottom) > 65)
+        }
+    }
+
+    @Test fun childSamplingDoesNotRedrawOrConsumeTheParentsLiveWindow() {
+        val parent = show(DialogOrigin(card))
+        var parentDraws = 0
+        var parentTraversals = 0
+        val observer = ViewTreeObserver.OnDrawListener { parentTraversals++ }
+        main {
+            // Decor 的背景只应在其自己的窗口绘制周期被绘制。
+            parent.window!!.decorView.background = object : ColorDrawable(Color.TRANSPARENT) {
+                override fun draw(canvas: Canvas) { parentDraws++; super.draw(canvas) }
+            }
+            parent.window!!.decorView.viewTreeObserver.addOnDrawListener(observer)
+        }
+        val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
+        val child = show(DialogOrigin(button))
+        Thread.sleep(150)
+        var beforeDraws = 0
+        var beforeTraversals = 0
+        main { beforeDraws = parentDraws; beforeTraversals = parentTraversals }
+        repeat(8) {
+            main { panel(child).invalidate() }
+            Thread.sleep(35)
+        }
+        main {
+            parent.window!!.decorView.viewTreeObserver.removeOnDrawListener(observer)
+            assertEquals("子层不能为采样重新绘制父窗口", parentTraversals - beforeTraversals, parentDraws - beforeDraws)
+            GlassDialog.dismiss(child)
+        }
+        await { !child.isShowing }
+    }
+
     private fun assertMaterialDuringReturn(dialog: Dialog, source: View, label: String) {
         val column = column(dialog)
         val surface = panel(dialog)
@@ -338,6 +412,11 @@ class DialogSurfaceTransitionTest {
             var done = false; main { done = condition() }; if (done) return
             Thread.sleep(12)
         }
-        fail("等待过渡帧超时")
+        var state = ""
+        main { state = opened.joinToString { dialog ->
+            val p = panel(dialog)
+            "showing=${dialog.isShowing}, attached=${p.isAttachedToWindow}, size=${p.width}x${p.height}, alpha=${p.alpha}, scale=${p.scaleX}/${p.scaleY}"
+        } }
+        fail("等待过渡帧超时: $state")
     }
 }
