@@ -181,7 +181,11 @@ class DialogFrostTest {
                 column.isFocusableInTouchMode = true
                 column.requestFocus()
             }
-            Thread.sleep(400)
+            awaitSettled {
+                val surface = column.parent as View
+                surface.alpha == 1f && surface.scaleX == 1f && surface.scaleY == 1f &&
+                    surface.translationX == 0f && surface.translationY == 0f
+            }
             listOf(true, false).forEach { topEdge ->
                 val field = if (topEdge) fields.first() else fields.last()
                 val fieldBounds = Rect()

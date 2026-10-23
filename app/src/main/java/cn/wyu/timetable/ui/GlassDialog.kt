@@ -234,6 +234,7 @@ object GlassDialog {
         }
 
         val originMotion = origin?.let { DialogOriginMotion(glass, column, it, backdrop::follow) }
+        var panelAnimator: ValueAnimator? = null
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }
@@ -247,7 +248,10 @@ object GlassDialog {
             if (!returned) {
                 backdrop.animateTo(0f, 190L)
                 originMotion?.cancel()
-                dismissAnimated(dialog, glass)
+                panelAnimator?.cancel()
+                panelAnimator = animatePanel(glass, 0f, glass.scaleX * .96f, glass.scaleY * .96f, 190L) {
+                    dialog.dismiss()
+                }
             }
         }
         fun closeDialog() {
@@ -258,7 +262,8 @@ object GlassDialog {
         dialog.requestClose = ::closeDialog
         dialog.cancelMotion = {
             originMotion?.cancel()
-            glass.animate().cancel()
+            panelAnimator?.cancel()
+            panelAnimator = null
             backdrop.cancel()
         }
 
@@ -335,7 +340,6 @@ object GlassDialog {
                 covered = value
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
                 column.importantForAccessibility = if (value) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else accessibility
-                backdrop.setCovered(value)
             }
         }
         outer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -357,11 +361,11 @@ object GlassDialog {
             controller.isAppearanceLightStatusBars = !night
             controller.isAppearanceLightNavigationBars = !night
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(if (previous != null) 0.32f else 0f)
+            setDimAmount(if (previous != null) backdrop.dimAmount else 0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-    // 首层从零过渡；叠层在挂载前保留模糊，避免背景短暂恢复清晰。
+    // 各层保留相同模糊，不能让最上层窗口以零半径覆盖父层模糊。
                 addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                attributes = attributes.apply { setBlurBehindRadius(if (previous != null) Glass.dp(context, 28) else 0) }
+                attributes = attributes.apply { setBlurBehindRadius(if (previous != null) backdrop.blurRadius else 0) }
                 setBackgroundBlurRadius(0)
             }
         }
@@ -376,12 +380,13 @@ object GlassDialog {
                     column.alpha = 1f
                     glass.scaleX = .93f
                     glass.scaleY = .93f
-                    glass.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300L)
-                        .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)).start()
+                    panelAnimator = animatePanel(glass, 1f, 1f, 1f, 300L)
                 }
             }
         }
-        Glass.bindToScene(glass)
+        // 子层采样实际父窗口，避免收回按钮时折射成原始页面上的透明洞。
+        val parentScene = dialog.parent?.window?.decorView as? ViewGroup
+        if (parentScene != null) Glass.bind(glass, parentScene) else Glass.bindToScene(glass)
         dialog.show()
         layers.add(dialog)
         openDialogs.add(java.lang.ref.WeakReference(dialog))
@@ -432,15 +437,18 @@ object GlassDialog {
     }
 
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
-    private class BackdropTransition(private val dialog: ManagedDialog, private val maxBlurRadius: Int,
+    private class BackdropTransition(private val dialog: ManagedDialog, maxBlurRadius: Int,
         inherited: Boolean) {
+        // 所有叠层保留相同暗度和模糊；合成器可能只采用最上层窗口的值。
+        // 不在不同窗口之间撤销/迁移遮罩，避免窗口合成先后顺序造成空白帧。
+        val dimAmount = .32f
+        val blurRadius = maxBlurRadius
         private val entranceFloor = if (inherited) 1f else 0f
         private var fraction = entranceFloor
         private var entering = true
-        private var covered = false
         private var animator: ValueAnimator? = null
-        private var lastBlurRadius = if (inherited) maxBlurRadius else 0
-        private var lastDim = if (inherited) .32f else 0f
+        private var lastBlurRadius = if (inherited) blurRadius else 0
+        private var lastDim = if (inherited) dimAmount else 0f
 
         fun follow(value: Float) {
             animator?.cancel()
@@ -470,17 +478,11 @@ object GlassDialog {
 
         fun beginExit() { entering = false }
 
-        fun setCovered(value: Boolean) {
-            covered = value
-            apply(fraction)
-        }
-
         fun cancel() { animator?.cancel(); animator = null }
 
         private fun apply(value: Float) {
             fraction = value
             val effective = when {
-                covered -> 0f
                 dialog.parent?.isShowing == true -> 1f
                 entering -> maxOf(entranceFloor, value)
                 else -> value
@@ -488,14 +490,14 @@ object GlassDialog {
             dialog.window?.apply {
                 val params = attributes
                 var changed = false
-                val dim = (0.32f * effective * 255f).toInt() / 255f
+                val dim = (dimAmount * effective * 255f).toInt() / 255f
                 if (dim != lastDim) {
                     lastDim = dim
                     params.dimAmount = dim
                     changed = true
                 }
                 if (Build.VERSION.SDK_INT >= 31) {
-                    val radius = (maxBlurRadius * effective).toInt()
+                    val radius = (blurRadius * effective).toInt()
                     if (radius != lastBlurRadius) {
                         params.setBlurBehindRadius(radius)
                         lastBlurRadius = radius
@@ -508,13 +510,33 @@ object GlassDialog {
         }
     }
 
-/** 淡出面板后关闭，避免突兀消失。 */
-    private fun dismissAnimated(dialog: Dialog, panel: View) {
-        if (!dialog.isShowing) return
-        panel.animate().alpha(0f).scaleX(panel.scaleX * 0.96f).scaleY(panel.scaleY * 0.96f)
-            .setDuration(190L)
-            .withEndAction { runCatching { dialog.dismiss() } }
-            .start()
+    /** 显式提交每帧属性，避免跨窗口采样输入框时普通入场停留在半透明状态。 */
+    private fun animatePanel(panel: View, alpha: Float, scaleX: Float, scaleY: Float,
+        duration: Long, onEnd: () -> Unit = {}): ValueAnimator? {
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            panel.alpha = alpha; panel.scaleX = scaleX; panel.scaleY = scaleY
+            onEnd()
+            return null
+        }
+        val fromAlpha = panel.alpha
+        val fromX = panel.scaleX
+        val fromY = panel.scaleY
+        return ValueAnimator.ofFloat(0f, 1f).apply {
+            this.duration = duration
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                val progress = it.animatedValue as Float
+                panel.alpha = fromAlpha + (alpha - fromAlpha) * progress
+                panel.scaleX = fromX + (scaleX - fromX) * progress
+                panel.scaleY = fromY + (scaleY - fromY) * progress
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: android.animation.Animator) { if (!cancelled) onEnd() }
+            })
+            start()
+        }
     }
 
 /** 以玻璃行显示单选列表。 */

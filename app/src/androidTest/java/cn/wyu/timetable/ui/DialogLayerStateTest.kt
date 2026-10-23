@@ -63,15 +63,20 @@ class DialogLayerStateTest {
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
     }
 
-    @Test fun onlyTopLayerDimsAndAcceptsInputAndClosingRestoresTheParent() {
+    @Test fun backdropRemainsWithItsWindowWhileOnlyTheTopLayerAcceptsInput() {
         var unexpected = 0
         val root = show("第一层", positive = { unexpected++ })
         val child = show("第二层")
         val grandchild = show("第三层")
         main {
-            assertEquals(0f, root.window!!.attributes.dimAmount, .001f)
-            assertEquals(0f, child.window!!.attributes.dimAmount, .001f)
+            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
+            assertEquals(.32f, child.window!!.attributes.dimAmount, .005f)
             assertEquals(.32f, grandchild.window!!.attributes.dimAmount, .005f)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                assertTrue(root.window!!.attributes.blurBehindRadius > 0)
+                assertEquals(root.window!!.attributes.blurBehindRadius, child.window!!.attributes.blurBehindRadius)
+                assertEquals(root.window!!.attributes.blurBehindRadius, grandchild.window!!.attributes.blurBehindRadius)
+            }
             text(root, "下一步")!!.performClick()
             assertEquals("下层不能被再次激活", 0, unexpected)
             assertFalse(GlassDialog.canInteract(text(root, "下一步")!!))
@@ -80,7 +85,7 @@ class DialogLayerStateTest {
         close(grandchild)
         main {
             assertEquals(.32f, child.window!!.attributes.dimAmount, .005f)
-            assertEquals(0f, root.window!!.attributes.dimAmount, .001f)
+            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
             assertTrue(GlassDialog.canInteract(text(child, "关闭")!!))
         }
         close(child)
@@ -305,6 +310,14 @@ class DialogLayerStateTest {
             if (ready) return
             Thread.sleep(12)
         }
-        fail("等待弹窗层级状态超时")
+        var state = ""
+        main {
+            state = dialogs().joinToString { dialog ->
+                val view = panel(dialog)
+                "${column(dialog).getChildAt(1)?.javaClass?.simpleName}: ${view.width}x${view.height}, " +
+                    "alpha=${view.alpha}, scale=${view.scaleX}/${view.scaleY}, attached=${view.isAttachedToWindow}"
+            }
+        }
+        fail("等待弹窗层级状态超时：$state")
     }
 }
