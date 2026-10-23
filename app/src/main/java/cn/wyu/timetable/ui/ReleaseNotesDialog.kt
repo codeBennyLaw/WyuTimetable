@@ -87,8 +87,9 @@ internal object ReleaseNotesDialog {
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     details = GlassDialog.show(activity, "${release.version} 更新日志",
                         message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
-                        content = ReleaseMarkdown.create(activity, release.notes), positive = "关闭", negative = null,
-                        scrollFromStart = true)
+                        content = ReleaseMarkdown.create(activity, release.notes).apply {
+                            minimumWidth = content.minimumWidth
+                        }, positive = "关闭", negative = null, fixedHeight = true)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
