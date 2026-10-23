@@ -46,6 +46,86 @@ class DialogSurfaceTransitionTest {
     private val saved = mutableMapOf<String, String>()
     private val opened = mutableListOf<Dialog>()
 
+    @Test fun childBackdropClearsProgressivelyWithoutClearingThePagesBackdrop() {
+        fun stripes() = object : View(activity) {
+            val paint = Paint()
+            override fun onDraw(canvas: Canvas) {
+                val cell = dp(4)
+                for (x in 0..width / cell) {
+                    paint.color = if (x % 2 == 0) Color.WHITE else Color.BLACK
+                    canvas.drawRect((x * cell).toFloat(), 0f, ((x + 1) * cell).toFloat(), height.toFloat(), paint)
+                }
+            }
+        }
+        lateinit var parent: Dialog
+        main {
+            scene.addView(stripes(), 0, FrameLayout.LayoutParams(-1, -1))
+            parent = GlassDialog.show(activity, "父层", content = stripes().apply { minimumHeight = dp(450); minimumWidth = dp(320) },
+                negative = null, positive = "关闭", origin = DialogOrigin(card), scrollContent = false)
+            opened += parent
+        }
+        await { resting(panel(parent)) }
+        Thread.sleep(100)
+        fun spread(frame: Bitmap, x: Int, y: Int): Int {
+            val colors = (0..dp(20)).map { Color.red(frame.getPixel(x + it, y)) }
+            return colors.max() - colors.min()
+        }
+        val referenceFrame = screenshot()
+        val pageBaseline = spread(referenceFrame, dp(2), dp(180))
+        referenceFrame.recycle()
+        assertTrue("页面基准已模糊：$pageBaseline", pageBaseline < 60)
+        val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
+        val child = show(DialogOrigin(button))
+        val location = IntArray(2)
+        main { panel(parent).getLocationOnScreen(location) }
+        lateinit var lease: DialogBackdrop
+        main { lease = DialogBackdropProbe.lease(activity, child) }
+        val spreads = mutableListOf<Int>()
+        for (progress in listOf(1f, .5f, .12f, 0f)) {
+            main { lease.follow(progress) }
+            Thread.sleep(160)
+            val frame = screenshot()
+            val page = spread(frame, dp(2), dp(180))
+            val background = spread(frame, location[0]+dp(30), location[1]+dp(95))
+            spreads += background
+            instrumentation.sendStatus(2, Bundle().apply { putString("backdrop-$progress", "page=$page parent=$background") })
+            frame.recycle()
+            assertTrue("子层收回时页面仍保留父层模糊：$pageBaseline -> $page", page <= pageBaseline + 5)
+        }
+        assertTrue("关闭开始时父窗口确实被模糊：$spreads", spreads.first() < 35)
+        assertTrue("离场中间帧逐渐变清晰：$spreads", spreads[2] > spreads[1] + 20)
+        assertTrue("窗口尚未移除时背景已恢复清晰：$spreads", spreads.last() > 200)
+        main { assertTrue(child.isShowing); child.dismiss() }
+    }
+
+    @Test fun actualChildAndRootDismissalsFadeTheirOwnBackdropBeforeRemoval() {
+        val parent = show(DialogOrigin(card))
+        val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
+        val child = show(DialogOrigin(button))
+        val sequence = mutableListOf(child, parent)
+        for (index in 0..2) {
+            if (index == 2) {
+                main { sequence += GlassDialog.show(activity, "无可见来源", message = "普通退场", positive = "关闭", negative = null, origin = null).also(opened::add) }
+                await { resting(panel(sequence.last())) }
+            }
+            val dialog = sequence[index]
+            val target = if (dialog === child) panel(parent).parent as View else activity.window.decorView
+            val values = mutableListOf<Float>()
+            val listener = ViewTreeObserver.OnPreDrawListener {
+                if (dialog.isShowing) values += DialogBackdropProbe.alpha(activity, dialog)
+                true
+            }
+            main { target.viewTreeObserver.addOnPreDrawListener(listener); GlassDialog.dismiss(dialog) }
+            await { !dialog.isShowing }
+            main {
+                target.viewTreeObserver.removeOnPreDrawListener(listener)
+                assertTrue("收回过程中背景逐渐变亮：$values", values.any { it > .02f && it < .28f })
+                assertTrue("移除窗口之前遮罩已经接近透明：$values", values.last() < .03f)
+                if (dialog === child) assertTrue("父层页面遮罩继续保留", DialogBackdropProbe.alpha(activity, parent) > .3f)
+            }
+        }
+    }
+
     @Before fun setUp() {
         main {
             for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
@@ -196,13 +276,13 @@ class DialogSurfaceTransitionTest {
                 positive = "关闭", origin = DialogOrigin(descendants(parent.window!!.decorView)
                     .filterIsInstance<TextView>().single { it.text == "关闭" }))
             opened += child
-            assertTrue("父层背景不在子窗口挂载时被撤掉", parent.window!!.attributes.dimAmount > .25f)
+            assertTrue("父层背景不在子窗口挂载时被撤掉", DialogBackdropProbe.alpha(activity, parent) > .25f)
         }
         await { resting(panel(child)) }
         main {
-            assertTrue("父层模糊在叠层期间保留", parent.window!!.attributes.blurBehindRadius > 0)
+            assertTrue("父层模糊在叠层期间保留", DialogBackdropProbe.radius(activity, parent) > 0)
             GlassDialog.dismiss(child)
-            assertTrue("退出第一帧父层仍保留遮罩", parent.window!!.attributes.dimAmount > .25f)
+            assertTrue("退出第一帧父层仍保留遮罩", DialogBackdropProbe.alpha(activity, parent) > .25f)
         }
         val deadline = SystemClock.uptimeMillis() + 8_000L
         while (child.isShowing && SystemClock.uptimeMillis() < deadline) {
@@ -213,11 +293,10 @@ class DialogSurfaceTransitionTest {
                 Color.blue(actual) <= Color.blue(reference) + 5)
             Thread.sleep(12)
         }
-        main { assertFalse("子层应完成收回", child.isShowing); assertTrue(parent.window!!.attributes.dimAmount > .25f) }
+        main { assertFalse("子层应完成收回", child.isShowing); assertTrue(DialogBackdropProbe.alpha(activity, parent) > .25f) }
     }
 
     @Test fun nestedWindowsKeepTheActualBackgroundBlur() {
-        org.junit.Assume.assumeTrue(activity.windowManager.isCrossWindowBlurEnabled)
         main {
             scene.addView(object : View(activity) {
                 private val paint = Paint()

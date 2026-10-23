@@ -69,13 +69,13 @@ class DialogLayerStateTest {
         val child = show("第二层")
         val grandchild = show("第三层")
         main {
-            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
-            assertEquals(.32f, child.window!!.attributes.dimAmount, .005f)
-            assertEquals(.32f, grandchild.window!!.attributes.dimAmount, .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, root), .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, child), .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, grandchild), .005f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-                assertTrue(root.window!!.attributes.blurBehindRadius > 0)
-                assertEquals(root.window!!.attributes.blurBehindRadius, child.window!!.attributes.blurBehindRadius)
-                assertEquals(root.window!!.attributes.blurBehindRadius, grandchild.window!!.attributes.blurBehindRadius)
+                assertTrue(DialogBackdropProbe.radius(activity, root) > 0)
+                assertEquals(DialogBackdropProbe.radius(activity, root), DialogBackdropProbe.radius(activity, child))
+                assertEquals(DialogBackdropProbe.radius(activity, root), DialogBackdropProbe.radius(activity, grandchild))
             }
             text(root, "下一步")!!.performClick()
             assertEquals("下层不能被再次激活", 0, unexpected)
@@ -84,13 +84,13 @@ class DialogLayerStateTest {
         }
         close(grandchild)
         main {
-            assertEquals(.32f, child.window!!.attributes.dimAmount, .005f)
-            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, child), .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, root), .005f)
             assertTrue(GlassDialog.canInteract(text(child, "关闭")!!))
         }
         close(child)
         main {
-            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
+            assertEquals(.32f, DialogBackdropProbe.alpha(activity, root), .005f)
             assertTrue(GlassDialog.canInteract(text(root, "下一步")!!))
             text(root, "下一步")!!.performClick()
             assertEquals(1, unexpected)
@@ -103,14 +103,14 @@ class DialogLayerStateTest {
         main {
             parent = GlassDialog.show(activity, "刚打开的父层", message = "正文", negative = null, positive = "关闭")
             child = GlassDialog.show(activity, "立即打开的子层", message = "正文", negative = null, positive = "关闭")
-            assertEquals("父层首帧之前也建立暗色遮罩", .32f, parent.window!!.attributes.dimAmount, .005f)
+            assertEquals("父层首帧之前也建立暗色遮罩", .32f, DialogBackdropProbe.alpha(activity, parent), .005f)
             if (android.os.Build.VERSION.SDK_INT >= 31)
-                assertTrue("父层首帧之前也建立模糊", parent.window!!.attributes.blurBehindRadius > 0)
+                assertTrue("父层首帧之前也建立模糊", DialogBackdropProbe.radius(activity, parent) > 0)
             child.dismiss()
-            assertEquals("立即关闭子层后保留遮罩", .32f, parent.window!!.attributes.dimAmount, .005f)
+            assertEquals("立即关闭子层后保留遮罩", .32f, DialogBackdropProbe.alpha(activity, parent), .005f)
         }
         await { resting(panel(parent)) }
-        main { assertEquals(.32f, parent.window!!.attributes.dimAmount, .005f) }
+        main { assertEquals(.32f, DialogBackdropProbe.alpha(activity, parent), .005f) }
     }
 
     @Test fun closingAParentWaitsForItsChildAndLeavesNoOrphanWindow() {
@@ -160,8 +160,8 @@ class DialogLayerStateTest {
         await { resting(panel(old)) }
         main { text(old, "下一步")!!.performClick() }
         await { !old.isShowing && replacement?.isShowing == true && resting(panel(replacement!!)) }
-        main { assertEquals(.32f, replacement!!.window!!.attributes.dimAmount, .005f); GlassDialog.dismiss(replacement!!) }
-        await { replacement!!.window!!.attributes.dimAmount < .30f }
+        main { assertEquals(.32f, DialogBackdropProbe.alpha(activity, replacement!!), .005f); GlassDialog.dismiss(replacement!!) }
+        await { DialogBackdropProbe.alpha(activity, replacement!!) < .30f }
         await { !replacement!!.isShowing }
     }
 

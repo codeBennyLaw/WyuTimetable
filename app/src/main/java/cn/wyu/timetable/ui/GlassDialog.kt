@@ -39,6 +39,7 @@ object GlassDialog {
         var requestClose: () -> Unit = { dismiss() }
         var cover: (Boolean) -> Unit = {}
         var cancelMotion: () -> Unit = {}
+        var releaseBackdrop: () -> Unit = {}
         var scene: DialogPanelLayout? = null
         private val completions = mutableListOf<() -> Unit>()
 
@@ -66,6 +67,7 @@ object GlassDialog {
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            releaseBackdrop()
             scene = null
             layers.remove(this)
             openDialogs.removeAll { it.get() == null || it.get() === this }
@@ -147,7 +149,9 @@ object GlassDialog {
         val sourceLayer = layers.lastOrNull { it.window?.decorView?.windowToken === origin?.windowToken() }
             ?: previous
         dialog.parent = generateSequence(sourceLayer) { it.parent }.firstOrNull { !it.closing && !it.finished }
-        val backdrop = BackdropTransition(dialog, Glass.dp(context, 28), previous != null)
+        val backdrop = BackdropTransition(dialog,
+            dialog.parent?.scene ?: activity.window.decorView, previous != null && dialog.parent == null)
+        dialog.releaseBackdrop = backdrop::release
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -364,12 +368,11 @@ object GlassDialog {
             val night = GlassMaterial.controlNightFraction(context) >= .5f
             controller.isAppearanceLightStatusBars = !night
             controller.isAppearanceLightNavigationBars = !night
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(if (previous != null) backdrop.dimAmount else 0f)
+            // 背景由对应下层 View 单独控制，避免最上层窗口的系统模糊覆盖祖先层。
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            setDimAmount(0f)
             if (android.os.Build.VERSION.SDK_INT >= 31) {
-    // 各层保留相同模糊，不能让最上层窗口以零半径覆盖父层模糊。
-                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                attributes = attributes.apply { setBlurBehindRadius(if (previous != null) backdrop.blurRadius else 0) }
+                attributes = attributes.apply { setBlurBehindRadius(0) }
                 setBackgroundBlurRadius(0)
             }
         }
@@ -441,18 +444,15 @@ object GlassDialog {
     }
 
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
-    private class BackdropTransition(private val dialog: ManagedDialog, maxBlurRadius: Int,
+    private class BackdropTransition(private val dialog: ManagedDialog, target: View,
         inherited: Boolean) {
-        // 所有叠层保留相同暗度和模糊；合成器可能只采用最上层窗口的值。
-        // 不在不同窗口之间撤销/迁移遮罩，避免窗口合成先后顺序造成空白帧。
-        val dimAmount = .32f
-        val blurRadius = maxBlurRadius
+        private val effect = DialogBackdrop.acquire(target)
         private var entranceFloor = if (inherited) 1f else 0f
         private var fraction = entranceFloor
         private var entering = true
+        private var covered = false
         private var animator: ValueAnimator? = null
-        private var lastBlurRadius = if (inherited) blurRadius else 0
-        private var lastDim = if (inherited) dimAmount else 0f
+        init { effect.follow(entranceFloor) }
 
         fun follow(value: Float) {
             animator?.cancel()
@@ -469,6 +469,7 @@ object GlassDialog {
             }
             animator = ValueAnimator.ofFloat(fraction, target).apply {
                 this.duration = duration
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
                 addUpdateListener { animation ->
                     if (!dialog.isShowing) {
                         animation.cancel()
@@ -486,38 +487,18 @@ object GlassDialog {
             // 子层可能在父层首次绘制或入场完成前出现。此时父层必须先拥有
             // 完整遮罩，不能在子层退出后暴露尚未建立遮罩的父窗口。
             if (covered) entranceFloor = 1f
+            this.covered = covered
             if (dialog.isShowing) apply(fraction)
         }
 
         fun cancel() { animator?.cancel(); animator = null }
 
+        fun release() { cancel(); effect.release() }
+
         private fun apply(value: Float) {
             fraction = value
-            val effective = when {
-                dialog.parent?.isShowing == true -> 1f
-                entering -> maxOf(entranceFloor, value)
-                else -> value
-            }
-            dialog.window?.apply {
-                val params = attributes
-                var changed = false
-                val dim = (dimAmount * effective * 255f).toInt() / 255f
-                if (dim != lastDim) {
-                    lastDim = dim
-                    params.dimAmount = dim
-                    changed = true
-                }
-                if (Build.VERSION.SDK_INT >= 31) {
-                    val radius = (blurRadius * effective).toInt()
-                    if (radius != lastBlurRadius) {
-                        params.setBlurBehindRadius(radius)
-                        lastBlurRadius = radius
-                        changed = true
-                    }
-                }
-                // 暗度和模糊同帧只向窗口管理器提交一次。
-                if (changed) attributes = params
-            }
+            effect.follow(if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value)
+            if (value >= 1f) entering = false
         }
     }
 
