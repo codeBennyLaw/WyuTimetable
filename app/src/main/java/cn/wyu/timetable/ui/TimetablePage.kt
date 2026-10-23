@@ -823,7 +823,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun showDialog(dialog: Dialog) {
         openDialog = dialog
-        dialog.setOnDismissListener { if (openDialog === dialog) openDialog = null }
+        GlassDialog.onDismissed(dialog) { if (openDialog === dialog) openDialog = null }
     }
 
     /** 将按钮放到底栏同一行并对齐中心。 */

@@ -1,0 +1,310 @@
+package cn.wyu.timetable.ui
+
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.lang.ref.WeakReference
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
+@RunWith(AndroidJUnit4::class)
+class DialogLayerStateTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private val saved = mutableMapOf<String, String>()
+    private var originalScene: ViewGroup? = null
+    private lateinit var scene: FrameLayout
+    private var captures = 0
+
+    @Before fun setUp() {
+        main {
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate"))
+                AppCore.prefs.putString(key, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            AppCore.prefs.themeMode = "light"
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main {
+            originalScene = Glass.scene()
+            scene = object : FrameLayout(activity) {
+                override fun draw(canvas: Canvas) { captures++; super.draw(canvas) }
+            }.apply { setBackgroundColor(Color.rgb(70, 110, 140)) }
+            activity.addContentView(scene, ViewGroup.LayoutParams(-1, -1))
+            Glass.setScene(scene)
+        }
+        await { scene.width > 0 }
+    }
+
+    @After fun tearDown() = main {
+        dialogs().asReversed().forEach(Dialog::dismiss)
+        originalScene?.let(Glass::setScene)
+        activity.finish()
+        saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+    }
+
+    @Test fun onlyTopLayerDimsAndAcceptsInputAndClosingRestoresTheParent() {
+        var unexpected = 0
+        val root = show("第一层", positive = { unexpected++ })
+        val child = show("第二层")
+        val grandchild = show("第三层")
+        main {
+            assertEquals(0f, root.window!!.attributes.dimAmount, .001f)
+            assertEquals(0f, child.window!!.attributes.dimAmount, .001f)
+            assertEquals(.32f, grandchild.window!!.attributes.dimAmount, .005f)
+            text(root, "下一步")!!.performClick()
+            assertEquals("下层不能被再次激活", 0, unexpected)
+            assertFalse(GlassDialog.canInteract(text(root, "下一步")!!))
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, column(root).importantForAccessibility)
+        }
+        close(grandchild)
+        main {
+            assertEquals(.32f, child.window!!.attributes.dimAmount, .005f)
+            assertEquals(0f, root.window!!.attributes.dimAmount, .001f)
+            assertTrue(GlassDialog.canInteract(text(child, "关闭")!!))
+        }
+        close(child)
+        main {
+            assertEquals(.32f, root.window!!.attributes.dimAmount, .005f)
+            assertTrue(GlassDialog.canInteract(text(root, "下一步")!!))
+            text(root, "下一步")!!.performClick()
+            assertEquals(1, unexpected)
+        }
+    }
+
+    @Test fun closingAParentWaitsForItsChildAndLeavesNoOrphanWindow() {
+        val events = mutableListOf<String>()
+        lateinit var parent: Dialog
+        lateinit var child: Dialog
+        main {
+            parent = GlassDialog.show(activity, "父层", message = "正文", negative = null, positive = "关闭",
+                onDismissed = { events += "parent" })
+            child = GlassDialog.show(activity, "子层", message = "正文", negative = null, positive = "关闭",
+                onDismissed = { events += "child" })
+        }
+        await { resting(panel(child)) && resting(panel(parent)) }
+        main {
+            GlassDialog.dismiss(parent)
+            assertTrue(parent.isShowing)
+            assertTrue(child.isShowing)
+            assertTrue(resting(panel(parent)))
+        }
+        await { !child.isShowing && !parent.isShowing && events.size == 2 }
+        main { assertEquals(listOf("child", "parent"), events); assertTrue(dialogs().isEmpty()) }
+    }
+
+    @Test fun externalDismissListenerCannotReplaceCleanupAndRawDismissClosesDescendants() {
+        var original = 0
+        var external = 0
+        lateinit var parent: Dialog
+        main {
+            parent = GlassDialog.show(activity, "关闭回调", message = "正文", onDismissed = { original++ })
+            parent.setOnDismissListener { external++ }
+        }
+        val child = show("随父层关闭")
+        main { parent.dismiss(); parent.dismiss() }
+        await { !child.isShowing && original == 1 && external == 1 }
+        main { assertTrue(dialogs().isEmpty()); assertEquals(1, original) }
+    }
+
+    @Test fun replacementFromAClosingActionOutlivesTheOldDialogAndFadesItsOwnBackdrop() {
+        lateinit var old: Dialog
+        var replacement: Dialog? = null
+        main {
+            old = GlassDialog.show(activity, "旧窗口", message = "正文", negative = null,
+                positive = "下一步", onPositive = {
+                    replacement = GlassDialog.show(activity, "新窗口", message = "正文", positive = "关闭", negative = null)
+                })
+        }
+        await { resting(panel(old)) }
+        main { text(old, "下一步")!!.performClick() }
+        await { !old.isShowing && replacement?.isShowing == true && resting(panel(replacement!!)) }
+        main { assertEquals(.32f, replacement!!.window!!.attributes.dimAmount, .005f); GlassDialog.dismiss(replacement!!) }
+        await { replacement!!.window!!.attributes.dimAmount < .30f }
+        await { !replacement!!.isShowing }
+    }
+
+    @Test fun coveredDialogDoesNotRecaptureThePageAndResumesWhenItReturns() {
+        val parent = show("采样父层")
+        val child = show("采样子层")
+        Thread.sleep(120)
+        var before = 0
+        main { before = captures }
+        repeat(5) { main { panel(parent).invalidate() }; Thread.sleep(30) }
+        var whileCovered = 0
+        main { whileCovered = captures - before }
+        instrumentation.sendStatus(2, Bundle().apply { putInt("coveredSourceCapturesFor5Frames", whileCovered) })
+        if (!baseline()) assertEquals("被覆盖层重绘不再重复采样页面", 0, whileCovered)
+        close(child)
+        main { before = captures; panel(parent).invalidate() }
+        await { captures > before }
+    }
+
+    @Test fun growingBodyReusesTheShaderAndKeepsActionsInsideTheFinalPanel() {
+        lateinit var body: LinearLayout
+        lateinit var dialog: Dialog
+        main {
+            body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(activity).apply { text = "初始内容"; textSize = 15f })
+            }
+            dialog = GlassDialog.show(activity, "内容变化", content = body, positive = "关闭", negative = null)
+        }
+        await { resting(panel(dialog)) && field(panel(dialog), "glass") != null }
+        val internalGlass = field(panel(dialog), "glass")!!
+        val shader = field(internalGlass, "impl")
+        val initialHeight = panel(dialog).height
+        main {
+            repeat(40) { body.addView(TextView(activity).apply { text = "增加内容 $it"; textSize = 16f }) }
+        }
+        await { body.height > panel(dialog).height && panel(dialog).height > initialHeight && field(panel(dialog), "glass") != null }
+        main {
+            val reused = internalGlass === field(panel(dialog), "glass") && shader === field(field(panel(dialog), "glass")!!, "impl")
+            instrumentation.sendStatus(2, Bundle().apply { putBoolean("rendererReusedAfterBodyGrowth", reused) })
+            if (!baseline()) assertTrue("尺寸变化不重建玻璃和着色器", reused)
+            val action = text(dialog, "关闭")!!
+            val local = android.graphics.Rect()
+            action.getDrawingRect(local)
+            (panel(dialog) as ViewGroup).offsetDescendantRectToMyCoords(action, local)
+            assertTrue(local.bottom <= panel(dialog).height)
+            assertEquals(body.width, body.measuredWidth)
+        }
+    }
+
+    @Test fun nestedPickerKeepsTheParentsTextSelectionAndFocusAfterClosing() {
+        lateinit var input: EditText
+        lateinit var parent: Dialog
+        main {
+            input = EditText(activity).apply { setText("保留正在编辑的文字"); setSingleLine(); Widgets.styleField(this) }
+            parent = GlassDialog.show(activity, "编辑中", content = input)
+        }
+        await { resting(panel(parent)) }
+        main { input.requestFocus(); input.setSelection(2, 5) }
+        val child = show("选择器")
+        close(child)
+        main {
+            assertTrue(parent.isShowing)
+            assertEquals("保留正在编辑的文字", input.text.toString())
+            assertEquals(2, input.selectionStart)
+            assertEquals(5, input.selectionEnd)
+            assertTrue(input.hasFocus())
+            assertTrue(GlassDialog.canInteract(input))
+        }
+    }
+
+    @Test fun openingMeasuresTheBodyWithoutPostedRemeasureLoops() {
+        var measures = 0
+        val specs = mutableListOf<String>()
+        lateinit var body: LinearLayout
+        lateinit var dialog: Dialog
+        main {
+            body = object : LinearLayout(activity) {
+                override fun onMeasure(w: Int, h: Int) {
+                    measures++
+                    specs += "${MeasureSpec.toString(w)}/${MeasureSpec.toString(h)}"
+                    super.onMeasure(w, h)
+                }
+            }.apply {
+                orientation = LinearLayout.VERTICAL
+                repeat(32) { addView(TextView(activity).apply { text = "正文行 $it"; textSize = 15f }) }
+            }
+            dialog = GlassDialog.show(activity, "测量开销", content = body, positive = "关闭", negative = null)
+        }
+        await { resting(panel(dialog)) }
+        Thread.sleep(160)
+        main {
+            instrumentation.sendStatus(2, Bundle().apply { putInt("bodyMeasuresAtOpening", measures); putString("bodyMeasureSpecs", specs.joinToString(";")) })
+            if (!baseline()) assertTrue("正文测量不能超过改动前的基线：$measures", measures <= 6)
+        }
+    }
+
+    @Test fun replacingAListWithADatePickerDoesNotDismissTheReplacementAsAChild() {
+        lateinit var menu: Dialog
+        var picker: Dialog? = null
+        main {
+            menu = GlassDialog.showList(activity, "已有调课", listOf("更换调课日期", "取消调课")) {
+                picker = GlassDialog.show(activity, "选择新日期", content = CalendarDatePicker(activity, LocalDate.of(2042, 3, 3)),
+                    scrollContent = false, maxHeightRatio = .92f, positive = "确定")
+            }
+        }
+        await { resting(panel(menu)) }
+        main { text(menu, "更换调课日期")!!.performClick() }
+        await { !menu.isShowing && picker?.isShowing == true && resting(panel(picker!!)) }
+        main { assertEquals(1, dialogs().size); assertNotNull(text(picker!!, "选择新日期")) }
+        close(picker!!)
+    }
+
+    @Test fun automaticPromptsWaitUntilTheUserFinishesTheOpenForm() {
+        var shown = 0
+        val parent = show("正在编辑")
+        main {
+            val enqueue = MainActivity::class.java.getDeclaredMethod("enqueueStartupPrompt", Int::class.javaPrimitiveType, Function0::class.java)
+                .apply { isAccessible = true }
+            enqueue.invoke(activity, 100, {
+                shown++
+                GlassDialog.show(activity, "后台检查结果", message = "等用户关闭表单后再出现", positive = "知道了", negative = null)
+            })
+            assertEquals(0, shown)
+            assertEquals(1, dialogs().size)
+        }
+        close(parent)
+        await { shown == 1 && dialogs().size == 1 }
+        main { assertNotNull(text(dialogs().single(), "后台检查结果")) }
+    }
+
+    private fun baseline() = InstrumentationRegistry.getArguments().getString("recordBaseline") == "true"
+
+    private fun show(title: String, positive: (() -> Unit)? = null): Dialog {
+        lateinit var dialog: Dialog
+        main {
+            dialog = GlassDialog.show(activity, title, message = "弹窗正文", negative = null,
+                positive = if (positive == null) "关闭" else "下一步", onPositive = positive,
+                dismissOnPositive = positive == null)
+        }
+        await { resting(panel(dialog)) }
+        return dialog
+    }
+    private fun close(dialog: Dialog) { main { GlassDialog.dismiss(dialog) }; await { !dialog.isShowing } }
+    private fun column(dialog: Dialog) = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+    private fun panel(dialog: Dialog) = column(dialog).parent as View
+    private fun resting(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f
+    private fun text(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
+    private fun dialogs(): List<Dialog> {
+        @Suppress("UNCHECKED_CAST") val refs = field(GlassDialog, "openDialogs") as List<WeakReference<Dialog>>
+        return refs.mapNotNull { it.get()?.takeIf(Dialog::isShowing) }
+    }
+    private fun field(instance: Any, name: String): Any? = instance.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(instance)
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun await(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 8_000L
+        while (SystemClock.uptimeMillis() < until) {
+            var ready = false
+            main { ready = condition() }
+            if (ready) return
+            Thread.sleep(12)
+        }
+        fail("等待弹窗层级状态超时")
+    }
+}

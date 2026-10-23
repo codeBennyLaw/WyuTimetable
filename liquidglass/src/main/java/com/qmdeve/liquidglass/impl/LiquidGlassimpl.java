@@ -63,6 +63,8 @@ public final class LiquidGlassimpl implements Impl {
     private final Matrix screenToHost = new Matrix();
     private final Matrix sourceToHost = new Matrix();
     private final RuntimeShader liquidShader;
+    private static volatile String shaderSource;
+    private boolean disposed;
     private float lastCornerRadius, lastEccentricFactor, lastRefractionHeight, lastRefractionAmount,
             lastContrast, lastWhitePoint, lastChromaMultiplier, lastSigma,
             lastChromaticAberration, lastDepthEffect, lastBlurLevel,
@@ -108,7 +110,6 @@ public final class LiquidGlassimpl implements Impl {
         lastTintAlpha = Float.NaN;
         lastSurfaceAlpha = Float.NaN;
 
-        host.post(this::applyRenderEffect);
     }
 
     /**
@@ -131,12 +132,13 @@ public final class LiquidGlassimpl implements Impl {
     @Override
     public void onSizeChanged(int w, int h) {
         applyNodePosition();
-        record();
-        applyRenderEffect();
+        // Capture only after layout and entrance transforms have settled for this frame.
+        needsUpdate = true;
     }
 
     @Override
     public void onPreDraw() {
+        if (disposed) return;
         int wanted = margin();
         if (wanted != margin) {
             margin = wanted;
@@ -302,11 +304,20 @@ public final class LiquidGlassimpl implements Impl {
 
     @Override
     public void dispose() {
+        if (disposed) return;
+        disposed = true;
+        node.setRenderEffect(null);
+        node.discardDisplayList();
         ACTIVE.decrementAndGet();
     }
 
     private RuntimeShader loadAgsl(Resources resources, int resourceId) {
-        String shaderCode = loadRaw(resources, resourceId);
+        // Source text is immutable; each surface still owns independent shader uniforms.
+        String shaderCode = shaderSource;
+        if (shaderCode == null) synchronized (LiquidGlassimpl.class) {
+            shaderCode = shaderSource;
+            if (shaderCode == null) shaderSource = shaderCode = loadRaw(resources, resourceId);
+        }
         return new RuntimeShader(shaderCode);
     }
 

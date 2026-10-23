@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private data class StartupPrompt(val priority: Int, val order: Long, val show: () -> android.app.Dialog)
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
     private var startupPromptActive = false
+    private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
@@ -247,9 +248,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun drainStartupPrompts() {
         if (startupPromptActive || startupPrompts.isEmpty() || isFinishing || isDestroyed) return
+        if (GlassDialog.hasOpenDialogs(this)) {
+            if (!startupPromptWaiting) {
+                startupPromptWaiting = true
+                GlassDialog.whenIdle(this) { startupPromptWaiting = false; drainStartupPrompts() }
+            }
+            return
+        }
         startupPromptActive = true
         val dialog = startupPrompts.remove().show()
-        dialog.setOnDismissListener {
+        GlassDialog.onDismissed(dialog) {
             startupPromptActive = false
             drainStartupPrompts()
         }
@@ -490,11 +498,10 @@ class MainActivity : AppCompatActivity() {
             dataChanged()
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
-                if (!isFinishing && !isDestroyed) GlassDialog.show(
-                    this, "该学期有课程冲突", origin = origin,
-                    message = "点击课程卡片右下角可切换。",
-                    positive = "知道了", negative = null
-                )
+                if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
+                    GlassDialog.show(this, "该学期有课程冲突", origin = origin,
+                        message = "点击课程卡片右下角可切换。", positive = "知道了", negative = null)
+                }
             }
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
@@ -504,11 +511,10 @@ class MainActivity : AppCompatActivity() {
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed) GlassDialog.show(
-                        this, "有 ${conflicts.size} 个学期存在课程冲突", origin = origin,
-                        message = conflicts.joinToString("\n") { labels[it] ?: it },
-                        positive = "知道了", negative = null
-                    )
+                    if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
+                        GlassDialog.show(this, "有 ${conflicts.size} 个学期存在课程冲突", origin = origin,
+                            message = conflicts.joinToString("\n") { labels[it] ?: it }, positive = "知道了", negative = null)
+                    }
                 }
             }
         }
@@ -662,6 +668,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()
         super.onDestroy()
     }
