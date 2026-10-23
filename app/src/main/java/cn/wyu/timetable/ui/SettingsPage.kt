@@ -53,6 +53,17 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     var onFontSizeChanged: (() -> Unit)? = null
     var onExportData: (() -> Unit)? = null
     var onImportData: (() -> Unit)? = null
+    @Volatile private var syncDialogOrigin: DialogOrigin? = null
+
+    internal fun takeSyncDialogOrigin(): DialogOrigin? = syncDialogOrigin.also { syncDialogOrigin = null }
+
+    private fun startSync(origin: DialogOrigin?, action: () -> Boolean): Boolean {
+        val previous = syncDialogOrigin
+        syncDialogOrigin = origin
+        if (action()) return true
+        syncDialogOrigin = previous
+        return false
+    }
     private val themePalette = ThemePalette(context)
     private val cards = mutableListOf<LinearLayout>()
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
@@ -94,7 +105,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         isClickable = true
         isFocusable = true
         contentDescription = "检查更新"
-        setOnClickListener { checkUpdates() }
+        setOnDialogClickListener { checkUpdates() }
     }
     private val releaseNotesButton = TextView(context).apply {
         text = "更新日志"
@@ -104,7 +115,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         isClickable = true
         isFocusable = true
         contentDescription = "更新日志"
-        setOnClickListener { showReleaseNotes() }
+        setOnDialogClickListener { showReleaseNotes() }
     }
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
@@ -198,6 +209,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     init {
         background = null
         foreground = null
+        isFocusableInTouchMode = true
+        descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         addView(column)
         card("登录教务系统") { card ->
             card.addView(loginHint)
@@ -235,8 +248,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             card.addView(heading)
             card.addView(semesterStatus)
             card.addView(semesterBox)
-            refreshAllButton.setOnClickListener {
-                if (AppCore.syncEngine.isRunning) return@setOnClickListener
+            refreshAllButton.setOnDialogClickListener {
+                if (AppCore.syncEngine.isRunning) return@setOnDialogClickListener
+                val origin = DialogOrigin.current
                 refreshAllButton.isEnabled = false
                 showSemesterStatus("正在扫描可用学期…")
                 io.execute {
@@ -250,8 +264,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                             ?: emptyList()
                         if (result.isFailure) {
                             showSemesterStatus("扫描学期失败：${result.exceptionOrNull()?.message ?: "请检查登录状态"}")
-                        } else if (AppCore.syncEngine.syncAllSemesters(semesters,
-                                replaceLocal = true, refreshExams = true)) {
+                        } else if (startSync(origin) { AppCore.syncEngine.syncAllSemesters(semesters,
+                                replaceLocal = true, refreshExams = true) }) {
                             showSemesterStatus("已发现 ${semesters.size} 个学期，准备覆盖刷新…")
                         } else {
                             showSemesterStatus("没有可刷新的学期")
@@ -329,7 +343,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
                 .forEachIndexed { index, (label, action) ->
-                    actions.addView(Button(context).apply { text = label; setOnClickListener { action() } },
+                    actions.addView(Button(context).apply { text = label; setOnDialogClickListener {
+                        // 登录框即使已滚出屏幕也可能保留焦点。打开新窗口前把焦点
+                        // 交给页面，避免窗口/输入法切换重新定位到旧输入框。
+                        this@SettingsPage.requestFocus()
+                        action()
+                    } },
                         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                             if (index > 0) marginStart = Glass.dp(context, 8)
                         })
@@ -350,7 +369,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
         })
         addFooter()
-        loginButton.setOnClickListener { startLogin() }
+        loginButton.setOnDialogClickListener { startLogin() }
         logoutButton.setOnClickListener {
             AppCore.session.logout()
             pendingCaptcha = null
@@ -477,6 +496,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 captchaRow.visibility = View.GONE
             }
             override fun onRunningChanged(running: Boolean) {
+                if (!running) syncDialogOrigin = null
                 updateSyncControls()
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
@@ -658,6 +678,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     /** 只有点击页脚才检查。 */
     private fun checkUpdates() {
+        val origin = DialogOrigin.current
         if (UpdatePrompt.showDownloading(context as android.app.Activity)) return
         if (!checkingUpdate.compareAndSet(false, true)) return
         if (BuildConfig.DEBUG) {
@@ -681,7 +702,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 }, negative = "模拟无更新", onNegative = { selected = ReleaseUpdates.Check.Current },
                 onDismissed = {
                     checkingUpdate.set(false)
-                    if (!isFinishingContext()) selected?.let(::showUpdateResult)
+                    if (!isFinishingContext()) selected?.let { showUpdateResult(it, origin) }
                 })
             return
         }
@@ -694,20 +715,21 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 checkUpdatesButton.text = "检查更新"
                 checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
-                showUpdateResult(result)
+                showUpdateResult(result, origin)
             }
         }
     }
 
-    private fun showUpdateResult(result: ReleaseUpdates.Check) {
+    private fun showUpdateResult(result: ReleaseUpdates.Check, origin: DialogOrigin?) {
         when (result) {
-            is ReleaseUpdates.Check.Available -> showUpdate(result.update)
+            is ReleaseUpdates.Check.Available -> showUpdate(result.update, origin)
             ReleaseUpdates.Check.Current -> toast("当前已是最新版本")
             ReleaseUpdates.Check.Failed -> toast("暂时无法检查更新，请稍后重试")
         }
     }
 
     private fun showReleaseNotes() {
+        val origin = DialogOrigin.current
         if (!loadingReleaseNotes.compareAndSet(false, true)) return
         releaseNotesButton.text = "加载中…"
         releaseNotesButton.isEnabled = false
@@ -723,13 +745,13 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                     toast(if (releases == null) "暂时无法获取更新日志" else "暂无更新日志")
                     return@post
                 }
-                ReleaseNotesDialog.show(context as android.app.Activity, releases, releaseIo)
+                ReleaseNotesDialog.show(context as android.app.Activity, releases, releaseIo, origin = origin)
             }
         }
     }
 
-    private fun showUpdate(update: ReleaseUpdates.Update) {
-        UpdatePrompt.show(context as android.app.Activity, update) { downloadUpdate(update) }
+    private fun showUpdate(update: ReleaseUpdates.Update, origin: DialogOrigin?) {
+        UpdatePrompt.show(context as android.app.Activity, update, origin = origin) { downloadUpdate(update) }
     }
 
     fun downloadUpdate(update: ReleaseUpdates.Update) {
@@ -895,7 +917,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         return Button(context).apply {
             text = label
             textSize = 13f
-            setOnClickListener { if (BuildConfig.DEBUG) action() }
+            setOnDialogClickListener { if (BuildConfig.DEBUG) action() }
         }
     }
 
@@ -1014,6 +1036,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     }
 
     private fun startLogin() {
+        val origin = DialogOrigin.current
         val user = username.text.toString().trim()
         val pass = password.text.toString()
         if (user.isEmpty() || pass.isEmpty()) {
@@ -1041,9 +1064,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                         ).first()
                         showSemesterStatus("正在同步当前学期…")
-                        if (!AppCore.syncEngine.syncSemester(
+                        if (!startSync(origin) { AppCore.syncEngine.syncSemester(
                                 current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
-                            )) {
+                            ) }) {
                             showSemesterStatus("同步任务正在进行，请稍后刷新")
                         }
                         onDataChanged?.invoke()
@@ -1136,9 +1159,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 isEnabled = !AppCore.syncEngine.isRunning
                 semesterRefreshButtons += this
                 Widgets.styleButton(this)
-                setOnClickListener {
-                    if (AppCore.syncEngine.syncSemester(info.code, info.label,
-                            replaceLocal = true, refreshExams = true)) {
+                setOnDialogClickListener {
+                    if (startSync(DialogOrigin.current) { AppCore.syncEngine.syncSemester(info.code, info.label,
+                            replaceLocal = true, refreshExams = true) }) {
                         showSemesterStatus("开始同步 ${info.label.ifBlank { info.code }}…")
                         updateSyncControls()
                     }

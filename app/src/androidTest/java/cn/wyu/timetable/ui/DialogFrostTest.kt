@@ -76,6 +76,11 @@ class DialogFrostTest {
                 scroll = views.filterIsInstance<ScrollView>().single()
             }
             Thread.sleep(450)
+            awaitSettled {
+                val panel = column.parent as View
+                panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f &&
+                    panel.translationX == 0f && panel.translationY == 0f
+            }
             val original = column.background
             val base = activity.getColor(R.color.dialog_surface) or (0xFF shl 24)
             val position = IntArray(2)
@@ -84,8 +89,16 @@ class DialogFrostTest {
                 column.setBackgroundColor(base)
                 column.getLocationOnScreen(position)
             }
+            val before = position.clone()
             Thread.sleep(400)
+            main {
+                column.getLocationOnScreen(position)
+                assertArrayEquals("替换为不透明测试底色不应移动面板", before, position)
+            }
             val bitmap = screenshot()
+            File(context.getExternalFilesDir(null), "layers-chrome-$mode-$font-check.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
             main {
                 fun distance(color: Int) = abs(Color.red(color) - Color.red(base)) +
                     abs(Color.green(color) - Color.green(base)) + abs(Color.blue(color) - Color.blue(base))
@@ -107,7 +120,7 @@ class DialogFrostTest {
                         assertTrue("$mode/$font 下遮罩应覆盖右侧留白", distance(b) > 10)
                     }
                     val leftX = position[0] + Glass.dp(activity, 4)
-                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy", a,
+                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy, bounds=${column.width}x${column.height}, position=${position.toList()}, parent=${(column.parent as View).width}x${(column.parent as View).height}", a,
                         bitmap.getPixel(leftX, position[1] + dy))
                     assertEquals("$mode/$font 下遮罩两侧应连续: $dy", b,
                         bitmap.getPixel(leftX, position[1] + column.height - 1 - dy))
@@ -168,7 +181,11 @@ class DialogFrostTest {
                 column.isFocusableInTouchMode = true
                 column.requestFocus()
             }
-            Thread.sleep(400)
+            awaitSettled {
+                val surface = column.parent as View
+                surface.alpha == 1f && surface.scaleX == 1f && surface.scaleY == 1f &&
+                    surface.translationX == 0f && surface.translationY == 0f
+            }
             listOf(true, false).forEach { topEdge ->
                 val field = if (topEdge) fields.first() else fields.last()
                 val fieldBounds = Rect()
@@ -724,6 +741,7 @@ class DialogFrostTest {
         listOf("light", "dark").forEach { mode ->
             lateinit var scroll: ScrollView
             lateinit var save: TextView
+            lateinit var panel: View
             main {
                 AppCore.prefs.themeMode = mode
                 AppCore.prefs.appFontPercent = 150
@@ -735,11 +753,20 @@ class DialogFrostTest {
                 scroll = views.filterIsInstance<ScrollView>().single()
                 save = views.filterIsInstance<TextView>().single { it.text == "保存" }
                 val column = views.filterIsInstance<DialogFrostedColumn>().single()
+                panel = column.parent as View
                 column.isFocusableInTouchMode = true
                 column.requestFocus()
                 scroll.scrollTo(0, 0)
             }
             Thread.sleep(400)
+            // 动作栏的像素坐标应在入场结束后取基准，不能把慢帧中的缩放误判成滚动位移。
+            val settleDeadline = SystemClock.uptimeMillis() + 3000L
+            var settled = false
+            while (!settled && SystemClock.uptimeMillis() < settleDeadline) {
+                main { settled = panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f }
+                if (!settled) Thread.sleep(20L)
+            }
+            assertTrue("等待面板入场完成", settled)
             val position = IntArray(2)
             val actionPosition = IntArray(2)
             var viewportHeight = 0
@@ -913,5 +940,16 @@ class DialogFrostTest {
             instrumentation.uiAutomation.executeShellCommand("screencap -p")
         ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
     }
+    private fun awaitSettled(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 8_000L
+        while (SystemClock.uptimeMillis() < until) {
+            var ready = false
+            main { ready = condition() }
+            if (ready) return
+            Thread.sleep(16)
+        }
+        fail("等待弹窗完成入场超时")
+    }
+
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
 }

@@ -249,7 +249,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPadding(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 12), Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
-        setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
+        setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
     private val pager = WeekPager(context)
     private val fabHolder = FrameLayout(context).apply {
@@ -281,7 +281,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             orientation = LinearLayout.VERTICAL
             background = ContextCompat.getDrawable(context, R.drawable.glass_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
-            setOnClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
+            setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
         }
         titles.addView(weekLine)
         titles.addView(dateLine)
@@ -355,8 +355,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             postDelayed(scrollStop, 120L)
         }
         pager.setOnGridCallbacks(
-            onCourse = { course -> handleCourseTap(course) },
-            onEmpty = { day, period -> handleEmptyTap(day, period) },
+            onCourse = { course, origin -> handleCourseTap(course, origin) },
+            onEmpty = { day, period, origin -> handleEmptyTap(day, period, origin) },
             onConflict = { course -> handleConflictTap(course) }
         )
         // 分页动画完成前刷新数据不能重置位置。
@@ -527,7 +527,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         headerLongPressed = true
                         headerTapDate = null
                         weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        chooseSwapDate(date)
+                        val header = weekdayHeaders[1]
+                        val origin = DialogOrigin(header) {
+                            if (header === weekdayHeaders[1] && headerDates[1][day] == date)
+                                day?.let(header::headerDayBounds) else null
+                        }
+                        DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
                     } }
                     headerLongPress = action
                     weekdayHost.postDelayed(action, ViewConfiguration.getLongPressTimeout().toLong())
@@ -623,8 +628,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     }
                     if (error == null) AppCore.daySwaps.save(base.add(source, target) ?: base)
                     post {
-                        if (error != null) showDialog(GlassDialog.show(context as Activity, "无法调换", message = error,
-                            positive = "确定"))
+                        if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                         else { refresh(); onDataChanged?.invoke() }
                     }
                 }
@@ -759,7 +763,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         return super.dispatchTouchEvent(event)
     }
 
-    private fun handleCourseTap(course: cn.wyu.timetable.Course) {
+    private fun handleCourseTap(course: cn.wyu.timetable.Course, origin: DialogOrigin) {
         if (!claimTap()) return
         val selectedSemester = semester
         val selectedWeek = viewedWeek
@@ -768,7 +772,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             post {
                 if (semester != selectedSemester) return@post
                 showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
-                    displayedDate = WeekMath.parseDate(course.date)) {
+                    displayedDate = WeekMath.parseDate(course.date), origin = origin) {
                     refresh()
                     onDataChanged?.invoke()
                 })
@@ -796,13 +800,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun handleEmptyTap(day: Int, period: Int) {
+    private fun handleEmptyTap(day: Int, period: Int, origin: DialogOrigin) {
         if (!claimTap()) return
         showDialog(
             CourseEditDialog.create(
                 context as Activity, semester, null,
                 presetDay = day, presetPeriod = period, defaultWeek = viewedWeek,
-                displayedDate = headerDates[1][day]?.let(WeekMath::parseDate)
+                displayedDate = headerDates[1][day]?.let(WeekMath::parseDate), origin = origin
             ) {
                 refresh()
                 onDataChanged?.invoke()
@@ -817,7 +821,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun showDialog(dialog: Dialog) {
         openDialog = dialog
-        dialog.setOnDismissListener { if (openDialog === dialog) openDialog = null }
+        GlassDialog.onDismissed(dialog) { if (openDialog === dialog) openDialog = null }
     }
 
     /** 将按钮放到底栏同一行并对齐中心。 */
@@ -996,6 +1000,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun chooseSemester() {
+        val origin = DialogOrigin.current
         refreshExecutor.execute {
             val list = repo.semestersWithData()
             post {
@@ -1008,7 +1013,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 showDialog(
                     GlassDialog.showList(
                         context as Activity, "选择学期",
-                        list.map { it.label.ifBlank { it.code } }
+                        list.map { it.label.ifBlank { it.code } }, origin = origin
                     ) { index ->
                         val info = list[index]
                         selectSemester(info.code)

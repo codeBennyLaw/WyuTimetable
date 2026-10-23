@@ -1,0 +1,120 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.RenderNode
+import android.os.Build
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ScrollView
+import androidx.annotation.RequiresApi
+import com.qmdeve.liquidglass.GlassSource
+
+/** 在正常测量阶段一次确定面板边界，不在挂载后的回调中反复改写正文尺寸。 */
+internal class DialogPanelLayout(
+    context: Context,
+    private val panel: ViewGroup,
+    private val column: ViewGroup,
+    private val body: View?,
+    private val scroll: ScrollView?,
+    private val heightRatio: Float,
+    private val fixedHeight: Boolean,
+    private val scrollFromStart: Boolean,
+    private val acceptsInput: () -> Boolean
+) : FrameLayout(context), GlassSource {
+    private var panelWidth = 0
+    private var widthLimit = 0
+    private var initialBodyHeight: Int? = null
+    private var chromeHeight = 0
+    private var contentHeight = 0
+    private var hasNaturalSize = false
+    private val renderedFrame = if (Build.VERSION.SDK_INT >= 31) DialogFrame() else null
+
+    init {
+        // 初次打开只聚焦容器，不让系统为屏幕下方的密码框自动滚动正文。
+        // 子项仍可通过触摸、键盘或无障碍操作获取焦点。
+        isFocusableInTouchMode = true
+        descendantFocusability = FOCUS_BEFORE_DESCENDANTS
+        addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        requestFocus()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val frame = renderedFrame
+        if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated || frame == null || width <= 0 || height <= 0) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        // 只在父窗口自己的绘制周期更新。子层采样不能重入父层的原生控件、
+        // 滚动拉伸和上下模糊节点，否则会改变父层正在提交的显示列表。
+        frame.record(width, height) { super.dispatchDraw(it) }
+        frame.draw(canvas)
+    }
+
+    override fun drawGlassSource(canvas: Canvas) {
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+            renderedFrame?.draw(canvas)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (Build.VERSION.SDK_INT >= 31) renderedFrame?.release()
+        super.onDetachedFromWindow()
+    }
+
+    @RequiresApi(31)
+    private class DialogFrame {
+        private val node = RenderNode("DialogBackdropSource")
+        fun record(width: Int, height: Int, draw: (Canvas) -> Unit) {
+            node.setPosition(0, 0, width, height)
+            val canvas = node.beginRecording(width, height)
+            try { draw(canvas) } finally { node.endRecording() }
+        }
+        fun draw(canvas: Canvas) { if (node.hasDisplayList()) canvas.drawRenderNode(node) }
+        fun release() = node.discardDisplayList()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        if (acceptsInput()) super.dispatchTouchEvent(event) else true
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val windowWidth = MeasureSpec.getSize(widthMeasureSpec).takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels
+        val windowHeight = MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 }
+            ?: resources.displayMetrics.heightPixels
+        val maxWidth = (windowWidth * .92f).toInt()
+        val maxHeight = (windowHeight * heightRatio).toInt()
+        val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        if (panelWidth == 0 || widthLimit != maxWidth) {
+            widthLimit = maxWidth
+            initialBodyHeight = null
+            hasNaturalSize = false
+            column.measure(MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST), natural)
+            panelWidth = column.measuredWidth.coerceIn(Glass.dp(context, 248).coerceAtMost(maxWidth), maxWidth)
+        }
+        val exactWidth = MeasureSpec.makeMeasureSpec(panelWidth, MeasureSpec.EXACTLY)
+        if (scroll != null) {
+            if (!hasNaturalSize || column.isLayoutRequested || body?.isLayoutRequested == true) {
+                column.measure(exactWidth, natural)
+                chromeHeight = column.measuredHeight - scroll.measuredHeight
+                contentHeight = (body?.measuredHeight ?: 0) + scroll.paddingTop + scroll.paddingBottom
+                hasNaturalSize = true
+            }
+            val available = (maxHeight - chromeHeight).coerceAtLeast(0)
+            val desired = when {
+                scrollFromStart -> minOf(available, initialBodyHeight ?: minOf(available,
+                    (contentHeight - Glass.dp(context, 48)).coerceAtLeast(Glass.dp(context, 96)))
+                    .also { initialBodyHeight = it })
+                fixedHeight -> available
+                else -> minOf(contentHeight, available)
+            }
+            // 当前正在测量，不再通过 setLayoutParams 额外请求下一轮布局。
+            scroll.layoutParams.height = desired
+        }
+        panel.measure(exactWidth, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
+        setMeasuredDimension(resolveSize(windowWidth, widthMeasureSpec), resolveSize(windowHeight, heightMeasureSpec))
+    }
+}

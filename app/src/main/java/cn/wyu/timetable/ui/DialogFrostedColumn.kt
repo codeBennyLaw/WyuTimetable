@@ -34,6 +34,36 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
+    private var contentScaleX = 1f
+    private var contentScaleY = 1f
+    private var contentAlpha = 1f
+
+    /** 底色和上下遮罩始终铺满玻璃，只让正文及控件等比缩放、淡入淡出。 */
+    fun setContentMotion(scaleX: Float, scaleY: Float, alpha: Float) {
+        contentScaleX = scaleX
+        contentScaleY = scaleY
+        contentAlpha = alpha
+        updateContentMotion()
+        invalidate()
+    }
+
+    private fun updateContentMotion() {
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (child.visibility == View.GONE) continue
+            // 共用整列中心作为支点，多个子项仍沿同一套正文坐标收放。
+            child.pivotX = width / 2f - child.left
+            child.pivotY = height / 2f - child.top
+            child.scaleX = contentScaleX
+            child.scaleY = contentScaleY
+            child.alpha = contentAlpha
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateContentMotion()
+    }
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
     // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
     private val liveBodyFrame = object : View(context) {
@@ -42,9 +72,16 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             // 只推进一次惯性位置，清晰正文和模糊延伸始终使用同一帧。
             scroll.computeScroll()
             val save = canvas.save()
-            canvas.translate((scroll.left - scroll.scrollX).toFloat(), (scroll.top - scroll.scrollY).toFloat())
+            canvas.translate(scroll.left.toFloat(), scroll.top.toFloat())
             canvas.concat(scroll.matrix)
-            try { scroll.draw(canvas) } finally { canvas.restoreToCount(save) }
+            // 滚动属于正文局部坐标，必须在控件变换之后应用。
+            canvas.translate(-scroll.scrollX.toFloat(), -scroll.scrollY.toFloat())
+            // draw() 不会应用 View 自身的 alpha，实时正文帧需与普通子项同步淡入。
+            val fade = if (scroll.alpha < 1f) canvas.saveLayerAlpha(null, (scroll.alpha * 255).toInt()) else -1
+            try { scroll.draw(canvas) } finally {
+                if (fade >= 0) canvas.restoreToCount(fade)
+                canvas.restoreToCount(save)
+            }
         }
     }.apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO

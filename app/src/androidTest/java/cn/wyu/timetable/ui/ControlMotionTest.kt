@@ -124,6 +124,27 @@ class ControlMotionTest {
         main { assertEquals(1, confirmed); assertFalse(dialog!!.isShowing) }
     }
 
+    @Test fun dragUpdatesInTheInputEventAndSettlesAfterRelease() {
+        lateinit var button: Button
+        lateinit var pull: GlassMaterial.AnchoredPull
+        main {
+            button = Button(activity).apply { text = "跟手" }
+            attach(button)
+            pull = GlassMaterial.dockPull(button)
+        }
+        Thread.sleep(200)
+        main {
+            pull.press()
+            pull.pull(dp(40f), dp(50f))
+            assertTrue("同一输入事件内即更新位置", button.translationX > dp(.5f))
+            assertTrue(button.translationY > dp(.5f))
+            assertFlat(button)
+            pull.release()
+        }
+        Thread.sleep(1000)
+        main { assertResting(button) }
+    }
+
     @Test fun agendaTimeButtonCanBeHeldAndDraggedBeyondItsLayoutInEveryDirection() {
         lateinit var button: TextView
         main {
@@ -143,6 +164,8 @@ class ControlMotionTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             settings = field(activity, "settingsPage") as SettingsPage
+            // 空白测试设备上折叠后的设置可能完全放得下，先用真实展开项形成滚动范围。
+            (text(settings, "外观")!!.parent as View).performClick()
         }
         Thread.sleep(600L)
         main {
@@ -158,6 +181,7 @@ class ControlMotionTest {
         assertDragVisible(button)
         // 松手后仍能从按钮开始正常滚动，长按捕获不能遗留到下一次手势。
         val before = settings.scrollY
+        main { assertTrue("滚动衔接检查需要实际可滚动内容", settings.canScrollVertically(1)) }
         down(button)
         move(0f, -40f)
         Thread.sleep(40L)
@@ -166,7 +190,9 @@ class ControlMotionTest {
         move(0f, -130f)
         up(0f, -130f)
         Thread.sleep(250L)
-        main { assertTrue("普通滑动仍交给页面", settings.scrollY > before) }
+        main { assertTrue("普通滑动仍交给页面：before=$before after=${settings.scrollY} " +
+            "content=${settings.getChildAt(0).height} viewport=${settings.height} button=${button.isAttachedToWindow}",
+            settings.scrollY > before) }
     }
 
     private fun assertDragVisible(view: View) {
@@ -232,7 +258,7 @@ class ControlMotionTest {
         move(targetDx, -8f)
         Thread.sleep(300L)
         main {
-            assertEquals(75, slider.progress)
+            assertEquals("width=${input.width}, start=$startX,$startY, delta=$targetDx, position=${IntArray(2).also(input::getLocationOnScreen).toList()}", 75, slider.progress)
             assertTrue(bead.scaleY > 1.04f)
             assertFlat(bead)
             assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(2.75f))
