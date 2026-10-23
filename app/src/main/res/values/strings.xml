@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">五邑课表</string>
+    <string name="shortcut_timetable">课表</string>
+    <string name="shortcut_agenda">日程</string>
     <string name="widget_week_name">一周课表</string>
     <string name="widget_upcoming_name">近期日程</string>
     <string name="widget_week_desc">本周课程，按天查看</string>
