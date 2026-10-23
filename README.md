@@ -8,6 +8,7 @@
 
 | 想找的功能 | 代码入口 | 具体做什么 |
 | --- | --- | --- |
+| 桌面图标快捷入口 | [`LauncherShortcutActivity.kt`](app/src/main/java/cn/wyu/timetable/LauncherShortcutActivity.kt)、[`shortcuts.xml`](app/src/main/res/xml/shortcuts.xml) | 长按应用图标，选择“课表”或“日程”进入对应标签页；已打开的主界面复用原任务。 |
 | 启动、课表/设置切换 | [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 初始化本地服务、预读课表；`MainActivity` 负责页面切换，以及课程变化后的组件和提醒刷新。 |
 | 课表页、周次和课程卡片 | [`ui/TimetablePage.kt`](app/src/main/java/cn/wyu/timetable/ui/TimetablePage.kt)、[`ui/WeekPager.kt`](app/src/main/java/cn/wyu/timetable/ui/WeekPager.kt)、[`TimetableGridView.kt`](app/src/main/java/cn/wyu/timetable/TimetableGridView.kt) | 学期/周次展示、左右滑周、回到本周、课表网格和点按课程；表头圆点沿用考试或自建日程首个标签的颜色，同日不同颜色并排显示、相同颜色合并，无标签日程不显示圆点。 |
 | 日程、考试和自建日程 | [`ui/AgendaPage.kt`](app/src/main/java/cn/wyu/timetable/ui/AgendaPage.kt)、[`data/AgendaEvent.kt`](app/src/main/java/cn/wyu/timetable/data/AgendaEvent.kt)、[`data/ManualAgendaRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ManualAgendaRepository.kt)、[`data/ExamRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ExamRepository.kt) | 按日期汇总课程、考试和手动日程；支持左右滑动、日期选择、考试状态标签、日程新增/编辑/删除。时间使用 24 小时制分钟滚轮，切换小时、分钟刻度时提供轻微震动反馈，也能点数字输入；点击标签胶囊进入较紧凑的固定高度选择弹窗，无标签时显示彩色“＋”。勾选与锁定状态平滑过渡，自建标签长按删除。“日程”与其他默认标签互斥，课程属性与考试状态交叉互斥，“线上”可与考试及其状态搭配；“考试”可搭配一种缓考/已缓考/补考状态，选择状态时自动勾选“考试”；取消状态保留“考试”，取消“考试”时一并移除其状态。旧冲突组合需修正才能确认或保存，自建标签不受互斥限制；已被日程使用的标签保留删除保护。 |
