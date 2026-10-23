@@ -55,6 +55,7 @@ import java.lang.ref.WeakReference;
 @SuppressLint("ViewConstructor")
 public class LiquidGlass extends FrameLayout {
     private Impl impl;
+    private boolean samplingEnabled = true;
     private ViewGroup target;
     private ViewTreeObserver sourceObserver;
     private ViewTreeObserver hostObserver;
@@ -77,7 +78,7 @@ public class LiquidGlass extends FrameLayout {
         @Override
         public boolean onPreDraw() {
             LiquidGlass liquidGlass = liquidGlassRef.get();
-            if (liquidGlass != null && liquidGlass.impl != null && liquidGlass.isShown()
+            if (liquidGlass != null && liquidGlass.impl != null && liquidGlass.samplingEnabled && liquidGlass.isShown()
                     && liquidGlass.getWindowVisibility() == VISIBLE) {
                 try {
                     if (sourceFrame && liquidGlass.hostObserver != liquidGlass.sourceObserver) {
@@ -227,8 +228,15 @@ public class LiquidGlass extends FrameLayout {
         super.onDetachedFromWindow();
     }
 
+    public void setSamplingEnabled(boolean enabled) {
+        if (samplingEnabled == enabled) return;
+        samplingEnabled = enabled;
+        if (enabled) { addPreDrawListener(); invalidate(); }
+        else removePreDrawListener();
+    }
+
     private void addPreDrawListener() {
-        if (target == null || !isAttachedToWindow()) return;
+        if (!samplingEnabled || target == null || !isAttachedToWindow()) return;
         ViewTreeObserver source = target.getViewTreeObserver();
         ViewTreeObserver host = getViewTreeObserver();
         if (sourceObserver == source && hostObserver == host) return;

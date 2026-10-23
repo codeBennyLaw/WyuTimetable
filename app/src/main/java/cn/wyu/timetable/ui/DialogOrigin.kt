@@ -26,6 +26,8 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
     }
     private val source = WeakReference(view)
 
+    internal fun windowToken(): android.os.IBinder? = source.get()?.windowToken
+
     internal fun boundsIn(parent: View): RectF? {
         val view = source.get() ?: return null
         if (!view.isAttachedToWindow || !view.isShown || !parent.isAttachedToWindow) return null
@@ -83,6 +85,7 @@ internal class DialogOriginMotion(
     private var progress = 0f
     private var velocity = 0f
     private var ready = false
+    private var exiting = false
     private var onComplete: (() -> Unit)? = null
     private var backStart = Float.NaN
     private var backAt = 0L
@@ -122,6 +125,7 @@ internal class DialogOriginMotion(
         sourceBounds.set(from)
         targetBounds.set(panel.left.toFloat(), panel.top.toFloat(), panel.right.toFloat(), panel.bottom.toFloat())
         ready = true
+        exiting = false
         progress = 0f; velocity = 0f
         frame()
         spring.setStartValue(0f).setStartVelocity(0f)
@@ -154,6 +158,7 @@ internal class DialogOriginMotion(
             spring.setStartValue(progress).setStartVelocity(velocity.coerceIn(-8f, 8f))
         }
         backStart = Float.NaN
+        exiting = true
         onComplete = onEnd
         spring.animateToFinalPosition(0f)
         return true
@@ -189,6 +194,7 @@ internal class DialogOriginMotion(
     }
 
     private fun frame() {
+        if (!exiting) targetBounds.set(panel.left.toFloat(), panel.top.toFloat(), panel.right.toFloat(), panel.bottom.toFloat())
         val fraction = progress.coerceIn(0f, 1f)
         bounds.set(sourceBounds.left + (targetBounds.left - sourceBounds.left) * fraction,
             sourceBounds.top + (targetBounds.top - sourceBounds.top) * fraction,
@@ -227,9 +233,13 @@ internal class DialogOriginMotion(
 
 /** 点击、键盘和无障碍激活共用实际控件的位置，不接管原生触摸分发。 */
 internal fun View.setOnDialogClickListener(action: (View) -> Unit) {
-    setOnClickListener { clicked -> DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) } }
+    setOnClickListener { clicked ->
+        if (GlassDialog.canInteract(clicked)) DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) }
+    }
 }
 
 internal fun View.setOnDialogLongClickListener(action: (View) -> Boolean) {
-    setOnLongClickListener { clicked -> DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) } }
+    setOnLongClickListener { clicked ->
+        GlassDialog.canInteract(clicked) && DialogOrigin.withOrigin(DialogOrigin(clicked)) { action(clicked) }
+    }
 }

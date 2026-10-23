@@ -258,7 +258,7 @@ class ControlMotionTest {
         move(targetDx, -8f)
         Thread.sleep(300L)
         main {
-            assertEquals(75, slider.progress)
+            assertEquals("width=${input.width}, start=$startX,$startY, delta=$targetDx, position=${IntArray(2).also(input::getLocationOnScreen).toList()}", 75, slider.progress)
             assertTrue(bead.scaleY > 1.04f)
             assertFlat(bead)
             assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(2.75f))

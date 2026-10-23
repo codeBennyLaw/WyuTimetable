@@ -76,6 +76,11 @@ class DialogFrostTest {
                 scroll = views.filterIsInstance<ScrollView>().single()
             }
             Thread.sleep(450)
+            awaitSettled {
+                val panel = column.parent as View
+                panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f &&
+                    panel.translationX == 0f && panel.translationY == 0f
+            }
             val original = column.background
             val base = activity.getColor(R.color.dialog_surface) or (0xFF shl 24)
             val position = IntArray(2)
@@ -84,8 +89,16 @@ class DialogFrostTest {
                 column.setBackgroundColor(base)
                 column.getLocationOnScreen(position)
             }
+            val before = position.clone()
             Thread.sleep(400)
+            main {
+                column.getLocationOnScreen(position)
+                assertArrayEquals("替换为不透明测试底色不应移动面板", before, position)
+            }
             val bitmap = screenshot()
+            File(context.getExternalFilesDir(null), "layers-chrome-$mode-$font-check.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
             main {
                 fun distance(color: Int) = abs(Color.red(color) - Color.red(base)) +
                     abs(Color.green(color) - Color.green(base)) + abs(Color.blue(color) - Color.blue(base))
@@ -107,7 +120,7 @@ class DialogFrostTest {
                         assertTrue("$mode/$font 下遮罩应覆盖右侧留白", distance(b) > 10)
                     }
                     val leftX = position[0] + Glass.dp(activity, 4)
-                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy", a,
+                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy, bounds=${column.width}x${column.height}, position=${position.toList()}, parent=${(column.parent as View).width}x${(column.parent as View).height}", a,
                         bitmap.getPixel(leftX, position[1] + dy))
                     assertEquals("$mode/$font 下遮罩两侧应连续: $dy", b,
                         bitmap.getPixel(leftX, position[1] + column.height - 1 - dy))
@@ -923,5 +936,16 @@ class DialogFrostTest {
             instrumentation.uiAutomation.executeShellCommand("screencap -p")
         ).use { requireNotNull(BitmapFactory.decodeStream(it)) }
     }
+    private fun awaitSettled(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 8_000L
+        while (SystemClock.uptimeMillis() < until) {
+            var ready = false
+            main { ready = condition() }
+            if (ready) return
+            Thread.sleep(16)
+        }
+        fail("等待弹窗完成入场超时")
+    }
+
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
 }
