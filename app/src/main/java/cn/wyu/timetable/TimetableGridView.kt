@@ -127,6 +127,20 @@ class TimetableGridView(context: Context) : View(context) {
     /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
     fun courseCardBounds(course: Course): RectF? =
         cardHits.lastOrNull { it.course == course }?.rect?.let(::RectF)
+    fun emptyCellBounds(day: Int, period: Int): RectF? {
+        if (day !in 1..7 || period !in 1..SECTION_COUNT ||
+            courses.any { it.dayOfWeek == day && period in sectionsOf(it) }) return null
+        val left = labelWidth + (day - 1) * dayWidth
+        val top = headerHeight + (period - 1) * rowHeight
+        return RectF(left, top, left + dayWidth, top + rowHeight)
+    }
+
+    fun headerDayBounds(day: Int): RectF? {
+        if (day !in 1..7 || headerHeight <= 0f) return null
+        val left = labelWidth + (day - 1) * dayWidth
+        return RectF(left, 0f, left + dayWidth, headerHeight)
+    }
+
     private val days = listOf("一", "二", "三", "四", "五", "六", "日")
 
     fun headerDayAt(x: Float): Int? = if (x >= labelWidth && x < width) {

@@ -53,7 +53,7 @@ object GlassDialog {
         onDismissed: (() -> Unit)? = null,
         fixedHeight: Boolean = false,
         scrollFromStart: Boolean = false,
-        origin: DialogOrigin? = null
+        origin: DialogOrigin? = DialogOrigin.current
     ): Dialog {
         val context = activity
         // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
@@ -192,7 +192,7 @@ object GlassDialog {
                     if (closing || !dialog.isShowing) return@setOnClickListener
                     if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
-                    onClick?.invoke()
+                    DialogOrigin.withOrigin(DialogOrigin(this)) { onClick?.invoke() }
                 }
                 AnchoredTouch.install(this, cornerDp = 24)
             }, LinearLayout.LayoutParams(
@@ -377,6 +377,24 @@ object GlassDialog {
         if (close == null) dialog.dismiss() else close.run()
     }
 
+    /** 等实际退场结束再衔接下一步，不用固定延迟猜测弹簧的耗时。 */
+    internal fun dismissThen(dialog: Dialog, action: () -> Unit) {
+        val decor = dialog.window?.decorView
+        if (!dialog.isShowing || decor == null || !decor.isAttachedToWindow) {
+            dismiss(dialog)
+            action()
+            return
+        }
+        decor.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                view.removeOnAttachStateChangeListener(this)
+                dialog.ownerActivity?.window?.decorView?.post(action)
+            }
+        })
+        dismiss(dialog)
+    }
+
 /** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
     private class BackdropTransition(private val dialog: Dialog, private val maxBlurRadius: Int,
         private val nested: Boolean) {
@@ -445,11 +463,13 @@ object GlassDialog {
         activity: Activity,
         title: String,
         items: List<String>,
+        origin: DialogOrigin? = DialogOrigin.current,
         onPick: (Int) -> Unit
     ): Dialog {
         val context = activity
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         var dialog: Dialog? = null
+        var picked = false
         items.forEachIndexed { index, label ->
             column.addView(TextView(context).apply {
                 text = label
@@ -457,9 +477,12 @@ object GlassDialog {
                 setPadding(Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 14), Glass.dp(context, 12))
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_row)
-                setOnClickListener {
+                setOnDialogClickListener {
+                    if (picked) return@setOnDialogClickListener
+                    picked = true
+                    // 选项打开后续弹窗时，沿用该选项的实际位置。
                     onPick(index)
-                    dialog?.dismiss()
+                    dialog?.let(::dismiss)
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -467,7 +490,7 @@ object GlassDialog {
                 topMargin = Glass.dp(context, 2)
             })
         }
-        dialog = show(activity, title, content = column, negative = "取消")
+        dialog = show(activity, title, content = column, negative = "取消", origin = origin)
         return dialog
     }
 }

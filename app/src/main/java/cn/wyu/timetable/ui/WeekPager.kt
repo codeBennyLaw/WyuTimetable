@@ -322,7 +322,7 @@ class WeekPager(context: Context) : ViewGroup(context) {
     /** 为三页课表绑定相同回调。 */
     fun setOnGridCallbacks(
         onCourse: (cn.wyu.timetable.Course, DialogOrigin) -> Unit,
-        onEmpty: (Int, Int) -> Unit,
+        onEmpty: (Int, Int, DialogOrigin) -> Unit,
         onConflict: (cn.wyu.timetable.Course) -> Unit = {}
     ) {
         pages.forEach { page ->
@@ -330,7 +330,9 @@ class WeekPager(context: Context) : ViewGroup(context) {
                 onCourse(course, DialogOrigin(page) { page.courseCardBounds(course) })
             }
             page.onConflictClick = onConflict
-            page.onEmptyCellClick = onEmpty
+            page.onEmptyCellClick = { day, period ->
+                onEmpty(day, period, DialogOrigin(page) { page.emptyCellBounds(day, period) })
+            }
         }
     }
 

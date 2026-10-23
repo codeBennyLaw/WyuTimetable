@@ -485,25 +485,27 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterSnapshot = { dataChanged() }
         AppCore.syncEngine.afterSync = { semester ->
+            val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
             dataChanged()
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
                 if (!isFinishing && !isDestroyed) GlassDialog.show(
-                    this, "该学期有课程冲突",
+                    this, "该学期有课程冲突", origin = origin,
                     message = "点击课程卡片右下角可切换。",
                     positive = "知道了", negative = null
                 )
             }
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
+            val origin = settingsPage?.takeSyncDialogOrigin()
             dataChanged()
             val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) GlassDialog.show(
-                        this, "有 ${conflicts.size} 个学期存在课程冲突",
+                        this, "有 ${conflicts.size} 个学期存在课程冲突", origin = origin,
                         message = conflicts.joinToString("\n") { labels[it] ?: it },
                         positive = "知道了", negative = null
                     )

@@ -27,10 +27,10 @@ object CourseEditDialog {
 
     fun create(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int = 0,
         presetPeriod: Int = 0, defaultWeek: Int = 1, displayedDate: LocalDate? = null,
-        origin: DialogOrigin? = null,
+        origin: DialogOrigin? = DialogOrigin.current,
         onSaved: () -> Unit): Dialog {
         if (existing == null) return editor(activity, semester, null, presetDay, presetPeriod,
-            defaultWeek, displayedDate, onSaved)
+            defaultWeek, displayedDate, origin, onSaved)
         val form = form(activity).apply {
             minimumWidth = (activity.resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(activity, 40)
         }
@@ -124,7 +124,8 @@ object CourseEditDialog {
     }
 
     private fun editor(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int,
-        presetPeriod: Int, defaultWeek: Int, displayedDate: LocalDate?, onSaved: () -> Unit): Dialog {
+        presetPeriod: Int, defaultWeek: Int, displayedDate: LocalDate?,
+        origin: DialogOrigin? = DialogOrigin.current, onSaved: () -> Unit): Dialog {
         val repo = AppCore.courses
         val form = form(activity)
         fun field(caption: String, value: String, numeric: Boolean = false, host: LinearLayout = form): EditText {
@@ -155,7 +156,7 @@ object CourseEditDialog {
             AnchoredTouch.install(this, cornerDp = 24)
         }
         form.addView(dateButton)
-        dateButton.setOnClickListener {
+        dateButton.setOnDialogClickListener {
             val picker = CalendarDatePicker(activity, date)
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
@@ -185,7 +186,7 @@ object CourseEditDialog {
         var saving = false
         var dialog: Dialog? = null
         dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
-            scrollFromStart = true,
+            scrollFromStart = true, origin = origin,
             positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
             dismissOnPositive = false, onPositive = {
                 if (!saving) {
