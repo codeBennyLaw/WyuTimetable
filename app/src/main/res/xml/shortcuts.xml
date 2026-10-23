@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="timetable"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_timetable"
+        android:shortcutShortLabel="@string/shortcut_timetable">
+        <intent
+            android:action="cn.wyu.timetable.action.OPEN_TIMETABLE"
+            android:targetPackage="cn.wyu.timetable"
+            android:targetClass="cn.wyu.timetable.LauncherShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="agenda"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_agenda"
+        android:shortcutShortLabel="@string/shortcut_agenda">
+        <intent
+            android:action="cn.wyu.timetable.action.OPEN_AGENDA"
+            android:targetPackage="cn.wyu.timetable"
+            android:targetClass="cn.wyu.timetable.LauncherShortcutActivity" />
+    </shortcut>
+</shortcuts>
