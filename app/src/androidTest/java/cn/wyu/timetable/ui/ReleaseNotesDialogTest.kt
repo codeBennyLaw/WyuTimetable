@@ -87,7 +87,7 @@ class ReleaseNotesDialogTest {
     private fun note(id: Long, notes: String = markdown) = ReleaseUpdates.ReleaseNote("v2.$id.0", notes, id,
         Instant.parse("2026-10-17T10:13:46Z"))
 
-    @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsScrollFromOpening() {
+    @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsUseAFixedViewport() {
         for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
             lateinit var directory: Dialog
             lateinit var row: View
@@ -124,11 +124,66 @@ class ReleaseNotesDialogTest {
             main {
                 val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
                 assertEquals(0, scroll.scrollY)
-                assertTrue("短篇详细日志打开时也可直接滚动", scroll.canScrollVertically(1))
+                assertFalse("短篇日志不制造多余滚动", scroll.canScrollVertically(1))
+                val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
+                assertEquals("短篇详情使用完整固定高度", ((panel.parent as View).height * .62f).toInt(), panel.height)
             }
             capture("release-short-detail-$mode-$font")
             main { dialogs().forEach { it.dismiss() } }
         }
+    }
+
+    @Test fun detailedVersionsKeepTheSameBoundsForShortLongAndWideMarkdown() {
+        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+            lateinit var directory: Dialog
+            val bodies = listOf("修复已知问题。", markdown + "\n\n- 完整更新内容。".repeat(150),
+                "```text\n" + "wide_content_".repeat(50) + "\n```")
+            main {
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                directory = ReleaseNotesDialog.show(activity,
+                    ReleaseUpdates.NotesPage(bodies.mapIndexed { index, body -> note((index + 1).toLong(), body) }, null),
+                    Executor { it.run() })
+            }
+            lateinit var expected: Pair<Int, Int>
+            for (index in bodies.indices) {
+                main { described(directory, "查看 v2.${index + 1}.0 更新日志")!!.performClick() }
+                await { dialogs().size == 2 && resting(root()) }
+                main {
+                    val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
+                    val available = panel.parent as View
+                    val size = panel.width to panel.height
+                    if (index == 0) expected = size
+                    assertEquals("$mode/$font：各版本详情大小一致", expected, size)
+                    assertEquals("详情宽度固定", (available.width * .92f).toInt(), panel.width)
+                    assertEquals("详情高度固定", (available.height * .62f).toInt(), panel.height)
+                    val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
+                    assertEquals("新版本从正文顶部打开", 0, scroll.scrollY)
+                    if (index < 2) assertEquals("按正文长度决定内部滚动", index == 1, scroll.canScrollVertically(1))
+                }
+                if (index == 0) {
+                    main {
+                        val body = descendants(root()).filterIsInstance<TextView>().single { it.text.toString() == bodies[0] }
+                        body.text = "后续加载的完整更新说明\n".repeat(120)
+                    }
+                    await { descendants(root()).filterIsInstance<ScrollView>().single().canScrollVertically(1) }
+                    main {
+                        val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
+                        assertEquals("正文后续变化也不改变外框大小", expected, panel.width to panel.height)
+                    }
+                }
+                main { click("关闭") }
+                await { dialogs().size == 1 }
+            }
+            main { directory.dismiss() }
+        }
+    }
+
+    private fun resting(root: View): Boolean {
+        val panel = descendants(root).filterIsInstance<DialogFrostedColumn>().single().parent as View
+        return panel.width > 0 && panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f &&
+            panel.translationX == 0f && panel.translationY == 0f
     }
 
     private fun assertDraggedEndVisible(view: View, direction: Int, name: String) {
