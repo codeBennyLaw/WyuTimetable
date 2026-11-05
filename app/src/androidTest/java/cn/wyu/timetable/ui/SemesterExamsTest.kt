@@ -94,7 +94,7 @@ class SemesterExamsTest {
         main { assertTrue(AppCore.exams.forSemester(older).isNotEmpty()) }
     }
 
-    @Test fun listAndNestedDetailsReuseTheLogWindowAndHaveNoCloseActions() {
+    @Test fun listUsesTheLogWindowAndClosesBeforeJumpingToTheSelectedDate() {
         lateinit var directory:Dialog
         main { directory=ReleaseNotesDialog.show(activity,ReleaseUpdates.NotesPage(emptyList(),null),Executor{it.run()});opened+=directory }
         await { settled(panel(directory)) }
@@ -108,18 +108,33 @@ class SemesterExamsTest {
         main {
             assertEquals(size,panel(list).let{it.width to it.height})
             val row=descendants(list.window!!.decorView).single{it.contentDescription=="查看考试 数据库系统原理"}
-            row.performClick()
+            row.performClick();row.performClick()
+            assertTrue("收回动画期间列表仍在",list.isShowing)
+            assertEquals("先完成收回，再改变背景日期",today,field(agenda,"day"))
         }
-        lateinit var details:Dialog
-        await {
-            @Suppress("UNCHECKED_CAST") val refs=field(GlassDialog,"openDialogs") as List<java.lang.ref.WeakReference<Dialog>>
-            refs.mapNotNull{it.get()}.lastOrNull()?.takeIf { it!==list && it.isShowing }?.let { details=it;settled(panel(it)) }==true
-        }
-        opened+=details
-        main { assertFalse(descendants(details.window!!.decorView).filterIsInstance<TextView>().any{it.text=="关闭"});GlassDialog.dismiss(details) }
-        await {!details.isShowing}
-        main {assertTrue(list.isShowing)}
+        await { !list.isShowing && field(agenda,"day")==today.plusDays(1) }
+        main { assertTrue("不再打开考试详情",visibleDialogs().isEmpty()) }
     }
+
+    @Test fun selectingAnExamOnTheShownDateOrInThePastAlsoReturnsDirectlyToThatDate() {
+        for ((title,target) in listOf("数据库系统原理" to today.plusDays(1),"操作系统" to today.minusDays(2))) {
+            main {
+                agenda.prepareDate(if(target>today) target else today)
+                (field(agenda,"examButton") as View).performClick()
+            }
+            lateinit var list:Dialog
+            await { (field(agenda,"examDialog") as? Dialog)?.let {list=it;settled(panel(it))}==true }
+            opened+=list
+            main {descendants(list.window!!.decorView).single{it.contentDescription=="查看考试 $title"}.performClick()}
+            await {!list.isShowing && field(agenda,"day")==target}
+            main {assertTrue(visibleDialogs().isEmpty())}
+        }
+    }
+    private fun visibleDialogs():List<Dialog> {
+        @Suppress("UNCHECKED_CAST") val refs=field(GlassDialog,"openDialogs") as List<java.lang.ref.WeakReference<Dialog>>
+        return refs.mapNotNull {it.get()?.takeIf(Dialog::isShowing)}
+    }
+
     private fun panel(dialog:Dialog)=descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
     private fun settled(v:View)=v.width>0&&v.alpha==1f&&v.clipBounds==null
     private fun descendants(v:View):List<View> = listOf(v)+if(v is ViewGroup)(0 until v.childCount).flatMap{descendants(v.getChildAt(it))}else emptyList()

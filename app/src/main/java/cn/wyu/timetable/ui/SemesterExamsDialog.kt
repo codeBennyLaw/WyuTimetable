@@ -19,7 +19,8 @@ import java.util.Locale
 
 /** 沿用日志阅读窗口的固定宽高、玻璃材质及滚动区域。 */
 internal object SemesterExamsDialog {
-    fun show(activity: Activity, overview: SemesterExamOverview, origin: DialogOrigin? = DialogOrigin.current): Dialog {
+    fun show(activity: Activity, overview: SemesterExamOverview, origin: DialogOrigin? = DialogOrigin.current,
+        onSelectDate: (LocalDate) -> Unit): Dialog {
         val now = System.currentTimeMillis()
         val today = Instant.ofEpochMilli(now).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate()
         val content = LinearLayout(activity).apply {
@@ -40,7 +41,8 @@ internal object SemesterExamsDialog {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         })
         if (overview.exams.isEmpty()) content.addView(label("本学期暂无考试安排", muted = true))
-        var detail: Dialog? = null
+        lateinit var dialog: Dialog
+        var picked = false
         State.entries.forEach { state ->
             val exams = groups[state].orEmpty()
             if (exams.isEmpty()) return@forEach
@@ -72,26 +74,24 @@ internal object SemesterExamsDialog {
                 val dateLabel = date?.format(DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA)) ?: exam.date.ifBlank { "日期待定" }
                 row.addView(label("$dateLabel  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}", muted = true))
                 row.addView(label(exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · 座位 $it" }.orEmpty(), muted = true))
-                row.setOnDialogClickListener {
-                    if (detail?.isShowing == true) return@setOnDialogClickListener
-                    detail = GlassDialog.show(activity, "考试详情", content = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        minimumWidth = content.minimumWidth
-                        listOf(exam.name, "$dateLabel  ${exam.startTime}–${exam.endTime}", exam.location.ifBlank { "地点待定" },
-                            exam.seat.takeIf { it.isNotBlank() }?.let { "座位号：$it" },
-                            examTag ?: exam.kind.takeIf { it.isNotBlank() }).filterNotNull().filter { it.isNotBlank() }.forEachIndexed { i, text ->
-                            addView(label(text, if (i == 0) 18f else 15f, i != 0).apply {
-                                setPadding(0, Glass.dp(activity, 6), 0, Glass.dp(activity, 6))
-                                if (i == 0) setTypeface(typeface, Typeface.BOLD)
-                            })
+                row.isEnabled = date != null
+                row.isFocusable = date != null
+                if (date != null) {
+                    row.setOnDialogClickListener {
+                        if (picked) return@setOnDialogClickListener
+                        picked = true
+                        // 列表先收回到“考试”入口，退场完成后才切换后面的日期。
+                        GlassDialog.dismissThen(dialog) {
+                            if (!activity.isFinishing && !activity.isDestroyed) onSelectDate(date)
                         }
-                    }, negative = null, fixedHeight = true)
+                    }
+                    AnchoredTouch.install(row, cornerDp = 14)
                 }
-                AnchoredTouch.install(row, cornerDp = 14)
                 content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 6) })
             }
         }
-        return GlassDialog.show(activity, "考试", message = SemesterDiscovery.synthesizeLabel(overview.semester),
+        dialog = GlassDialog.show(activity, "考试", message = SemesterDiscovery.synthesizeLabel(overview.semester),
             content = content, negative = null, fixedHeight = true, origin = origin)
+        return dialog
     }
 }

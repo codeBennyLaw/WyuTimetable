@@ -391,7 +391,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         examButton.setOnDialogClickListener {
             if (examDialog?.isShowing != true && semesterExams.exams.isNotEmpty()) {
                 examButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                examDialog = SemesterExamsDialog.show(context as Activity, semesterExams)
+                examDialog = SemesterExamsDialog.show(context as Activity, semesterExams) { date ->
+                    if (isAttachedToWindow) jumpToDate(date)
+                }
             }
         }
         Glass.bind(examButton, pager)
