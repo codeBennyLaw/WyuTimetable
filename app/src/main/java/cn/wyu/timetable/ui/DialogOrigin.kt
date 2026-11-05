@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.graphics.Matrix
+import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
@@ -20,6 +21,19 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
         }
     }
     private val source = WeakReference(view)
+    private var explicitRoundness: Float? = null
+
+    internal fun withRoundness(value: Float) = apply { explicitRoundness = value.coerceIn(0f, 1f) }
+
+    internal fun roundness(): Float? {
+        explicitRoundness?.let { return it }
+        val view = source.get() ?: return null
+        val outline = Outline()
+        view.outlineProvider?.getOutline(view, outline)
+        val rect = Rect()
+        if (!outline.getRect(rect) || minOf(rect.width(), rect.height()) <= 0) return null
+        return (outline.radius * 2f / minOf(rect.width(), rect.height())).coerceIn(0f, 1f)
+    }
 
     internal fun prepare() {
         source.get()?.let { view ->

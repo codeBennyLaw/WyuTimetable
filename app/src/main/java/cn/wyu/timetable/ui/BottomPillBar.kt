@@ -33,7 +33,16 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         isFocusable = false
     }
     private val tabs = LinkedHashMap<Tab, TextView>()
-    internal fun originFor(tab: Tab): DialogOrigin? = tabs[tab]?.let(::DialogOrigin)
+    internal fun originFor(tab: Tab): DialogOrigin? {
+        val host = capsule.parent as? View ?: return null
+        // 取液滴在该标签上静止时的完整轮廓，不跟随移动弹簧及按压形变追逐。
+        return DialogOrigin(host) {
+            if (width <= 0 || capsule.width <= 0) null else {
+                val x = left + capsuleTargetFor(tab.ordinal)
+                android.graphics.RectF(x, capsule.top.toFloat(), x + capsule.width, capsule.bottom.toFloat())
+            }
+        }.withRoundness(1f)
+    }
     private val themePalette = ThemePalette(context)
 
     /** 第二层：选中液滴。 */
