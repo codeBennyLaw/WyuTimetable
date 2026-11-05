@@ -173,7 +173,7 @@ class ReleaseNotesDialogTest {
                         assertEquals("正文后续变化也不改变外框大小", expected, panel.width to panel.height)
                     }
                 }
-                main { click("关闭") }
+                main { GlassDialog.dismiss(dialogs().last()) }
                 await { dialogs().size == 1 }
             }
             main { directory.dismiss() }
@@ -268,7 +268,7 @@ class ReleaseNotesDialogTest {
                 assertTrue(detailScroll.canScrollVertically(-1))
             }
             capture("release-detail-$mode-$font")
-            main { click("关闭") }
+            main { GlassDialog.dismiss(dialogs().last()) }
             await { dialogs().size == 1 }
             main {
                 assertTrue(directory.isShowing)
