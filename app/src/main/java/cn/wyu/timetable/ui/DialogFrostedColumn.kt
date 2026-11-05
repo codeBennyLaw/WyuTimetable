@@ -34,36 +34,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
-    private var contentScaleX = 1f
-    private var contentScaleY = 1f
-    private var contentAlpha = 1f
-
-    /** 底色和上下遮罩始终铺满玻璃，只让正文及控件等比缩放、淡入淡出。 */
-    fun setContentMotion(scaleX: Float, scaleY: Float, alpha: Float) {
-        contentScaleX = scaleX
-        contentScaleY = scaleY
-        contentAlpha = alpha
-        updateContentMotion()
-        invalidate()
-    }
-
-    private fun updateContentMotion() {
-        for (index in 0 until childCount) {
-            val child = getChildAt(index)
-            if (child.visibility == View.GONE) continue
-            // 共用整列中心作为支点，多个子项仍沿同一套正文坐标收放。
-            child.pivotX = width / 2f - child.left
-            child.pivotY = height / 2f - child.top
-            child.scaleX = contentScaleX
-            child.scaleY = contentScaleY
-            child.alpha = contentAlpha
-        }
-    }
-
-    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-        super.onLayout(changed, left, top, right, bottom)
-        updateContentMotion()
-    }
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
     // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
     private val liveBodyFrame = object : View(context) {

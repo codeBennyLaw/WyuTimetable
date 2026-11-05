@@ -1,0 +1,205 @@
+package cn.wyu.timetable.ui
+
+import android.animation.ValueAnimator
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Choreographer
+import android.view.View
+
+/** 页面、菜单与弹窗共用的实时视图收放；所有维度各自保留速度，入口移动也能连续转向。 */
+internal class DialogOriginMotion(
+    private val panel: View,
+    private val origin: DialogOrigin?,
+    private val onProgress: (Float) -> Unit = {},
+    cornerDp: Int = 28,
+    private val onExpanded: () -> Unit = {}
+) : Choreographer.FrameCallback {
+    private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat())
+    private val spring = SpatialSpring(FloatArray(5))
+    private val expanded = FloatArray(5)
+    private val collapsed = FloatArray(5)
+    private val backStart = FloatArray(5)
+    private var ready = false
+    private var closing = false
+    private var tracking = false
+    private var scheduled = false
+    private var lastFrame = 0L
+    private var sampledAt = 0L
+    private var scale = 1f
+    private var onComplete: (() -> Unit)? = null
+    val isAnimating: Boolean get() = scheduled || tracking
+
+    init {
+        panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) { cancel() }
+        })
+        panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (ready && !closing && !tracking && geometry()) {
+                if (scheduled) spring.target(expanded) else spring.snap(expanded)
+            }
+        }
+    }
+
+    fun showImmediately() {
+        cancel()
+        if (!geometry()) return
+        ready = true
+        closing = false
+        spring.snap(expanded)
+        viewport.reset()
+        panel.alpha = 1f
+        onProgress(1f)
+    }
+
+    fun hide() {
+        cancel()
+        ready = false
+        viewport.reset()
+        panel.alpha = 0f
+    }
+
+    fun enter(): Boolean {
+        if (!geometry()) return false
+        closing = false
+        tracking = false
+        onComplete = null
+        if (ready) { animate(expanded); return true }
+        ready = true
+        spring.snap(collapsed)
+        frame()
+        animate(expanded)
+        return true
+    }
+
+    fun exit(onEnd: () -> Unit): Boolean {
+        if (!geometry()) return false
+        if (!ready) {
+            ready = true
+            spring.snap(expanded)
+        }
+        closing = true
+        tracking = false
+        expireGestureVelocity()
+        onComplete = onEnd
+        animate(collapsed)
+        return true
+    }
+
+    fun beginBack() {
+        if (!ready || closing || !ValueAnimator.areAnimatorsEnabled()) return
+        stopFrames()
+        geometry()
+        spring.position.copyInto(backStart)
+        tracking = true
+        sampledAt = SystemClock.uptimeMillis()
+        // 取消回弹尚未结束时再次拖动，保留当下速度，不重置到展开终点。
+    }
+
+    fun updateBack(fraction: Float) {
+        if (!tracking) return
+        if (!ValueAnimator.areAnimatorsEnabled()) { cancelBack(); return }
+        val now = SystemClock.uptimeMillis()
+        val elapsed = ((now - sampledAt).coerceAtLeast(8L)) / 1000f
+        val amount = .8f * fraction.coerceIn(0f, 1f)
+        for (i in spring.position.indices) {
+            val next = backStart[i] + (collapsed[i] - backStart[i]) * amount
+            spring.velocity[i] = .5f * spring.velocity[i] + .5f * (next - spring.position[i]) / elapsed
+            spring.position[i] = next
+        }
+        sampledAt = now
+        frame()
+    }
+
+    fun cancelBack() {
+        if (!tracking) return
+        tracking = false
+        expireGestureVelocity()
+        geometry()
+        animate(expanded)
+    }
+
+    private fun expireGestureVelocity() {
+        if (sampledAt != 0L && SystemClock.uptimeMillis() - sampledAt > 80L) spring.velocity.fill(0f)
+        sampledAt = 0L
+    }
+
+    private fun geometry(): Boolean {
+        val parent = panel.parent as? View ?: return false
+        if (panel.width == 0 || panel.height == 0) return false
+        expanded[0] = (panel.left + panel.right) / 2f
+        expanded[1] = (panel.top + panel.bottom) / 2f
+        expanded[2] = panel.width.toFloat()
+        expanded[3] = panel.height.toFloat()
+        expanded[4] = 1f
+        val source = origin?.boundsIn(parent)
+        collapsed[0] = source?.centerX() ?: expanded[0]
+        collapsed[1] = source?.centerY() ?: expanded[1]
+        collapsed[2] = source?.width() ?: expanded[2] * .93f
+        collapsed[3] = source?.height() ?: expanded[3] * .93f
+        collapsed[4] = 0f
+        return true
+    }
+
+    private fun animate(target: FloatArray) {
+        spring.target(target)
+        scale = durationScale()
+        if (scale == 0f) { finish(); return }
+        if (!scheduled) {
+            lastFrame = 0L
+            scheduled = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        scheduled = false
+        val currentScale = if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale() else scale
+        if (!ValueAnimator.areAnimatorsEnabled() || currentScale == 0f) { finish(); return }
+        val elapsed = if (lastFrame == 0L) 0f else (frameTimeNanos - lastFrame) / 1_000_000_000f / currentScale
+        lastFrame = frameTimeNanos
+        val settled = spring.advance(elapsed)
+        frame()
+        if (settled) finish() else {
+            scheduled = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun durationScale(): Float = if (!ValueAnimator.areAnimatorsEnabled()) 0f
+        else if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale()
+        else Settings.Global.getFloat(panel.context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f).coerceAtLeast(0f)
+
+    private fun frame() {
+        val pose = spring.position
+        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f))
+        val progress = pose[4].coerceIn(0f, 1f)
+        // 仅在贴近入口时交接整块窗口，正文与自己的底色始终一起绘制。
+        val fade = (progress / .08f).coerceIn(0f, 1f)
+        panel.alpha = fade * fade * (3f - 2f * fade)
+        onProgress(progress)
+    }
+
+    private fun finish() {
+        stopFrames()
+        spring.snap(spring.target)
+        frame()
+        if (!closing) { viewport.reset(); panel.alpha = 1f; onExpanded() }
+        val completion = onComplete
+        onComplete = null
+        completion?.invoke()
+    }
+
+    private fun stopFrames() {
+        if (scheduled) Choreographer.getInstance().removeFrameCallback(this)
+        scheduled = false
+        lastFrame = 0L
+    }
+
+    fun cancel() {
+        stopFrames()
+        tracking = false
+        onComplete = null
+    }
+}

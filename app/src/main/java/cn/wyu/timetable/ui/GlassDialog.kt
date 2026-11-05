@@ -139,6 +139,7 @@ object GlassDialog {
         origin: DialogOrigin? = DialogOrigin.current
     ): Dialog {
         val context = activity
+        origin?.prepare()
         // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
         val allowOutsideDismiss = dismissOnOutside && negative != "取消"
         val allowBackDismiss = dismissOnBack && negative != "取消"
@@ -239,7 +240,7 @@ object GlassDialog {
             })
         }
 
-        val originMotion = origin?.let { DialogOriginMotion(glass, column, it, backdrop::follow) }
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
         var panelAnimator: ValueAnimator? = null
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
@@ -250,10 +251,10 @@ object GlassDialog {
                 return
             }
             backdrop.beginExit()
-            val returned = originMotion?.exit { dialog.dismiss() } == true
+            val returned = originMotion.exit { dialog.dismiss() }
             if (!returned) {
                 backdrop.animateTo(0f, 190L)
-                originMotion?.cancel()
+                originMotion.cancel()
                 panelAnimator?.cancel()
                 panelAnimator = animatePanel(glass, 0f, glass.scaleX * .96f, glass.scaleY * .96f, 190L) {
                     dialog.dismiss()
@@ -267,7 +268,7 @@ object GlassDialog {
         }
         dialog.requestClose = ::closeDialog
         dialog.cancelMotion = {
-            originMotion?.cancel()
+            originMotion.cancel()
             panelAnimator?.cancel()
             panelAnimator = null
             backdrop.cancel()
@@ -382,7 +383,7 @@ object GlassDialog {
         // 在采样前确定首帧变换，避免先采到居中画面、随后才缩到来源位置。
         outer.doOnPreDraw {
             if (!dialog.closing && dialog.isShowing) {
-                if (originMotion?.enter() != true) {
+                if (!originMotion.enter()) {
                     backdrop.animateTo(1f, 200L)
                     column.alpha = 1f
                     glass.scaleX = .93f
@@ -402,13 +403,13 @@ object GlassDialog {
             // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
             val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion?.beginBack()
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.beginBack()
                 }
                 override fun onBackProgressed(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion?.updateBack(event.progress)
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.updateBack(event.progress)
                 }
                 override fun onBackCancelled() {
-                    if (!dialog.closing && top(activity) === dialog) originMotion?.cancelBack()
+                    if (!dialog.closing && top(activity) === dialog) originMotion.cancelBack()
                 }
                 override fun onBackInvoked() { if (allowBackDismiss && top(activity) === dialog) closeDialog() }
             } else android.window.OnBackInvokedCallback {

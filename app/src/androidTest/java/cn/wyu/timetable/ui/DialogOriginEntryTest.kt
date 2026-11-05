@@ -253,9 +253,7 @@ class DialogOriginEntryTest {
         panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (panel.width == 0 || panel.alpha == 0f) return true
-                val rect = RectF(0f, 0f, panel.width.toFloat(), panel.height.toFloat())
-                panel.matrix.mapRect(rect)
-                rect.offset(panel.left.toFloat(), panel.top.toFloat())
+                val rect = panel.surfaceBounds()
                 (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
                 return true
             }
