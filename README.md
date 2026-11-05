@@ -12,6 +12,7 @@
 | 启动、课表/设置切换 | [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 初始化本地服务、预读课表；`MainActivity` 负责页面切换，以及课程变化后的组件和提醒刷新。 |
 | 课表页、周次和课程卡片 | [`ui/TimetablePage.kt`](app/src/main/java/cn/wyu/timetable/ui/TimetablePage.kt)、[`ui/WeekPager.kt`](app/src/main/java/cn/wyu/timetable/ui/WeekPager.kt)、[`TimetableGridView.kt`](app/src/main/java/cn/wyu/timetable/TimetableGridView.kt) | 学期/周次展示、左右滑周、回到本周、课表网格和点按课程；表头圆点沿用考试或自建日程首个标签的颜色，同日不同颜色并排显示、相同颜色合并，无标签日程不显示圆点。 |
 | 日程、考试和自建日程 | [`ui/AgendaPage.kt`](app/src/main/java/cn/wyu/timetable/ui/AgendaPage.kt)、[`data/AgendaEvent.kt`](app/src/main/java/cn/wyu/timetable/data/AgendaEvent.kt)、[`data/ManualAgendaRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ManualAgendaRepository.kt)、[`data/ExamRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ExamRepository.kt) | 按日期汇总课程、考试和手动日程；支持左右滑动、日期选择、考试状态标签、日程新增/编辑/删除。时间使用 24 小时制分钟滚轮，切换小时、分钟刻度时提供轻微震动反馈，也能点数字输入；点击标签胶囊进入较紧凑的固定高度选择弹窗，无标签时显示彩色“＋”。勾选与锁定状态平滑过渡，自建标签长按删除。“日程”与其他默认标签互斥，课程属性与考试状态交叉互斥，“线上”可与考试及其状态搭配；“考试”可搭配一种缓考/已缓考/补考状态，选择状态时自动勾选“考试”；取消状态保留“考试”，取消“考试”时一并移除其状态。旧冲突组合需修正才能确认或保存，自建标签不受互斥限制；已被日程使用的标签保留删除保护。 |
+| 本学期考试列表 | [`ui/SemesterExamsDialog.kt`](app/src/main/java/cn/wyu/timetable/ui/SemesterExamsDialog.kt)、[`data/SemesterExamOverview.kt`](app/src/main/java/cn/wyu/timetable/data/SemesterExamOverview.kt) | 日程页在本学期有考试时显示“考试”浮动按钮，放在“＋”和“今天”之间；按真实日期确定学期，不跟随正在查看的学期或日期。以日志同款固定大小窗口列出进行中、待考、时间待定及已结束的考试，显示日期时间、地点、座位与剩余天数，点单项查看详情。 |
 | 加课、改课与冲突课程 | [`ui/CourseEditDialog.kt`](app/src/main/java/cn/wyu/timetable/ui/CourseEditDialog.kt)、[`data/TimetableRepository.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableRepository.kt)、[`conflict/SemesterConflictProjection.kt`](app/src/main/java/cn/wyu/timetable/conflict/SemesterConflictProjection.kt)、[`CourseColorSlots.kt`](app/src/main/java/cn/wyu/timetable/CourseColorSlots.kt) | 编辑弹窗、本地保存、冲突课选择与课程颜色分配。 |
 | 登录和教务请求 | [`auth/SessionManager.kt`](app/src/main/java/cn/wyu/timetable/auth/SessionManager.kt)、[`auth/CasAuthClient.kt`](app/src/main/java/cn/wyu/timetable/auth/CasAuthClient.kt)、[`auth/ChengfangAuthClient.kt`](app/src/main/java/cn/wyu/timetable/auth/ChengfangAuthClient.kt)、[`AcademicApiClient.kt`](app/src/main/java/cn/wyu/timetable/AcademicApiClient.kt) | CAS/教务登录、会话续期；拉取整学期课表、上课任务等数据。解析逻辑在 [`net/TimetableParser.kt`](app/src/main/java/cn/wyu/timetable/net/TimetableParser.kt)。 |
 | 同步和冷启动检查 | [`sync/SyncEngine.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncEngine.kt)、[`sync/SyncMerger.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncMerger.kt)、[`sync/ColdStartScheduleCheck.kt`](app/src/main/java/cn/wyu/timetable/sync/ColdStartScheduleCheck.kt) | 写入教务课表、保留本地改课记录；冷启动在后台比对当前学期，有变化才提示，不自动覆盖。 |
@@ -55,12 +56,14 @@
 
 - **点击课表卡片查看课程。** “课程”详情从被点击卡片的可见位置展开，关闭时缩回该卡片；坐标跟随课表滚动和分页变换。窗口连同自己的底色、正文和控件整体等比缩放，用裁切连续衔接入口边界，入口卡片保持原位。开合使用保留各方向速度的阻尼弹簧，提前关闭、取消返回后再次拖动都承接当前姿态。Android 14 起系统返回手势可预览收回，取消后回到详情。来源已移出屏幕或数据刷新后消失时使用普通退场，系统关闭动画时直接完成。
 - **其他弹窗也跟随触发入口。** 日期、分钟、标签选择及新增、编辑、删除确认从各自按钮或标签展开，关闭后缩回对应入口；周次、学期、调课、更新提示、更新日志和数据备份也沿用同一套弹簧过渡，课表空白格和星期标题按实际绘制区域定位。异步查询及文件选择返回后保留本次操作的来源，嵌套弹窗分别记录各层入口；单行按钮内部文字滚动不影响外框定位，来源已消失时平滑退场。
-- **页面与菜单也沿入口收放。** 底栏各页面从对应标签的位置展开，切换时各自缩回入口；系统返回可预览回到课表，取消后继续当前页面，连续切换保留当下位置与速度，缓存页面和表单不重建。页面圆角在铺满屏幕时连续收敛。选择菜单先收回，再从仍存在的原入口衔接下一步；裁切区域外不接受隐藏按钮的点击。转场接管入口按压反馈，不再叠加按压高亮或系统窗口动画；遵循系统动画开关和时长倍率，停止后不持续调度动画帧。
+- **页面与菜单也沿入口收放。** 底栏各页面从对应标签的位置展开，切换时各自缩回入口；系统返回可预览回到课表，取消后继续当前页面，连续切换保留当下位置与速度，缓存页面和表单不重建。页面圆角在铺满屏幕时连续收敛；底栏页面沿对应液滴静止位置的完整轮廓收放，“＋”和圆形入口在首尾短区间从圆形连续过渡为窗口圆角，正文和底色仍是窗口自身。选择菜单先收回，再从仍存在的原入口衔接下一步；裁切区域外不接受隐藏按钮的点击。转场接管入口按压反馈，不再叠加按压高亮或系统窗口动画；遵循系统动画开关和时长倍率，停止后不持续调度动画帧。
 - **弹窗打开或正文变化时跳动。** 面板在正常测量阶段确定尺寸，不再挂载后反复改写正文高度；可用窗口变化时重新约束面板，入场目标跟随最终布局。普通开合动画显式更新每帧属性，避免父层输入框保持焦点时子层停在半展开状态。玻璃初始化任务合并，尺寸变化复用着色器和渲染节点，着色器源码只读取一次；布局完成后再采样，首帧先设置来源变换再绘制玻璃。
 - **弹窗展开时边缘露空，收回按钮时变成透明块。** 底色、上下遮罩与真实正文共用整块窗口的等比变换和圆角裁切，不再分别拉伸外壳、提前淡出正文；接近入口时才整体淡出完成交接。滚动偏移在正文的局部变换后应用，保证收放时绘制与交互坐标一致。子层玻璃采样实际父窗口，收回时不会穿透到原始页面。
 - **多层弹窗开合时遮罩消失，关闭后还留着子窗口。** 弹窗统一记录父子层级，各窗口持续保留相同暗度和模糊，避免跨窗口撤销、交接遮罩，也避免最上层窗口以零模糊覆盖父层效果。顶层负责触摸和辅助功能，下层暂停背景采样。关闭父层时先收回子层，直接关闭或 Activity 销毁时清理全部后代；关闭回调与内部清理分开，页面监听不会覆盖清理。后台课表、考试和冲突提示等当前表单关闭后再按顺序展示。
 - **玻璃静止时也持续重绘。** 同一窗口共用绘制前回调，跨窗口分别监听来源变化与面板变化，只在需要时更新采样；移除弹窗每 32 毫秒唤醒页面和面板的定时循环。移动、滚动和材质变化仍按显示帧更新，暗度与模糊跟随面板进度，窗口参数变化按可见精度合并。
 - **拖动控件有追赶感。** 按钮、滑块和液滴的受力位移在输入事件中直接更新，松手后按释放速度回弹；停住后再松手不沿用过期惯性，细小到不可见的回弹和光学变化及时收敛。
+
+- **日志阅读窗口。** 更新日志目录和详情不设关闭按钮，使用系统返回或点击窗口外关闭；考试列表复用同样的固定宽高、玻璃表面和滚动区域。
 
 ## 构建
 
