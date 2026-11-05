@@ -11,7 +11,7 @@ import androidx.core.view.doOnPreDraw
 internal class PageTransitions(private val host: FrameLayout, private val dock: BottomPillBar) {
     private inner class Entry(val view: View, tab: BottomPillBar.Tab) {
         val accessibility = view.importantForAccessibility
-        val motion = DialogOriginMotion(view, dock.originFor(tab), onExpanded = {
+        val motion = DialogOriginMotion(view, dock.originFor(tab), expandedCornerDp = 0, onExpanded = {
             if (active === this) {
                 previewTarget?.takeIf { it !== this }?.let(::hide)
                 previewTarget = null
@@ -28,12 +28,12 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
         val entry = entries.getOrPut(view) { Entry(view, tab) }
         val previous = active
         val wasPreview = previewTarget === entry
-        previewTarget = null
         active = entry
         view.visibility = View.VISIBLE
         view.importantForAccessibility = entry.accessibility
         host.bringChildToFront(view)
         if (previous === entry) { entry.motion.cancelBack(); return }
+        previewTarget = null
         fun reveal() {
             if (active !== entry) return
             if (!animate || previous == null || wasPreview) entry.motion.showImmediately() else entry.motion.enter()

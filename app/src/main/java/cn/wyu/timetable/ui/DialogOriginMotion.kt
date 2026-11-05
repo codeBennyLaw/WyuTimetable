@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
+import kotlin.math.abs
 
 /** 页面、菜单与弹窗共用的实时视图收放；所有维度各自保留速度，入口移动也能连续转向。 */
 internal class DialogOriginMotion(
@@ -13,9 +14,11 @@ internal class DialogOriginMotion(
     private val origin: DialogOrigin?,
     private val onProgress: (Float) -> Unit = {},
     cornerDp: Int = 28,
+    expandedCornerDp: Int = cornerDp,
     private val onExpanded: () -> Unit = {}
 ) : Choreographer.FrameCallback {
-    private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat())
+    private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
+        Glass.dp(panel.context, expandedCornerDp).toFloat())
     private val spring = SpatialSpring(FloatArray(5))
     private val expanded = FloatArray(5)
     private val collapsed = FloatArray(5)
@@ -29,6 +32,7 @@ internal class DialogOriginMotion(
     private var scale = 1f
     private var onComplete: (() -> Unit)? = null
     val isAnimating: Boolean get() = scheduled || tracking
+    val isTrackingBack: Boolean get() = tracking
 
     init {
         panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -105,7 +109,10 @@ internal class DialogOriginMotion(
         val amount = .8f * fraction.coerceIn(0f, 1f)
         for (i in spring.position.indices) {
             val next = backStart[i] + (collapsed[i] - backStart[i]) * amount
-            spring.velocity[i] = .5f * spring.velocity[i] + .5f * (next - spring.position[i]) / elapsed
+            // 系统可能合并手势采样；吸收异常的瞬时速度，避免窗口尺寸越过入口后塌到零。
+            val limit = maxOf(abs(expanded[i] - collapsed[i]), abs(backStart[i] - collapsed[i])) * 6f
+            spring.velocity[i] = (.5f * spring.velocity[i] + .5f * (next - spring.position[i]) / elapsed)
+                .coerceIn(-limit, limit)
             spring.position[i] = next
         }
         sampledAt = now
@@ -173,8 +180,8 @@ internal class DialogOriginMotion(
 
     private fun frame() {
         val pose = spring.position
-        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f))
         val progress = pose[4].coerceIn(0f, 1f)
+        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
         // 仅在贴近入口时交接整块窗口，正文与自己的底色始终一起绘制。
         val fade = (progress / .08f).coerceIn(0f, 1f)
         panel.alpha = fade * fade * (3f - 2f * fade)
