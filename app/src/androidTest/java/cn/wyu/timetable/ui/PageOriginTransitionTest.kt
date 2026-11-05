@@ -1,0 +1,227 @@
+package cn.wyu.timetable.ui
+
+import android.animation.ValueAnimator
+import android.app.Dialog
+import android.content.Intent
+import android.graphics.RectF
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 真实页面与入口坐标、连续操作及系统返回回调；同时检查可见性与缓存表单。 */
+@RunWith(AndroidJUnit4::class)
+class PageOriginTransitionTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private lateinit var host: FrameLayout
+    private lateinit var dock: BottomPillBar
+    private lateinit var scale: String
+    private val saved = mutableMapOf<String, String>()
+    private val dialogs = mutableListOf<Dialog>()
+
+    @Before fun setUp() {
+        scale = shell("settings get global animator_duration_scale").trim()
+        shell("settings put global animator_duration_scale 1")
+        main {
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+                AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main { host = field(activity, "content") as FrameLayout; dock = field(activity, "pill") as BottomPillBar }
+        await { host.width > 0 && ValueAnimator.areAnimatorsEnabled() }
+    }
+
+    @After fun tearDown() {
+        main {
+            dialogs.asReversed().forEach(Dialog::dismiss)
+            if (::activity.isInitialized) activity.finish()
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        }
+        shell(if (scale == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $scale")
+    }
+
+    @Test fun actualDockTapsExpandAndReturnTheWholePageToItsEntry() {
+        val frames = mutableListOf<RectF>()
+        var returning = false
+        val closeFrames = mutableListOf<RectF>()
+        val observer = ViewTreeObserver.OnPreDrawListener {
+            page(BottomPillBar.Tab.AGENDA)?.takeIf { it.visibility == View.VISIBLE && it.alpha > 0f }?.let {
+                assertEquals("真实页面等比收放", it.scaleX, it.scaleY, .0001f)
+                (if (returning) closeFrames else frames) += it.surfaceBounds()
+            }
+            true
+        }
+        main { host.viewTreeObserver.addOnPreDrawListener(observer) }
+        tap(BottomPillBar.Tab.AGENDA)
+        await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
+        lateinit var source: RectF
+        main {
+            source = dock.originFor(BottomPillBar.Tab.AGENDA)!!.boundsIn(host)!!
+            assertTrue("从实际底栏入口展开", frames.any { it.width() < host.width * .8f })
+            returning = true
+        }
+        tap(BottomPillBar.Tab.TIMETABLE)
+        await { page(BottomPillBar.Tab.AGENDA)?.visibility == View.GONE && page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true }
+        main {
+            host.viewTreeObserver.removeOnPreDrawListener(observer)
+            assertTrue("关闭也沿同一入口缩小", closeFrames.any { it.width() < host.width * .3f })
+            val last = closeFrames.last()
+            assertEquals(source.centerX(), last.centerX(), 15f)
+            assertEquals(source.centerY(), last.centerY(), 15f)
+            val after = dock.originFor(BottomPillBar.Tab.AGENDA)!!.boundsIn(host)!!
+            assertEquals("入口一直留在原位", source.centerX(), after.centerX(), 2f)
+            assertEquals(source.centerY(), after.centerY(), 2f)
+        }
+    }
+
+    @Test fun fastReversalsKeepTheCurrentPoseAndTheCachedForm() {
+        select(BottomPillBar.Tab.SETTINGS)
+        await { page(BottomPillBar.Tab.SETTINGS)?.let { it.alpha > 0f && it.clipBounds != null } == true }
+        lateinit var settings: View
+        main {
+            settings = page(BottomPillBar.Tab.SETTINGS)!!
+            val input = descendants(settings).filterIsInstance<EditText>().first()
+            input.setText("cached-form")
+            val pose = settings.surfaceBounds()
+            dock.onTab!!(BottomPillBar.Tab.AGENDA)
+            assertEquals("入场反向退出不重置姿态", pose, settings.surfaceBounds())
+            dock.onTab!!(BottomPillBar.Tab.SETTINGS)
+            assertEquals("再次选择承接收回中的真实窗口", pose, settings.surfaceBounds())
+        }
+        await { settled(settings) && visiblePages().size == 1 }
+        main {
+            assertEquals("cached-form", descendants(settings).filterIsInstance<EditText>().first().text.toString())
+            assertSame(settings, visiblePages().single())
+        }
+    }
+
+    @Test fun predictiveBackCanCancelRedragAndCommitWithoutJumping() {
+        select(BottomPillBar.Tab.SETTINGS)
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
+        val back = field(activity, "pageBack") as OnBackPressedCallback
+        main {
+            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f))
+            val settings = page(BottomPillBar.Tab.SETTINGS)!!
+            assertTrue(settings.surfaceBounds().width() < settings.width * .8f)
+            val pose = settings.surfaceBounds()
+            back.handleOnBackCancelled()
+            assertEquals("取消直接承接当前姿态", pose, settings.surfaceBounds())
+        }
+        Thread.sleep(40)
+        main {
+            val settings = page(BottomPillBar.Tab.SETTINGS)!!
+            val pose = settings.surfaceBounds()
+            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(0f))
+            assertEquals("取消回弹中再次拖动不跳到终点", pose, settings.surfaceBounds())
+            back.handleOnBackProgressed(event(.3f)); back.handleOnBackCancelled()
+        }
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
+        main {
+            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.6f))
+            val settings = page(BottomPillBar.Tab.SETTINGS)!!
+            val pose = settings.surfaceBounds()
+            back.handleOnBackPressed()
+            assertEquals("提交返回不重置手势进度", pose, settings.surfaceBounds())
+        }
+        await { page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true && visiblePages().size == 1 }
+        main { assertEquals(BottomPillBar.Tab.TIMETABLE, field(activity, "tab")) }
+    }
+
+    @Test fun disablingSystemAnimationsDuringAPreviewRestoresOnlyTheCurrentPage() {
+        select(BottomPillBar.Tab.SETTINGS)
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
+        val back = field(activity, "pageBack") as OnBackPressedCallback
+        main { back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f)) }
+        shell("settings put global animator_duration_scale 0")
+        await { !ValueAnimator.areAnimatorsEnabled() }
+        main { back.handleOnBackCancelled() }
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
+        select(BottomPillBar.Tab.TIMETABLE)
+        main { assertTrue(settled(page(BottomPillBar.Tab.TIMETABLE)!!)); assertEquals(1, visiblePages().size) }
+    }
+
+    @Test fun aSelectionMenuReturnsBeforeTheNextWindowUsesTheSurvivingEntry() {
+        lateinit var trigger: TextView
+        lateinit var menu: Dialog
+        var replacement: Dialog? = null
+        main {
+            trigger = TextView(activity).apply {
+                text = "入口"
+                setOnDialogClickListener {
+                    menu = GlassDialog.showList(activity, "选择操作", listOf("继续")) {
+                        replacement = GlassDialog.show(activity, "下一步", message = "保留自己的正文", positive = "关闭", negative = null).also(dialogs::add)
+                    }.also(dialogs::add)
+                }
+            }
+            activity.addContentView(trigger, FrameLayout.LayoutParams(240, 120).apply { leftMargin = 80; topMargin = 180 })
+        }
+        await { trigger.width > 0 }
+        main { trigger.performClick() }
+        await { settled(panel(menu)) }
+        main {
+            text(menu, "继续").performClick()
+            assertTrue(menu.isShowing)
+            assertNull("不重叠打开一个即将失去入口的新窗口", replacement)
+        }
+        await { !menu.isShowing && replacement?.isShowing == true && settled(panel(replacement!!)) }
+        val returns = mutableListOf<RectF>()
+        lateinit var source: RectF
+        main {
+            val view = panel(replacement!!)
+            source = DialogOrigin(trigger).boundsIn(view.parent as View)!!
+            view.viewTreeObserver.addOnPreDrawListener { if (view.alpha > 0f) returns += view.surfaceBounds(); true }
+            GlassDialog.dismiss(replacement!!)
+        }
+        await { !replacement!!.isShowing }
+        main {
+            assertTrue("后续窗口仍有收回轨迹", returns.size > 2)
+            assertTrue(returns.last().width() < returns.first().width() * .6f)
+            assertEquals(source.centerX(), returns.last().centerX(), 15f)
+            assertEquals(source.centerY(), returns.last().centerY(), 15f)
+        }
+    }
+
+    private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
+    private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
+    private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
+    private fun page(tab: BottomPillBar.Tab): View? = field(activity, when(tab) {
+        BottomPillBar.Tab.TIMETABLE -> "timetablePage"; BottomPillBar.Tab.AGENDA -> "agendaPage"; BottomPillBar.Tab.SETTINGS -> "settingsPage"
+    }) as? View
+    private fun panel(dialog: Dialog) = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
+    private fun text(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == value }
+    private fun select(tab: BottomPillBar.Tab) = main { dock.onTab!!(tab) }
+    private fun tap(tab: BottomPillBar.Tab) {
+        lateinit var bounds: RectF
+        main { bounds = dock.originFor(tab)!!.boundsIn(activity.window.decorView)!! }
+        shell("input tap ${bounds.centerX().toInt()} ${bounds.centerY().toInt()}")
+    }
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun field(value: Any, name: String) = value.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(value)
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use { java.io.FileInputStream(it.fileDescriptor).bufferedReader().readText() }
+    private fun await(condition: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) { var done = false; main { done = condition() }; if (done) return; Thread.sleep(12) }
+        fail("等待页面转场超时")
+    }
+}

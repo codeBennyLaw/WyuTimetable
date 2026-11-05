@@ -28,6 +28,8 @@ import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.PageTransitions
+import cn.wyu.timetable.ui.PageTransitionHost
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
@@ -95,8 +97,15 @@ class MainActivity : AppCompatActivity() {
     private var tab = BottomPillBar.Tab.TIMETABLE
     private val pageBack = object : androidx.activity.OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { show(BottomPillBar.Tab.TIMETABLE) }
+        override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) {
+            pageTransition?.beginBack(timetablePage)
+        }
+        override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
+            pageTransition?.updateBack(backEvent.progress)
+        }
+        override fun handleOnBackCancelled() { pageTransition?.cancelBack() }
     }
-    private var pageTransition: android.animation.AnimatorSet? = null
+    private var pageTransition: PageTransitions? = null
     private lateinit var fontTransition: AppFontTransition
     private var displayedNight = false
     private var themeAnimator: ValueAnimator? = null
@@ -450,7 +459,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundResource(R.drawable.app_background)
         }, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        content = FrameLayout(this).apply {
+        content = PageTransitionHost(this).apply {
+            transitioning = { pageTransition?.isTransitioning == true }
             setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
         }
         scene.addView(content, FrameLayout.LayoutParams(
@@ -469,6 +479,7 @@ class MainActivity : AppCompatActivity() {
         })
         // 液滴和文字作为兄弟层放在底栏上方，避免溢出被裁剪。
         pill.attachOverlays(root, Glass.dp(this, 14))
+        pageTransition = PageTransitions(content, pill)
         updateProgress = UpdateProgressOverlay(this)
         root.addView(updateProgress, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -626,9 +637,6 @@ class MainActivity : AppCompatActivity() {
             Log.e("WyuTimetable", "page failed", error)
             errorView(error)
         }
-        // 取消动画可能会把刚要返回的缓存页面移除，因此先取消再挂载目标页。
-        pageTransition?.cancel()
-        pageTransition = null
         if (page is AgendaPage && agendaDate != null) {
             if (from == target && page.parent === content) page.jumpToDate(agendaDate)
             else page.prepareDate(agendaDate)
@@ -638,45 +646,10 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         applyPageInsets()
-        // 快速连点时统一恢复缓存页面，避免留下半透明页面。
-        for (index in 0 until content.childCount) {
-            content.getChildAt(index).apply {
-                animate().cancel()
-                alpha = 1f; scaleX = 1f; scaleY = 1f
-                translationX = 0f; translationZ = 0f; isEnabled = true
-            }
-        }
-        // 页面保留挂载，避免往返切换时重建玻璃渲染器和布局；隐藏页不参与绘制。
-        for (index in content.childCount - 1 downTo 0) {
-            val child = content.getChildAt(index)
-            child.visibility = if (child === page) View.VISIBLE else View.GONE
-        }
         if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume() else agendaPage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
         if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
-        content.bringChildToFront(page)
-        if (previous != null && previous !== page && ValueAnimator.areAnimatorsEnabled()) {
-            val direction = if (target.ordinal >= from.ordinal) 1 else -1
-            val travel = Glass.dp(this, 12).toFloat()
-            page.translationX = direction * travel
-            page.translationZ = Glass.dp(this, 8).toFloat()
-            val transition = android.animation.AnimatorSet().apply {
-                playTogether(
-                    android.animation.ObjectAnimator.ofFloat(page, View.TRANSLATION_X, direction * travel, 0f)
-                )
-                duration = 180L
-                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-            }
-            pageTransition = transition
-            transition.addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (pageTransition !== transition) return
-                    pageTransition = null
-                    page.translationZ = 0f
-                }
-            })
-            transition.start()
-        }
+        pageTransition?.show(page, target, animate = from != target && previous != null && content.isLaidOut)
     }
 
     private fun applyFontSizeWithTransition() {
@@ -686,6 +659,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pageTransition?.cancel()
         GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()
         super.onDestroy()
