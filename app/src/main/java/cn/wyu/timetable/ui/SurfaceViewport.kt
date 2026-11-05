@@ -15,6 +15,7 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     private val originalBounds = view.clipBounds
     private val clip = Rect()
     private var radius = corner
+    var originRoundness: Float? = null
     private val outline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             outline.setRoundRect(clip, minOf(radius, clip.width() / 2f, clip.height() / 2f))
@@ -23,8 +24,11 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
 
     fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
         val blend = progress.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        radius = corner + (expandedCorner - corner) * blend
         val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val windowRadius = corner + (expandedCorner - corner) * blend
+        val shapeBlend = (progress / .2f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        val sourceRadius = originRoundness?.let { minOf(width, height) * .5f * it / scale } ?: windowRadius
+        radius = sourceRadius + (windowRadius - sourceRadius) * shapeBlend
         val halfWidth = width / scale / 2f
         val halfHeight = height / scale / 2f
         clip.set(floor(view.width / 2f - halfWidth).toInt(), floor(view.height / 2f - halfHeight).toInt(),
