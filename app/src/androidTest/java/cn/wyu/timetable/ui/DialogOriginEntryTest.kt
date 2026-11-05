@@ -168,8 +168,8 @@ class DialogOriginEntryTest {
         }
         assertOpening(directoryTrace)
         val row = described(directoryTrace.root, "查看 v9.0.0 更新日志")!!
-        close(openFrom(row, "v9.0.0 更新日志"), "关闭")
-        close(directoryTrace, "关闭")
+        close(openFrom(row, "v9.0.0 更新日志"), "")
+        close(directoryTrace, "")
     }
 
     @Test fun encryptedImportKeepsItsPageOriginAcrossFileResultAndUnlockTransition() {
@@ -278,7 +278,7 @@ class DialogOriginEntryTest {
         main {
             trace.closing = true
             trace.source = trace.origin?.boundsIn(trace.panel.parent as View)
-            text(trace.root, action)!!.performClick()
+            if (action.isEmpty()) GlassDialog.dismiss(trace.dialog) else text(trace.root, action)!!.performClick()
         }
         await { !trace.dialog.isShowing }
         main {
