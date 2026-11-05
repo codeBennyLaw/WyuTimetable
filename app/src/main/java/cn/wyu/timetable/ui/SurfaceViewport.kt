@@ -9,18 +9,21 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /** 裁切真实视图，整块窗口共用等比变换；不隐藏正文或制作入口的替身。 */
-internal class SurfaceViewport(private val view: View, private val corner: Float) {
+internal class SurfaceViewport(private val view: View, private val corner: Float, private val expandedCorner: Float) {
     private val originalOutline = view.outlineProvider
     private val originalClip = view.clipToOutline
     private val originalBounds = view.clipBounds
     private val clip = Rect()
+    private var radius = corner
     private val outline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
-            outline.setRoundRect(clip, minOf(corner, clip.width() / 2f, clip.height() / 2f))
+            outline.setRoundRect(clip, minOf(radius, clip.width() / 2f, clip.height() / 2f))
         }
     }
 
-    fun render(centerX: Float, centerY: Float, width: Float, height: Float) {
+    fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
+        val blend = progress.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        radius = corner + (expandedCorner - corner) * blend
         val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
         val halfWidth = width / scale / 2f
         val halfHeight = height / scale / 2f

@@ -157,6 +157,71 @@ class DialogSurfaceTransitionTest {
         assertMaterialDuringReturn(dialog, card, "card")
     }
 
+    @Test fun aPausedPreviewStillDrawsTheChangedLiveContent() {
+        val dialog = show(DialogOrigin(card))
+        lateinit var motion: DialogOriginMotion
+        main { motion = DialogOriginMotion(panel(dialog), DialogOrigin(card)); motion.showImmediately(); motion.beginBack(); motion.updateBack(.55f) }
+        for (color in listOf(Color.RED, Color.BLUE)) {
+            val commit = CountDownLatch(1)
+            lateinit var point: RectF
+            main {
+                val view = panel(dialog)
+                view.viewTreeObserver.registerFrameCommitCallback { commit.countDown() }
+                column(dialog).setBackgroundColor(color)
+                point = view.surfaceBounds()
+                val offset = IntArray(2); (view.parent as View).getLocationInWindow(offset)
+                point.offset(offset[0].toFloat(), offset[1].toFloat())
+            }
+            assertTrue(commit.await(3, TimeUnit.SECONDS))
+            val frame = windowFrame(dialog)
+            val pixel = frame.getPixel(point.centerX().toInt(), point.centerY().toInt())
+            frame.recycle()
+            if (color == Color.RED) assertTrue(Color.red(pixel) > Color.blue(pixel) + 100)
+            else assertTrue("手势停在同一姿态也显示最新内容，不能使用截图替身", Color.blue(pixel) > Color.red(pixel) + 100)
+        }
+        main { motion.cancelBack() }
+        await { resting(panel(dialog)) }
+    }
+
+    @Test fun clippedAwayActionsCannotBeTappedThroughTheFullLayoutRectangle() {
+        var clicks = 0
+        lateinit var dialog: Dialog
+        lateinit var motion: DialogOriginMotion
+        main { card.layoutParams = (card.layoutParams as FrameLayout.LayoutParams).apply { width = dp(8) } }
+        await { card.width == dp(8) }
+        main {
+            dialog = GlassDialog.show(activity, "裁切命中", content = FrameLayout(activity).apply { minimumHeight = dp(240) },
+                positive = "触发", onPositive = { clicks++ }, dismissOnPositive = false,
+                negative = null, dismissOnOutside = false, origin = DialogOrigin(card)).also(opened::add)
+        }
+        await { resting(panel(dialog)) }
+        main {
+            motion = DialogOriginMotion(panel(dialog), DialogOrigin(card))
+            motion.showImmediately(); motion.beginBack(); motion.updateBack(1f)
+        }
+        fun tapAction(outside: Boolean) = main {
+            val button = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text == "触发" }
+            val host = panel(dialog).parent as View
+            val matrix = Matrix(); button.transformMatrixToGlobal(matrix)
+            val point = floatArrayOf(button.width / 2f, button.height / 2f); matrix.mapPoints(point)
+            val inverse = Matrix(); val global = Matrix(); host.transformMatrixToGlobal(global)
+            assertTrue(global.invert(inverse)); inverse.mapPoints(point)
+            assertEquals("点击点=${point.toList()} 可见窗口=${panel(dialog).surfaceBounds()}", outside,
+                !panel(dialog).surfaceBounds().contains(point[0], point[1]))
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point[0], point[1], 0).also {
+                    host.dispatchTouchEvent(it); it.recycle()
+                }
+            }
+        }
+        tapAction(true)
+        main { assertEquals("裁切外的按钮不接收点击", 0, clicks); motion.cancelBack() }
+        await { resting(panel(dialog)) }
+        tapAction(false)
+        main { assertEquals("展开后相同按钮可正常点击", 1, clicks) }
+    }
+
     @Test fun nestedReturnToWideButtonDoesNotBecomeAClearRectangle() {
         val parent = show(DialogOrigin(card))
         val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }

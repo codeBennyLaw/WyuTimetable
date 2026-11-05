@@ -77,7 +77,8 @@ class PageOriginTransitionTest {
         lateinit var source: RectF
         main {
             source = dock.originFor(BottomPillBar.Tab.AGENDA)!!.boundsIn(host)!!
-            assertTrue("从实际底栏入口展开", frames.any { it.width() < host.width * .8f })
+            assertTrue("从实际底栏入口展开 source=$source frames=$frames animatorScale=${ValueAnimator.areAnimatorsEnabled()}",
+                frames.any { it.width() < host.width * .8f })
             returning = true
         }
         tap(BottomPillBar.Tab.TIMETABLE)
@@ -158,6 +159,68 @@ class PageOriginTransitionTest {
         await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
         select(BottomPillBar.Tab.TIMETABLE)
         main { assertTrue(settled(page(BottomPillBar.Tab.TIMETABLE)!!)); assertEquals(1, visiblePages().size) }
+    }
+
+    @Test fun selectingTheCurrentPageDuringBackPreviewAlsoRemovesThePreviewBackground() {
+        select(BottomPillBar.Tab.SETTINGS)
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
+        val back = field(activity, "pageBack") as OnBackPressedCallback
+        main {
+            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f))
+            assertEquals(2, visiblePages().size)
+            dock.onTab!!(BottomPillBar.Tab.SETTINGS)
+        }
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
+        main { assertSame(page(BottomPillBar.Tab.SETTINGS), visiblePages().single()) }
+    }
+
+    @Test fun aCoalescedFastBackGestureDoesNotCollapseThePageToZeroSize() {
+        select(BottomPillBar.Tab.SETTINGS)
+        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
+        val back = field(activity, "pageBack") as OnBackPressedCallback
+        val widths = mutableListOf<Float>()
+        lateinit var settings: View
+        lateinit var source: RectF
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (settings.visibility == View.VISIBLE && settings.alpha > 0f) widths += settings.surfaceBounds().width()
+            true
+        }
+        main {
+            settings = page(BottomPillBar.Tab.SETTINGS)!!
+            source = dock.originFor(BottomPillBar.Tab.SETTINGS)!!.boundsIn(host)!!
+            host.viewTreeObserver.addOnPreDrawListener(listener)
+            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(1f)); back.handleOnBackPressed()
+        }
+        await { settings.visibility == View.GONE && visiblePages().size == 1 }
+        main {
+            host.viewTreeObserver.removeOnPreDrawListener(listener)
+            assertTrue("快速返回也应持续绘制窗口", widths.size > 2)
+            assertTrue("合并手势事件不能让窗口坍缩成细线：$widths", widths.all { it > source.width() * .8f })
+        }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    fun systemDurationScaleChangesTheTimingOfTheSameNativeViewMotion() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS))
+        }
+        await { view.width > 0 }
+        val durations = mutableListOf<Long>()
+        for (requested in listOf(1f, 2f)) {
+            shell("settings put global animator_duration_scale $requested")
+            await { ValueAnimator.getDurationScale() == requested }
+            val started = SystemClock.uptimeMillis()
+            main { motion.hide(); assertTrue(motion.enter()) }
+            await { !motion.isAnimating && settled(view) }
+            durations += SystemClock.uptimeMillis() - started
+        }
+        assertTrue("两倍系统时长应明显变慢：$durations", durations[1] > durations[0] * 1.5f)
+        assertTrue("不能持续等待或多放一段动画：$durations", durations[1] < durations[0] * 2.8f)
+        main { (view.parent as ViewGroup).removeView(view) }
     }
 
     @Test fun aSelectionMenuReturnsBeforeTheNextWindowUsesTheSurvivingEntry() {

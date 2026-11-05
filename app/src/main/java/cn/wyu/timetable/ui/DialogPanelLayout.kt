@@ -6,6 +6,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -32,6 +33,10 @@ internal class DialogPanelLayout(
     private var contentHeight = 0
     private var hasNaturalSize = false
     private val renderedFrame = if (Build.VERSION.SDK_INT >= 31) DialogFrame() else null
+    private var outsideTouch = false
+    private var downX = 0f
+    private var downY = 0f
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     init {
         // 初次打开只聚焦容器，不让系统为屏幕下方的密码框自动滚动正文。
@@ -77,8 +82,21 @@ internal class DialogPanelLayout(
         fun release() = node.discardDisplayList()
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-        if (acceptsInput()) super.dispatchTouchEvent(event) else true
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!acceptsInput()) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            outsideTouch = !panel.surfaceBounds().contains(event.x, event.y)
+            downX = event.x; downY = event.y
+        }
+        // View 默认以完整布局矩形命中子项；收放中的裁切范围之外不能点击到隐藏按钮。
+        if (outsideTouch) {
+            if (event.actionMasked == MotionEvent.ACTION_UP &&
+                kotlin.math.hypot(event.x - downX, event.y - downY) <= touchSlop) performClick()
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) outsideTouch = false
+            return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val windowWidth = MeasureSpec.getSize(widthMeasureSpec).takeIf { it > 0 }
