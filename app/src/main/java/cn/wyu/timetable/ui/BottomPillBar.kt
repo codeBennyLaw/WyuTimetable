@@ -33,6 +33,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         isFocusable = false
     }
     private val tabs = LinkedHashMap<Tab, TextView>()
+    internal fun originFor(tab: Tab): DialogOrigin? = tabs[tab]?.let(::DialogOrigin)
     private val themePalette = ThemePalette(context)
 
     /** 第二层：选中液滴。 */

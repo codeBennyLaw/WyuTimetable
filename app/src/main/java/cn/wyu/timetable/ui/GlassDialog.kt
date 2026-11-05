@@ -297,7 +297,7 @@ object GlassDialog {
                     if (dialog.closing || !dialog.isShowing || top(activity) !== dialog) return@setOnClickListener
                     if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
-                    DialogOrigin.withOrigin(DialogOrigin(this)) { onClick?.invoke() }
+                    DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
                 }
                 AnchoredTouch.install(this, cornerDp = 24)
             }, LinearLayout.LayoutParams(
@@ -554,9 +554,10 @@ object GlassDialog {
                 setOnDialogClickListener {
                     if (picked) return@setOnDialogClickListener
                     picked = true
-                    // 先标记当前列表退出，后续窗口属于替换流程，不挂在即将关闭的父层下。
-                    dialog?.let(::dismiss)
-                    onPick(index)
+                    setTextColor(ContextCompat.getColor(context, R.color.accent))
+                    // 下一步不再依赖即将消失的列表行；等本层回到入口再从同一入口衔接。
+                    val next = { DialogOrigin.withOrigin(origin) { onPick(index) } }
+                    dialog?.let { dismissThen(it, next) } ?: next()
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
