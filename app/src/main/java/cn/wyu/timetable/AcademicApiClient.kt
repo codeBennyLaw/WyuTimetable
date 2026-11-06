@@ -5,6 +5,8 @@ import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.ExamParser
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.net.ParsedCourse
+import cn.wyu.timetable.net.PortalWeekCalendar
+import cn.wyu.timetable.sync.SemesterLessonResolver
 import cn.wyu.timetable.net.HttpEngine.SessionExpired
 import cn.wyu.timetable.net.TaskMetadata
 import cn.wyu.timetable.net.WeekMath
@@ -125,6 +127,24 @@ class AcademicApiClient(private val engine: HttpEngine) {
         if (response.status !in 200..299) throw ApiException("课表请求失败，已保留本地数据")
         decodeSemesterBody(response.body, semesterCode)
     }
+
+    /** 复用已获取的学期日历，仅对教师、场地被合并的周补查实际安排。 */
+    fun resolveSemesterLessons(semester: String, bulk: List<BulkCourse>, calendar: PortalWeekCalendar): List<BulkCourse> =
+        SemesterLessonResolver.resolve(bulk) { week ->
+            synchronized(timetableContextLock) {
+                require(semester.matches(Regex("20\\d{4}")) && week in 1..30)
+                val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=$week"
+                val navigation = engine.request("GET", page, referer = PAGE_REFERER)
+                if (navigation.status !in 200..299) throw ApiException("分周课表页面未就绪，已保留本地数据")
+                val dates = (1..7).map { calendar.date(week, it) }
+                val response = engine.request("POST", "$base/new/student/xsgrkb/getCalendarWeekDatas", mapOf(
+                    "xnxqdm" to semester, "zc" to week.toString(),
+                    "d1" to "${dates.min()} 00:00:00", "d2" to "${dates.max()} 23:59:59"
+                ), referer = page)
+                if (response.status !in 200..299) throw ApiException("分周课表请求失败，已保留本地数据")
+                decodeSemesterBody(response.body, semester)
+            }
+        }
 
     /** 信息查询 → 上课任务：选中方式（重修报名）、免听状态、课程大类及考核方式。 */
     fun fetchTaskMetadata(semesterCode: String): Map<Pair<String, String>, TaskMetadata> {

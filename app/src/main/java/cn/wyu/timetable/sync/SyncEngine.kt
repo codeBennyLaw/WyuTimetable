@@ -185,7 +185,9 @@ class SyncEngine {
         val saved = AppCore.courses.apiRows(code)
             .filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associateBy { it.identityKey }
-        val base = bulk.map { course ->
+        progress("正在核对分周教师与教室…")
+        val lessons = client.resolveSemesterLessons(code, bulk, calendar)
+        val base = lessons.map { course ->
             val key = CourseKeys.sourceIdentity(code, course.weeks.min(), course.dayOfWeek,
                 course.periodStart, course.name, course.raw)
             val previous = saved[key]
