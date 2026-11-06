@@ -323,6 +323,38 @@ class PageOriginTransitionTest {
         main { assertSame("相同课表不重建标题文字布局", layout, heading.layout) }
     }
 
+    @Test fun theFirstScheduledFrameAlreadyMovesAndTheInvisibleTailStopsScheduling() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS))
+        }
+        await { view.width > 0 }
+        main {
+            assertTrue(motion.enter())
+            val start = view.surfaceBounds()
+            motion.doFrame(System.nanoTime() + 8_333_333L)
+            assertTrue("首个显示帧不能重复入口的静止姿态", view.surfaceBounds().width() > start.width())
+            motion.cancel()
+            motion.showImmediately()
+            var completed = false
+            assertTrue(motion.exit { completed = true })
+            val started = System.nanoTime()
+            for (frame in 1..90) {
+                motion.doFrame(started + frame * 8_333_333L)
+                if (completed) break
+                assertTrue("不可见后不继续等待几何弹簧尾段", view.alpha > 1f / 255f)
+            }
+            assertTrue(completed)
+            assertFalse(motion.isAnimating)
+            assertEquals(0f, view.alpha, 0f)
+            motion.cancel()
+            (view.parent as ViewGroup).removeView(view)
+        }
+    }
+
     private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
