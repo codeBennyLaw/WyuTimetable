@@ -23,9 +23,9 @@ import java.util.Collections
 /** 不写账号、课程或偏好；分开记录入口附近与中段的真实页面姿态、系统帧耗时。 */
 @RunWith(AndroidJUnit4::class)
 class PageFramePacingTest {
-    private data class Pose(val progress: Float, val alpha: Float, val width: Float, val height: Float)
+    private data class Pose(val progress: Float, val alpha: Float, val width: Float, val height: Float, val closing: Boolean)
     private data class Frame(val vsync: Long, val poses: List<Pose>)
-    private data class Timing(val vsync: Long, val total: Long, val layout: Long, val draw: Long, val gpu: Long)
+    private data class Timing(val vsync: Long, val intended: Long, val total: Long, val layout: Long, val draw: Long, val gpu: Long)
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun recordTheEndpointFramesOfRealCachedPageTransitions() {
@@ -42,7 +42,7 @@ class PageFramePacingTest {
             }
         }
         val callback = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
-            timings += Timing(metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
+            timings += Timing(metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP), metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
                 metrics.getMetric(FrameMetrics.TOTAL_DURATION), metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION),
                 metrics.getMetric(FrameMetrics.DRAW_DURATION), metrics.getMetric(FrameMetrics.GPU_DURATION))
         }
@@ -56,7 +56,7 @@ class PageFramePacingTest {
                     val motion = field(entry, "motion") as DialogOriginMotion
                     val spring = field(motion, "spring") as SpatialSpring
                     val bounds = view.surfaceBounds()
-                    Pose(spring.position[4], view.alpha, bounds.width(), bounds.height())
+                    Pose(spring.position[4], view.alpha, bounds.width(), bounds.height(), field(motion, "closing") as Boolean)
                 }
             }
             frames += Frame(vsync, poses)
@@ -96,13 +96,16 @@ class PageFramePacingTest {
             activity.runOnUiThread { activity.finish() }
         }
         assertTrue("必须采到真实转场", frames.any { it.poses.any { pose -> pose.progress in .01f.. .1f } })
+        assertFalse("收起到不可见后不能继续绘制尾帧", frames.any { frame ->
+            frame.poses.any { it.closing && it.alpha > 0f && it.alpha <= 1f / 255f }
+        })
         val report = JSONObject().put("frames", JSONArray(frames.map { frame ->
             JSONObject().put("vsync", frame.vsync).put("poses", JSONArray(frame.poses.map { pose ->
-                JSONObject().put("progress", pose.progress).put("alpha", pose.alpha)
+                JSONObject().put("progress", pose.progress).put("alpha", pose.alpha).put("closing", pose.closing)
                     .put("width", pose.width).put("height", pose.height)
             }))
         })).put("timings", JSONArray(timings.map { timing ->
-            JSONObject().put("vsync", timing.vsync).put("total", timing.total).put("layout", timing.layout)
+            JSONObject().put("vsync", timing.vsync).put("intended", timing.intended).put("total", timing.total).put("layout", timing.layout)
                 .put("draw", timing.draw).put("gpu", timing.gpu)
         }))
         val file = java.io.File(instrumentation.targetContext.cacheDir, "page-frame-pacing.json")

@@ -40,8 +40,8 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
         view.translationX = centerX - view.left - view.width / 2f
         view.translationY = centerY - view.top - view.height / 2f
         view.clipBounds = clip
-        view.outlineProvider = outline
-        view.clipToOutline = true
+        if (view.outlineProvider !== outline) view.outlineProvider = outline
+        if (!view.clipToOutline) view.clipToOutline = true
         view.invalidateOutline()
     }
 
