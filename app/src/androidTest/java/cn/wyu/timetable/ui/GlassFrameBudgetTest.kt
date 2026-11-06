@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -127,6 +128,55 @@ class GlassFrameBudgetTest {
         val right = sample()
         assertTrue("只有面板移动时也应使用最新坐标：$left / $right",
             Color.red(left) > Color.red(right) + 20 && Color.blue(right) > Color.blue(left) + 20)
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    fun clippedOrTransparentGlassStopsCapturingAndResumesWithLiveContent() {
+        class CountingSource : FrameLayout(activity) {
+            var captures = 0
+            override fun draw(canvas: Canvas) { captures++; super.draw(canvas) }
+        }
+        lateinit var counting: CountingSource
+        lateinit var viewport: FrameLayout
+        lateinit var glass: LiquidGlassView
+        main {
+            dialog.dismiss()
+            // 此采样源不参与窗口自身绘制，计数只来自真实玻璃采样。
+            counting = CountingSource().apply { setBackgroundColor(Color.RED); layout(0, 0, 2000, 3000) }
+            viewport = FrameLayout(activity)
+            glass = LiquidGlassView(activity).apply {
+                setBlurRadius(0f); setRefractionOffset(4f); setTintAlpha(0f)
+                bind(counting)
+            }
+            viewport.addView(glass, FrameLayout.LayoutParams(120, 120).apply { leftMargin = 300; topMargin = 100 })
+            activity.addContentView(viewport, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 50; topMargin = 150 })
+        }
+        try {
+            await { counting.captures > 0 }
+            for (transparent in listOf(false, true)) {
+                main {
+                    if (transparent) viewport.alpha = 0f else viewport.clipBounds = Rect(0, 0, 200, 700)
+                }
+                Thread.sleep(80)
+                main { counting.captures = 0; counting.setBackgroundColor(Color.BLUE); glass.invalidate() }
+                Thread.sleep(120)
+                main {
+                    assertEquals("被裁掉或透明的玻璃不应重新采样", 0, counting.captures)
+                    viewport.clipBounds = null; viewport.alpha = 1f; glass.invalidate()
+                }
+                await { counting.captures > 0 }
+                Thread.sleep(80)
+                val location = IntArray(2)
+                main { glass.getLocationOnScreen(location) }
+                val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+                val pixel = bitmap.getPixel(location[0] + glass.width / 2, location[1] + glass.height / 2)
+                bitmap.recycle()
+                assertTrue("重新露出首帧使用最新背景而非旧采样", Color.blue(pixel) > Color.red(pixel) + 40)
+                main { counting.setBackgroundColor(Color.RED) }
+            }
+        } finally {
+            main { (viewport.parent as? ViewGroup)?.removeView(viewport) }
+        }
     }
 
     @Test fun systemBackHonorsCancelProtectionAndReturnsSettingsToTimetable() {
