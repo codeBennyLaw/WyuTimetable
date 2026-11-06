@@ -144,14 +144,23 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     }
 
     /** 保持液滴和文字与底栏对齐。 */
-    fun alignOverlays(bottomMargin: Int) {
+    fun alignOverlays(bottomMargin: Int, leftMargin: Int? = null) {
         (capsule.layoutParams as? FrameLayout.LayoutParams)?.let {
-            it.bottomMargin = bottomMargin - (capsuleHeight - Glass.dp(context, DOCK_HEIGHT_DP)) / 2
-            capsule.layoutParams = it
+            val bottom = bottomMargin - (capsuleHeight - Glass.dp(context, DOCK_HEIGHT_DP)) / 2
+            if (it.bottomMargin != bottom) {
+                it.bottomMargin = bottom
+                capsule.layoutParams = it
+            }
         }
         (row.layoutParams as? FrameLayout.LayoutParams)?.let {
-            it.bottomMargin = bottomMargin
-            row.layoutParams = it
+            val gravity = if (leftMargin != null) Gravity.BOTTOM or Gravity.LEFT else it.gravity
+            val left = leftMargin ?: it.leftMargin
+            if (it.bottomMargin != bottomMargin || it.leftMargin != left || it.gravity != gravity) {
+                it.gravity = gravity
+                it.leftMargin = left
+                it.bottomMargin = bottomMargin
+                row.layoutParams = it
+            }
         }
     }
 

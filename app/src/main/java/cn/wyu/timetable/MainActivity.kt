@@ -28,6 +28,8 @@ import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.DockLayout
+import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
 import cn.wyu.timetable.ui.Glass
@@ -479,6 +481,9 @@ class MainActivity : AppCompatActivity() {
         })
         // 液滴和文字作为兄弟层放在底栏上方，避免溢出被裁剪。
         pill.attachOverlays(root, Glass.dp(this, 14))
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) updateDockLayout()
+        }
         pageTransition = PageTransitions(content, pill)
         updateProgress = UpdateProgressOverlay(this)
         root.addView(updateProgress, FrameLayout.LayoutParams(
@@ -495,14 +500,7 @@ class MainActivity : AppCompatActivity() {
             applyPageInsets()
             bottomInset = bars.bottom
             updateProgress.align(bars.bottom, insets.getInsets(WindowInsetsCompat.Type.ime()).bottom)
-            val dockMargin = bottomInset + Glass.dp(this@MainActivity, 14)
-            pill.updateLayoutParams<FrameLayout.LayoutParams> {
-                bottomMargin = dockMargin
-            }
-            pill.alignOverlays(dockMargin)
-        // 按钮与底栏使用相同底部偏移。
-            timetablePage?.alignWithDock(bottomInset)
-            agendaPage?.alignWithDock(bottomInset)
+            updateDockLayout()
             settingsPage?.alignWithDock(bottomInset)
             insets
         }
@@ -569,6 +567,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 同一窗口的底栏、文字、液滴与两页操作列共用安全区域和中心线。 */
+    private fun dockPlacement(): DockPlacement {
+        val width = (rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) - leftInset - rightInset
+        val height = (rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) - topInset - bottomInset
+        return DockLayout.calculate(width.coerceAtLeast(1), height.coerceAtLeast(1), resources.displayMetrics.density,
+            bottomInset, pill.measuredWidth.takeIf { it > 0 } ?: Glass.dp(this, BottomPillBar.TAB_WIDTH_DP) * 3,
+            Glass.dp(this, BottomPillBar.DOCK_HEIGHT_DP), Glass.dp(this, 60))
+    }
+
+    private fun updateDockLayout() {
+        if (!::pill.isInitialized) return
+        val placement = dockPlacement()
+        val left = leftInset + placement.dockLeft
+        val params = pill.layoutParams as FrameLayout.LayoutParams
+        val gravity = Gravity.BOTTOM or Gravity.LEFT
+        if (params.leftMargin != left || params.bottomMargin != placement.dockBottomMargin || params.gravity != gravity) {
+            pill.updateLayoutParams<FrameLayout.LayoutParams> {
+                this.gravity = gravity
+                leftMargin = left
+                bottomMargin = placement.dockBottomMargin
+            }
+        }
+        pill.alignOverlays(placement.dockBottomMargin, left)
+        timetablePage?.alignWithDock(placement)
+        agendaPage?.alignWithDock(placement)
+    }
+
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
         val from = tab
         val cachedTimetable = timetablePage
@@ -590,14 +615,14 @@ class MainActivity : AppCompatActivity() {
                         scheduleDataRefresh(refreshTimetable = false)
                     }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
-                    it.alignWithDock(bottomInset)
+                    it.alignWithDock(dockPlacement())
                     timetablePage = it
                     it.enter()
                 }
             } else if (target == BottomPillBar.Tab.AGENDA) {
                 agendaPage ?: AgendaPage(this).also {
                     it.onDataChanged = dataChanged
-                    it.alignWithDock(bottomInset)
+                    it.alignWithDock(dockPlacement())
                     agendaPage = it
                 }
             } else {
@@ -646,6 +671,7 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         applyPageInsets()
+        updateDockLayout()
         if (target != BottomPillBar.Tab.AGENDA) agendaPage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
         if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
