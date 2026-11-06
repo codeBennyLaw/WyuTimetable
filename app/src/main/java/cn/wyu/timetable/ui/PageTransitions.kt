@@ -67,7 +67,9 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
 
     private fun hide(entry: Entry) {
         entry.motion.hide()
-        entry.view.visibility = View.GONE
+        // 保留缓存页的测量与布局；再次显示时不让整棵页面树重新布局。
+        // INVISIBLE 同样停止绘制、触摸及玻璃采样，隐藏页也不会进入辅助功能树。
+        entry.view.visibility = View.INVISIBLE
         entry.view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 

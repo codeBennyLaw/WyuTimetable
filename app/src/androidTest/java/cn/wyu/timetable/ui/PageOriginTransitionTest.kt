@@ -82,7 +82,7 @@ class PageOriginTransitionTest {
             returning = true
         }
         tap(BottomPillBar.Tab.TIMETABLE)
-        await { page(BottomPillBar.Tab.AGENDA)?.visibility == View.GONE && page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true }
+        await { page(BottomPillBar.Tab.AGENDA)?.visibility == View.INVISIBLE && page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true }
         main {
             host.viewTreeObserver.removeOnPreDrawListener(observer)
             assertTrue("关闭也沿同一入口缩小", closeFrames.any { it.width() < host.width * .3f })
@@ -191,7 +191,7 @@ class PageOriginTransitionTest {
             host.viewTreeObserver.addOnPreDrawListener(listener)
             back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(1f)); back.handleOnBackPressed()
         }
-        await { settings.visibility == View.GONE && visiblePages().size == 1 }
+        await { settings.visibility == View.INVISIBLE && visiblePages().size == 1 }
         main {
             host.viewTreeObserver.removeOnPreDrawListener(listener)
             assertTrue("快速返回也应持续绘制窗口", widths.size > 2)
@@ -261,6 +261,47 @@ class PageOriginTransitionTest {
             assertTrue(returns.last().width() < returns.first().width() * .6f)
             assertEquals(source.centerX(), returns.last().centerX(), 15f)
             assertEquals(source.centerY(), returns.last().centerY(), 15f)
+        }
+    }
+
+    @Test fun switchingWarmPagesDoesNotRemeasureOrRelayoutTheirTrees() {
+        class CountingPage : FrameLayout(activity) {
+            var measures = 0
+            var layouts = 0
+            override fun onMeasure(w: Int, h: Int) { measures++; super.onMeasure(w, h) }
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                layouts++; super.onLayout(changed, l, t, r, b)
+            }
+        }
+        lateinit var container: FrameLayout
+        lateinit var first: CountingPage
+        lateinit var second: CountingPage
+        lateinit var transitions: PageTransitions
+        main {
+            container = FrameLayout(activity)
+            first = CountingPage(); second = CountingPage()
+            container.addView(first, FrameLayout.LayoutParams(-1, -1))
+            container.addView(second, FrameLayout.LayoutParams(-1, -1))
+            activity.addContentView(container, FrameLayout.LayoutParams(-1, -1))
+            transitions = PageTransitions(container, dock)
+            transitions.show(first, BottomPillBar.Tab.TIMETABLE, false)
+            transitions.show(second, BottomPillBar.Tab.AGENDA, false)
+        }
+        await { settled(second) && !container.isLayoutRequested }
+        main {
+            first.measures = 0; first.layouts = 0; second.measures = 0; second.layouts = 0
+            transitions.show(first, BottomPillBar.Tab.TIMETABLE, true)
+        }
+        await { settled(first) && second.visibility == View.INVISIBLE }
+        main { transitions.show(second, BottomPillBar.Tab.AGENDA, true) }
+        await { settled(second) && first.visibility == View.INVISIBLE }
+        main {
+            assertEquals("暖切页无需重新测量", 0, first.measures + second.measures)
+            assertEquals("暖切页无需重新布局", 0, first.layouts + second.layouts)
+            assertFalse(first.isShown)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, first.importantForAccessibility)
+            transitions.cancel()
+            (container.parent as ViewGroup).removeView(container)
         }
     }
 
