@@ -406,11 +406,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     internal fun alignWithDock(placement: DockPlacement) {
         if (dockPlacement == placement) return
         dockPlacement = placement
+        val left = if (placement.rtl) placement.actionEndMargin else 0
+        val right = if (placement.rtl) 0 else placement.actionEndMargin
         listOf(fabHolder, examHolder, addHolder).forEach { holder ->
             (holder.layoutParams as? LayoutParams)?.let {
-                if (it.bottomMargin != placement.actionBottomMargin || it.rightMargin != placement.actionRightMargin) {
+                if (it.bottomMargin != placement.actionBottomMargin || it.leftMargin != left || it.rightMargin != right) {
                     it.bottomMargin = placement.actionBottomMargin
-                    it.rightMargin = placement.actionRightMargin
+                    it.leftMargin = left
+                    it.rightMargin = right
                     holder.layoutParams = it
                 }
             }
