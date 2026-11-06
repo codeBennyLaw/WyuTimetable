@@ -89,7 +89,7 @@ internal object ReleaseNotesDialog {
                         message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
                         content = ReleaseMarkdown.create(activity, release.notes).apply {
                             minimumWidth = content.minimumWidth
-                        }, positive = "关闭", negative = null, fixedHeight = true)
+                        }, negative = null, fixedHeight = true)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
@@ -130,7 +130,7 @@ internal object ReleaseNotesDialog {
         }
         retry.setOnDialogClickListener { loadRemaining() }
         append(first)
-        dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, positive = "关闭", negative = null,
+        dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, negative = null,
             fixedHeight = true, onDismissed = { closed.set(true); details?.dismiss() })
         loadRemaining()
         return dialog

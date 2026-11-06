@@ -31,7 +31,8 @@ object ColdStartScheduleCheck {
             .map { CourseKeys.upgradedIdentity(it) }.toSet()
         val local = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associate { CourseKeys.upgradedIdentity(it) to row(it.name, it.date, it.startTime, it.endTime, it.location) }
-        val remote = PortalCourseExpansion.expand(semester, bulk, calendar).associate { course ->
+        val lessons = client.resolveSemesterLessons(semester, bulk, calendar)
+        val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
             course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location)
         }.filterKeys { it !in ignored }
         val lines = buildList {
@@ -67,7 +68,8 @@ object ColdStartScheduleCheck {
         val local = saved.asSequence().filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associate { CourseKeys.upgradedIdentity(it) to listOf(it.name, it.teacher, it.location,
                 it.date, it.startTime, it.endTime, it.periodEnd.toString(), it.periodsCsv()) }
-        val remote = PortalCourseExpansion.expand(semester, bulk, calendar).associate { course ->
+        val lessons = client.resolveSemesterLessons(semester, bulk, calendar)
+        val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
             course.identityKey to listOf(course.name, course.teacher, course.location,
                 course.date, course.startTime, course.endTime, course.periodEnd.toString(), course.periodsCsv())
         }.filterKeys { it !in ignored }

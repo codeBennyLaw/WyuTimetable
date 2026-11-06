@@ -44,7 +44,10 @@ object SyncMerger {
                         fresh == null -> deleteIds += row.id
                         fresh.contentHash != row.contentHash || fresh.date != row.date || fresh.week != row.week ||
                             fresh.dayOfWeek != row.dayOfWeek ||
-                            fresh.name != row.name || fresh.courseType != row.courseType ||
+                            fresh.name != row.name || fresh.teacher != row.teacher || fresh.location != row.location ||
+                            fresh.periodEnd != row.periodEnd || fresh.periods != row.periods ||
+                            fresh.startTime != row.startTime || fresh.endTime != row.endTime ||
+                            fresh.courseType != row.courseType ||
                             fresh.courseSequence != row.courseSequence || fresh.isRetake != row.isRetake ||
                             fresh.isAttendanceExempt != null && fresh.isAttendanceExempt != row.isAttendanceExempt ||
                             fresh.assessmentMethod != row.assessmentMethod || key != row.identityKey -> update += row.copy(
