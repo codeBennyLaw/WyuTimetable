@@ -168,6 +168,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
     private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
+    private var appliedSnapshot: GridSnapshot? = null
     private var currentTeachingWeek: Int? = null
     /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
     private val colorSlotsBySemester = mutableMapOf<String, Map<String, Int>>()
@@ -636,6 +637,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
+        // 切回缓存页仍核对后台数据，但相同内容不重设文字、颜色和三页表头。
+        // 强制回中、冲突切换与跨学期操作继续走完整应用流程。
+        if (!recenter && !animateConflict && displayedSemester == semester && snapshot == appliedSnapshot) return
         val kind = when {
             displayedSemester.isBlank() -> null
             displayedSemester != semester -> ContentTransition.SEMESTER
@@ -683,6 +687,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
         displayedSemester = semester
         displayedWeek = snapshot.week
+        appliedSnapshot = snapshot
         animatePickedWeek = false
         if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }

@@ -305,6 +305,24 @@ class PageOriginTransitionTest {
         }
     }
 
+    @Test fun returningToAnUnchangedTimetableKeepsItsExistingTextLayout() {
+        select(BottomPillBar.Tab.TIMETABLE)
+        await { page(BottomPillBar.Tab.TIMETABLE)?.let { settled(it) && field(it, "appliedSnapshot") != null } == true }
+        lateinit var timetable: TimetablePage
+        lateinit var heading: TextView
+        lateinit var layout: android.text.Layout
+        main {
+            timetable = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            heading = field(timetable, "weekLine") as TextView
+            layout = heading.layout
+            timetable.refresh(recenter = false)
+        }
+        (field(timetable, "refreshExecutor") as java.util.concurrent.ExecutorService)
+            .submit {}.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        instrumentation.waitForIdleSync()
+        main { assertSame("相同课表不重建标题文字布局", layout, heading.layout) }
+    }
+
     private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
