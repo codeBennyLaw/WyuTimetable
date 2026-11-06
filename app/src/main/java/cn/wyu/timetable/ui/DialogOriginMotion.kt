@@ -155,7 +155,8 @@ internal class DialogOriginMotion(
         scale = durationScale()
         if (scale == 0f) { finish(); return }
         if (!scheduled) {
-            lastFrame = 0L
+            // 将调度到首个显示帧之间的时间算入运动，首帧不再原地等一拍。
+            lastFrame = System.nanoTime()
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -165,11 +166,13 @@ internal class DialogOriginMotion(
         scheduled = false
         val currentScale = if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale() else scale
         if (!ValueAnimator.areAnimatorsEnabled() || currentScale == 0f) { finish(); return }
-        val elapsed = if (lastFrame == 0L) 0f else (frameTimeNanos - lastFrame) / 1_000_000_000f / currentScale
+        val elapsed = (frameTimeNanos - lastFrame).coerceAtLeast(0L) / 1_000_000_000f / currentScale
         lastFrame = frameTimeNanos
         val settled = spring.advance(elapsed)
-        frame()
-        if (settled) finish() else {
+        // 已低于一个透明度刻度时完成交接，避免不可见的弹簧尾段继续占用采样和动画帧。
+        val handedOff = closing && opacity(spring.position[4]) <= 1f / 255f
+        if (settled || handedOff) finish() else {
+            frame()
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -184,9 +187,13 @@ internal class DialogOriginMotion(
         val progress = pose[4].coerceIn(0f, 1f)
         viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
         // 仅在贴近入口时交接整块窗口，正文与自己的底色始终一起绘制。
-        val fade = (progress / .08f).coerceIn(0f, 1f)
-        panel.alpha = fade * fade * (3f - 2f * fade)
+        panel.alpha = opacity(progress)
         onProgress(progress)
+    }
+
+    private fun opacity(progress: Float): Float {
+        val fade = (progress / .08f).coerceIn(0f, 1f)
+        return fade * fade * (3f - 2f * fade)
     }
 
     private fun finish() {
