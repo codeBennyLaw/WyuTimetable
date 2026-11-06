@@ -148,6 +148,9 @@ internal class AnchoredTouch private constructor(
             // 弱引用避免控制器反向持有 View。
         private val installed = WeakHashMap<View, WeakReference<AnchoredTouch>>()
 
+        /** 由真实窗口接续点击反馈，入口留在原位，不在其后再播放一次按压回弹。 */
+        fun handoff(view: View) { installed[view]?.get()?.finish(reset = true) }
+
         fun install(
             view: View,
             cornerDp: Int = 14,

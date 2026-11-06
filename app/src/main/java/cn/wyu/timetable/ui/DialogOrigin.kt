@@ -1,14 +1,10 @@
 package cn.wyu.timetable.ui
 
-import android.animation.ValueAnimator
 import android.graphics.Matrix
+import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
-import android.os.SystemClock
-import androidx.dynamicanimation.animation.FloatValueHolder
-import androidx.dynamicanimation.animation.SpringAnimation
-import androidx.dynamicanimation.animation.SpringForce
 import java.lang.ref.WeakReference
 
 /** 在打开和关闭时分别读取来源位置，兼容滚动、分页位移和窗口边距。 */
@@ -25,6 +21,27 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
         }
     }
     private val source = WeakReference(view)
+    private var explicitRoundness: Float? = null
+
+    internal fun withRoundness(value: Float) = apply { explicitRoundness = value.coerceIn(0f, 1f) }
+
+    internal fun roundness(): Float? {
+        explicitRoundness?.let { return it }
+        val view = source.get() ?: return null
+        val outline = Outline()
+        view.outlineProvider?.getOutline(view, outline)
+        val rect = Rect()
+        if (!outline.getRect(rect) || minOf(rect.width(), rect.height()) <= 0) return null
+        return (outline.radius * 2f / minOf(rect.width(), rect.height())).coerceIn(0f, 1f)
+    }
+
+    internal fun prepare() {
+        source.get()?.let { view ->
+            AnchoredTouch.handoff(view)
+            view.isPressed = false
+            view.jumpDrawablesToCurrentState()
+        }
+    }
 
     internal fun windowToken(): android.os.IBinder? = source.get()?.windowToken
 
@@ -68,164 +85,6 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
             matrix.mapPoints(point)
             matrix.postTranslate(location[0] - point[0], location[1] - point[1])
         }
-    }
-}
-
-/** 只改变面板的渲染变换，不在每帧重新测量正文或玻璃。 */
-internal class DialogOriginMotion(
-    private val panel: View,
-    private val content: DialogFrostedColumn,
-    private val origin: DialogOrigin,
-    private val onProgress: (Float) -> Unit = {}
-) {
-    private val sourceBounds = RectF()
-    private val targetBounds = RectF()
-    private val bounds = RectF()
-    private val value = FloatValueHolder(0f)
-    private var progress = 0f
-    private var velocity = 0f
-    private var ready = false
-    private var exiting = false
-    private var onComplete: (() -> Unit)? = null
-    private var backStart = Float.NaN
-    private var backAt = 0L
-    private val spring = SpringAnimation(value).apply {
-        this.spring = SpringForce(1f).apply { stiffness = 720f; dampingRatio = 1f }
-        setMinimumVisibleChange(.001f)
-        setMinValue(0f); setMaxValue(1f)
-        addUpdateListener { _, position, speed ->
-            progress = position
-            velocity = speed
-            frame()
-        }
-        addEndListener { _, cancelled, _, _ ->
-            if (!cancelled) {
-                if (this.spring!!.finalPosition == 1f) reset()
-                val completion = onComplete
-                onComplete = null
-                completion?.invoke()
-            }
-        }
-    }
-
-    init {
-        panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(view: View) = Unit
-            override fun onViewDetachedFromWindow(view: View) { cancel() }
-        })
-    }
-
-    fun enter(): Boolean {
-        val parent = panel.parent as? View ?: return false
-        val from = origin.boundsIn(parent) ?: return false
-        if (panel.width == 0 || panel.height == 0) return false
-        if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return true }
-        cancel()
-        panel.animate().cancel()
-        sourceBounds.set(from)
-        targetBounds.set(panel.left.toFloat(), panel.top.toFloat(), panel.right.toFloat(), panel.bottom.toFloat())
-        ready = true
-        exiting = false
-        progress = 0f; velocity = 0f
-        frame()
-        spring.setStartValue(0f).setStartVelocity(0f)
-        spring.animateToFinalPosition(1f)
-        return true
-    }
-
-    fun exit(onEnd: () -> Unit): Boolean {
-        val parent = panel.parent as? View ?: return false
-        val target = origin.boundsIn(parent) ?: return false
-        if (panel.width == 0 || panel.height == 0) return false
-        if (!ValueAnimator.areAnimatorsEnabled()) { cancel(); onEnd(); return true }
-        if (!ready) return false
-        if (!backStart.isNaN() && SystemClock.uptimeMillis() - backAt > 64L) velocity = 0f
-        // 同一路径直接反向施力，保留入场或手势已有的速度。
-        if (target != sourceBounds) {
-            val left = panel.left + panel.translationX + panel.pivotX * (1f - panel.scaleX)
-            val top = panel.top + panel.translationY + panel.pivotY * (1f - panel.scaleY)
-            val oldWidth = targetBounds.width() - sourceBounds.width()
-            val currentWidth = panel.width * panel.scaleX
-            spring.cancel()
-            targetBounds.set(left, top, left + currentWidth, top + panel.height * panel.scaleY)
-            sourceBounds.set(target)
-            velocity = if (kotlin.math.abs(currentWidth - target.width()) > 1f)
-                velocity * oldWidth / (currentWidth - target.width()) else 0f
-            progress = 1f
-            value.value = progress
-            spring.setStartValue(progress).setStartVelocity(velocity.coerceIn(-8f, 8f))
-        } else if (!spring.isRunning) {
-            spring.setStartValue(progress).setStartVelocity(velocity.coerceIn(-8f, 8f))
-        }
-        backStart = Float.NaN
-        exiting = true
-        onComplete = onEnd
-        spring.animateToFinalPosition(0f)
-        return true
-    }
-
-    fun beginBack() {
-        if (!ready || !ValueAnimator.areAnimatorsEnabled()) return
-        spring.cancel()
-        backStart = progress
-        backAt = SystemClock.uptimeMillis()
-        velocity = 0f
-    }
-
-    fun updateBack(fraction: Float) {
-        if (backStart.isNaN()) return
-        val next = backStart * (1f - .8f * fraction.coerceIn(0f, 1f))
-        val now = SystemClock.uptimeMillis()
-        val elapsed = (now - backAt).coerceAtLeast(8L)
-        velocity = (.5f * velocity + .5f * (next - progress) * 1000f / elapsed).coerceIn(-8f, 8f)
-        backAt = now
-        progress = next
-        value.value = next
-        frame()
-    }
-
-    fun cancelBack() {
-        if (backStart.isNaN()) return
-        if (SystemClock.uptimeMillis() - backAt > 64L) velocity = 0f
-        backStart = Float.NaN
-        if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
-        spring.setStartValue(progress).setStartVelocity(velocity)
-        spring.animateToFinalPosition(1f)
-    }
-
-    private fun frame() {
-        if (!exiting) targetBounds.set(panel.left.toFloat(), panel.top.toFloat(), panel.right.toFloat(), panel.bottom.toFloat())
-        val fraction = progress.coerceIn(0f, 1f)
-        bounds.set(sourceBounds.left + (targetBounds.left - sourceBounds.left) * fraction,
-            sourceBounds.top + (targetBounds.top - sourceBounds.top) * fraction,
-            sourceBounds.right + (targetBounds.right - sourceBounds.right) * fraction,
-            sourceBounds.bottom + (targetBounds.bottom - sourceBounds.bottom) * fraction)
-        panel.scaleX = bounds.width() / panel.width
-        panel.scaleY = bounds.height() / panel.height
-        panel.translationX = bounds.left - panel.left + panel.pivotX * (panel.scaleX - 1f)
-        panel.translationY = bounds.top - panel.top + panel.pivotY * (panel.scaleY - 1f)
-        // 玻璃可改变宽高比，文字始终等比缩放，避免狭窄卡片展开时字形被拉长。
-        val scale = minOf(panel.scaleX, panel.scaleY)
-        content.setContentMotion(scale / panel.scaleX, scale / panel.scaleY, smooth((fraction - .1f) / .75f))
-        panel.alpha = smooth(fraction / .12f)
-        onProgress(fraction)
-    }
-
-    private fun smooth(value: Float): Float = value.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-
-    private fun reset() {
-        panel.scaleX = 1f; panel.scaleY = 1f
-        panel.translationX = 0f; panel.translationY = 0f
-        panel.alpha = 1f
-        content.setContentMotion(1f, 1f, 1f)
-        progress = 1f; velocity = 0f
-        onProgress(1f)
-    }
-
-    fun cancel() {
-        spring.cancel()
-        onComplete = null
-        backStart = Float.NaN
     }
 }
 

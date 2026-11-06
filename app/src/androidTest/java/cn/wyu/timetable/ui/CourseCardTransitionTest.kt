@@ -197,14 +197,14 @@ class CourseCardTransitionTest {
         lateinit var content: DialogFrostedColumn
         main {
             content = descendants(trace.dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
-            motion = DialogOriginMotion(trace.panel, content, DialogOrigin(grid) { grid.courseCardBounds(course) })
+            motion = DialogOriginMotion(trace.panel, DialogOrigin(grid) { grid.courseCardBounds(course) })
             assertTrue(motion.enter())
         }
         await { resting(trace.panel) }
         main {
             motion.beginBack()
             motion.updateBack(.5f)
-            assertTrue("手势事件内直接缩小", trace.panel.scaleX < .9f)
+            assertTrue("手势事件内直接缩小", trace.panel.surfaceBounds().width() < trace.panel.width * .9f)
             val title = descendants(content).filterIsInstance<TextView>().first()
             assertEquals("文字保持等比", trace.panel.scaleX * title.scaleX,
                 trace.panel.scaleY * title.scaleY, .0001f)
@@ -254,7 +254,7 @@ class CourseCardTransitionTest {
         }
         Thread.sleep(80)
         var previewed = false
-        main { previewed = trace.panel.scaleX < .99f }
+        main { previewed = trace.panel.surfaceBounds().width() < trace.panel.width * .99f }
         for (step in 7 downTo 0) {
             touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
             Thread.sleep(20)
@@ -361,9 +361,7 @@ class CourseCardTransitionTest {
             panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
                     if (panel.width == 0 || panel.alpha == 0f) return true
-                    val rect = RectF(0f, 0f, panel.width.toFloat(), panel.height.toFloat())
-                    panel.matrix.mapRect(rect)
-                    rect.offset(panel.left.toFloat(), panel.top.toFloat())
+                    val rect = panel.surfaceBounds()
                     (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
                     return true
                 }

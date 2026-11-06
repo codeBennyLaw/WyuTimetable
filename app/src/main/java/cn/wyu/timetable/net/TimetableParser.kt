@@ -9,6 +9,10 @@ internal fun firstJsonText(row: JSONObject, vararg keys: String): String =
         if (row.isNull(key)) "" else row.optString(key).trim()
     }.firstOrNull { it.isNotBlank() }.orEmpty()
 
+/** 同时返回排课字段与教师/场地集合时，优先本次排课的值，旧接口仍使用集合字段兜底。 */
+internal fun lessonTeacher(row: JSONObject): String = firstJsonText(row, "teaxm", "teaxms")
+internal fun lessonLocation(row: JSONObject): String = compactLocation(firstJsonText(row, "zdjxcdmc", "jxcdmc"))
+
 fun ParsedCourse.toCourse(semester: String, week: Int): Course = Course(
     dayOfWeek = dayOfWeek,
     periodStart = periodStart,
@@ -236,8 +240,8 @@ object TimetableParser {
             periodEnd = end,
             periods = periods.toSet(),
             name = name,
-            teacher = row.optString("teaxms").ifBlank { row.optString("teaxm") },
-            location = row.optString("jxcdmc").ifBlank { row.optString("zdjxcdmc") },
+            teacher = lessonTeacher(row),
+            location = lessonLocation(row),
             courseType = courseType(row),
             courseSequence = courseSequence(row),
             isRetake = isRetake(row),
@@ -313,8 +317,8 @@ fun TimetableParser.parseBulk(array: JSONArray, semester: String? = null): List<
         if (weeks.isEmpty()) invalid("周次无法解析")
         BulkCourse(
             dayOfWeek = day, periodStart = start, periodEnd = end, name = name,
-            teacher = text("teaxms").ifBlank { text("teaxm") },
-            location = compactLocation(text("jxcdmc").ifBlank { text("zdjxcdmc") }),
+            teacher = lessonTeacher(row),
+            location = lessonLocation(row),
             courseType = firstJsonText(row, "kclbmc", "kclb", "courseType", "course_type"),
             courseSequence = courseSequence(row),
             isRetake = isRetake(row),

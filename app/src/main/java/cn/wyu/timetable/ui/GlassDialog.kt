@@ -1,6 +1,5 @@
 package cn.wyu.timetable.ui
 
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
@@ -139,6 +138,7 @@ object GlassDialog {
         origin: DialogOrigin? = DialogOrigin.current
     ): Dialog {
         val context = activity
+        origin?.prepare()
         // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
         val allowOutsideDismiss = dismissOnOutside && negative != "取消"
         val allowBackDismiss = dismissOnBack && negative != "取消"
@@ -239,8 +239,7 @@ object GlassDialog {
             })
         }
 
-        val originMotion = origin?.let { DialogOriginMotion(glass, column, it, backdrop::follow) }
-        var panelAnimator: ValueAnimator? = null
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }
@@ -250,16 +249,9 @@ object GlassDialog {
                 return
             }
             backdrop.beginExit()
-            val returned = originMotion?.exit { dialog.dismiss() } == true
-            if (!returned) {
-                backdrop.animateTo(0f, 190L)
-                originMotion?.cancel()
-                panelAnimator?.cancel()
-                panelAnimator = animatePanel(glass, 0f, glass.scaleX * .96f, glass.scaleY * .96f, 190L) {
-                    dialog.dismiss()
-                }
-            }
+            if (!originMotion.exit { dialog.dismiss() }) dialog.dismiss()
         }
+
         fun closeDialog() {
             if (dialog.closing || !dialog.isShowing) return
             dialog.closing = true
@@ -267,10 +259,7 @@ object GlassDialog {
         }
         dialog.requestClose = ::closeDialog
         dialog.cancelMotion = {
-            originMotion?.cancel()
-            panelAnimator?.cancel()
-            panelAnimator = null
-            backdrop.cancel()
+            originMotion.cancel()
         }
 
         val buttons = LinearLayout(context).apply {
@@ -296,7 +285,7 @@ object GlassDialog {
                     if (dialog.closing || !dialog.isShowing || top(activity) !== dialog) return@setOnClickListener
                     if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
-                    DialogOrigin.withOrigin(DialogOrigin(this)) { onClick?.invoke() }
+                    DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
                 }
                 AnchoredTouch.install(this, cornerDp = 24)
             }, LinearLayout.LayoutParams(
@@ -319,7 +308,7 @@ object GlassDialog {
 
         val outer = DialogPanelLayout(context, glass, column, contentView, scroller,
             maxHeightRatio, fixedHeight, scrollFromStart) {
-            !dialog.closing && top(activity) === dialog
+            !dialog.closing && !originMotion.isTrackingBack && top(activity) === dialog
         }.apply {
             setOnClickListener { if (allowOutsideDismiss) closeDialog() }
         }
@@ -355,6 +344,7 @@ object GlassDialog {
             override fun onViewDetachedFromWindow(view: View) { dialog.finish() }
         })
         dialog.window?.apply {
+            setWindowAnimations(0)
             setBackgroundDrawableResource(android.R.color.transparent)
             clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
@@ -382,12 +372,9 @@ object GlassDialog {
         // 在采样前确定首帧变换，避免先采到居中画面、随后才缩到来源位置。
         outer.doOnPreDraw {
             if (!dialog.closing && dialog.isShowing) {
-                if (originMotion?.enter() != true) {
-                    backdrop.animateTo(1f, 200L)
-                    column.alpha = 1f
-                    glass.scaleX = .93f
-                    glass.scaleY = .93f
-                    panelAnimator = animatePanel(glass, 1f, 1f, 1f, 300L)
+                if (!originMotion.enter()) {
+                    glass.alpha = 1f
+                    backdrop.follow(1f)
                 }
             }
         }
@@ -402,13 +389,13 @@ object GlassDialog {
             // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
             val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion?.beginBack()
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.beginBack()
                 }
                 override fun onBackProgressed(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion?.updateBack(event.progress)
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.updateBack(event.progress)
                 }
                 override fun onBackCancelled() {
-                    if (!dialog.closing && top(activity) === dialog) originMotion?.cancelBack()
+                    if (!dialog.closing && top(activity) === dialog) originMotion.cancelBack()
                 }
                 override fun onBackInvoked() { if (allowBackDismiss && top(activity) === dialog) closeDialog() }
             } else android.window.OnBackInvokedCallback {
@@ -451,34 +438,10 @@ object GlassDialog {
         private var fraction = entranceFloor
         private var entering = true
         private var covered = false
-        private var animator: ValueAnimator? = null
         init { effect.follow(entranceFloor) }
 
         fun follow(value: Float) {
-            animator?.cancel()
-            animator = null
             if (dialog.isShowing) apply(value.coerceIn(0f, 1f))
-        }
-
-        fun animateTo(target: Float, duration: Long) {
-            animator?.cancel()
-            if (!dialog.isShowing) return
-            if (!ValueAnimator.areAnimatorsEnabled()) {
-                apply(target)
-                return
-            }
-            animator = ValueAnimator.ofFloat(fraction, target).apply {
-                this.duration = duration
-                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-                addUpdateListener { animation ->
-                    if (!dialog.isShowing) {
-                        animation.cancel()
-                    } else {
-                        apply(animation.animatedValue as Float)
-                    }
-                }
-                start()
-            }
         }
 
         fun beginExit() { entering = false }
@@ -491,43 +454,12 @@ object GlassDialog {
             if (dialog.isShowing) apply(fraction)
         }
 
-        fun cancel() { animator?.cancel(); animator = null }
-
-        fun release() { cancel(); effect.release() }
+        fun release() { effect.release() }
 
         private fun apply(value: Float) {
             fraction = value
             effect.follow(if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value)
             if (value >= 1f) entering = false
-        }
-    }
-
-    /** 显式提交每帧属性，避免跨窗口采样输入框时普通入场停留在半透明状态。 */
-    private fun animatePanel(panel: View, alpha: Float, scaleX: Float, scaleY: Float,
-        duration: Long, onEnd: () -> Unit = {}): ValueAnimator? {
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            panel.alpha = alpha; panel.scaleX = scaleX; panel.scaleY = scaleY
-            onEnd()
-            return null
-        }
-        val fromAlpha = panel.alpha
-        val fromX = panel.scaleX
-        val fromY = panel.scaleY
-        return ValueAnimator.ofFloat(0f, 1f).apply {
-            this.duration = duration
-            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-            addUpdateListener {
-                val progress = it.animatedValue as Float
-                panel.alpha = fromAlpha + (alpha - fromAlpha) * progress
-                panel.scaleX = fromX + (scaleX - fromX) * progress
-                panel.scaleY = fromY + (scaleY - fromY) * progress
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
-                override fun onAnimationEnd(animation: android.animation.Animator) { if (!cancelled) onEnd() }
-            })
-            start()
         }
     }
 
@@ -553,9 +485,10 @@ object GlassDialog {
                 setOnDialogClickListener {
                     if (picked) return@setOnDialogClickListener
                     picked = true
-                    // 先标记当前列表退出，后续窗口属于替换流程，不挂在即将关闭的父层下。
-                    dialog?.let(::dismiss)
-                    onPick(index)
+                    setTextColor(ContextCompat.getColor(context, R.color.accent))
+                    // 下一步不再依赖即将消失的列表行；等本层回到入口再从同一入口衔接。
+                    val next = { DialogOrigin.withOrigin(origin) { onPick(index) } }
+                    dialog?.let { dismissThen(it, next) } ?: next()
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,

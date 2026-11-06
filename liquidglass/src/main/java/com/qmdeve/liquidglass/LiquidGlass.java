@@ -62,6 +62,7 @@ public class LiquidGlass extends FrameLayout {
     private final Config config;
     private float outlineRadius = Float.NaN;
     private final RectF clipRect = new RectF();
+    private final android.graphics.Rect visibleRect = new android.graphics.Rect();
     private final Path clipPath = new Path();
     private int clipWidth = -1, clipHeight = -1;
     private float clipRadius = Float.NaN;
@@ -78,8 +79,7 @@ public class LiquidGlass extends FrameLayout {
         @Override
         public boolean onPreDraw() {
             LiquidGlass liquidGlass = liquidGlassRef.get();
-            if (liquidGlass != null && liquidGlass.impl != null && liquidGlass.samplingEnabled && liquidGlass.isShown()
-                    && liquidGlass.getWindowVisibility() == VISIBLE) {
+            if (liquidGlass != null && liquidGlass.canSample()) {
                 try {
                     if (sourceFrame && liquidGlass.hostObserver != liquidGlass.sourceObserver) {
                         // Across windows, a changed source schedules one host frame.
@@ -95,6 +95,19 @@ public class LiquidGlass extends FrameLayout {
             }
             return true;
         }
+    }
+
+    private boolean canSample() {
+        if (impl == null || !samplingEnabled || !isShown() || getWindowVisibility() != VISIBLE) return false;
+        // isShown() does not account for the animated clip or a scrolling viewport.
+        // A page near its origin can otherwise still capture every offscreen glass control.
+        View ancestor = this;
+        while (true) {
+            if (ancestor.getAlpha() == 0f) return false;
+            if (!(ancestor.getParent() instanceof View)) break;
+            ancestor = (View) ancestor.getParent();
+        }
+        return getGlobalVisibleRect(visibleRect);
     }
 
     private static class RoundRectOutlineProvider extends ViewOutlineProvider {
