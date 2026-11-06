@@ -646,10 +646,12 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         applyPageInsets()
-        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume() else agendaPage?.onHostHidden()
+        if (target != BottomPillBar.Tab.AGENDA) agendaPage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
         if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         pageTransition?.show(page, target, animate = from != target && previous != null && content.isLaidOut)
+        // 恢复计时之前先显示页面，避免缓存页仍不可见而跳过恢复。
+        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume()
     }
 
     private fun applyFontSizeWithTransition() {
