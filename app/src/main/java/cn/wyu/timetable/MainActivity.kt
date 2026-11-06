@@ -573,7 +573,7 @@ class MainActivity : AppCompatActivity() {
         val height = (rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) - topInset - bottomInset
         return DockLayout.calculate(width.coerceAtLeast(1), height.coerceAtLeast(1), resources.displayMetrics.density,
             bottomInset, pill.measuredWidth.takeIf { it > 0 } ?: Glass.dp(this, BottomPillBar.TAB_WIDTH_DP) * 3,
-            Glass.dp(this, BottomPillBar.DOCK_HEIGHT_DP), Glass.dp(this, 60))
+            Glass.dp(this, BottomPillBar.DOCK_HEIGHT_DP), Glass.dp(this, 60), rootView.layoutDirection == View.LAYOUT_DIRECTION_RTL)
     }
 
     private fun updateDockLayout() {

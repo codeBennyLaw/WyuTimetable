@@ -822,10 +822,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (dockPlacement == placement) return
         dockPlacement = placement
         val params = fabHolder.layoutParams as LayoutParams
-        if (params.rightMargin != placement.actionRightMargin || params.bottomMargin != placement.actionBottomMargin) {
+        val left = if (placement.rtl) placement.actionEndMargin else 0
+        val right = if (placement.rtl) 0 else placement.actionEndMargin
+        if (params.leftMargin != left || params.rightMargin != right || params.bottomMargin != placement.actionBottomMargin) {
             fabHolder.updateLayoutParams<LayoutParams> {
                 gravity = Gravity.BOTTOM or Gravity.END
-                setMargins(0, 0, placement.actionRightMargin, placement.actionBottomMargin)
+                setMargins(left, 0, right, placement.actionBottomMargin)
             }
         }
         // 在滚动内容中预留底栏区域。

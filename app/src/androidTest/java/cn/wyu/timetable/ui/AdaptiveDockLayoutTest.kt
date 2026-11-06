@@ -131,6 +131,20 @@ class AdaptiveDockLayoutTest {
         }
     }
 
+    @Test fun changingLayoutDirectionKeepsTheDockClearOfTheMirroredActions() {
+        val root = field(activity, "rootView") as FrameLayout
+        var direction = View.LAYOUT_DIRECTION_LTR
+        fun update() = MainActivity::class.java.getDeclaredMethod("updateDockLayout").apply { isAccessible = true }.invoke(activity)
+        main { direction = root.layoutDirection; root.layoutDirection = View.LAYOUT_DIRECTION_RTL; update() }
+        try {
+            await { !root.isLayoutRequested && !agenda.isLayoutRequested &&
+                agenda.layoutDirection == View.LAYOUT_DIRECTION_RTL }
+            assertAligned(holder("addHolder"))
+        } finally {
+            main { root.layoutDirection = direction; update() }
+        }
+    }
+
     private fun addExam() = main {
         AppCore.exams.replace(semester, listOf(Exam("adaptive-dock-test", semester, "布局测试考试", "期末考试",
             today.plusDays(1).toString(), "09:00", "11:00", "北主楼301", "12")))
@@ -143,7 +157,8 @@ class AdaptiveDockLayoutTest {
         assertEquals("保留按钮尺寸", dp(60), action.width)
         assertEquals(dp(60), action.height)
         assertEquals("最下方操作按钮与底栏中心对齐", d.centerY(), b.centerY(), 1f)
-        assertTrue("原尺寸控件之间必须有间隔：$d / $b", d.right + dp(4) <= b.left + 1f)
+        assertTrue("原尺寸控件之间必须有间隔：$d / $b", if (action.layoutDirection == View.LAYOUT_DIRECTION_RTL)
+            b.right + dp(4) <= d.left + 1f else d.right + dp(4) <= b.left + 1f)
         assertTrue(d.left >= 0f)
         assertTrue(b.right <= activity.window.decorView.width)
         assertDockLayers()
