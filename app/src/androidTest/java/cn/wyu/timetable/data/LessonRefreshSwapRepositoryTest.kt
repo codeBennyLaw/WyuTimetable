@@ -6,6 +6,7 @@ import cn.wyu.timetable.net.PortalWeekCalendar
 import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.parseBulk
 import cn.wyu.timetable.sync.PortalCourseExpansion
+import cn.wyu.timetable.sync.SemesterLessonResolver
 import cn.wyu.timetable.sync.SyncMerger
 import cn.wyu.timetable.widget.WidgetData
 import org.json.JSONArray
@@ -40,10 +41,15 @@ class LessonRefreshSwapRepositoryTest {
             put("xnxqdm","202601");put("kcrwdm","android-task");put("jxbdm","class-a")
             put("kcmc","Android开发技术");put("xq",5);put("zc","11");put("ps",3);put("pe",4)
             put("qssj","10:10");put("jssj","11:45")
-            put("teaxm","余国雄");put("teaxms","司徒伟俊,余国雄")
-            put("zdjxcdmc","北主楼401");put("jxcdmc","北主楼401,北主楼604")
+            put("zc","11,1,2");put("kxh","3,6,9")
+            put("teaxms","司徒伟俊,余国雄");put("jxcdmc","北主楼401,北主楼604")
         }
-        val android=PortalCourseExpansion.expand("202601",TimetableParser.parseBulk(JSONArray().put(row),"202601"),PortalWeekCalendar(monday,false)).single()
+        val resolved=SemesterLessonResolver.resolve(TimetableParser.parseBulk(JSONArray().put(row),"202601")) { week ->
+            val actual=JSONObject(row.toString()).put("zc",week.toString()).put("kxh",if(week==11)"9" else "3")
+                .put("teaxms","余国雄").put("jxcdmc","北主楼401")
+            TimetableParser.parseBulk(JSONArray().put(actual),"202601")
+        }
+        val android=PortalCourseExpansion.expand("202601",resolved,PortalWeekCalendar(monday,false)).single{it.week==11}
         val other=android.copy(week=12,dayOfWeek=1,date=target,periodStart=5,periodEnd=6,periods=setOf(5,6),name="另一门课",
             startTime="14:30",endTime="16:05",teacher="另一位教师",location="北主楼204",identityKey="v2:other",raw="")
         return listOf(android,other)
