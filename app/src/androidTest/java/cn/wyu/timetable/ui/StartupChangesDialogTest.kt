@@ -167,6 +167,62 @@ class StartupChangesDialogTest {
         }
     }
 
+    @Test fun addedRemovedAndModifiedCoursesAndExamsUseTheSameConfirmationWindow() {
+        val kept = "保留课程 · 2099-12-01 08:15-09:50 · A101"
+        val course = "数据库 · 2099-12-01 10:10-11:45 · A101"
+        val revised = "数据库 · 2099-12-01 10:10-11:45 · A102"
+        fun courses(before: Map<String, String>, after: Map<String, String>) = schedule.copy(
+            lines = ColdStartScheduleCheck.describeChanges(before, after))
+        fun examResult(before: List<Exam>, after: List<Exam>) = ExamChangeSnapshot(
+            exam.semester, ExamChanges.fingerprint(after), after, ExamChanges.between(before, after))
+        val courseAdded = courses(mapOf("kept" to kept), mapOf("kept" to kept, "added" to course))
+        val courseRemoved = courses(mapOf("kept" to kept, "removed" to course), mapOf("kept" to kept))
+        val courseChanged = courses(mapOf("kept" to kept, "changed" to course), mapOf("kept" to kept, "changed" to revised))
+        val examAdded = examResult(emptyList(), listOf(exam))
+        val examRemoved = examResult(listOf(exam), emptyList())
+        val examChanged = examResult(listOf(exam), listOf(exam.copy(location = "A102")))
+        val mixedCourses = courses(mapOf("kept" to kept, "removed" to course, "changed" to course),
+            mapOf("kept" to kept, "added" to "软件工程 · 2099-12-02 08:15-09:50 · B201", "changed" to revised))
+        val mixedExams = examResult(listOf(exam, exam.copy(id = "removed", name = "操作系统")),
+            listOf(exam.copy(location = "A102"), exam.copy(id = "added", name = "软件工程")))
+        val cases = listOf(
+            "course-added" to StartupChanges(courseAdded, null),
+            "course-removed" to StartupChanges(courseRemoved, null),
+            "course-modified" to StartupChanges(courseChanged, null),
+            "exam-added" to StartupChanges(null, examAdded),
+            "exam-removed" to StartupChanges(null, examRemoved),
+            "exam-modified" to StartupChanges(null, examChanged),
+            "all-change-kinds" to StartupChanges(mixedCourses, mixedExams))
+        for ((name, result) in cases) {
+            lateinit var dialog: Dialog
+            var ignores = 0
+            main { dialog = StartupChangesDialog.show(activity, result, { true }, { ignores++ }) }
+            await { resting(dialog) }
+            main {
+                assertEquals("$name 只使用一个窗口", 1, dialogs().size)
+                val texts = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+                val lines = texts.filter { it.startsWith("新增：") || it.startsWith("取消：") || it.startsWith("变更：") }
+                val expected = result.schedule?.lines.orEmpty() + result.exams?.changes?.summary()?.lines().orEmpty()
+                assertEquals("$name 完整展示对应分类和内容", expected, lines)
+                if (name == "all-change-kinds") {
+                    assertTrue(texts.contains("课表课程 · 3 项变化"))
+                    assertTrue(texts.contains("考试安排 · 3 项变化"))
+                    assertEquals(2, lines.count { it.startsWith("新增：") })
+                    assertEquals(2, lines.count { it.startsWith("取消：") })
+                    assertEquals(2, lines.count { it.startsWith("变更：") })
+                }
+            }
+            capture("3.2.2-$name")
+            if (name == "all-change-kinds") {
+                main { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().fullScroll(View.FOCUS_DOWN) }
+                await { !descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().canScrollVertically(1) }
+                capture("3.2.2-all-change-kinds-bottom")
+            }
+            main { text(dialog, "忽略")!!.performClick(); assertEquals(1, ignores) }
+            await { !dialog.isShowing }
+        }
+    }
+
     private fun launch() {
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
