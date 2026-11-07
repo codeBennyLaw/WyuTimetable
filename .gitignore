@@ -13,3 +13,8 @@
 .cxx/
 /.vscode/
 .opencode
+/.codex/
+/.agents/
+/.claude/
+/AGENTS.md
+/VERSION_POLICY.md
