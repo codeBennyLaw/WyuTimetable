@@ -62,6 +62,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var nextBoundary = Long.MAX_VALUE
     private var lastTimelineTick = System.currentTimeMillis()
     private var contentDirty = false
+    private var initialDataReady = false
+    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val initialReveal = InitialContentReveal(content)
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
@@ -344,7 +347,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     init {
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -442,12 +444,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val weeks = AppCore.courses.teachingWeeks()
             post {
                 if (token == generation.get()) {
+                    val firstLoad = !initialDataReady
+                    initialDataReady = true
                     if (semesterExams != loaded.exams) {
                         semesterExams = loaded.exams
                         examHolder.visibility = if (semesterExams.exams.isEmpty()) GONE else VISIBLE
                         updateActionOffsets(fabShown)
                     }
-                    if (snapshot != events || weeks != teachingWeeks) {
+                    if (firstLoad || snapshot != events || weeks != teachingWeeks) {
                         teachingWeeks = weeks
                         events = snapshot
                         eventsByDate = byDate
@@ -598,6 +602,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
         showTodayButton(day != LocalDate.now(zone))
         updateCountdown()
+        if (initialDataReady) initialReveal.reveal()
     }
 
     private fun updateCountdown() {
@@ -843,6 +848,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun onHostResume() { if (isAttachedToWindow && isShown && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
     fun onHostPause() { running = false; timer.removeCallbacks(tick) }
     fun onHostHidden() {
+        initialReveal.finish()
         onHostPause()
         addHolder.animate().cancel()
         examHolder.animate().cancel()
