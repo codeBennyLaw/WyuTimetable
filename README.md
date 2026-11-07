@@ -82,6 +82,8 @@
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
+私有 Release 的下载凭据可通过环境变量 `GITHUB_RELEASE_TOKEN` 或本机 `local.properties` 中的 `githubReleaseToken` 提供；`local.properties` 不纳入版本控制。
+
 Release APK 文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 
 ## 参考项目
