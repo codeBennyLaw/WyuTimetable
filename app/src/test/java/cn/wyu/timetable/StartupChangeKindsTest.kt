@@ -68,4 +68,13 @@ class StartupChangeKindsTest {
         assertTrue(ColdStartScheduleCheck.describeChanges(mapOf("course" to old), mapOf("course" to old)).isEmpty())
         assertFalse(ExamChanges.between(listOf(exam), listOf(exam.copy(raw = "different serialization"))).hasChanges)
     }
+
+    @Test fun dailyScheduleComparisonDetectsTeacherOnlyChangesInItsActualRowFormat() {
+        val before = ColdStartScheduleCheck.row("数据库", "2026-11-10", "10:10", "11:45", "A101", "原教师")
+        val after = ColdStartScheduleCheck.row("数据库", "2026-11-10", "10:10", "11:45", "A101", "新教师")
+        val result = ColdStartScheduleCheck.describeChanges(mapOf("same-course" to before), mapOf("same-course" to after))
+        assertEquals(listOf("变更：$before → $after"), result)
+        assertTrue(result.single().contains("原教师"))
+        assertTrue(result.single().contains("新教师"))
+    }
 }

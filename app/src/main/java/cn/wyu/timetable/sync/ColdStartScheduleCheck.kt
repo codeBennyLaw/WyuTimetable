@@ -30,10 +30,10 @@ object ColdStartScheduleCheck {
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
             .map { CourseKeys.upgradedIdentity(it) }.toSet()
         val local = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }
-            .associate { CourseKeys.upgradedIdentity(it) to row(it.name, it.date, it.startTime, it.endTime, it.location) }
+            .associate { CourseKeys.upgradedIdentity(it) to row(it.name, it.date, it.startTime, it.endTime, it.location, it.teacher) }
         val lessons = client.resolveSemesterLessons(semester, bulk, calendar)
         val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
-            course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location)
+            course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location, course.teacher)
         }.filterKeys { it !in ignored }
         val lines = describeChanges(local, remote)
         val fingerprint = MessageDigest.getInstance("SHA-256")
@@ -51,8 +51,9 @@ object ColdStartScheduleCheck {
         }
     }
 
-    private fun row(name: String, date: String, start: String, end: String, location: String): String =
-        listOf(name, "$date $start-$end", location.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · ")
+    internal fun row(name: String, date: String, start: String, end: String, location: String, teacher: String): String =
+        listOf(name, "$date $start-$end", teacher.takeIf { it.isNotBlank() }, location.takeIf { it.isNotBlank() })
+            .filterNotNull().joinToString(" · ")
 
     fun hasChanges(): Boolean {
         val account = AppCore.account.get() ?: return false
