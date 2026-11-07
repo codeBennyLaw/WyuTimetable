@@ -1,11 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
 
-// 发布版从 Gradle 属性注入；Release APK 中可提取此只读凭据。
+// 凭据仅从本机配置或环境注入，不随项目配置提交；APK 中仍可提取此只读凭据。
+val localReleaseProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
 val releaseToken = (providers.gradleProperty("githubReleaseToken").orNull
-    ?: System.getenv("GITHUB_RELEASE_TOKEN") ?: "").trim()
+    ?: System.getenv("GITHUB_RELEASE_TOKEN")
+    ?: localReleaseProperties.getProperty("githubReleaseToken") ?: "").trim()
 val escapedReleaseToken = releaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
@@ -18,8 +24,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "3.2.1"
+        versionCode = 54
+        versionName = "3.2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

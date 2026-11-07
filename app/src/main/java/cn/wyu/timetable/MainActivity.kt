@@ -27,6 +27,12 @@ import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.ColdStartScheduleCheck
+import cn.wyu.timetable.sync.ExamChangeSnapshot
+import cn.wyu.timetable.sync.ScheduleChangeSnapshot
+import cn.wyu.timetable.sync.StartupChangeBatch
+import cn.wyu.timetable.sync.StartupChanges
+import cn.wyu.timetable.sync.DailyStartupCheck
+import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.DockLayout
 import cn.wyu.timetable.ui.DockPlacement
@@ -151,6 +157,7 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptActive = false
     private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
+    private val dailyStartupCheck = DailyStartupCheck()
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
@@ -235,7 +242,6 @@ class MainActivity : AppCompatActivity() {
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
         }
         handleLaunchIntent(intent)
-        if (savedInstanceState == null) { checkScheduleInBackground(); checkExamsInBackground() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -291,77 +297,102 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkExamsInBackground() {
+    private fun checkStartupChangesInBackground() {
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        if (!dailyStartupCheck.begin(today)) return
+        val batch = StartupChangeBatch()
         Thread({
-            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
-            if (AppCore.prefs.getString("examCheckedDate") == today) return@Thread
-            val account = AppCore.account.get() ?: return@Thread
-            if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return@Thread
-            val semester = WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))
-            val remote = runCatching { AppCore.apiClient().fetchExams(semester) }
-                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull() ?: return@Thread
-            val local = AppCore.exams.forSemester(semester)
-            val changes = ExamChanges.between(local, remote)
-            val fingerprint = ExamChanges.fingerprint(remote)
-            if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) {
-                AppCore.prefs.putString("examCheckedDate", today)
-                return@Thread
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val summary = changes.summary().lines().let { lines ->
-                    lines.take(12).joinToString("\n") + if (lines.size > 12) "\n另有 ${lines.size - 12} 项变化" else ""
-                }
-                enqueueStartupPrompt(100) { GlassDialog.show(this, "考试安排有变化", message = summary,
-                    positive = "更新", onPositive = {
-                        Thread({
-                            runCatching {
-                                AppCore.exams.replace(semester, remote)
-                                AppCore.prefs.putString("examCheckedDate", today)
-                                AppCore.prefs.putString("ignoredExams:$semester", "")
-                                dataChanged()
-                            }.onFailure { Log.e("WyuTimetable", "Exam update failed", it) }
-                        }, "exam-save").start()
-                    }, negative = "忽略", onNegative = {
-                        Thread({
-                            AppCore.prefs.putString("ignoredExams:$semester", fingerprint)
-                            AppCore.prefs.putString("examCheckedDate", today)
-                        }, "exam-ignore").start()
-                    }, dismissOnOutside = false).apply { setCancelable(false) }
-                }
-            }
+            val result = runCatching { checkScheduleChanges(today) }
+                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
+            batch.completeSchedule(result)?.let { finishStartupChanges(it, today) }
+        }, "schedule-compare").start()
+        Thread({
+            val result = runCatching { checkExamChanges(today) }
+                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull()
+            batch.completeExams(result)?.let { finishStartupChanges(it, today) }
         }, "exam-compare").start()
     }
 
-    private fun checkScheduleInBackground() {
-        Thread({
+    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String) {
+        runOnUiThread {
+            dailyStartupCheck.complete(checkedDate)
+            if (isFinishing || isDestroyed) return@runOnUiThread
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
-            if (AppCore.prefs.getString("scheduleCheckedDate") == today) return@Thread
-            val snapshot = runCatching { ColdStartScheduleCheck.compare() }
-                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }
-                .getOrNull() ?: return@Thread
-            if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
-                AppCore.prefs.putString("scheduleCheckedDate", today)
-                return@Thread
+            if (checkedDate == today) presentStartupChanges(changes, checkedDate)
+            else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                // 比对恰好跨过午夜时，不弹旧日期的结果，接着检查今天。
+                checkStartupChangesInBackground()
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                enqueueStartupPrompt(80) { GlassDialog.show(this, "课表安排有变化", message = snapshot.summary(),
-                    positive = "更新", onPositive = {
+        }
+    }
+
+    private fun checkExamChanges(today: String): ExamChangeSnapshot? {
+        if (AppCore.prefs.getString("examCheckedDate") == today) return null
+        val account = AppCore.account.get() ?: return null
+        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return null
+        val semester = WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))
+        val remote = AppCore.apiClient().fetchExams(semester)
+        val changes = ExamChanges.between(AppCore.exams.forSemester(semester), remote)
+        val fingerprint = ExamChanges.fingerprint(remote)
+        if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) {
+            AppCore.prefs.putString("examCheckedDate", today)
+            return null
+        }
+        return ExamChangeSnapshot(semester, fingerprint, remote, changes)
+    }
+
+    private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
+        if (AppCore.prefs.getString("scheduleCheckedDate") == today) return null
+        val snapshot = ColdStartScheduleCheck.compare() ?: return null
+        if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
+            AppCore.prefs.putString("scheduleCheckedDate", today)
+            return null
+        }
+        return snapshot
+    }
+
+    private fun presentStartupChanges(changes: StartupChanges, today: String) {
+        if (!changes.hasChanges) return
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            enqueueStartupPrompt(100) {
+                StartupChangesDialog.show(this, changes, onUpdate = {
+                    val accepted = changes.update(refreshSchedule = { snapshot ->
                         AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
-                            replaceLocal = true, refreshExams = true)
-                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
-                    }, negative = "忽略", onNegative = {
-                        AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", snapshot.fingerprint)
+                            replaceLocal = true, refreshExams = true).also { started ->
+                            if (started) AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
+                        }
+                    }, saveExams = { snapshot ->
+                        Thread({
+                            runCatching {
+                                AppCore.exams.replace(snapshot.semester, snapshot.exams)
+                                AppCore.prefs.putString("examCheckedDate", today)
+                                AppCore.prefs.putString("ignoredExams:${snapshot.semester}", "")
+                                dataChanged()
+                            }.onFailure { Log.e("WyuTimetable", "Exam update failed", it) }
+                        }, "exam-save").start()
+                    })
+                    if (accepted) changes.exams?.let {
+                        AppCore.prefs.putString("ignoredExams:${it.semester}", "")
+                    }
+                    accepted
+                }, onIgnore = {
+                    changes.schedule?.let {
+                        AppCore.prefs.putString("ignoredSchedule:${it.semester}", it.fingerprint)
                         AppCore.prefs.putString("scheduleCheckedDate", today)
-                    }, dismissOnOutside = false).apply { setCancelable(false) }
-                }
+                    }
+                    changes.exams?.let {
+                        AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
+                        AppCore.prefs.putString("examCheckedDate", today)
+                    }
+                })
             }
-        }, "schedule-compare").start()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        checkStartupChangesInBackground()
         lockPortrait()
         agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
@@ -380,6 +411,7 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
         if (!force && today == calendarDate) return false
         calendarDate = today
+        checkStartupChangesInBackground()
         AgendaPage.discardPrewarm()
         timetablePage?.refresh(recenter = false)
         agendaPage?.refresh()

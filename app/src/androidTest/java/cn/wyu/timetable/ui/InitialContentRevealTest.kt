@@ -1,0 +1,141 @@
+package cn.wyu.timetable.ui
+
+import android.content.Intent
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** 使用独立测试模拟器；读取真实 SQLite 页面，检查透明度中间帧，不访问教务网络。 */
+@RunWith(AndroidJUnit4::class)
+class InitialContentRevealTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private lateinit var host: FrameLayout
+    private lateinit var oldScale: String
+    private val saved = mutableMapOf<String, String>()
+
+    @Before fun setUp() {
+        oldScale = shell("settings get global animator_duration_scale").trim()
+        shell("settings put global animator_duration_scale 2")
+        main {
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate")) {
+                saved[key] = AppCore.prefs.getString(key)
+                AppCore.prefs.putString(key, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main { host = FrameLayout(activity); activity.addContentView(host, ViewGroup.LayoutParams(-1, -1)) }
+        await { host.width > 0 && android.animation.ValueAnimator.areAnimatorsEnabled() }
+    }
+
+    @After fun tearDown() {
+        main { host.removeAllViews(); activity.finish(); saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) } }
+        shell(if (oldScale == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $oldScale")
+    }
+
+    @Test fun allThreePagesFadeTheirFirstSqliteResultWithoutReplayingOnCachedReturn() {
+        for (kind in listOf("timetable", "agenda", "settings")) {
+            lateinit var page: View
+            lateinit var content: View
+            val frames = mutableListOf<Float>()
+            lateinit var observer: ViewTreeObserver.OnPreDrawListener
+            main {
+                page = when (kind) {
+                    "timetable" -> TimetablePage(activity)
+                    "agenda" -> AgendaPage(activity)
+                    else -> SettingsPage(activity)
+                }
+                content = page.javaClass.getDeclaredField(if (kind == "agenda") "content" else "column")
+                    .apply { isAccessible = true }.get(page) as View
+                assertEquals("$kind 数据到达前不显示初始占位内容", 0f, content.alpha, 0f)
+                observer = ViewTreeObserver.OnPreDrawListener { frames += content.alpha; true }
+                host.addView(page, FrameLayout.LayoutParams(-1, -1))
+                content.viewTreeObserver.addOnPreDrawListener(observer)
+                when (page) {
+                    is TimetablePage -> (page as TimetablePage).enter()
+                    is SettingsPage -> (page as SettingsPage).rebuildSemesters()
+                }
+            }
+            await { content.alpha >= .999f }
+            main {
+                assertTrue("$kind 应出现透明度中间帧：$frames", frames.any { it > .01f && it < .98f })
+                assertTrue("$kind 淡入保持单调：$frames", frames.zipWithNext().all { (a,b) -> b + .001f >= a })
+                content.viewTreeObserver.removeOnPreDrawListener(observer)
+                host.removeView(page)
+                host.addView(page, FrameLayout.LayoutParams(-1, -1))
+                assertEquals("$kind 已加载页面返回不重播", 1f, content.alpha, 0f)
+                host.removeView(page)
+            }
+        }
+    }
+
+    @Test fun repeatedDataCallbacksDoNotRestartTheReveal() {
+        lateinit var text: TextView
+        lateinit var reveal: InitialContentReveal
+        main {
+            text = TextView(activity).apply { this.text = "本地信息" }
+            reveal = InitialContentReveal(text)
+            host.addView(text, FrameLayout.LayoutParams(-1, 200))
+            reveal.reveal()
+        }
+        await { text.alpha > .05f && text.alpha < .95f }
+        main { val before = text.alpha; reveal.reveal(); assertEquals(before, text.alpha, 0f) }
+        await { text.alpha == 1f }
+        main { reveal.reveal(); assertEquals(1f, text.alpha, 0f) }
+    }
+
+    @Test fun detachingDuringRevealFinishesAndRestoresOpacity() {
+        lateinit var text: TextView
+        main {
+            text = TextView(activity)
+            val reveal = InitialContentReveal(text)
+            host.addView(text, FrameLayout.LayoutParams(-1, 200))
+            reveal.reveal()
+        }
+        await { text.alpha > .05f && text.alpha < .95f }
+        main { host.removeView(text); assertEquals(1f, text.alpha, 0f); host.addView(text) }
+        main { assertEquals(1f, text.alpha, 0f) }
+    }
+
+    @Test fun disablingSystemAnimationsShowsContentImmediately() {
+        shell("settings put global animator_duration_scale 0")
+        await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+        main {
+            val text = TextView(activity)
+            val reveal = InitialContentReveal(text)
+            host.addView(text)
+            reveal.reveal()
+            assertEquals(1f, text.alpha, 0f)
+        }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 8_000
+        while (SystemClock.uptimeMillis() < end) {
+            var done = false
+            main { done = condition() }
+            if (done) return
+            Thread.sleep(20)
+        }
+        fail("等待首批内容过渡超时")
+    }
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().readText()
+    }
+}

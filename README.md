@@ -25,7 +25,10 @@
 
 ## 开发时遇到的几个问题
 
+- **首次读取本地数据后，空白页突然跳出内容。** 课表、日程和设置共用一次性的首批内容渐显，SQLite 读取完成并完成布局后平滑显示真实视图；缓存页面返回和后续数据刷新不重播。系统关闭动画时直接呈现，页面隐藏或移除时结束尚未完成的过渡，不额外创建截图层或逐行动画。
+- **应用一直留在后台，第二天打开漏查教务变化。** 每天进入前台或前台跨日时补查当前学期，同一窗口当天不重复启动；已完成或忽略的结果继续按持久化检查日期跳过。两类扫描核对新增、取消及修改，课程摘要包含教师；比对跨过午夜时丢弃旧日期提示，完成旧轮后再检查当天。扫描只读，确认更新后才写入课表和考试。
 - **一打开要等课表。** 以前首屏容易等网络请求。现在 `TimetableApplication` 启动时调用 `TimetablePage.prewarm()`，并行预读 SQLite；先画本地课表，再把教务比对放到后台。`ColdStartScheduleCheck` 只读远端安排，与本地教务课程对照，有变化才弹提示，不会偷偷改课或改动“最近刷新”。
+- **课程和考试变化接连弹出多个窗口。** [`StartupChangeBatch`](app/src/main/java/cn/wyu/timetable/sync/StartupChanges.kt) 汇总本轮两项后台检查，全部结束后只交付一次；失败、无变化或当天已检查的项目不阻塞另一项。两类变化共用 [`StartupChangesDialog`](app/src/main/java/cn/wyu/timetable/ui/StartupChangesDialog.kt)，在同一滚动正文分区显示，统一更新或忽略；每区最多预览 12 项并提示剩余数量。同学期更新复用一次包含考试的课表刷新，不再重复写入检查时的旧考试快照。已有同步任务时保留确认窗口，稍后可以重试。
 - **整学期同步慢，课程详情又不全。** `AcademicApiClient.fetchSemesterBulk()` 批量取课表；`SyncEngine` 先落库展示基本安排，再从上课任务补重修状态，并结合培养方案、成绩信息尽量补齐课程大类和考核方式。接口没给出的字段不会凭空补。`SyncMerger` 留住手动加课、编辑和删除记录，同步时不把这些操作冲掉；课表内容无变化时也避免多余的列表刷新。
 - **教务课表的周日被显示到晚一周。** 教务系统的周日期可能从上一个周日开始，应用仍按周一到周日展示。`PortalCourseExpansion` 依据接口日期表换算实际日期和展示周次，同步与启动对照共用这套规则；原始周次继续作为同步标识。刷新可原位修正旧的自动导入记录，保留手动编辑、删除和自建课程。学期首个周日只保留为该日的一次课程，不当作每周重复课程。
 - **切换冲突课，别的课也换颜色。** 冲突选择交给 `SemesterConflictProjection` 和 `TimetableRepository` 管，`CourseColorSlots.assign()` 保留已分配的颜色，新出现的课程再找空槽。这样换掉冲突位置的一门课，不会让周围卡片一起重新上色。
@@ -78,6 +81,8 @@
 ```powershell
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
+
+私有 Release 的下载凭据可通过环境变量 `GITHUB_RELEASE_TOKEN` 或本机 `local.properties` 中的 `githubReleaseToken` 提供；`local.properties` 不纳入版本控制。
 
 Release APK 文件名随版本号变化，规则在 [`app/build.gradle.kts`](app/build.gradle.kts)。当前构建配置使用本机的 debug keystore 签名；覆盖安装时，新旧 APK 的签名必须一致。
 

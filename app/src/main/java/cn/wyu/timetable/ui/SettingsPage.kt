@@ -128,6 +128,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         orientation = LinearLayout.VERTICAL
         setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 96))
     }
+    private val initialReveal = InitialContentReveal(column)
     private val status = TextView(context).apply {
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
@@ -1109,6 +1110,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
                 renderSemesters(list)
+                initialReveal.reveal()
             }
         }
     }
