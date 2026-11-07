@@ -212,6 +212,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
     }
+    private val initialReveal = InitialContentReveal(column)
     private val gridScroll = AppScrollView(context).apply {
         isFillViewport = false
         clipToPadding = false
@@ -625,6 +626,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
+        val firstSnapshot = displayedSemester.isBlank()
         // 切回缓存页仍核对后台数据，但相同内容不重设文字、颜色和三页表头。
         // 强制回中、冲突切换与跨学期操作继续走完整应用流程。
         if (!recenter && !animateConflict && displayedSemester == semester && snapshot == appliedSnapshot) return
@@ -678,6 +680,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         appliedSnapshot = snapshot
         animatePickedWeek = false
         if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
+        if (firstSnapshot) initialReveal.reveal()
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }
     }
 
@@ -740,6 +743,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun finishContentTransition() {
+        initialReveal.finish()
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
