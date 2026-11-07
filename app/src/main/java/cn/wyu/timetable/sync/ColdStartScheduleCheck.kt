@@ -35,17 +35,20 @@ object ColdStartScheduleCheck {
         val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
             course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location)
         }.filterKeys { it !in ignored }
-        val lines = buildList {
-            (remote.keys - local.keys).sorted().forEach { add("新增：${remote.getValue(it)}") }
-            (local.keys - remote.keys).sorted().forEach { add("取消：${local.getValue(it)}") }
-            (local.keys intersect remote.keys).sorted().forEach { key ->
-                if (local.getValue(key) != remote.getValue(key)) add("变更：${local.getValue(key)} → ${remote.getValue(key)}")
-            }
-        }
+        val lines = describeChanges(local, remote)
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(remote.toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value}" }.toByteArray())
             .joinToString("") { "%02x".format(it) }
         return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines)
+    }
+
+    /** 已校验并排除本地编辑的来源快照；新增、取消与字段变更独立归类。 */
+    internal fun describeChanges(local: Map<String, String>, remote: Map<String, String>): List<String> = buildList {
+        (remote.keys - local.keys).sorted().forEach { add("新增：${remote.getValue(it)}") }
+        (local.keys - remote.keys).sorted().forEach { add("取消：${local.getValue(it)}") }
+        (local.keys intersect remote.keys).sorted().forEach { key ->
+            if (local.getValue(key) != remote.getValue(key)) add("变更：${local.getValue(key)} → ${remote.getValue(key)}")
+        }
     }
 
     private fun row(name: String, date: String, start: String, end: String, location: String): String =
