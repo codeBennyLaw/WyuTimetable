@@ -75,6 +75,8 @@
 
 ## 构建
 
+版本分级及 commit、PR、Release 文案遵循 [版本与文案规则](VERSION_POLICY.md)。
+
 需要 JDK 17 和 Android SDK。在 Windows 下从项目根目录运行：
 
 ```powershell
