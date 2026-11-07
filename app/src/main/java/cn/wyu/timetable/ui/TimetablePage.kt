@@ -21,8 +21,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.CourseColorSlots
@@ -62,8 +60,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private data class BootSnapshot(val semester: String, val week: Int, val snapshot: GridSnapshot, val capturedDate: LocalDate)
 
     companion object {
-        /** 底栏高度、边距和额外留白。 */
-        private const val DOCK_BAND_DP = 74
         private val warmExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
@@ -368,13 +364,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             gravity = Gravity.BOTTOM or Gravity.END
             setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 64))
         })
-        // 与底栏使用相同底部偏移。
-        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            alignWithDock(insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            ).bottom)
-            insets
-        }
         fabHolder.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize))
         fab.addView(fabLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         // 容器保持固定，只变形内部液滴。
@@ -395,7 +384,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val available = gridScroll.height
         val minimum = available + Glass.dp(context, 24)
         if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
-        val basePadding = Glass.dp(context, if (narrowDock) 154 else DOCK_BAND_DP) + lastBottomInset
+        val basePadding = dockPlacement?.contentBottomPadding(1, 0, Glass.dp(context, 4)) ?: Glass.dp(context, 74)
         val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
         val desired = basePadding + extra
         if (gridContent.paddingBottom != desired) {
@@ -403,8 +392,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    private var lastBottomInset = 0
-    private var narrowDock = false
+    private var dockPlacement: DockPlacement? = null
 
     private fun positionWeekdayHeaders(offset: Float) {
         val w = weekdayHost.width.toFloat()
@@ -830,18 +818,21 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     /** 将按钮放到底栏同一行并对齐中心。 */
-    fun alignWithDock(bottomInset: Int) {
-        lastBottomInset = bottomInset
-        val narrow = (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) <
-            Glass.dp(context, BottomPillBar.TAB_WIDTH_DP * 3 + 2 * (60 + 12 + 8))
-        narrowDock = narrow
-        fabHolder.updateLayoutParams<LayoutParams> {
-            gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, Glass.dp(context, 12), bottomInset + Glass.dp(context, if (narrow) 82 else 10))
+    internal fun alignWithDock(placement: DockPlacement) {
+        if (dockPlacement == placement) return
+        dockPlacement = placement
+        val params = fabHolder.layoutParams as LayoutParams
+        val left = if (placement.rtl) placement.actionEndMargin else 0
+        val right = if (placement.rtl) 0 else placement.actionEndMargin
+        if (params.leftMargin != left || params.rightMargin != right || params.bottomMargin != placement.actionBottomMargin) {
+            fabHolder.updateLayoutParams<LayoutParams> {
+                gravity = Gravity.BOTTOM or Gravity.END
+                setMargins(left, 0, right, placement.actionBottomMargin)
+            }
         }
         // 在滚动内容中预留底栏区域。
         if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
-        val bottom = bottomInset + Glass.dp(context, if (narrow) 154 else DOCK_BAND_DP)
+        val bottom = placement.contentBottomPadding(1, 0, Glass.dp(context, 4))
         if (gridContent.paddingBottom != bottom) {
             gridContent.setPadding(0, 0, 0, bottom)
         }
@@ -850,7 +841,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (w != oldw) alignWithDock(lastBottomInset)
+        if (w != oldw || h != oldh) gridScroll.post { ensureVerticalDragRange() }
     }
 
 

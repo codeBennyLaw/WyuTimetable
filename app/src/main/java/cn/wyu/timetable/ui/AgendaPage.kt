@@ -402,25 +402,32 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         render()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        alignWithDock(lastBottomInset)
-    }
-
-    private var lastBottomInset = 0
-    fun alignWithDock(bottomInset: Int) {
-        lastBottomInset = bottomInset
-        val narrow = (width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) <
-            Glass.dp(context, BottomPillBar.TAB_WIDTH_DP * 3 + 2 * (60 + 12 + 8))
-        panes.forEach {
-            it.scroll.setPadding(0, 0, 0, Glass.dp(context, (if (narrow) 226 else 156) + if (semesterExams.exams.isNotEmpty()) 72 else 0) + bottomInset)
-            it.scroll.clipToPadding = false
-        }
+    private var dockPlacement: DockPlacement? = null
+    internal fun alignWithDock(placement: DockPlacement) {
+        if (dockPlacement == placement) return
+        dockPlacement = placement
+        val left = if (placement.rtl) placement.actionEndMargin else 0
+        val right = if (placement.rtl) 0 else placement.actionEndMargin
         listOf(fabHolder, examHolder, addHolder).forEach { holder ->
             (holder.layoutParams as? LayoutParams)?.let {
-                it.bottomMargin = bottomInset + Glass.dp(context, if (narrow) 82 else 10)
-                holder.layoutParams = it
+                if (it.bottomMargin != placement.actionBottomMargin || it.leftMargin != left || it.rightMargin != right) {
+                    it.bottomMargin = placement.actionBottomMargin
+                    it.leftMargin = left
+                    it.rightMargin = right
+                    holder.layoutParams = it
+                }
             }
+        }
+        updateBottomPadding(fabShown)
+    }
+
+    private fun updateBottomPadding(showToday: Boolean) {
+        val placement = dockPlacement ?: return
+        val count = 1 + (if (showToday) 1 else 0) + (if (semesterExams.exams.isNotEmpty()) 1 else 0)
+        val padding = placement.contentBottomPadding(count, Glass.dp(context, 72), Glass.dp(context, 14))
+        panes.forEach {
+            if (it.scroll.paddingBottom != padding) it.scroll.setPadding(0, 0, 0, padding)
+            it.scroll.clipToPadding = false
         }
     }
 
@@ -439,7 +446,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         semesterExams = loaded.exams
                         examHolder.visibility = if (semesterExams.exams.isEmpty()) GONE else VISIBLE
                         updateActionOffsets(fabShown)
-                        alignWithDock(lastBottomInset)
                     }
                     if (snapshot != events || weeks != teachingWeeks) {
                         teachingWeeks = weeks
@@ -549,6 +555,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun updateActionOffsets(showToday: Boolean, animate: Boolean = true) {
+        updateBottomPadding(showToday)
         val exams = semesterExams.exams.isNotEmpty()
         val step = Glass.dp(context, 72).toFloat()
         listOf(examHolder to if (showToday) -step else 0f,
