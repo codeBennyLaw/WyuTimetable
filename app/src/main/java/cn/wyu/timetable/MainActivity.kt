@@ -31,6 +31,7 @@ import cn.wyu.timetable.sync.ExamChangeSnapshot
 import cn.wyu.timetable.sync.ScheduleChangeSnapshot
 import cn.wyu.timetable.sync.StartupChangeBatch
 import cn.wyu.timetable.sync.StartupChanges
+import cn.wyu.timetable.sync.DailyStartupCheck
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.DockLayout
@@ -156,6 +157,7 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptActive = false
     private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
+    private val dailyStartupCheck = DailyStartupCheck()
 
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
@@ -240,7 +242,6 @@ class MainActivity : AppCompatActivity() {
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
         }
         handleLaunchIntent(intent)
-        if (savedInstanceState == null) checkStartupChangesInBackground()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -298,17 +299,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkStartupChangesInBackground() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        if (!dailyStartupCheck.begin(today)) return
         val batch = StartupChangeBatch()
         Thread({
             val result = runCatching { checkScheduleChanges(today) }
                 .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
-            batch.completeSchedule(result)?.let { presentStartupChanges(it, today) }
+            batch.completeSchedule(result)?.let { finishStartupChanges(it, today) }
         }, "schedule-compare").start()
         Thread({
             val result = runCatching { checkExamChanges(today) }
                 .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull()
-            batch.completeExams(result)?.let { presentStartupChanges(it, today) }
+            batch.completeExams(result)?.let { finishStartupChanges(it, today) }
         }, "exam-compare").start()
+    }
+
+    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String) {
+        runOnUiThread {
+            dailyStartupCheck.complete(checkedDate)
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (checkedDate == today) presentStartupChanges(changes, checkedDate)
+            else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                // 比对恰好跨过午夜时，不弹旧日期的结果，接着检查今天。
+                checkStartupChangesInBackground()
+            }
+        }
     }
 
     private fun checkExamChanges(today: String): ExamChangeSnapshot? {
@@ -377,6 +392,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        checkStartupChangesInBackground()
         lockPortrait()
         agendaPage?.onHostResume()
         settingsPage?.refreshLiveCapability()
@@ -395,6 +411,7 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
         if (!force && today == calendarDate) return false
         calendarDate = today
+        checkStartupChangesInBackground()
         AgendaPage.discardPrewarm()
         timetablePage?.refresh(recenter = false)
         agendaPage?.refresh()

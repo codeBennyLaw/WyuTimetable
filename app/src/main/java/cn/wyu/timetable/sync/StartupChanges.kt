@@ -55,3 +55,20 @@ internal class StartupChangeBatch {
         return StartupChanges(schedule, exams)
     }
 }
+
+/** 前台回调与跨日广播共用；同日不重复启动，旧轮结束后才检查新日期。 */
+internal class DailyStartupCheck {
+    private var lastStartedDate: String? = null
+    private var runningDate: String? = null
+
+    fun begin(date: String): Boolean {
+        if (runningDate != null || lastStartedDate == date) return false
+        runningDate = date
+        lastStartedDate = date
+        return true
+    }
+
+    fun complete(date: String) {
+        if (runningDate == date) runningDate = null
+    }
+}
