@@ -521,7 +521,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         val origin = DialogOrigin(header) {
                             if (header === weekdayHeaders[1] && headerDates[1][day] == date)
                                 day?.let(header::headerDayBounds) else null
-                        }
+                        }.withRoundness(0f)
                         DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
                     } }
                     headerLongPress = action

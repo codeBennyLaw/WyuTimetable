@@ -327,11 +327,12 @@ class WeekPager(context: Context) : ViewGroup(context) {
     ) {
         pages.forEach { page ->
             page.onCourseClick = { course ->
-                onCourse(course, DialogOrigin(page) { page.courseCardBounds(course) })
+                onCourse(course, DialogOrigin(page) { page.courseCardBounds(course) }
+                    .withCornerRadius(page.courseCardCornerRadius))
             }
             page.onConflictClick = onConflict
             page.onEmptyCellClick = { day, period ->
-                onEmpty(day, period, DialogOrigin(page) { page.emptyCellBounds(day, period) })
+                onEmpty(day, period, DialogOrigin(page) { page.emptyCellBounds(day, period) }.withRoundness(0f))
             }
         }
     }

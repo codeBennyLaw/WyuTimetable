@@ -119,6 +119,21 @@ class CourseCardTransitionTest {
         }
     }
 
+    @Test fun courseAndEmptyCellCallbacksCarryTheirOwnCanvasCornerShapes() = main {
+        val pager = field(page, "pager") as WeekPager
+        var courseOrigin: DialogOrigin? = null
+        var emptyOrigin: DialogOrigin? = null
+        pager.setOnGridCallbacks(onCourse = { _, origin -> courseOrigin = origin },
+            onEmpty = { _, _, origin -> emptyOrigin = origin })
+        val course = courses().first { it.dayOfWeek == 1 }
+        grid.onCourseClick!!.invoke(course)
+        val bounds = grid.courseCardBounds(course)!!
+        assertEquals("实际课程回调携带画布卡片圆角", grid.courseCardCornerRadius * 2f / minOf(bounds.width(), bounds.height()),
+            courseOrigin!!.roundness()!!, .001f)
+        grid.onEmptyCellClick!!.invoke(2, 3)
+        assertEquals("空白单元格从直角区域开始", 0f, emptyOrigin!!.roundness()!!, 0f)
+    }
+
     @Test fun closingDuringExpansionContinuesWithoutJumpingOrOpeningTwice() {
         lateinit var course: Course
         main { course = courses().first { it.dayOfWeek == 1 } }

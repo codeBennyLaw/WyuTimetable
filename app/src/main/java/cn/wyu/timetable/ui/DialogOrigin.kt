@@ -22,6 +22,7 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
     }
     private val source = WeakReference(view)
     private var explicitRoundness: Float? = null
+    private var explicitCornerRadius: Float? = null
     // 一个入口会在展开、返回预览、取消和收起时多次读取；复用主线程坐标计算的工作区。
     private val outline = Outline()
     private val outlineRect = Rect()
@@ -36,9 +37,17 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
 
     internal fun withRoundness(value: Float) = apply { explicitRoundness = value.coerceIn(0f, 1f) }
 
+    /** 自绘卡片没有独立的 View 轮廓；使用绘制时相同的局部圆角。 */
+    internal fun withCornerRadius(value: Float) = apply { explicitCornerRadius = value.coerceAtLeast(0f) }
+
     internal fun roundness(): Float? {
         explicitRoundness?.let { return it }
         val view = source.get() ?: return null
+        explicitCornerRadius?.let { radius ->
+            val bounds = localBounds?.invoke() ?: return null
+            val side = minOf(bounds.width(), bounds.height())
+            return if (side > 0f) (radius * 2f / side).coerceIn(0f, 1f) else null
+        }
         outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
         if (!outline.getRect(outlineRect) || minOf(outlineRect.width(), outlineRect.height()) <= 0) return null
