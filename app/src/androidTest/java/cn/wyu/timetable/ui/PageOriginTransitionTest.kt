@@ -383,6 +383,54 @@ class PageOriginTransitionTest {
         }
     }
 
+    @Test fun liveSurfaceFadesAcrossMultipleFramesAndBackCancellationKeepsItsAlpha() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        val opening = mutableListOf<Float>()
+        val closing = mutableListOf<Float>()
+        var phase = 0
+        var closed = false
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (view.alpha > 0f && view.alpha < 1f) {
+                if (phase == 0) opening += view.alpha else if (phase == 2) closing += view.alpha
+            }
+            true
+        }
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS))
+        }
+        await { view.width > 0 }
+        try {
+            main { motion.hide(); view.viewTreeObserver.addOnPreDrawListener(listener); motion.enter() }
+            await { !motion.isAnimating && settled(view) }
+            main {
+                assertTrue("真实展开过程有多帧渐入：$opening", opening.count { it in .03f.. .97f } >= 3)
+                assertTrue("首个可见帧不能接近全亮：$opening", opening.first() < .35f)
+                phase = 1
+                motion.beginBack(); motion.updateBack(.75f)
+                val alpha = view.alpha
+                assertTrue(alpha in .1f.. .95f)
+                motion.cancelBack()
+                assertEquals("返回取消承接当前透明度", alpha, view.alpha, 0f)
+                motion.beginBack(); motion.updateBack(0f)
+                assertEquals("再次拖动不重置渐变", alpha, view.alpha, 0f)
+                motion.cancelBack()
+            }
+            await { !motion.isAnimating && settled(view) }
+            main { phase = 2; motion.exit { closed = true } }
+            await { closed }
+            main {
+                assertTrue("真实收回过程有多帧渐出：$closing", closing.count { it in .03f.. .97f } >= 4)
+                assertTrue("渐出持续变淡", closing.zipWithNext().all { (a, b) -> b <= a })
+                assertEquals(0f, view.alpha, 0f)
+            }
+        } finally {
+            main { motion.cancel(); view.viewTreeObserver.removeOnPreDrawListener(listener); (view.parent as? ViewGroup)?.removeView(view) }
+        }
+    }
+
     private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
