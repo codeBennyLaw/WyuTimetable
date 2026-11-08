@@ -315,6 +315,8 @@ class DialogSurfaceTransitionTest {
             }
             parent = GlassDialog.show(activity, "可滚动父层", content = body, negative = null, positive = "关闭")
             opened += parent
+            // 此处只测采样是否自发循环；滚动条的正常延时渐隐不应被计为采样触发的绘制。
+            descendants(parent.window!!.decorView).filterIsInstance<ScrollView>().single().isScrollbarFadingEnabled = false
         }
         await { resting(panel(parent)) }
         val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
