@@ -1,6 +1,6 @@
 package cn.wyu.timetable.ui
 
-/** 轮廓与表面只读取现有运动进度，反向和返回取消时不另起一段动画。 */
+/** 轮廓使用几何进度，表面使用独立的透明度进度，二者都承接反向时的当前状态。 */
 internal object OriginAppearance {
     fun shapeBlend(progress: Float): Float {
         val t = (progress / .85f).coerceIn(0f, 1f)
@@ -9,8 +9,6 @@ internal object OriginAppearance {
     }
 
     fun opacity(progress: Float): Float {
-        val t = (progress / .8f).coerceIn(0f, 1f)
-        // 渐入覆盖舒展前段，渐出随收回持续变化；贴近入口时仍能完成可见的透明度交接。
-        return t * (2f - t)
+        return progress.coerceIn(0f, 1f)
     }
 }

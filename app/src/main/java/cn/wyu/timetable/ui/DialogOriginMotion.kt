@@ -21,6 +21,11 @@ internal class DialogOriginMotion(
     private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
         Glass.dp(panel.context, expandedCornerDp).toFloat())
     private val spring = SpatialSpring(FloatArray(5))
+    // 透明度独立于几何进度，避免窗口刚开始放大就已经全亮；同样保留反向时的速度。
+    private val opacitySpring = SpatialSpring(FloatArray(1), stiffness = 240f)
+    private val opaque = floatArrayOf(1f)
+    private val transparent = floatArrayOf(0f)
+    private var backOpacity = 1f
     private val expanded = FloatArray(5)
     private val collapsed = FloatArray(5)
     private val backStart = FloatArray(5)
@@ -55,6 +60,7 @@ internal class DialogOriginMotion(
         ready = true
         closing = false
         spring.snap(expanded)
+        opacitySpring.snap(opaque)
         viewport.reset()
         panel.alpha = 1f
         onProgress(1f)
@@ -63,6 +69,7 @@ internal class DialogOriginMotion(
     fun hide() {
         cancel()
         ready = false
+        opacitySpring.snap(transparent)
         viewport.reset()
         panel.alpha = 0f
     }
@@ -75,6 +82,7 @@ internal class DialogOriginMotion(
         if (ready) { animate(expanded); return true }
         ready = true
         spring.snap(collapsed)
+        opacitySpring.snap(transparent)
         frame()
         animate(expanded)
         return true
@@ -85,6 +93,9 @@ internal class DialogOriginMotion(
         if (!ready) {
             ready = true
             spring.snap(expanded)
+            opaque[0] = panel.alpha
+            opacitySpring.snap(opaque)
+            opaque[0] = 1f
         }
         closing = true
         tracking = false
@@ -99,6 +110,7 @@ internal class DialogOriginMotion(
         stopFrames()
         geometry()
         spring.position.copyInto(backStart)
+        backOpacity = opacitySpring.position[0]
         tracking = true
         sampledAt = SystemClock.uptimeMillis()
         // 取消回弹尚未结束时再次拖动，保留当下速度，不重置到展开终点。
@@ -118,6 +130,10 @@ internal class DialogOriginMotion(
                 .coerceIn(-limit, limit)
             spring.position[i] = next
         }
+        val alpha = backOpacity * (1f - amount)
+        opacitySpring.velocity[0] = (.5f * opacitySpring.velocity[0] +
+            .5f * (alpha - opacitySpring.position[0]) / elapsed).coerceIn(-6f, 6f)
+        opacitySpring.position[0] = alpha
         sampledAt = now
         frame()
     }
@@ -131,7 +147,10 @@ internal class DialogOriginMotion(
     }
 
     private fun expireGestureVelocity() {
-        if (sampledAt != 0L && SystemClock.uptimeMillis() - sampledAt > 80L) spring.velocity.fill(0f)
+        if (sampledAt != 0L && SystemClock.uptimeMillis() - sampledAt > 80L) {
+            spring.velocity.fill(0f)
+            opacitySpring.velocity.fill(0f)
+        }
         sampledAt = 0L
     }
 
@@ -155,6 +174,7 @@ internal class DialogOriginMotion(
 
     private fun animate(target: FloatArray) {
         spring.target(target)
+        opacitySpring.target(if (closing) transparent else opaque)
         scale = durationScale()
         if (scale == 0f) { finish(); return }
         if (!scheduled) {
@@ -176,9 +196,11 @@ internal class DialogOriginMotion(
                 .coerceAtMost(frameInterval * 2f)) / currentScale
         lastFrame = frameTimeNanos
         val settled = spring.advance(elapsed)
+        opacitySpring.advance(elapsed)
         // 已低于一个透明度刻度时完成交接，避免不可见的弹簧尾段继续占用采样和动画帧。
-        val handedOff = closing && OriginAppearance.opacity(spring.position[4]) <= 1f / 255f
-        if (settled || handedOff) finish() else {
+        val alpha = OriginAppearance.opacity(opacitySpring.position[0])
+        val handedOff = closing && alpha <= 1f / 255f
+        if (handedOff || settled && alpha >= 1f - 1f / 255f) finish() else {
             frame()
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)
@@ -194,13 +216,14 @@ internal class DialogOriginMotion(
         val progress = pose[4].coerceIn(0f, 1f)
         viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
         // 正文和底色作为同一块表面渐入渐出，透明度直接承接当前姿态。
-        panel.alpha = OriginAppearance.opacity(progress)
+        panel.alpha = OriginAppearance.opacity(opacitySpring.position[0])
         onProgress(progress)
     }
 
     private fun finish() {
         stopFrames()
         spring.snap(spring.target)
+        opacitySpring.snap(opacitySpring.target)
         frame()
         if (!closing) { viewport.reset(); panel.alpha = 1f; onExpanded() }
         val completion = onComplete

@@ -9,7 +9,7 @@ import kotlin.math.abs
 class OriginAppearanceTest {
     @Test fun fadeIsVisibleAcrossSeveralFramesAtBothRefreshRates() {
         for (rate in listOf(60, 120)) for (opening in listOf(true, false)) {
-            val spring = SpatialSpring(floatArrayOf(if (opening) 0f else 1f))
+            val spring = SpatialSpring(floatArrayOf(if (opening) 0f else 1f), stiffness = 240f)
             spring.target(floatArrayOf(if (opening) 1f else 0f))
             val alphas = mutableListOf(OriginAppearance.opacity(spring.position[0]))
             repeat(rate) {
@@ -20,6 +20,7 @@ class OriginAppearanceTest {
             assertTrue("不能在一帧内突然变亮或变暗", alphas.zipWithNext().all { (a, b) -> abs(a - b) < if (rate == 60) .35f else .2f })
             assertTrue("透明度与运动方向一致", alphas.zipWithNext().all { (a, b) -> if (opening) b >= a else b <= a })
             assertEquals(if (opening) 1f else 0f, alphas.last(), 0f)
+            assertTrue("100毫秒时仍有明显的透明度过渡", alphas[rate / 10] in .15f.. .85f)
         }
     }
 
