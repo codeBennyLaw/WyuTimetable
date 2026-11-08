@@ -14,6 +14,9 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     private val originalClip = view.clipToOutline
     private val originalBounds = view.clipBounds
     private val clip = Rect()
+    private val appliedClip = Rect()
+    private var appliedRadius = Float.NaN
+    private var applied = false
     private var radius = corner
     /** 入口在父容器坐标中的实际圆角，不随窗口的内容缩放而缩小。 */
     var originCornerRadius: Float? = null
@@ -40,19 +43,29 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
         view.scaleY = scale
         view.translationX = centerX - view.left - view.width / 2f
         view.translationY = centerY - view.top - view.height / 2f
-        view.clipBounds = clip
+        // 手势停住、重复进度以及相同整数裁切，不再重复更新 RenderNode 的轮廓。
+        val clipChanged = !applied || clip != appliedClip
+        val outlineChanged = clipChanged || radius != appliedRadius
+        if (clipChanged) {
+            view.clipBounds = clip
+            appliedClip.set(clip)
+        }
         if (view.outlineProvider !== outline) view.outlineProvider = outline
         if (!view.clipToOutline) view.clipToOutline = true
-        view.invalidateOutline()
+        if (outlineChanged) view.invalidateOutline()
+        appliedRadius = radius
+        applied = true
     }
 
     fun reset() {
         view.scaleX = 1f; view.scaleY = 1f
         view.translationX = 0f; view.translationY = 0f
-        view.clipBounds = originalBounds
-        view.outlineProvider = originalOutline
+        if (applied) view.clipBounds = originalBounds
+        if (view.outlineProvider !== originalOutline) view.outlineProvider = originalOutline
         view.clipToOutline = originalClip
-        view.invalidateOutline()
+        if (applied) view.invalidateOutline()
+        applied = false
+        appliedRadius = Float.NaN
     }
 }
 

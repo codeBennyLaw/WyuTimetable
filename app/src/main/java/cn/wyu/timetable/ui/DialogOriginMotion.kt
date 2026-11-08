@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
+import android.graphics.RectF
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -23,6 +24,7 @@ internal class DialogOriginMotion(
     private val expanded = FloatArray(5)
     private val collapsed = FloatArray(5)
     private val backStart = FloatArray(5)
+    private val sourceBounds = RectF()
     private var ready = false
     private var closing = false
     private var tracking = false
@@ -140,7 +142,7 @@ internal class DialogOriginMotion(
         expanded[2] = panel.width.toFloat()
         expanded[3] = panel.height.toFloat()
         expanded[4] = 1f
-        val source = origin?.boundsIn(parent)
+        val source = sourceBounds.takeIf { origin?.boundsIn(parent, it) == true }
         viewport.originCornerRadius = source?.let { bounds ->
             origin?.roundness()?.let { minOf(bounds.width(), bounds.height()) * .5f * it }
         }

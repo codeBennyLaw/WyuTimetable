@@ -22,17 +22,27 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
     }
     private val source = WeakReference(view)
     private var explicitRoundness: Float? = null
+    // 一个入口会在展开、返回预览、取消和收起时多次读取；复用主线程坐标计算的工作区。
+    private val outline = Outline()
+    private val outlineRect = Rect()
+    private val visible = Rect()
+    private val visibleOnScreen = RectF()
+    private val rootToScreen = Matrix()
+    private val toScreen = Matrix()
+    private val parentToScreen = Matrix()
+    private val toParent = Matrix()
+    private val location = IntArray(2)
+    private val point = FloatArray(2)
 
     internal fun withRoundness(value: Float) = apply { explicitRoundness = value.coerceIn(0f, 1f) }
 
     internal fun roundness(): Float? {
         explicitRoundness?.let { return it }
         val view = source.get() ?: return null
-        val outline = Outline()
+        outline.setEmpty()
         view.outlineProvider?.getOutline(view, outline)
-        val rect = Rect()
-        if (!outline.getRect(rect) || minOf(rect.width(), rect.height()) <= 0) return null
-        return (outline.radius * 2f / minOf(rect.width(), rect.height())).coerceIn(0f, 1f)
+        if (!outline.getRect(outlineRect) || minOf(outlineRect.width(), outlineRect.height()) <= 0) return null
+        return (outline.radius * 2f / minOf(outlineRect.width(), outlineRect.height())).coerceIn(0f, 1f)
     }
 
     internal fun prepare() {
@@ -45,28 +55,26 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
 
     internal fun windowToken(): android.os.IBinder? = source.get()?.windowToken
 
-    internal fun boundsIn(parent: View): RectF? {
-        val view = source.get() ?: return null
-        if (!view.isAttachedToWindow || !view.isShown || !parent.isAttachedToWindow) return null
-        val visible = Rect()
+    internal fun boundsIn(parent: View): RectF? = RectF().takeIf { boundsIn(parent, it) }
+
+    /** 动画持有自己的输出区域，避免反复解析入口时创建临时矩阵和数组。 */
+    internal fun boundsIn(parent: View, bounds: RectF): Boolean {
+        val view = source.get() ?: return false
+        if (!view.isAttachedToWindow || !view.isShown || !parent.isAttachedToWindow) return false
         // 不使用带有控件自身 scrollX/Y 的局部内容坐标，单行文字滚动也不改变入口外框。
-        if (!view.getGlobalVisibleRect(visible)) return null
-        val visibleOnScreen = RectF(visible)
-        val rootToScreen = Matrix()
+        if (!view.getGlobalVisibleRect(visible)) return false
+        visibleOnScreen.set(visible)
         screenMatrix(view.rootView, rootToScreen)
         rootToScreen.mapRect(visibleOnScreen)
-        val bounds = if (localBounds == null) RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
-            else localBounds.invoke()?.let(::RectF) ?: return null
-        val toScreen = Matrix()
+        if (localBounds == null) bounds.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        else bounds.set(localBounds.invoke() ?: return false)
         screenMatrix(view, toScreen)
         toScreen.mapRect(bounds)
-        if (!bounds.intersect(visibleOnScreen) || bounds.width() < 1f || bounds.height() < 1f) return null
-        val parentToScreen = Matrix()
+        if (!bounds.intersect(visibleOnScreen) || bounds.width() < 1f || bounds.height() < 1f) return false
         screenMatrix(parent, parentToScreen)
-        val toParent = Matrix()
-        if (!parentToScreen.invert(toParent)) return null
+        if (!parentToScreen.invert(toParent)) return false
         toParent.mapRect(bounds)
-        return bounds
+        return true
     }
 
     /** 不调用 Android 10 才公开的坐标 API，Android 8–9 也可沿卡片展开。 */
@@ -78,10 +86,9 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
             matrix.preTranslate(view.left.toFloat(), view.top.toFloat())
             matrix.preConcat(view.matrix)
         } else {
-            val location = IntArray(2)
             view.getLocationOnScreen(location)
             matrix.set(view.matrix)
-            val point = floatArrayOf(0f, 0f)
+            point.fill(0f)
             matrix.mapPoints(point)
             matrix.postTranslate(location[0] - point[0], location[1] - point[1])
         }
