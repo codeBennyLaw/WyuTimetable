@@ -121,14 +121,15 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         private fun loadEvents(): AgendaSnapshot? = runCatching {
             val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
             val exams = AppCore.exams.all()
+            val manual = AppCore.agendaTasks.all()
             val courseNames = courses.groupBy { it.semester }
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             val tags = ExamClassification.tags(exams, courseNames)
             val events = cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
                 exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
-                AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
+                manual.mapNotNull(AgendaEvent::from))
                 .sortedWith(eventOrder))
-            AgendaSnapshot(events, SemesterExamOverview.create(exams, LocalDate.now(ZoneId.of("Asia/Shanghai")), tags))
+            AgendaSnapshot(events, SemesterExamOverview.create(exams, LocalDate.now(ZoneId.of("Asia/Shanghai")), tags, manual))
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
