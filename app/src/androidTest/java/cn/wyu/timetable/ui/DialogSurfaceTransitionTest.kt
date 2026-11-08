@@ -157,6 +157,63 @@ class DialogSurfaceTransitionTest {
         assertMaterialDuringReturn(dialog, card, "card")
     }
 
+    @Test fun roundEndpointFramesKeepTheMaterialInsideTheirActualCurvedOutline() {
+        val dialog = show(DialogOrigin(card))
+        val surface = panel(dialog)
+        lateinit var viewport: SurfaceViewport
+        var expandedWidth = 0f
+        var expandedHeight = 0f
+        var centerX = 0f
+        var centerY = 0f
+        main {
+            column(dialog).setBackgroundColor(Color.rgb(210, 30, 30))
+            expandedWidth = surface.width.toFloat()
+            expandedHeight = surface.height.toFloat()
+            centerX = (surface.left + surface.right) / 2f
+            centerY = (surface.top + surface.bottom) / 2f
+            viewport = SurfaceViewport(surface, dp(28).toFloat(), dp(28).toFloat())
+        }
+        for ((label, size) in listOf("circle" to (60 to 60), "capsule" to (140 to 50))) {
+            val sourceWidth = dp(size.first).toFloat()
+            val sourceHeight = dp(size.second).toFloat()
+            val sourceRadius = minOf(sourceWidth, sourceHeight) / 2f
+            main { viewport.originCornerRadius = sourceRadius }
+            for (progress in listOf(.02f, .08f, .5f, .98f)) {
+                val committed = CountDownLatch(1)
+                val bounds = RectF()
+                main {
+                    surface.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+                    viewport.render(centerX, centerY,
+                        sourceWidth + (expandedWidth - sourceWidth) * progress,
+                        sourceHeight + (expandedHeight - sourceHeight) * progress, progress)
+                    bounds.set(surface.surfaceBounds())
+                    val offset = IntArray(2)
+                    (surface.parent as View).getLocationInWindow(offset)
+                    bounds.offset(offset[0].toFloat(), offset[1].toFloat())
+                }
+                assertTrue("端点附近的轮廓提交至 GPU", committed.await(3, TimeUnit.SECONDS))
+                val blend = progress * progress * (3f - 2f * progress)
+                val radius = sourceRadius + (dp(28) - sourceRadius) * blend
+                val frame = windowFrame(dialog)
+                fun pixel(fraction: Float) = frame.getPixel((bounds.left + radius * fraction).toInt(),
+                    (bounds.top + radius * fraction).toInt())
+                val inside = pixel(.5f)
+                val outside = pixel(.05f)
+                // 圆角内也可能刚好是黑色标题或半透明的标题遮罩，检查实际覆盖而非正文颜色。
+                assertTrue("$label @$progress：圆角内没有透明缺口", Color.alpha(inside) >= 245)
+                assertTrue("$label @$progress：圆角外没有矩形材质残留",
+                    Color.alpha(outside) <= 10)
+                if (progress == .02f || progress == .98f) {
+                    java.io.File(activity.getExternalFilesDir(null), "endpoint-$label-$progress.png").outputStream().use {
+                        frame.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                }
+                frame.recycle()
+            }
+        }
+        main { viewport.reset() }
+    }
+
     @Test fun aPausedPreviewStillDrawsTheChangedLiveContent() {
         val dialog = show(DialogOrigin(card))
         lateinit var motion: DialogOriginMotion

@@ -8,6 +8,9 @@ import android.content.IntentFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -184,14 +187,11 @@ class DialogOriginEntryTest {
             addDataType("*/*"); addCategory(Intent.CATEGORY_OPENABLE)
         }, Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))), true)
         val unlock = openFrom(trigger, "打开备份")
-        main {
+        val preview = openFrom(trigger, "导入数据") {
             descendants(unlock.root).filterIsInstance<EditText>().single().setText("origin-password")
             text(unlock.root, "继续")!!.performClick()
         }
-        await { dialogs().any { text(it.window!!.decorView, "导入数据") != null } }
         main { assertFalse("解锁弹窗退场结束才进入预览", unlock.dialog.isShowing) }
-        val preview = trace(dialogs().last(), DialogOrigin(trigger))
-        assertOpening(preview)
         close(preview, "取消")
     }
 
@@ -236,9 +236,29 @@ class DialogOriginEntryTest {
     }
 
     private fun openFrom(trigger: View, title: String, action: () -> Unit = { trigger.performClick() }): Trace {
-        main { action(); assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current) }
-        await { dialogs().any { text(it.window!!.decorView, title) != null } }
-        val trace = trace(dialogs().last(), DialogOrigin(trigger))
+        var observed: Trace? = null
+        // 异步结果可能在另一个 UI 消息中创建窗口。普通 runOnMainSync 会被绘制屏障推迟，
+        // 等看到标题时早期帧已经提交；提前观察窗口，在首次 traversal 之前安装帧监听。
+        val handler = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper())
+            else Handler(Looper.getMainLooper())
+        val observer = object : Runnable {
+            override fun run() {
+                if (observed != null) return
+                val dialog = dialogs().lastOrNull { text(it.window!!.decorView, title) != null }
+                if (dialog != null) observed = traceOnMain(dialog, DialogOrigin(trigger))
+                else handler.postDelayed(this, 1)
+            }
+        }
+        try {
+            main {
+                observer.run()
+                action()
+                observer.run()
+                assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current)
+            }
+            await { observed != null }
+        } finally { handler.removeCallbacks(observer) }
+        val trace = observed!!
         assertOpening(trace)
         return trace
     }
@@ -270,7 +290,9 @@ class DialogOriginEntryTest {
                 "${it.javaClass.simpleName}(attached=${it.isAttachedToWindow}, shown=${it.isShown}, size=${it.width}x${it.height}, localVisible=${it.getLocalVisibleRect(visible)}:$visible, scroll=${it.scrollX},${it.scrollY})"
             }
             assertNotNull("触发入口可见 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}, $debug", trace.source)
-            assertTrue("从触发控件放大而非居中淡入", trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
+            assertTrue("从触发控件放大而非居中淡入 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
+                " source=${trace.source} target=${settled(trace.panel)} frames=${trace.openFrames}",
+                trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
             assertPath(trace.openFrames, trace.source!!, settled(trace.panel))
         }
     }

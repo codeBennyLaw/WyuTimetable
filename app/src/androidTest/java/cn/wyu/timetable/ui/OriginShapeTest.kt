@@ -77,6 +77,60 @@ class OriginShapeTest {
             origins.forEachIndexed { i, origin -> assertEquals("液滴运动不改变静止目标",before[i],origin.boundsIn(root)) }
         }
     }
+
+    @Test fun circleCapsuleCardAndSquareKeepContinuousScreenCornersInBothDirections() = main {
+        val steps = listOf(0f, .01f, .03f, .08f, .15f, .25f, .5f, .8f, .95f, .99f, 1f)
+        // 圆按钮、底栏液滴、课程卡片、直角入口；同时覆盖弹窗和铺满屏幕的页面。
+        for ((width, height, corner) in listOf(Triple(60f, 60f, 30f), Triple(140f, 50f, 25f),
+            Triple(70f, 180f, 12f), Triple(160f, 48f, 0f))) {
+            for (expandedCorner in listOf(28f, 0f)) {
+                val panel = View(activity).apply { layout(0, 0, 400, 600) }
+                val viewport = SurfaceViewport(panel, 28f, expandedCorner).apply { originCornerRadius = corner }
+                val poses = mutableMapOf<Float, Pair<RectF, Float>>()
+                for (progress in steps + steps.asReversed()) {
+                    val w = width + (400f - width) * progress
+                    val h = height + (600f - height) * progress
+                    viewport.render(200f, 300f, w, h, progress)
+                    val outline = Outline()
+                    panel.outlineProvider.getOutline(panel, outline)
+                    val radius = outline.radius * panel.scaleX
+                    val blend = progress * progress * (3f - 2f * progress)
+                    val expected = (corner + (expandedCorner - corner) * blend).coerceAtMost(minOf(w, h) / 2f)
+                    assertEquals("$width/$height → $expandedCorner @$progress：屏幕圆角连续", expected, radius, .05f)
+                    val bounds = panel.surfaceBounds()
+                    poses[progress]?.let { prior ->
+                        assertEquals("反向仍是同一轮廓", prior.first, bounds)
+                        assertEquals(prior.second, radius, 0f)
+                    } ?: run { poses[progress] = bounds to radius }
+                }
+                viewport.reset()
+                assertNull(panel.clipBounds)
+                assertEquals(1f, panel.scaleX, 0f)
+            }
+        }
+    }
+
+    @Test fun repeatedPausedPosesDoNotResubmitClipsOrInvalidateOutlines() = main {
+        val panel = object : View(activity) {
+            var clips = 0
+            var outlines = 0
+            override fun setClipBounds(bounds: Rect?) { clips++; super.setClipBounds(bounds) }
+            override fun invalidateOutline() { outlines++; super.invalidateOutline() }
+        }.apply { layout(0, 0, 400, 600) }
+        val original = panel.outlineProvider
+        val viewport = SurfaceViewport(panel, 28f, 28f).apply { originCornerRadius = 30f }
+        viewport.render(100f, 100f, 120f, 160f, .1f)
+        panel.clips = 0
+        panel.outlines = 0
+        repeat(240) { viewport.render(100f, 100f, 120f, 160f, .1f) }
+        assertEquals("相同姿态不再提交裁切区域", 0, panel.clips)
+        assertEquals("相同姿态不再重建轮廓", 0, panel.outlines)
+        viewport.reset()
+        assertSame("完成后恢复原来的轮廓提供器", original, panel.outlineProvider)
+        viewport.render(100f, 100f, 120f, 160f, .1f)
+        assertNotSame("重开时重新建立动画轮廓", original, panel.outlineProvider)
+        assertTrue(panel.clips > 0)
+    }
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)
     private fun main(action:()->Unit)=instrumentation.runOnMainSync(action)
     private fun await(condition:()->Boolean) { val end=SystemClock.uptimeMillis()+8000; while(SystemClock.uptimeMillis()<end) {
