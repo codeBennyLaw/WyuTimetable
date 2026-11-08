@@ -350,7 +350,10 @@ class CourseCardTransitionTest {
     }
 
     private fun open(course: Course): Trace {
-        main {
+        val source = DialogOrigin(grid) { grid.courseCardBounds(course) }
+        return instrumentation.captureOpening(find = {
+            dialogs().lastOrNull()?.let { observeOnMain(it, source) }
+        }, action = {
             val rect = grid.courseCardBounds(course)!!
             val visible = android.graphics.Rect()
             assertTrue(grid.getLocalVisibleRect(visible))
@@ -361,27 +364,30 @@ class CourseCardTransitionTest {
                     grid.onTouchEvent(it); it.recycle()
                 }
             }
-        }
-        await { dialogs().isNotEmpty() }
-        return observe(DialogOrigin(grid) { grid.courseCardBounds(course) })
+        })
     }
 
     private fun observe(source: DialogOrigin): Trace {
         lateinit var trace: Trace
-        main {
-            val dialog = dialogs().last()
-            val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
-            val origin = source.boundsIn(panel.parent as View)!!
-            trace = Trace(dialog, panel, origin)
-            panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if (panel.width == 0 || panel.alpha == 0f) return true
-                    val rect = panel.surfaceBounds()
-                    (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
-                    return true
-                }
-            })
-        }
+        main { trace = observeOnMain(dialogs().last(), source) }
+        return trace
+    }
+
+    private fun observeOnMain(dialog: Dialog, source: DialogOrigin): Trace {
+        val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
+        val origin = RectF()
+        var located = false
+        val trace = Trace(dialog, panel, origin)
+        panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!located) located = source.boundsIn(panel.parent as View, origin)
+                if (!located) return true
+                if (panel.width == 0 || panel.alpha == 0f) return true
+                val rect = panel.surfaceBounds()
+                (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
+                return true
+            }
+        })
         return trace
     }
 

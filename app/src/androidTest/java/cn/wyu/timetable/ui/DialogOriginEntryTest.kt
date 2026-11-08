@@ -8,9 +8,6 @@ import android.content.IntentFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -236,29 +233,13 @@ class DialogOriginEntryTest {
     }
 
     private fun openFrom(trigger: View, title: String, action: () -> Unit = { trigger.performClick() }): Trace {
-        var observed: Trace? = null
-        // 异步结果可能在另一个 UI 消息中创建窗口。普通 runOnMainSync 会被绘制屏障推迟，
-        // 等看到标题时早期帧已经提交；提前观察窗口，在首次 traversal 之前安装帧监听。
-        val handler = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper())
-            else Handler(Looper.getMainLooper())
-        val observer = object : Runnable {
-            override fun run() {
-                if (observed != null) return
-                val dialog = dialogs().lastOrNull { text(it.window!!.decorView, title) != null }
-                if (dialog != null) observed = traceOnMain(dialog, DialogOrigin(trigger))
-                else handler.postDelayed(this, 1)
-            }
-        }
-        try {
-            main {
-                observer.run()
-                action()
-                observer.run()
-                assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current)
-            }
-            await { observed != null }
-        } finally { handler.removeCallbacks(observer) }
-        val trace = observed!!
+        val trace = instrumentation.captureOpening(find = {
+            dialogs().lastOrNull { text(it.window!!.decorView, title) != null }
+                ?.let { traceOnMain(it, DialogOrigin(trigger)) }
+        }, action = {
+            action()
+            assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current)
+        })
         assertOpening(trace)
         return trace
     }
