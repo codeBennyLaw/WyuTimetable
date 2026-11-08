@@ -177,7 +177,7 @@ internal class DialogOriginMotion(
         lastFrame = frameTimeNanos
         val settled = spring.advance(elapsed)
         // 已低于一个透明度刻度时完成交接，避免不可见的弹簧尾段继续占用采样和动画帧。
-        val handedOff = closing && opacity(spring.position[4]) <= 1f / 255f
+        val handedOff = closing && OriginAppearance.opacity(spring.position[4]) <= 1f / 255f
         if (settled || handedOff) finish() else {
             frame()
             scheduled = true
@@ -193,14 +193,9 @@ internal class DialogOriginMotion(
         val pose = spring.position
         val progress = pose[4].coerceIn(0f, 1f)
         viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
-        // 仅在贴近入口时交接整块窗口，正文与自己的底色始终一起绘制。
-        panel.alpha = opacity(progress)
+        // 正文和底色作为同一块表面渐入渐出，透明度直接承接当前姿态。
+        panel.alpha = OriginAppearance.opacity(progress)
         onProgress(progress)
-    }
-
-    private fun opacity(progress: Float): Float {
-        val fade = (progress / .08f).coerceIn(0f, 1f)
-        return fade * fade * (3f - 2f * fade)
     }
 
     private fun finish() {

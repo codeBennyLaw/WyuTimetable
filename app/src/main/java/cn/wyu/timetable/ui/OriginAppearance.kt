@@ -7,4 +7,10 @@ internal object OriginAppearance {
         // 起止速度、加速度都为零，入口的饱满轮廓柔和收敛到窗口圆角。
         return (t * t * t * (10f + t * (-15f + 6f * t))).coerceIn(0f, 1f)
     }
+
+    fun opacity(progress: Float): Float {
+        val t = (progress / .8f).coerceIn(0f, 1f)
+        // 渐入覆盖舒展前段，渐出随收回持续变化；贴近入口时仍能完成可见的透明度交接。
+        return t * (2f - t)
+    }
 }

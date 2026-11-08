@@ -552,7 +552,9 @@ class DialogSurfaceTransitionTest {
             assertTrue("中间帧必须提交到硬件渲染器", committed.await(3, TimeUnit.SECONDS))
             Thread.sleep(40) // 提交后的合成帧再用于取色，避免把上一帧与新坐标混用。
             val bounds = RectF()
+            var materialAlpha = 1f
             main {
+                materialAlpha = surface.alpha
                 bounds.set(RectF(surface.clipBounds ?: android.graphics.Rect(0, 0, surface.width, surface.height)))
                 val transform = Matrix(); surface.transformMatrixToGlobal(transform); transform.mapRect(bounds)
             }
@@ -569,7 +571,8 @@ class DialogSurfaceTransitionTest {
             frame.recycle()
             instrumentation.sendStatus(2, Bundle().apply { putString("material-$label-$gesture", pixels.map { Integer.toHexString(it) }.toString()) })
             assertTrue("$label p=$gesture：面板中心及两侧必须一直保留材料，$pixels", pixels.all {
-                Color.alpha(it) >= 245 && Color.red(it) > 160 && Color.red(it) > Color.blue(it) + 55
+                Color.alpha(it) >= (materialAlpha * 255).toInt() - 3 &&
+                    Color.red(it) > 160 && Color.red(it) > Color.blue(it) + 55
             })
             main {
                 assertEquals("窗口整体等比缩放", surface.scaleX, surface.scaleY, .0001f)
