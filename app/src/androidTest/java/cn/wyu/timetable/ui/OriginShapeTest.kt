@@ -43,7 +43,7 @@ class OriginShapeTest {
         main {
             assertEquals(1f, DialogOrigin(button).roundness()!!, .001f)
             val panel = View(activity).apply { layout(0,0,400,600) }
-            val viewport = SurfaceViewport(panel,28f,28f).apply { originCornerRadius = 30f }
+            val viewport = SurfaceViewport(panel,28f,28f).apply { originRoundness = 1f }
             viewport.render(100f,100f,60f,60f,0f)
             val circle = Outline(); panel.outlineProvider.getOutline(panel,circle)
             val bounds = Rect(); assertTrue(circle.getRect(bounds))
@@ -53,7 +53,7 @@ class OriginShapeTest {
             assertTrue(middle.radius < circle.radius && middle.radius > 28f)
             viewport.render(100f,100f,220f,300f,.25f)
             val window = Outline(); panel.outlineProvider.getOutline(panel,window)
-            assertEquals("中间帧按屏幕上的圆角连续衔接",29.6875f,window.radius * panel.scaleX,.01f)
+            assertTrue("舒展前段仍保留入口的饱满轮廓",window.radius * panel.scaleX > 75f)
             viewport.render(200f,300f,400f,600f,1f)
             panel.outlineProvider.getOutline(panel,window)
             assertEquals("完全展开使用窗口自己的圆角",28f,window.radius,.01f)
@@ -85,7 +85,8 @@ class OriginShapeTest {
             Triple(70f, 180f, 12f), Triple(160f, 48f, 0f))) {
             for (expandedCorner in listOf(28f, 0f)) {
                 val panel = View(activity).apply { layout(0, 0, 400, 600) }
-                val viewport = SurfaceViewport(panel, 28f, expandedCorner).apply { originCornerRadius = corner }
+                val sourceRoundness = corner * 2f / minOf(width, height)
+                val viewport = SurfaceViewport(panel, 28f, expandedCorner).apply { originRoundness = sourceRoundness }
                 val poses = mutableMapOf<Float, Pair<RectF, Float>>()
                 for (progress in steps + steps.asReversed()) {
                     val w = width + (400f - width) * progress
@@ -94,9 +95,10 @@ class OriginShapeTest {
                     val outline = Outline()
                     panel.outlineProvider.getOutline(panel, outline)
                     val radius = outline.radius * panel.scaleX
-                    val blend = progress * progress * (3f - 2f * progress)
-                    val expected = (corner + (expandedCorner - corner) * blend).coerceAtMost(minOf(w, h) / 2f)
-                    assertEquals("$width/$height → $expandedCorner @$progress：屏幕圆角连续", expected, radius, .05f)
+                    assertTrue(radius >= 0f && radius <= minOf(w, h) / 2f + 1f)
+                    if (progress <= .15f) assertEquals("前段保留入口形状的饱满程度", sourceRoundness,
+                        radius * 2f / minOf(w, h), .07f)
+                    if (progress >= .85f) assertEquals("末段柔和落到窗口自身圆角", expandedCorner, radius, .05f)
                     val bounds = panel.surfaceBounds()
                     poses[progress]?.let { prior ->
                         assertEquals("反向仍是同一轮廓", prior.first, bounds)
@@ -118,7 +120,7 @@ class OriginShapeTest {
             override fun invalidateOutline() { outlines++; super.invalidateOutline() }
         }.apply { layout(0, 0, 400, 600) }
         val original = panel.outlineProvider
-        val viewport = SurfaceViewport(panel, 28f, 28f).apply { originCornerRadius = 30f }
+        val viewport = SurfaceViewport(panel, 28f, 28f).apply { originRoundness = 1f }
         viewport.render(100f, 100f, 120f, 160f, .1f)
         panel.clips = 0
         panel.outlines = 0

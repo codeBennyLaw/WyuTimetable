@@ -18,8 +18,8 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     private var appliedRadius = Float.NaN
     private var applied = false
     private var radius = corner
-    /** 入口在父容器坐标中的实际圆角，不随窗口的内容缩放而缩小。 */
-    var originCornerRadius: Float? = null
+    /** 入口圆角占短边一半的比例；在展开前段保持入口本身的饱满程度。 */
+    var originRoundness: Float? = null
     private val outline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             outline.setRoundRect(clip, minOf(radius, clip.width() / 2f, clip.height() / 2f))
@@ -27,12 +27,14 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     }
 
     fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
-        val blend = progress.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        val blend = OriginAppearance.shapeBlend(progress)
         val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
         val windowRadius = corner + (expandedCorner - corner) * blend
-        // 屏幕上的圆角从入口连续过渡到窗口；避免圆角跟随内容缩放后先变尖、再变圆。
-        // 同一个姿态在打开、关闭和手势反向时得到同一个轮廓，不在首尾另切一段动画。
-        radius = originCornerRadius?.let { (it + (expandedCorner - it) * blend) / scale } ?: windowRadius
+        // 圆按钮和液滴先沿自身轮廓舒展，再过渡到窗口；避免只维持一个固定半径而过早变方。
+        radius = originRoundness?.let {
+            val sourceShapeRadius = minOf(width, height) * .5f * it
+            (sourceShapeRadius + (expandedCorner - sourceShapeRadius) * blend) / scale
+        } ?: windowRadius
         val halfWidth = width / scale / 2f
         val halfHeight = height / scale / 2f
         clip.set(floor(view.width / 2f - halfWidth).toInt(), floor(view.height / 2f - halfHeight).toInt(),

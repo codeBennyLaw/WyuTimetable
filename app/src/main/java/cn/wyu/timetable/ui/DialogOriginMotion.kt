@@ -144,9 +144,7 @@ internal class DialogOriginMotion(
         expanded[3] = panel.height.toFloat()
         expanded[4] = 1f
         val source = sourceBounds.takeIf { origin?.boundsIn(parent, it) == true }
-        viewport.originCornerRadius = source?.let { bounds ->
-            origin?.roundness()?.let { minOf(bounds.width(), bounds.height()) * .5f * it }
-        }
+        viewport.originRoundness = if (source != null) origin?.roundness() else null
         collapsed[0] = source?.centerX() ?: expanded[0]
         collapsed[1] = source?.centerY() ?: expanded[1]
         collapsed[2] = source?.width() ?: expanded[2] * .93f

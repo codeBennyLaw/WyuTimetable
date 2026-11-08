@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Outline
 import android.graphics.drawable.ColorDrawable
 import android.graphics.RectF
 import android.os.Bundle
@@ -176,24 +177,25 @@ class DialogSurfaceTransitionTest {
         for ((label, size) in listOf("circle" to (60 to 60), "capsule" to (140 to 50))) {
             val sourceWidth = dp(size.first).toFloat()
             val sourceHeight = dp(size.second).toFloat()
-            val sourceRadius = minOf(sourceWidth, sourceHeight) / 2f
-            main { viewport.originCornerRadius = sourceRadius }
+            main { viewport.originRoundness = 1f }
             for (progress in listOf(.02f, .08f, .5f, .98f)) {
                 val committed = CountDownLatch(1)
                 val bounds = RectF()
+                var radius = 0f
                 main {
                     surface.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
                     viewport.render(centerX, centerY,
                         sourceWidth + (expandedWidth - sourceWidth) * progress,
                         sourceHeight + (expandedHeight - sourceHeight) * progress, progress)
+                    val outline = Outline()
+                    surface.outlineProvider.getOutline(surface, outline)
+                    radius = outline.radius * surface.scaleX
                     bounds.set(surface.surfaceBounds())
                     val offset = IntArray(2)
                     (surface.parent as View).getLocationInWindow(offset)
                     bounds.offset(offset[0].toFloat(), offset[1].toFloat())
                 }
                 assertTrue("端点附近的轮廓提交至 GPU", committed.await(3, TimeUnit.SECONDS))
-                val blend = progress * progress * (3f - 2f * progress)
-                val radius = sourceRadius + (dp(28) - sourceRadius) * blend
                 val frame = windowFrame(dialog)
                 fun pixel(fraction: Float) = frame.getPixel((bounds.left + radius * fraction).toInt(),
                     (bounds.top + radius * fraction).toInt())
