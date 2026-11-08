@@ -355,6 +355,34 @@ class PageOriginTransitionTest {
         }
     }
 
+    @Test fun delayedFirstFramesAndLongGapsCannotSkipTheEntryShape() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        var progress = 0f
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS), { progress = it })
+        }
+        await { view.width > 0 }
+        main {
+            motion.enter()
+            val started = System.nanoTime()
+            motion.doFrame(started + 700_000_000L)
+            assertTrue("首帧等待很久仍从入口附近开始：$progress", progress > 0f && progress < .35f)
+            motion.doFrame(started + 1_500_000_000L)
+            assertTrue("单次长卡帧不跳过全部中间形状：$progress", progress < .9f)
+            motion.showImmediately()
+            var closed = false
+            motion.exit { closed = true }
+            motion.doFrame(System.nanoTime() + 700_000_000L)
+            assertFalse("收起首帧也不能因延迟直接消失", closed)
+            assertTrue(progress > .65f)
+            motion.cancel()
+            (view.parent as ViewGroup).removeView(view)
+        }
+    }
+
     private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }

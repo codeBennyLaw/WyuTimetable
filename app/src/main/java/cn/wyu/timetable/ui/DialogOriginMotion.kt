@@ -30,6 +30,7 @@ internal class DialogOriginMotion(
     private var tracking = false
     private var scheduled = false
     private var lastFrame = 0L
+    private var frameInterval = 1f / 60f
     private var sampledAt = 0L
     private var scale = 1f
     private var onComplete: (() -> Unit)? = null
@@ -159,8 +160,10 @@ internal class DialogOriginMotion(
         scale = durationScale()
         if (scale == 0f) { finish(); return }
         if (!scheduled) {
-            // 将调度到首个显示帧之间的时间算入运动，首帧不再原地等一拍。
-            lastFrame = System.nanoTime()
+            // 窗口准备和首次 traversal 不属于已经显示的动画时间。
+            // 首次回调推进一个显示周期，既不原地等一拍，也不把等待时间直接跳成终点。
+            frameInterval = 1f / (panel.display?.refreshRate?.takeIf { it.isFinite() && it >= 30f } ?: 60f)
+            lastFrame = 0L
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -170,7 +173,9 @@ internal class DialogOriginMotion(
         scheduled = false
         val currentScale = if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale() else scale
         if (!ValueAnimator.areAnimatorsEnabled() || currentScale == 0f) { finish(); return }
-        val elapsed = (frameTimeNanos - lastFrame).coerceAtLeast(0L) / 1_000_000_000f / currentScale
+        val elapsed = (if (lastFrame == 0L) frameInterval else
+            ((frameTimeNanos - lastFrame).coerceAtLeast(0L) / 1_000_000_000f)
+                .coerceAtMost(frameInterval * 2f)) / currentScale
         lastFrame = frameTimeNanos
         val settled = spring.advance(elapsed)
         // 已低于一个透明度刻度时完成交接，避免不可见的弹簧尾段继续占用采样和动画帧。
