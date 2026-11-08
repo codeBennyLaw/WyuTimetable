@@ -95,11 +95,13 @@ class OriginShapeTest {
                     val outline = Outline()
                     panel.outlineProvider.getOutline(panel, outline)
                     val radius = outline.radius * panel.scaleX
-                    assertTrue(radius >= 0f && radius <= minOf(w, h) / 2f + 1f)
-                    if (progress <= .15f) assertEquals("前段保留入口形状的饱满程度", sourceRoundness,
-                        radius * 2f / minOf(w, h), .07f)
-                    if (progress >= .85f) assertEquals("末段柔和落到窗口自身圆角", expandedCorner, radius, .05f)
                     val bounds = panel.surfaceBounds()
+                    val side = minOf(bounds.width(), bounds.height())
+                    assertTrue("整块真实窗口必须缩放到入口内部", panel.width * panel.scaleX <= w + .1f && panel.height * panel.scaleY <= h + .1f)
+                    assertTrue(radius >= 0f && radius <= side / 2f + 1f)
+                    if (progress <= .15f) assertEquals("前段保留入口形状的饱满程度", sourceRoundness,
+                        radius * 2f / side, .07f)
+                    if (progress >= .85f) assertEquals("末段柔和落到窗口自身圆角", expandedCorner, radius, .05f)
                     poses[progress]?.let { prior ->
                         assertEquals("反向仍是同一轮廓", prior.first, bounds)
                         assertEquals(prior.second, radius, 0f)

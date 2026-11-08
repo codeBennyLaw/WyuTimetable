@@ -28,15 +28,17 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
 
     fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
         val blend = OriginAppearance.shapeBlend(progress)
-        val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        // 整块窗口先等比缩小到入口内部；不能以覆盖入口的较大比例让正文提前接近全尺寸。
+        val scale = minOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val maskScale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val halfWidth = width / maskScale / 2f
+        val halfHeight = height / maskScale / 2f
         val windowRadius = corner + (expandedCorner - corner) * blend
         // 圆按钮和液滴先沿自身轮廓舒展，再过渡到窗口；避免只维持一个固定半径而过早变方。
         radius = originRoundness?.let {
-            val sourceShapeRadius = minOf(width, height) * .5f * it
+            val sourceShapeRadius = minOf(halfWidth, halfHeight) * scale * it
             (sourceShapeRadius + (expandedCorner - sourceShapeRadius) * blend) / scale
         } ?: windowRadius
-        val halfWidth = width / scale / 2f
-        val halfHeight = height / scale / 2f
         clip.set(floor(view.width / 2f - halfWidth).toInt(), floor(view.height / 2f - halfHeight).toInt(),
             ceil(view.width / 2f + halfWidth).toInt(), ceil(view.height / 2f + halfHeight).toInt())
         view.pivotX = view.width / 2f

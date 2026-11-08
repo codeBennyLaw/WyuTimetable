@@ -394,7 +394,12 @@ class CourseCardTransitionTest {
     private fun assertPath(frames: List<RectF>, source: RectF, target: RectF) {
         assertTrue("采集到实际动画帧", frames.isNotEmpty())
         frames.forEach { frame ->
-            val progress = (frame.width() - source.width()) / (target.width() - source.width())
+            val dx = target.centerX() - source.centerX()
+            val dy = target.centerY() - source.centerY()
+            val distance = dx * dx + dy * dy
+            val progress = if (distance > 1f) ((frame.centerX() - source.centerX()) * dx +
+                (frame.centerY() - source.centerY()) * dy) / distance else 0f
+            assertTrue("窗口围绕真实卡片位置移动", progress in -.02f..1.02f)
             assertEquals(source.centerX() + (target.centerX() - source.centerX()) * progress, frame.centerX(), 3f)
             assertEquals(source.centerY() + (target.centerY() - source.centerY()) * progress, frame.centerY(), 3f)
         }
