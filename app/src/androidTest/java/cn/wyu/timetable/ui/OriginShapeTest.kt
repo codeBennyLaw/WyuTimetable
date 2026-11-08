@@ -43,7 +43,7 @@ class OriginShapeTest {
         main {
             assertEquals(1f, DialogOrigin(button).roundness()!!, .001f)
             val panel = View(activity).apply { layout(0,0,400,600) }
-            val viewport = SurfaceViewport(panel,28f,28f).apply { originRoundness = DialogOrigin(button).roundness() }
+            val viewport = SurfaceViewport(panel,28f,28f).apply { originCornerRadius = 30f }
             viewport.render(100f,100f,60f,60f,0f)
             val circle = Outline(); panel.outlineProvider.getOutline(panel,circle)
             val bounds = Rect(); assertTrue(circle.getRect(bounds))
@@ -53,7 +53,10 @@ class OriginShapeTest {
             assertTrue(middle.radius < circle.radius && middle.radius > 28f)
             viewport.render(100f,100f,220f,300f,.25f)
             val window = Outline(); panel.outlineProvider.getOutline(panel,window)
-            assertEquals("越过首尾区间后使用弹窗自己的圆角",28f,window.radius,.01f)
+            assertEquals("中间帧按屏幕上的圆角连续衔接",29.6875f,window.radius * panel.scaleX,.01f)
+            viewport.render(200f,300f,400f,600f,1f)
+            panel.outlineProvider.getOutline(panel,window)
+            assertEquals("完全展开使用窗口自己的圆角",28f,window.radius,.01f)
         }
     }
 
