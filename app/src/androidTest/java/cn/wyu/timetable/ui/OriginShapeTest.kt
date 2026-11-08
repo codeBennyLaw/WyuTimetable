@@ -135,6 +135,48 @@ class OriginShapeTest {
         assertNotSame("重开时重新建立动画轮廓", original, panel.outlineProvider)
         assertTrue(panel.clips > 0)
     }
+    @Test fun wholeWindowScalesFromEachRealEntryCenter() {
+        lateinit var host: FrameLayout
+        lateinit var panel: View
+        main {
+            host = FrameLayout(activity)
+            activity.addContentView(host, FrameLayout.LayoutParams(-1, -1))
+            panel = View(activity)
+            host.addView(panel, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 150; topMargin = 400 })
+        }
+        await { host.height > 0 && panel.width > 0 }
+        try {
+            for (right in listOf(false, true)) for (bottom in listOf(false, true)) {
+                lateinit var entry: View
+                main {
+                    entry = View(activity)
+                    host.addView(entry, FrameLayout.LayoutParams(150, 80).apply {
+                        leftMargin = if (right) host.width - 180 else 30
+                        topMargin = if (bottom) host.height - 150 else 80
+                    })
+                }
+                await { entry.width > 0 }
+                main {
+                    val source = DialogOrigin(entry)
+                    val bounds = source.boundsIn(host)!!
+                    val motion = DialogOriginMotion(panel, source)
+                    motion.hide(); assertTrue(motion.enter())
+                    val initial = panel.surfaceBounds()
+                    assertEquals("入口横坐标来自真实控件", bounds.centerX(), initial.centerX(), 1f)
+                    assertEquals("入口纵坐标来自真实控件", bounds.centerY(), initial.centerY(), 1f)
+                    assertTrue("整块窗口宽度都在缩小", panel.width * panel.scaleX <= bounds.width() + 1f)
+                    assertTrue("整块窗口高度都在缩小", panel.height * panel.scaleY <= bounds.height() + 1f)
+                    val scale = panel.scaleX
+                    motion.doFrame(System.nanoTime() + 16_666_667L)
+                    assertTrue("宽、高、正文随真实窗口同步放大", panel.scaleX > scale && panel.scaleY > scale)
+                    assertEquals(panel.scaleX, panel.scaleY, .0001f)
+                    motion.cancel(); motion.showImmediately()
+                    host.removeView(entry)
+                }
+            }
+        } finally { main { (host.parent as ViewGroup).removeView(host) } }
+    }
+
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)
     private fun main(action:()->Unit)=instrumentation.runOnMainSync(action)
     private fun await(condition:()->Boolean) { val end=SystemClock.uptimeMillis()+8000; while(SystemClock.uptimeMillis()<end) {

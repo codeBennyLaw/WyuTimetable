@@ -195,7 +195,8 @@ class PageOriginTransitionTest {
         main {
             host.viewTreeObserver.removeOnPreDrawListener(listener)
             assertTrue("快速返回也应持续绘制窗口", widths.size > 2)
-            assertTrue("合并手势事件不能让窗口坍缩成细线：$widths", widths.all { it > source.width() * .8f })
+            val fittedWidth = settings.width * minOf(source.width() / settings.width, source.height() / settings.height)
+            assertTrue("合并手势事件不能让窗口小于真实入口内的等比窗口：$widths", widths.all { it > fittedWidth * .8f })
         }
     }
 
