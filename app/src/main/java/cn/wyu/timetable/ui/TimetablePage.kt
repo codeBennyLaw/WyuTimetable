@@ -243,9 +243,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private val semesterChip = TextView(context).apply {
         textSize = 12f
-        gravity = Gravity.CENTER
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
-        setPadding(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 12), Glass.dp(context, 8))
+        setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), 0, Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
@@ -273,7 +273,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 16), Glass.dp(context, 8))
+            setPadding(Glass.dp(context, 20), Glass.dp(context, 14), Glass.dp(context, 20), Glass.dp(context, 8))
         }
         val titles = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
