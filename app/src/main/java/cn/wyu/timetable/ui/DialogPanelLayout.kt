@@ -73,6 +73,8 @@ internal class DialogPanelLayout(
     internal fun retire() {
         if (retired) return
         retired = true
+        // 子层的暗幕由 View.overlay 绘制，不经过 dispatchDraw；退场时一并撤销。
+        DialogBackdrop.clear(this)
         (panel as? LiquidGlassView)?.setSamplingEnabled(false)
         panel.alpha = 0f
         panel.visibility = View.INVISIBLE
