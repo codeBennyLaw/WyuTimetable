@@ -56,6 +56,7 @@ object GlassDialog {
             // Activity 销毁、调用方直接 dismiss 时，同步清理后代，不能留下孤立窗口。
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            scene?.retire()
             super.dismiss()
             finish()
         }
@@ -66,8 +67,14 @@ object GlassDialog {
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            scene?.retire()
             releaseBackdrop()
             scene = null
+            parent = null
+            requestClose = {}
+            cover = {}
+            cancelMotion = {}
+            releaseBackdrop = {}
             layers.remove(this)
             openDialogs.removeAll { it.get() == null || it.get() === this }
             updateLayers()

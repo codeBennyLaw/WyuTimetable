@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
 import com.qmdeve.liquidglass.GlassSource
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 在正常测量阶段一次确定面板边界，不在挂载后的回调中反复改写正文尺寸。 */
 internal class DialogPanelLayout(
@@ -37,6 +38,7 @@ internal class DialogPanelLayout(
     private var downX = 0f
     private var downY = 0f
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var retired = false
 
     init {
         // 初次打开只聚焦容器，不让系统为屏幕下方的密码框自动滚动正文。
@@ -48,6 +50,7 @@ internal class DialogPanelLayout(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        if (retired) return
         val frame = renderedFrame
         if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated || frame == null || width <= 0 || height <= 0) {
             super.dispatchDraw(canvas)
@@ -60,13 +63,25 @@ internal class DialogPanelLayout(
     }
 
     override fun drawGlassSource(canvas: Canvas) {
+        if (retired) return
         if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
             renderedFrame?.draw(canvas)
         }
     }
 
-    override fun onDetachedFromWindow() {
+    /** 关闭后即使调用方或迟到采样仍持有视图，也不能重新录入已关闭的窗口。 */
+    internal fun retire() {
+        if (retired) return
+        retired = true
+        (panel as? LiquidGlassView)?.setSamplingEnabled(false)
+        panel.alpha = 0f
+        panel.visibility = View.INVISIBLE
         if (Build.VERSION.SDK_INT >= 31) renderedFrame?.release()
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        retire()
         super.onDetachedFromWindow()
     }
 
