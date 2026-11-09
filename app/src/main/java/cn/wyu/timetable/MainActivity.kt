@@ -627,6 +627,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
+        GlassDialog.clearInactiveBackdrop(this)
         val from = tab
         val cachedTimetable = timetablePage
         tab = target
