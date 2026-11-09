@@ -43,7 +43,7 @@ class OriginShapeTest {
         main {
             assertEquals(1f, DialogOrigin(button).roundness()!!, .001f)
             val panel = View(activity).apply { layout(0,0,400,600) }
-            val viewport = SurfaceViewport(panel,28f,28f).apply { originRoundness = DialogOrigin(button).roundness() }
+            val viewport = SurfaceViewport(panel,28f,28f).apply { originRoundness = 1f }
             viewport.render(100f,100f,60f,60f,0f)
             val circle = Outline(); panel.outlineProvider.getOutline(panel,circle)
             val bounds = Rect(); assertTrue(circle.getRect(bounds))
@@ -53,7 +53,10 @@ class OriginShapeTest {
             assertTrue(middle.radius < circle.radius && middle.radius > 28f)
             viewport.render(100f,100f,220f,300f,.25f)
             val window = Outline(); panel.outlineProvider.getOutline(panel,window)
-            assertEquals("越过首尾区间后使用弹窗自己的圆角",28f,window.radius,.01f)
+            assertTrue("舒展前段仍保留入口的饱满轮廓",window.radius * panel.scaleX > 75f)
+            viewport.render(200f,300f,400f,600f,1f)
+            panel.outlineProvider.getOutline(panel,window)
+            assertEquals("完全展开使用窗口自己的圆角",28f,window.radius,.01f)
         }
     }
 
@@ -74,6 +77,106 @@ class OriginShapeTest {
             origins.forEachIndexed { i, origin -> assertEquals("液滴运动不改变静止目标",before[i],origin.boundsIn(root)) }
         }
     }
+
+    @Test fun circleCapsuleCardAndSquareKeepContinuousScreenCornersInBothDirections() = main {
+        val steps = listOf(0f, .01f, .03f, .08f, .15f, .25f, .5f, .8f, .95f, .99f, 1f)
+        // 圆按钮、底栏液滴、课程卡片、直角入口；同时覆盖弹窗和铺满屏幕的页面。
+        for ((width, height, corner) in listOf(Triple(60f, 60f, 30f), Triple(140f, 50f, 25f),
+            Triple(70f, 180f, 12f), Triple(160f, 48f, 0f))) {
+            for (expandedCorner in listOf(28f, 0f)) {
+                val panel = View(activity).apply { layout(0, 0, 400, 600) }
+                val sourceRoundness = corner * 2f / minOf(width, height)
+                val viewport = SurfaceViewport(panel, 28f, expandedCorner).apply { originRoundness = sourceRoundness }
+                val poses = mutableMapOf<Float, Pair<RectF, Float>>()
+                for (progress in steps + steps.asReversed()) {
+                    val w = width + (400f - width) * progress
+                    val h = height + (600f - height) * progress
+                    viewport.render(200f, 300f, w, h, progress)
+                    val outline = Outline()
+                    panel.outlineProvider.getOutline(panel, outline)
+                    val radius = outline.radius * panel.scaleX
+                    val bounds = panel.surfaceBounds()
+                    val side = minOf(bounds.width(), bounds.height())
+                    assertTrue("整块真实窗口必须缩放到入口内部", panel.width * panel.scaleX <= w + .1f && panel.height * panel.scaleY <= h + .1f)
+                    assertTrue(radius >= 0f && radius <= side / 2f + 1f)
+                    if (progress <= .15f) assertEquals("前段保留入口形状的饱满程度", sourceRoundness,
+                        radius * 2f / side, .07f)
+                    if (progress >= .85f) assertEquals("末段柔和落到窗口自身圆角", expandedCorner, radius, .05f)
+                    poses[progress]?.let { prior ->
+                        assertEquals("反向仍是同一轮廓", prior.first, bounds)
+                        assertEquals(prior.second, radius, 0f)
+                    } ?: run { poses[progress] = bounds to radius }
+                }
+                viewport.reset()
+                assertNull(panel.clipBounds)
+                assertEquals(1f, panel.scaleX, 0f)
+            }
+        }
+    }
+
+    @Test fun repeatedPausedPosesDoNotResubmitClipsOrInvalidateOutlines() = main {
+        val panel = object : View(activity) {
+            var clips = 0
+            var outlines = 0
+            override fun setClipBounds(bounds: Rect?) { clips++; super.setClipBounds(bounds) }
+            override fun invalidateOutline() { outlines++; super.invalidateOutline() }
+        }.apply { layout(0, 0, 400, 600) }
+        val original = panel.outlineProvider
+        val viewport = SurfaceViewport(panel, 28f, 28f).apply { originRoundness = 1f }
+        viewport.render(100f, 100f, 120f, 160f, .1f)
+        panel.clips = 0
+        panel.outlines = 0
+        repeat(240) { viewport.render(100f, 100f, 120f, 160f, .1f) }
+        assertEquals("相同姿态不再提交裁切区域", 0, panel.clips)
+        assertEquals("相同姿态不再重建轮廓", 0, panel.outlines)
+        viewport.reset()
+        assertSame("完成后恢复原来的轮廓提供器", original, panel.outlineProvider)
+        viewport.render(100f, 100f, 120f, 160f, .1f)
+        assertNotSame("重开时重新建立动画轮廓", original, panel.outlineProvider)
+        assertTrue(panel.clips > 0)
+    }
+    @Test fun wholeWindowScalesFromEachRealEntryCenter() {
+        lateinit var host: FrameLayout
+        lateinit var panel: View
+        main {
+            host = FrameLayout(activity)
+            activity.addContentView(host, FrameLayout.LayoutParams(-1, -1))
+            panel = View(activity)
+            host.addView(panel, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 150; topMargin = 400 })
+        }
+        await { host.height > 0 && panel.width > 0 }
+        try {
+            for (right in listOf(false, true)) for (bottom in listOf(false, true)) {
+                lateinit var entry: View
+                main {
+                    entry = View(activity)
+                    host.addView(entry, FrameLayout.LayoutParams(150, 80).apply {
+                        leftMargin = if (right) host.width - 180 else 30
+                        topMargin = if (bottom) host.height - 150 else 80
+                    })
+                }
+                await { entry.width > 0 }
+                main {
+                    val source = DialogOrigin(entry)
+                    val bounds = source.boundsIn(host)!!
+                    val motion = DialogOriginMotion(panel, source)
+                    motion.hide(); assertTrue(motion.enter())
+                    val initial = panel.surfaceBounds()
+                    assertEquals("入口横坐标来自真实控件", bounds.centerX(), initial.centerX(), 1f)
+                    assertEquals("入口纵坐标来自真实控件", bounds.centerY(), initial.centerY(), 1f)
+                    assertTrue("整块窗口宽度都在缩小", panel.width * panel.scaleX <= bounds.width() + 1f)
+                    assertTrue("整块窗口高度都在缩小", panel.height * panel.scaleY <= bounds.height() + 1f)
+                    val scale = panel.scaleX
+                    motion.doFrame(System.nanoTime() + 16_666_667L)
+                    assertTrue("宽、高、正文随真实窗口同步放大", panel.scaleX > scale && panel.scaleY > scale)
+                    assertEquals(panel.scaleX, panel.scaleY, .0001f)
+                    motion.cancel(); motion.showImmediately()
+                    host.removeView(entry)
+                }
+            }
+        } finally { main { (host.parent as ViewGroup).removeView(host) } }
+    }
+
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)
     private fun main(action:()->Unit)=instrumentation.runOnMainSync(action)
     private fun await(condition:()->Boolean) { val end=SystemClock.uptimeMillis()+8000; while(SystemClock.uptimeMillis()<end) {

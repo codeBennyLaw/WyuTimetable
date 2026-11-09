@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Outline
 import android.graphics.drawable.ColorDrawable
 import android.graphics.RectF
 import android.os.Bundle
@@ -157,6 +158,64 @@ class DialogSurfaceTransitionTest {
         assertMaterialDuringReturn(dialog, card, "card")
     }
 
+    @Test fun roundEndpointFramesKeepTheMaterialInsideTheirActualCurvedOutline() {
+        val dialog = show(DialogOrigin(card))
+        val surface = panel(dialog)
+        lateinit var viewport: SurfaceViewport
+        var expandedWidth = 0f
+        var expandedHeight = 0f
+        var centerX = 0f
+        var centerY = 0f
+        main {
+            column(dialog).setBackgroundColor(Color.rgb(210, 30, 30))
+            expandedWidth = surface.width.toFloat()
+            expandedHeight = surface.height.toFloat()
+            centerX = (surface.left + surface.right) / 2f
+            centerY = (surface.top + surface.bottom) / 2f
+            viewport = SurfaceViewport(surface, dp(28).toFloat(), dp(28).toFloat())
+        }
+        for ((label, size) in listOf("circle" to (60 to 60), "capsule" to (140 to 50))) {
+            val sourceWidth = dp(size.first).toFloat()
+            val sourceHeight = dp(size.second).toFloat()
+            main { viewport.originRoundness = 1f }
+            for (progress in listOf(.02f, .08f, .5f, .98f)) {
+                val committed = CountDownLatch(1)
+                val bounds = RectF()
+                var radius = 0f
+                main {
+                    surface.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+                    viewport.render(centerX, centerY,
+                        sourceWidth + (expandedWidth - sourceWidth) * progress,
+                        sourceHeight + (expandedHeight - sourceHeight) * progress, progress)
+                    val outline = Outline()
+                    surface.outlineProvider.getOutline(surface, outline)
+                    radius = outline.radius * surface.scaleX
+                    bounds.set(surface.surfaceBounds())
+                    val offset = IntArray(2)
+                    (surface.parent as View).getLocationInWindow(offset)
+                    bounds.offset(offset[0].toFloat(), offset[1].toFloat())
+                }
+                assertTrue("端点附近的轮廓提交至 GPU", committed.await(3, TimeUnit.SECONDS))
+                val frame = windowFrame(dialog)
+                fun pixel(fraction: Float) = frame.getPixel((bounds.left + radius * fraction).toInt(),
+                    (bounds.top + radius * fraction).toInt())
+                val inside = pixel(.5f)
+                val outside = pixel(.05f)
+                // 圆角内也可能刚好是黑色标题或半透明的标题遮罩，检查实际覆盖而非正文颜色。
+                assertTrue("$label @$progress：圆角内没有透明缺口", Color.alpha(inside) >= 245)
+                assertTrue("$label @$progress：圆角外没有矩形材质残留",
+                    Color.alpha(outside) <= 10)
+                if (progress == .02f || progress == .98f) {
+                    java.io.File(activity.getExternalFilesDir(null), "endpoint-$label-$progress.png").outputStream().use {
+                        frame.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                }
+                frame.recycle()
+            }
+        }
+        main { viewport.reset() }
+    }
+
     @Test fun aPausedPreviewStillDrawsTheChangedLiveContent() {
         val dialog = show(DialogOrigin(card))
         lateinit var motion: DialogOriginMotion
@@ -258,6 +317,8 @@ class DialogSurfaceTransitionTest {
             }
             parent = GlassDialog.show(activity, "可滚动父层", content = body, negative = null, positive = "关闭")
             opened += parent
+            // 此处只测采样是否自发循环；滚动条的正常延时渐隐不应被计为采样触发的绘制。
+            descendants(parent.window!!.decorView).filterIsInstance<ScrollView>().single().isScrollbarFadingEnabled = false
         }
         await { resting(panel(parent)) }
         val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
@@ -491,7 +552,9 @@ class DialogSurfaceTransitionTest {
             assertTrue("中间帧必须提交到硬件渲染器", committed.await(3, TimeUnit.SECONDS))
             Thread.sleep(40) // 提交后的合成帧再用于取色，避免把上一帧与新坐标混用。
             val bounds = RectF()
+            var materialAlpha = 1f
             main {
+                materialAlpha = surface.alpha
                 bounds.set(RectF(surface.clipBounds ?: android.graphics.Rect(0, 0, surface.width, surface.height)))
                 val transform = Matrix(); surface.transformMatrixToGlobal(transform); transform.mapRect(bounds)
             }
@@ -508,7 +571,8 @@ class DialogSurfaceTransitionTest {
             frame.recycle()
             instrumentation.sendStatus(2, Bundle().apply { putString("material-$label-$gesture", pixels.map { Integer.toHexString(it) }.toString()) })
             assertTrue("$label p=$gesture：面板中心及两侧必须一直保留材料，$pixels", pixels.all {
-                Color.alpha(it) >= 245 && Color.red(it) > 160 && Color.red(it) > Color.blue(it) + 55
+                Color.alpha(it) >= (materialAlpha * 255).toInt() - 3 &&
+                    Color.red(it) > 160 && Color.red(it) > Color.blue(it) + 55
             })
             main {
                 assertEquals("窗口整体等比缩放", surface.scaleX, surface.scaleY, .0001f)

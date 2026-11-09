@@ -18,6 +18,19 @@ internal class DialogBackdrop private constructor(private val host: Host) {
             val host = hosts.getOrPut(target) { Host(target) }
             return DialogBackdrop(host).also { host.levels[it] = 0f }
         }
+
+        /** 没有窗口持有背景时，撤销遗留租约；旧回调也不能再把暗层加回来。 */
+        fun clear(target: View) {
+            val host = hosts.remove(target)
+            if (host != null) {
+                host.levels.keys.forEach { it.released = true }
+                host.levels.clear()
+                host.dispose()
+            } else {
+                if (Build.VERSION.SDK_INT >= 31) Blur.apply(target, 0)
+                target.invalidate()
+            }
+        }
     }
 
     private var released = false
@@ -68,7 +81,10 @@ internal class DialogBackdrop private constructor(private val host: Host) {
         fun dispose() {
             target.overlay.remove(scrim)
             target.removeOnLayoutChangeListener(layout)
-            if (lastRadius != 0 && Build.VERSION.SDK_INT >= 31) Blur.apply(target, 0)
+            // 最后一层关闭时明确撤销原生效果并刷新宿主，不能依赖最后一帧是否提交了零半径。
+            if (Build.VERSION.SDK_INT >= 31) Blur.apply(target, 0)
+            lastRadius = 0
+            target.invalidate()
         }
     }
 

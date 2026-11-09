@@ -195,7 +195,8 @@ class PageOriginTransitionTest {
         main {
             host.viewTreeObserver.removeOnPreDrawListener(listener)
             assertTrue("快速返回也应持续绘制窗口", widths.size > 2)
-            assertTrue("合并手势事件不能让窗口坍缩成细线：$widths", widths.all { it > source.width() * .8f })
+            val fittedWidth = settings.width * minOf(source.width() / settings.width, source.height() / settings.height)
+            assertTrue("合并手势事件不能让窗口小于真实入口内的等比窗口：$widths", widths.all { it > fittedWidth * .8f })
         }
     }
 
@@ -352,6 +353,82 @@ class PageOriginTransitionTest {
             assertEquals(0f, view.alpha, 0f)
             motion.cancel()
             (view.parent as ViewGroup).removeView(view)
+        }
+    }
+
+    @Test fun delayedFirstFramesAndLongGapsCannotSkipTheEntryShape() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        var progress = 0f
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS), { progress = it })
+        }
+        await { view.width > 0 }
+        main {
+            motion.enter()
+            val started = System.nanoTime()
+            motion.doFrame(started + 700_000_000L)
+            assertTrue("首帧等待很久仍从入口附近开始：$progress", progress > 0f && progress < .35f)
+            motion.doFrame(started + 1_500_000_000L)
+            assertTrue("单次长卡帧不跳过全部中间形状：$progress", progress < .9f)
+            motion.showImmediately()
+            var closed = false
+            motion.exit { closed = true }
+            motion.doFrame(System.nanoTime() + 700_000_000L)
+            assertFalse("收起首帧也不能因延迟直接消失", closed)
+            assertTrue(progress > .65f)
+            motion.cancel()
+            (view.parent as ViewGroup).removeView(view)
+        }
+    }
+
+    @Test fun liveSurfaceFadesAcrossMultipleFramesAndBackCancellationKeepsItsAlpha() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        val opening = mutableListOf<Float>()
+        val closing = mutableListOf<Float>()
+        var phase = 0
+        var closed = false
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            if (view.alpha > 0f && view.alpha < 1f) {
+                if (phase == 0) opening += view.alpha else if (phase == 2) closing += view.alpha
+            }
+            true
+        }
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS))
+        }
+        await { view.width > 0 }
+        try {
+            main { motion.hide(); view.viewTreeObserver.addOnPreDrawListener(listener); motion.enter() }
+            await { !motion.isAnimating && settled(view) }
+            main {
+                assertTrue("真实展开过程有多帧渐入：$opening", opening.count { it in .03f.. .97f } >= 3)
+                assertTrue("首个可见帧不能接近全亮：$opening", opening.first() < .35f)
+                phase = 1
+                motion.beginBack(); motion.updateBack(.75f)
+                val alpha = view.alpha
+                assertTrue(alpha in .1f.. .95f)
+                motion.cancelBack()
+                assertEquals("返回取消承接当前透明度", alpha, view.alpha, 0f)
+                motion.beginBack(); motion.updateBack(0f)
+                assertEquals("再次拖动不重置渐变", alpha, view.alpha, 0f)
+                motion.cancelBack()
+            }
+            await { !motion.isAnimating && settled(view) }
+            main { phase = 2; motion.exit { closed = true } }
+            await { closed }
+            main {
+                assertTrue("真实收回过程有多帧渐出：$closing", closing.count { it in .03f.. .97f } >= 4)
+                assertTrue("渐出持续变淡", closing.zipWithNext().all { (a, b) -> b <= a })
+                assertEquals(0f, view.alpha, 0f)
+            }
+        } finally {
+            main { motion.cancel(); view.viewTreeObserver.removeOnPreDrawListener(listener); (view.parent as? ViewGroup)?.removeView(view) }
         }
     }
 

@@ -184,14 +184,11 @@ class DialogOriginEntryTest {
             addDataType("*/*"); addCategory(Intent.CATEGORY_OPENABLE)
         }, Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))), true)
         val unlock = openFrom(trigger, "打开备份")
-        main {
+        val preview = openFrom(trigger, "导入数据") {
             descendants(unlock.root).filterIsInstance<EditText>().single().setText("origin-password")
             text(unlock.root, "继续")!!.performClick()
         }
-        await { dialogs().any { text(it.window!!.decorView, "导入数据") != null } }
         main { assertFalse("解锁弹窗退场结束才进入预览", unlock.dialog.isShowing) }
-        val preview = trace(dialogs().last(), DialogOrigin(trigger))
-        assertOpening(preview)
         close(preview, "取消")
     }
 
@@ -236,9 +233,13 @@ class DialogOriginEntryTest {
     }
 
     private fun openFrom(trigger: View, title: String, action: () -> Unit = { trigger.performClick() }): Trace {
-        main { action(); assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current) }
-        await { dialogs().any { text(it.window!!.decorView, title) != null } }
-        val trace = trace(dialogs().last(), DialogOrigin(trigger))
+        val trace = instrumentation.captureOpening(find = {
+            dialogs().lastOrNull { text(it.window!!.decorView, title) != null }
+                ?.let { traceOnMain(it, DialogOrigin(trigger)) }
+        }, action = {
+            action()
+            assertNull("操作来源不泄漏到调用栈外", DialogOrigin.current)
+        })
         assertOpening(trace)
         return trace
     }
@@ -270,7 +271,9 @@ class DialogOriginEntryTest {
                 "${it.javaClass.simpleName}(attached=${it.isAttachedToWindow}, shown=${it.isShown}, size=${it.width}x${it.height}, localVisible=${it.getLocalVisibleRect(visible)}:$visible, scroll=${it.scrollX},${it.scrollY})"
             }
             assertNotNull("触发入口可见 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}, $debug", trace.source)
-            assertTrue("从触发控件放大而非居中淡入", trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
+            assertTrue("从触发控件放大而非居中淡入 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
+                " source=${trace.source} target=${settled(trace.panel)} frames=${trace.openFrames}",
+                trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
             assertPath(trace.openFrames, trace.source!!, settled(trace.panel))
         }
     }
@@ -291,7 +294,12 @@ class DialogOriginEntryTest {
     private fun assertPath(frames: List<RectF>, source: RectF, target: RectF) {
         assertTrue("记录到渲染帧", frames.isNotEmpty())
         frames.forEach { frame ->
-            val progress = (frame.width() - source.width()) / (target.width() - source.width())
+            val dx = target.centerX() - source.centerX()
+            val dy = target.centerY() - source.centerY()
+            val distance = dx * dx + dy * dy
+            val progress = if (distance > 1f) ((frame.centerX() - source.centerX()) * dx +
+                (frame.centerY() - source.centerY()) * dy) / distance else 0f
+            assertTrue("窗口围绕实际入口移动", progress in -.02f..1.02f)
             assertEquals(source.centerX() + (target.centerX() - source.centerX()) * progress, frame.centerX(), 4f)
             assertEquals(source.centerY() + (target.centerY() - source.centerY()) * progress, frame.centerY(), 4f)
         }

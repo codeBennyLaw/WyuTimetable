@@ -1,5 +1,7 @@
 package cn.wyu.timetable.ui
 
+import android.graphics.Canvas
+
 import android.app.Activity
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -41,6 +43,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 class AgendaPage(context: Context) : FrameLayout(context) {
+    private val surfaceOpacity = SurfaceOpacity()
+    init { setWillNotDraw(false) }
+    override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
+    override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
     var onDataChanged: (() -> Unit)? = null
     private var agendaEditor: android.app.Dialog? = null
     private enum class CountdownMode(val label: String) {
@@ -121,14 +127,15 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         private fun loadEvents(): AgendaSnapshot? = runCatching {
             val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
             val exams = AppCore.exams.all()
+            val manual = AppCore.agendaTasks.all()
             val courseNames = courses.groupBy { it.semester }
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
             val tags = ExamClassification.tags(exams, courseNames)
             val events = cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
                 exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
-                AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
+                manual.mapNotNull(AgendaEvent::from))
                 .sortedWith(eventOrder))
-            AgendaSnapshot(events, SemesterExamOverview.create(exams, LocalDate.now(ZoneId.of("Asia/Shanghai")), tags))
+            AgendaSnapshot(events, SemesterExamOverview.create(exams, LocalDate.now(ZoneId.of("Asia/Shanghai")), tags, manual))
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
@@ -215,7 +222,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
     }
     private val panes = Array(3) { DayPane() }
-    private val pager = object : FrameLayout(context) {
+    private val pager = object : GlassSceneLayout(context) {
         private var downX = 0f
         private var downY = 0f
         private var downAt = 0L

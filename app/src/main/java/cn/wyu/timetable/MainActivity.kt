@@ -39,6 +39,7 @@ import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
@@ -486,7 +487,7 @@ class MainActivity : AppCompatActivity() {
         }
         rootView = root
         // 玻璃采样源放在底栏下方，避免递归采样。
-        scene = FrameLayout(this).apply {
+        scene = GlassSceneLayout(this).apply {
             setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.app_bg))
         }
         scene.addView(android.view.View(this).apply {
@@ -502,7 +503,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(scene, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         // 透明容器隔离底栏渲染器和页面采样源。
-        val dockScene = FrameLayout(this)
+        val dockScene = GlassSceneLayout(this)
         root.addView(dockScene, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         pill = BottomPillBar(this)
@@ -627,6 +628,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
+        GlassDialog.clearInactiveBackdrop(this)
         val from = tab
         val cachedTimetable = timetablePage
         tab = target

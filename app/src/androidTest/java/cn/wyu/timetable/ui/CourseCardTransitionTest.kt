@@ -119,6 +119,21 @@ class CourseCardTransitionTest {
         }
     }
 
+    @Test fun courseAndEmptyCellCallbacksCarryTheirOwnCanvasCornerShapes() = main {
+        val pager = field(page, "pager") as WeekPager
+        var courseOrigin: DialogOrigin? = null
+        var emptyOrigin: DialogOrigin? = null
+        pager.setOnGridCallbacks(onCourse = { _, origin -> courseOrigin = origin },
+            onEmpty = { _, _, origin -> emptyOrigin = origin })
+        val course = courses().first { it.dayOfWeek == 1 }
+        grid.onCourseClick!!.invoke(course)
+        val bounds = grid.courseCardBounds(course)!!
+        assertEquals("实际课程回调携带画布卡片圆角", grid.courseCardCornerRadius * 2f / minOf(bounds.width(), bounds.height()),
+            courseOrigin!!.roundness()!!, .001f)
+        grid.onEmptyCellClick!!.invoke(2, 3)
+        assertEquals("空白单元格从直角区域开始", 0f, emptyOrigin!!.roundness()!!, 0f)
+    }
+
     @Test fun closingDuringExpansionContinuesWithoutJumpingOrOpeningTwice() {
         lateinit var course: Course
         main { course = courses().first { it.dayOfWeek == 1 } }
@@ -335,7 +350,10 @@ class CourseCardTransitionTest {
     }
 
     private fun open(course: Course): Trace {
-        main {
+        val source = DialogOrigin(grid) { grid.courseCardBounds(course) }
+        return instrumentation.captureOpening(find = {
+            dialogs().lastOrNull()?.let { observeOnMain(it, source) }
+        }, action = {
             val rect = grid.courseCardBounds(course)!!
             val visible = android.graphics.Rect()
             assertTrue(grid.getLocalVisibleRect(visible))
@@ -346,34 +364,42 @@ class CourseCardTransitionTest {
                     grid.onTouchEvent(it); it.recycle()
                 }
             }
-        }
-        await { dialogs().isNotEmpty() }
-        return observe(DialogOrigin(grid) { grid.courseCardBounds(course) })
+        })
     }
 
     private fun observe(source: DialogOrigin): Trace {
         lateinit var trace: Trace
-        main {
-            val dialog = dialogs().last()
-            val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
-            val origin = source.boundsIn(panel.parent as View)!!
-            trace = Trace(dialog, panel, origin)
-            panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if (panel.width == 0 || panel.alpha == 0f) return true
-                    val rect = panel.surfaceBounds()
-                    (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
-                    return true
-                }
-            })
-        }
+        main { trace = observeOnMain(dialogs().last(), source) }
+        return trace
+    }
+
+    private fun observeOnMain(dialog: Dialog, source: DialogOrigin): Trace {
+        val panel = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
+        val origin = RectF()
+        var located = false
+        val trace = Trace(dialog, panel, origin)
+        panel.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!located) located = source.boundsIn(panel.parent as View, origin)
+                if (!located) return true
+                if (panel.width == 0 || panel.alpha == 0f) return true
+                val rect = panel.surfaceBounds()
+                (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
+                return true
+            }
+        })
         return trace
     }
 
     private fun assertPath(frames: List<RectF>, source: RectF, target: RectF) {
         assertTrue("采集到实际动画帧", frames.isNotEmpty())
         frames.forEach { frame ->
-            val progress = (frame.width() - source.width()) / (target.width() - source.width())
+            val dx = target.centerX() - source.centerX()
+            val dy = target.centerY() - source.centerY()
+            val distance = dx * dx + dy * dy
+            val progress = if (distance > 1f) ((frame.centerX() - source.centerX()) * dx +
+                (frame.centerY() - source.centerY()) * dy) / distance else 0f
+            assertTrue("窗口围绕真实卡片位置移动", progress in -.02f..1.02f)
             assertEquals(source.centerX() + (target.centerX() - source.centerX()) * progress, frame.centerX(), 3f)
             assertEquals(source.centerY() + (target.centerY() - source.centerY()) * progress, frame.centerY(), 3f)
         }

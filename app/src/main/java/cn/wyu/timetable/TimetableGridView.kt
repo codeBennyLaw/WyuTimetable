@@ -125,6 +125,7 @@ class TimetableGridView(context: Context) : View(context) {
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
 
     /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
+    internal val courseCardCornerRadius: Float get() = CARD_RADIUS_DP * density
     fun courseCardBounds(course: Course): RectF? =
         cardHits.lastOrNull { it.course == course }?.rect?.let(::RectF)
     fun emptyCellBounds(day: Int, period: Int): RectF? {

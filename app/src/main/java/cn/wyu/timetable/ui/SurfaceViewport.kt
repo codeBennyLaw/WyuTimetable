@@ -14,7 +14,11 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     private val originalClip = view.clipToOutline
     private val originalBounds = view.clipBounds
     private val clip = Rect()
+    private val appliedClip = Rect()
+    private var appliedRadius = Float.NaN
+    private var applied = false
     private var radius = corner
+    /** 入口圆角占短边一半的比例；在展开前段保持入口本身的饱满程度。 */
     var originRoundness: Float? = null
     private val outline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
@@ -23,14 +27,18 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     }
 
     fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
-        val blend = progress.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val blend = OriginAppearance.shapeBlend(progress)
+        // 整块窗口先等比缩小到入口内部；不能以覆盖入口的较大比例让正文提前接近全尺寸。
+        val scale = minOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val maskScale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val halfWidth = width / maskScale / 2f
+        val halfHeight = height / maskScale / 2f
         val windowRadius = corner + (expandedCorner - corner) * blend
-        val shapeBlend = (progress / .2f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
-        val sourceRadius = originRoundness?.let { minOf(width, height) * .5f * it / scale } ?: windowRadius
-        radius = sourceRadius + (windowRadius - sourceRadius) * shapeBlend
-        val halfWidth = width / scale / 2f
-        val halfHeight = height / scale / 2f
+        // 圆按钮和液滴先沿自身轮廓舒展，再过渡到窗口；避免只维持一个固定半径而过早变方。
+        radius = originRoundness?.let {
+            val sourceShapeRadius = minOf(halfWidth, halfHeight) * scale * it
+            (sourceShapeRadius + (expandedCorner - sourceShapeRadius) * blend) / scale
+        } ?: windowRadius
         clip.set(floor(view.width / 2f - halfWidth).toInt(), floor(view.height / 2f - halfHeight).toInt(),
             ceil(view.width / 2f + halfWidth).toInt(), ceil(view.height / 2f + halfHeight).toInt())
         view.pivotX = view.width / 2f
@@ -39,19 +47,29 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
         view.scaleY = scale
         view.translationX = centerX - view.left - view.width / 2f
         view.translationY = centerY - view.top - view.height / 2f
-        view.clipBounds = clip
+        // 手势停住、重复进度以及相同整数裁切，不再重复更新 RenderNode 的轮廓。
+        val clipChanged = !applied || clip != appliedClip
+        val outlineChanged = clipChanged || radius != appliedRadius
+        if (clipChanged) {
+            view.clipBounds = clip
+            appliedClip.set(clip)
+        }
         if (view.outlineProvider !== outline) view.outlineProvider = outline
         if (!view.clipToOutline) view.clipToOutline = true
-        view.invalidateOutline()
+        if (outlineChanged) view.invalidateOutline()
+        appliedRadius = radius
+        applied = true
     }
 
     fun reset() {
         view.scaleX = 1f; view.scaleY = 1f
         view.translationX = 0f; view.translationY = 0f
-        view.clipBounds = originalBounds
-        view.outlineProvider = originalOutline
+        if (applied) view.clipBounds = originalBounds
+        if (view.outlineProvider !== originalOutline) view.outlineProvider = originalOutline
         view.clipToOutline = originalClip
-        view.invalidateOutline()
+        if (applied) view.invalidateOutline()
+        applied = false
+        appliedRadius = Float.NaN
     }
 }
 

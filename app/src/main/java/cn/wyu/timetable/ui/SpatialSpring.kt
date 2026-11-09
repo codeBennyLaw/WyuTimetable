@@ -5,11 +5,11 @@ import kotlin.math.exp
 import kotlin.math.sqrt
 
 /** 临界阻尼的解析解；重定向只修改目标，位置和速度始终保留。无需固定帧率。 */
-internal class SpatialSpring(initial: FloatArray) {
+internal class SpatialSpring(initial: FloatArray, stiffness: Float = 720f) {
     val position = initial.copyOf()
     val velocity = FloatArray(initial.size)
     val target = initial.copyOf()
-    private val omega = sqrt(720f)
+    private val omega = sqrt(stiffness)
 
     fun target(values: FloatArray) { values.copyInto(target) }
 

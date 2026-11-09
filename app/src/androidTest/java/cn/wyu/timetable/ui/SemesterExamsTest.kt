@@ -12,6 +12,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ManualAgenda
+import cn.wyu.timetable.data.SemesterExamOverview
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
@@ -34,6 +36,7 @@ class SemesterExamsTest {
     private val saved=mutableMapOf<String,String>()
     private val examBackup=mutableMapOf<String,List<Exam>>()
     private val opened=mutableListOf<Dialog>()
+    private val manualIds=mutableListOf<Long>()
     @Before fun setUp() {
         main {
             listOf("examCheckedDate","scheduleCheckedDate","selectedSemester","themeMode").forEach { saved[it]=AppCore.prefs.getString(it) }
@@ -55,6 +58,7 @@ class SemesterExamsTest {
     @After fun tearDown()=main {
         opened.asReversed().forEach(Dialog::dismiss)
         activity.finish()
+        manualIds.forEach(AppCore.agendaTasks::delete)
         examBackup.forEach { (term,exams)->AppCore.exams.replace(term,exams) }
         saved.forEach { (k,v)->AppCore.prefs.putString(k,v) }
         AgendaPage.discardPrewarm()
@@ -130,6 +134,38 @@ class SemesterExamsTest {
             main {assertTrue(visibleDialogs().isEmpty())}
         }
     }
+    @Test fun manuallyTaggedExamShowsWithoutOfficialExamsAndDisappearsAfterUntagging() {
+        val date = today.plusDays(2)
+        var id = 0L
+        main {
+            AppCore.exams.replace(current, emptyList())
+            id = AppCore.agendaTasks.save(ManualAgenda(title = "自建考试回归", date = date.toString(),
+                startTime = "09:01", endTime = "11:02", location = "手动考场", tags = listOf("考试")))
+            manualIds += id
+            agenda.refresh()
+        }
+        await { (field(agenda,"semesterExams") as SemesterExamOverview).exams.any { it.id == "manual:$id" } }
+        main { (field(agenda,"examButton") as View).performClick() }
+        lateinit var dialog: Dialog
+        await { (field(agenda,"examDialog") as? Dialog)?.let { dialog=it;settled(panel(it)) } == true }
+        opened += dialog
+        main {
+            assertNotNull(descendants(dialog.window!!.decorView).filterIsInstance<TextView>().firstOrNull { it.text == "自建考试回归" })
+            descendants(dialog.window!!.decorView).single { it.contentDescription == "查看考试 自建考试回归" }.performClick()
+        }
+        await { !dialog.isShowing && field(agenda,"day") == date }
+        main {
+            val task = AppCore.agendaTasks.find(id)!!
+            AppCore.agendaTasks.save(task.copy(tags = listOf("日程")))
+            agenda.refresh()
+        }
+        await { (field(agenda,"examHolder") as View).visibility == View.GONE }
+        main {
+            assertNotNull("取消考试标签不删除日程", AppCore.agendaTasks.find(id))
+            assertTrue("手动日程不写入教务考试表", AppCore.exams.forSemester(current).isEmpty())
+        }
+    }
+
     private fun visibleDialogs():List<Dialog> {
         @Suppress("UNCHECKED_CAST") val refs=field(GlassDialog,"openDialogs") as List<java.lang.ref.WeakReference<Dialog>>
         return refs.mapNotNull {it.get()?.takeIf(Dialog::isShowing)}

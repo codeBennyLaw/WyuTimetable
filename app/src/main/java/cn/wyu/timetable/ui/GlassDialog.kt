@@ -56,6 +56,7 @@ object GlassDialog {
             // Activity 销毁、调用方直接 dismiss 时，同步清理后代，不能留下孤立窗口。
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            scene?.retire()
             super.dismiss()
             finish()
         }
@@ -66,9 +67,16 @@ object GlassDialog {
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
             cancelMotion()
+            scene?.retire()
             releaseBackdrop()
             scene = null
+            parent = null
+            requestClose = {}
+            cover = {}
+            cancelMotion = {}
+            releaseBackdrop = {}
             layers.remove(this)
+            ownerActivity?.let(::clearInactiveBackdrop)
             openDialogs.removeAll { it.get() == null || it.get() === this }
             updateLayers()
             val callbacks = completions.toList()
@@ -89,6 +97,13 @@ object GlassDialog {
     }
 
     internal fun hasOpenDialogs(activity: Activity): Boolean = top(activity) != null
+
+    internal fun clearInactiveBackdrop(activity: Activity) {
+        // 包括正在建立及正在退场的窗口，防止切页或子层关闭时清掉仍在使用的背景。
+        if (layers.none { it.ownerActivity === activity && !it.finished }) {
+            DialogBackdrop.clear(activity.window.decorView)
+        }
+    }
 
     internal fun whenIdle(activity: Activity, action: () -> Unit) {
         if (top(activity) == null) activity.window.decorView.post(action)
@@ -381,7 +396,10 @@ object GlassDialog {
         // 子层采样实际父窗口，避免收回按钮时折射成原始页面上的透明洞。
         val parentScene = dialog.parent?.scene
         if (parentScene != null) Glass.bind(glass, parentScene) else Glass.bindToScene(glass)
-        dialog.show()
+        try { dialog.show() } catch (error: Throwable) {
+            dialog.finish()
+            throw error
+        }
         layers.add(dialog)
         openDialogs.add(java.lang.ref.WeakReference(dialog))
         updateLayers()
