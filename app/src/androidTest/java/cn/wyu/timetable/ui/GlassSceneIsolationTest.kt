@@ -132,14 +132,29 @@ class GlassSceneIsolationTest {
                 if (mode > 0) {
                     main { descendants(dialogs().single().window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick() }
                     await { dialogs().size == 2 && panel(dialogs().last()).alpha == 1f }
+                    lateinit var editor: android.app.Dialog
+                    lateinit var scroll: ScrollView
                     main {
-                        descendants(dialogs().last().window!!.decorView).filterIsInstance<ScrollView>().firstOrNull()?.scrollBy(0, 230)
+                        editor = dialogs().last()
+                        scroll = descendants(editor.window!!.decorView).filterIsInstance<ScrollView>().single()
+                        assertTrue("编辑课程必须确实能滚动，不能空测", scroll.canScrollVertically(1))
+                        scroll.scrollTo(0, scroll.getChildAt(0).height)
+                    }
+                    await { scroll.scrollY > 0 && !scroll.canScrollVertically(1) }
+                    // 等到编辑窗口自己的滚动内容和模糊边缘已经提交到 GPU，再关窗。
+                    // 只调用 scrollBy 后立刻关闭，可能根本没有画出带滚动条的那一帧。
+                    windowFrame(editor.window!!).recycle()
+                }
+                main {
+                    when (mode) {
+                        0 -> (panel(dialogs().single()).parent as View).performClick()
+                        1 -> descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == "取消" }.performClick()
+                        else -> dialogs().first().dismiss()
                     }
                 }
-                main { if (mode == 2) dialogs().first().dismiss() else GlassDialog.dismiss(dialogs().last()) }
                 if (mode == 1) {
                     await { dialogs().size == 1 }
-                    main { GlassDialog.dismiss(dialogs().single()) }
+                    main { (panel(dialogs().single()).parent as View).performClick() }
                 }
                 await { dialogs().isEmpty() }
                 val dock = field(activity, "pill") as BottomPillBar
@@ -210,16 +225,16 @@ class GlassSceneIsolationTest {
         } finally { main { source.removeView(probe); (replay.parent as ViewGroup).removeView(replay) } }
     }
 
-    private fun windowFrame(): Bitmap {
+    private fun windowFrame(window: android.view.Window = activity.window): Bitmap {
         lateinit var frame: Bitmap
         val done = CountDownLatch(1)
         var result = -1
         main {
-            val decor = activity.window.decorView
+            val decor = window.decorView
             frame = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
             val handler = Handler(Looper.getMainLooper())
             decor.viewTreeObserver.registerFrameCommitCallback {
-                handler.post { PixelCopy.request(activity.window, frame, { result = it; done.countDown() }, handler) }
+                handler.post { PixelCopy.request(window, frame, { result = it; done.countDown() }, handler) }
             }
             decor.invalidate()
         }
