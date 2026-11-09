@@ -216,7 +216,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
     }
     private val panes = Array(3) { DayPane() }
-    private val pager = object : FrameLayout(context) {
+    private val pager = object : GlassSceneLayout(context) {
         private var downX = 0f
         private var downY = 0f
         private var downAt = 0L

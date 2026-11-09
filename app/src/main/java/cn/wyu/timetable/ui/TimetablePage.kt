@@ -207,7 +207,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     )
 
     // 背景由 Activity 统一绘制，页面保持透明。
-    private val column = LinearLayout(context).apply {
+    private val column = GlassSceneColumn(context).apply {
         orientation = LinearLayout.VERTICAL
         clipChildren = false
         clipToPadding = false
