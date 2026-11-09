@@ -48,6 +48,10 @@ internal class EditorTapGate(private val intervalMillis: Long = 350L) {
 
 /** 课表页：顶部日期、分页器、课程编辑和回到当前周按钮。 */
 class TimetablePage(context: Context) : FrameLayout(context) {
+    private val surfaceOpacity = SurfaceOpacity()
+    init { setWillNotDraw(false) }
+    override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
+    override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
 
     var onDataChanged: (() -> Unit)? = null
     var onOpenAgenda: ((LocalDate) -> Unit)? = null

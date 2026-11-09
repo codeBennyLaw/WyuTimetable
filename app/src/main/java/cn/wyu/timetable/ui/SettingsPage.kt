@@ -11,6 +11,7 @@ import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.update.ReleaseUpdates
 import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -42,6 +43,10 @@ import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒、外观和数据。 */
 class SettingsPage(context: Context) : AppScrollView(context) {
+    private val surfaceOpacity = SurfaceOpacity()
+    init { setWillNotDraw(false) }
+    override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
+    override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
 
     var onSwitchToTimetable: (() -> Unit)? = null
     var onDataChanged: (() -> Unit)? = null

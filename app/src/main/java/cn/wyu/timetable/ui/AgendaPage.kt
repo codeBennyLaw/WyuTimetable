@@ -1,5 +1,7 @@
 package cn.wyu.timetable.ui
 
+import android.graphics.Canvas
+
 import android.app.Activity
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -41,6 +43,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 class AgendaPage(context: Context) : FrameLayout(context) {
+    private val surfaceOpacity = SurfaceOpacity()
+    init { setWillNotDraw(false) }
+    override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
+    override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
     var onDataChanged: (() -> Unit)? = null
     private var agendaEditor: android.app.Dialog? = null
     private enum class CountdownMode(val label: String) {
