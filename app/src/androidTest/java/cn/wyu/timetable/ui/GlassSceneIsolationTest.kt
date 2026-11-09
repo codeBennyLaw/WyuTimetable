@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -223,6 +224,103 @@ class GlassSceneIsolationTest {
             Thread.sleep(220)
             main { assertEquals("采样边界不能自发触发刷新循环", restingDraws, draws) }
         } finally { main { source.removeView(probe); (replay.parent as ViewGroup).removeView(replay) } }
+    }
+
+    @Test fun returnMidframesStayUniformAfterDialogsOnEveryPage() {
+        val dock = field(activity, "pill") as BottomPillBar
+        val transition = field(activity, "pageTransition") as PageTransitions
+        for (source in BottomPillBar.Tab.entries) {
+            main { dock.onTab!!(source) }
+            await { !transition.isTransitioning }
+            lateinit var popup: android.app.Dialog
+            if (source == BottomPillBar.Tab.TIMETABLE) {
+                main { grid().onCourseClick!!.invoke(courses().first()) }
+                await { dialogs().size == 1 }
+                main { popup = dialogs().single() }
+            } else main {
+                popup = GlassDialog.show(activity, "绘制检查", message = "检查关窗后切回课表的中间帧", negative = null)
+            }
+            await { panel(popup).alpha == 1f }
+            main { GlassDialog.dismiss(popup) }
+            await { !popup.isShowing }
+            if (source == BottomPillBar.Tab.TIMETABLE) {
+                main { dock.onTab!!(BottomPillBar.Tab.SETTINGS) }
+                await { !transition.isTransitioning }
+            }
+            val frozen = CountDownLatch(1)
+            lateinit var listener: ViewTreeObserver.OnPreDrawListener
+            main {
+                listener = ViewTreeObserver.OnPreDrawListener {
+                    if (timetable.visibility == View.VISIBLE && timetable.alpha > .92f && timetable.alpha < 1f) {
+                        transition.cancel()
+                        timetable.viewTreeObserver.removeOnPreDrawListener(listener)
+                        frozen.countDown()
+                    }
+                    true
+                }
+                timetable.viewTreeObserver.addOnPreDrawListener(listener)
+                dock.onTab!!(BottomPillBar.Tab.TIMETABLE)
+            }
+            assertTrue("必须采到切回时尚未完成的淡入帧", frozen.await(6, TimeUnit.SECONDS))
+            for (opacity in listOf(.25f, .6f, .92f, .98f)) {
+                main { timetable.alpha = opacity }
+                val frame = windowFrame()
+                try {
+                    val areas = mutableListOf<RectF>()
+                    main { courses().forEach { course ->
+                        areas += DialogOrigin(grid()) { grid().courseCardBounds(course) }
+                            .boundsIn(activity.window.decorView)!!
+                    } }
+                    var largest = 0
+                    areas.forEach { area ->
+                        val x = area.centerX().toInt()
+                        val upper = frame.getPixel(x, (area.top + area.height() * .55f).toInt())
+                        val lower = frame.getPixel(x, (area.top + area.height() * .85f).toInt())
+                        largest = maxOf(largest, kotlin.math.abs(Color.red(upper) - Color.red(lower)),
+                            kotlin.math.abs(Color.green(upper) - Color.green(lower)), kotlin.math.abs(Color.blue(upper) - Color.blue(lower)))
+                    }
+                    instrumentation.sendStatus(2, android.os.Bundle().apply { putString("opacity-$source-$opacity", "card color difference=$largest") })
+                    assertTrue("$source/$opacity：淡入中间帧不能出现横向阴影，色差=$largest", largest <= 5)
+                } finally { frame.recycle() }
+            }
+            main {
+                val entries = field(transition, "entries") as Map<*, *>
+                entries.forEach { (view, entry) ->
+                    val motion = field(entry!!, "motion") as DialogOriginMotion
+                    if (view === timetable) motion.showImmediately()
+                    else { motion.hide(); (view as View).visibility = View.INVISIBLE }
+                }
+            }
+        }
+    }
+
+    @Test fun scrolledSettingsFadesAsOneSurfaceWithoutClippingOrRepeatedAlpha() {
+        val dock = field(activity, "pill") as BottomPillBar
+        main { dock.onTab!!(BottomPillBar.Tab.SETTINGS) }
+        await { !(field(activity, "pageTransition") as PageTransitions).isTransitioning }
+        val page = field(activity, "settingsPage") as SettingsPage
+        await { (field(page, "column") as View).alpha == 1f }
+        main { page.scrollTo(0, page.getChildAt(0).height) }
+        await { page.scrollY > 0 }
+        val opaque = windowFrame()
+        main { page.alpha = .5f }
+        val faded = windowFrame()
+        main { page.alpha = 0f }
+        val clear = windowFrame()
+        try {
+            var changed = 0; var points = 0
+            for (y in (opaque.height * .2f).toInt() until (opaque.height * .7f).toInt() step 17) {
+                for (x in (opaque.width * .1f).toInt() until (opaque.width * .9f).toInt() step 17) {
+                    val a = opaque.getPixel(x, y); val b = clear.getPixel(x, y); val actual = faded.getPixel(x, y)
+                    val fraction = 127f / 255f
+                    val channels = listOf(Color.red(a) to Color.red(b), Color.green(a) to Color.green(b), Color.blue(a) to Color.blue(b))
+                    val observed = listOf(Color.red(actual), Color.green(actual), Color.blue(actual))
+                    points++
+                    if (channels.indices.any { kotlin.math.abs(observed[it] - (channels[it].first * fraction + channels[it].second * (1f - fraction))) > 7f }) changed++
+                }
+            }
+            assertTrue("滚动后仍须整页统一淡出，不能裁掉视口或对子项重复叠加透明度：$changed/$points", changed <= points / 100)
+        } finally { main { page.alpha = 1f }; opaque.recycle(); faded.recycle(); clear.recycle() }
     }
 
     private fun windowFrame(window: android.view.Window = activity.window): Bitmap {
