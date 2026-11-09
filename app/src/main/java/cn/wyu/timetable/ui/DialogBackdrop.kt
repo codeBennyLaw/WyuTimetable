@@ -68,7 +68,10 @@ internal class DialogBackdrop private constructor(private val host: Host) {
         fun dispose() {
             target.overlay.remove(scrim)
             target.removeOnLayoutChangeListener(layout)
-            if (lastRadius != 0 && Build.VERSION.SDK_INT >= 31) Blur.apply(target, 0)
+            // 最后一层关闭时明确撤销原生效果并刷新宿主，不能依赖最后一帧是否提交了零半径。
+            if (Build.VERSION.SDK_INT >= 31) Blur.apply(target, 0)
+            lastRadius = 0
+            target.invalidate()
         }
     }
 

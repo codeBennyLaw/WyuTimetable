@@ -29,7 +29,7 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
         val previous = active
         val wasPreview = previewTarget === entry
         active = entry
-        view.visibility = View.VISIBLE
+        makeVisible(entry)
         view.importantForAccessibility = entry.accessibility
         host.bringChildToFront(view)
         if (previous === entry) { entry.motion.cancelBack(); return }
@@ -55,7 +55,7 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
         val current = active ?: return
         if (background === current) return
         previewTarget = background
-        background.view.visibility = View.VISIBLE
+        makeVisible(background)
         background.motion.showImmediately()
         background.view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         host.bringChildToFront(current.view)
@@ -64,6 +64,13 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
 
     fun updateBack(progress: Float) { active?.motion?.updateBack(progress) }
     fun cancelBack() { active?.motion?.cancelBack() }
+
+    private fun makeVisible(entry: Entry) {
+        val wasHidden = entry.view.visibility != View.VISIBLE
+        entry.view.visibility = View.VISIBLE
+        // 保留布局缓存，但恢复页自己的显示列表，避免透明度合成复用旧的离屏结果。
+        if (wasHidden) entry.view.invalidate()
+    }
 
     private fun hide(entry: Entry) {
         entry.motion.hide()
