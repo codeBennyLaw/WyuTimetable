@@ -54,7 +54,7 @@ object CourseEditDialog {
             }
             form.addView(row)
         }
-        field(form, "课程信息", existing.name)
+        field(form, "课程名称", existing.name)
         pair("教师" to existing.teacher, "地点" to existing.location)
         pair("课序号" to sequence(existing), "课程大类" to existing.courseType)
         field(form, "考核方式", existing.assessmentMethod)

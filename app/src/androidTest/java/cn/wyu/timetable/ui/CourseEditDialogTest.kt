@@ -77,7 +77,7 @@ class CourseEditDialogTest {
         main {
             detail = CourseEditDialog.create(activity, semester, original) {}.window!!.decorView
             assertTrue(descendants(detail).none { it is EditText })
-            assertEquals(listOf("课程信息", "教师", "地点", "课序号", "课程大类", "考核方式"),
+            assertEquals(listOf("课程名称", "教师", "地点", "课序号", "课程大类", "考核方式"),
                 descendants(detail).filter { it.contentDescription != null }.map { it.contentDescription.toString() })
             listOf("课程测试", "原教师", "原地点", "001", "专业必修", "考试", "删除", "编辑").forEach {
                 assertNotNull(text(detail, it))

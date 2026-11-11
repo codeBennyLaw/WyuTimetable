@@ -89,7 +89,7 @@ internal object ReleaseNotesDialog {
                         message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
                         content = ReleaseMarkdown.create(activity, release.notes).apply {
                             minimumWidth = content.minimumWidth
-                        }, negative = null, maxHeightRatio = .31f, fixedHeight = true)
+                        }, negative = null, maxHeightRatio = .248f, fixedHeight = true)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })

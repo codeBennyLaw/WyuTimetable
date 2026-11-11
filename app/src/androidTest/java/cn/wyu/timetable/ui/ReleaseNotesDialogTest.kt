@@ -125,7 +125,7 @@ class ReleaseNotesDialogTest {
                 val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
                 assertEquals(0, scroll.scrollY)
                 val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
-                assertEquals("详情使用原先一半的固定高度", ((panel.parent as View).height * .31f).toInt(), panel.height)
+                assertEquals("详情使用缩减五分之一后的固定高度", ((panel.parent as View).height * .248f).toInt(), panel.height)
             }
             capture("release-short-detail-$mode-$font")
             main { dialogs().forEach { it.dismiss() } }
@@ -156,7 +156,7 @@ class ReleaseNotesDialogTest {
                     if (index == 0) expected = size
                     assertEquals("$mode/$font：各版本详情大小一致", expected, size)
                     assertEquals("详情宽度固定", (available.width * .92f).toInt(), panel.width)
-                    assertEquals("详情高度固定为原先一半", (available.height * .31f).toInt(), panel.height)
+                    assertEquals("详情固定高度缩减五分之一", (available.height * .248f).toInt(), panel.height)
                     val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
                     assertEquals("新版本从正文顶部打开", 0, scroll.scrollY)
                     if (index < 2) assertEquals("按正文长度决定内部滚动", index == 1, scroll.canScrollVertically(1))
