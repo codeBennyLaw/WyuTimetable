@@ -220,6 +220,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // 通知、组件等非桌面入口的默认返回可能 finish 主窗口；统一保留任务交给系统收回。
+                if (moveTaskToBack(false)) return
+                isEnabled = false
+                try { onBackPressedDispatcher.onBackPressed() } finally { isEnabled = true }
+            }
+        })
         handledShortcutRequest = savedInstanceState?.getString(KEY_SHORTCUT_REQUEST)
         dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
