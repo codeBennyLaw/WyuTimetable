@@ -17,7 +17,7 @@ class CourseReminderReceiver : BroadcastReceiver() {
         }
         val course = intent.getStringExtra(ReminderScheduler.EXTRA_COURSE) ?: "课程"
         val location = intent.getStringExtra(ReminderScheduler.EXTRA_LOCATION).orEmpty()
-        val openApp = PendingIntent.getActivity(context, course.hashCode(), Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val openApp = PendingIntent.getActivity(context, course.hashCode(), MainActivityLaunch.intent(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, "course_reminder")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("即将上课：$course")

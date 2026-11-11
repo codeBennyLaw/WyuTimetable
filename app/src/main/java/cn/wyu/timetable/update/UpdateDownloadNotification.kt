@@ -3,9 +3,8 @@ package cn.wyu.timetable.update
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.os.Build
-import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.MainActivityLaunch
 import cn.wyu.timetable.reminder.LiveUpdatePlatform
 
 /** 下载期间自动请求实时进度，结束后使用普通结果通知。 */
@@ -15,8 +14,7 @@ internal object UpdateDownloadNotification {
         val downloading = !finished && !failed
         val progress = percent.coerceIn(0, 100)
         val open = PendingIntent.getActivity(context, UpdateDownloadService.NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            MainActivityLaunch.intent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(if (downloading) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done)

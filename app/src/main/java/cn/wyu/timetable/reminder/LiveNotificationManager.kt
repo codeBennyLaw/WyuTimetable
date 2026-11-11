@@ -8,10 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import cn.wyu.timetable.MainActivityLaunch
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
-import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.reminder.vendor.VendorCompatibility
@@ -237,7 +237,7 @@ object LiveNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val openApp = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java),
+            context, 0, MainActivityLaunch.intent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         // 紧凑区域显示系统倒计时，课程详情放在展开内容中。
@@ -374,7 +374,7 @@ object LiveNotificationManager {
         val text = if (live) "30 秒倒计时，结束后自动关闭。" else "通知已成功触发。"
         val openApp = PendingIntent.getActivity(
             context, if (live) TEST_LIVE_ID else TEST_SYSTEM_ID,
-            Intent(context, MainActivity::class.java),
+            MainActivityLaunch.intent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val target = System.currentTimeMillis() + 30_000L

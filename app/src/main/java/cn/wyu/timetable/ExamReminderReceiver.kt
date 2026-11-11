@@ -21,7 +21,7 @@ class ExamReminderReceiver : BroadcastReceiver() {
         val seat = intent.getStringExtra(ReminderScheduler.EXTRA_SEAT).orEmpty()
         val details = listOf(time, location, seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
             .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
-        val openApp = PendingIntent.getActivity(context, name.hashCode(), Intent(context, MainActivity::class.java),
+        val openApp = PendingIntent.getActivity(context, name.hashCode(), MainActivityLaunch.intent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, "exam_reminder")
             .setSmallIcon(R.drawable.ic_notification)
