@@ -104,16 +104,6 @@ class MainActivity : AppCompatActivity() {
     private var agendaPage: AgendaPage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
-    private val pageBack = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() { show(BottomPillBar.Tab.TIMETABLE) }
-        override fun handleOnBackStarted(backEvent: androidx.activity.BackEventCompat) {
-            pageTransition?.beginBack(timetablePage)
-        }
-        override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
-            pageTransition?.updateBack(backEvent.progress)
-        }
-        override fun handleOnBackCancelled() { pageTransition?.cancelBack() }
-    }
     private var pageTransition: PageTransitions? = null
     private lateinit var fontTransition: AppFontTransition
     private var displayedNight = false
@@ -231,7 +221,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handledShortcutRequest = savedInstanceState?.getString(KEY_SHORTCUT_REQUEST)
-        onBackPressedDispatcher.addCallback(this, pageBack)
         dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
@@ -632,7 +621,6 @@ class MainActivity : AppCompatActivity() {
         val from = tab
         val cachedTimetable = timetablePage
         tab = target
-        pageBack.isEnabled = target != BottomPillBar.Tab.TIMETABLE
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage
@@ -894,12 +882,6 @@ class MainActivity : AppCompatActivity() {
         else ReminderScheduler.cancelAll(this, AppCore.courses.allDatedCourses().map { it.toCourse() })
         if (prefs.examReminderEnabled) ReminderScheduler.scheduleExams(this, exams, prefs.examReminderMinutes)
         else ReminderScheduler.cancelExams(this, exams)
-    }
-
-    @Deprecated("Kept for API 26 back navigation")
-    override fun onBackPressed() {
-        if (tab != BottomPillBar.Tab.TIMETABLE) show(BottomPillBar.Tab.TIMETABLE)
-        else super.onBackPressed()
     }
 
     private companion object {
