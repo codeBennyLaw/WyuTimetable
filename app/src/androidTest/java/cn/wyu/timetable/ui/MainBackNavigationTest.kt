@@ -1,16 +1,26 @@
 package cn.wyu.timetable.ui
 
 import android.app.Dialog
+import android.app.NotificationManager
+import android.app.NotificationChannel
 import android.content.Intent
+import android.content.Context
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
+import android.view.inputmethod.InputMethodManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.activity.BackEventCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.reminder.LiveNotificationManager
+import cn.wyu.timetable.update.UpdateDownloadNotification
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -26,6 +36,8 @@ class MainBackNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val saved = mutableMapOf<String, String>()
     private val activities = mutableListOf<MainActivity>()
+    private val downloadChannel = "live_return_instrumentation"
+    private val downloadId = 9140
 
     @Before fun setUp() = main {
         listOf("examCheckedDate", "scheduleCheckedDate").forEach {
@@ -37,14 +49,46 @@ class MainBackNavigationTest {
     @After fun tearDown() = main {
         activities.forEach { GlassDialog.dismissAll(it); it.finish() }
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        instrumentation.targetContext.getSystemService(NotificationManager::class.java).cancel(9102)
+        instrumentation.targetContext.getSystemService(NotificationManager::class.java).deleteNotificationChannel(downloadChannel)
+    }
+
+    @Test fun coldLiveNotificationBackKeepsTheTaskAndCountdownOnEveryTab() {
+        val context = instrumentation.targetContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (tab in BottomPillBar.Tab.entries) {
+            main { activities.forEach { it.finish() } }
+            assertTrue(LiveNotificationManager.postTest(context, live = true))
+            await { manager.activeNotifications.any { it.id == 9102 } }
+            val notification = manager.activeNotifications.single { it.id == 9102 }.notification
+            notification.contentIntent.send()
+            lateinit var activity: MainActivity
+            await {
+                val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().singleOrNull()
+                if (resumed != null) { activity = resumed; true } else false
+            }
+            activities += activity
+            main { dock(activity).onTab!!(tab) }
+            await {
+                val host = field(activity, "content") as ViewGroup
+                (0 until host.childCount).map(host::getChildAt).count { it.visibility == View.VISIBLE && settled(it) } == 1
+            }
+            back()
+            await { !resumed(activity) }
+            main {
+                assertFalse("$tab：通知入口返回应将任务退到后台，而非结束主窗口", activity.isFinishing || activity.isDestroyed)
+                assertEquals(tab, selected(activity))
+            }
+            assertTrue("$tab：返回不能移除实时通知", manager.activeNotifications.any { it.id == 9102 })
+        }
     }
 
     @Test fun systemBackLeavesEveryRootTabWithoutSwitchingToTimetable() {
         for (tab in BottomPillBar.Tab.entries) {
             val activity = launch(tab)
-            main { assertFalse("根页面应交给系统处理返回", activity.onBackPressedDispatcher.hasEnabledCallbacks()) }
             back()
-            await { !resumed(activity) }
+            awaitBackground(activity)
             main { assertEquals("退出前不应切换标签页", tab, selected(activity)) }
         }
     }
@@ -54,7 +98,7 @@ class MainBackNavigationTest {
         for (tab in listOf(BottomPillBar.Tab.AGENDA, BottomPillBar.Tab.SETTINGS)) {
             val activity = launch(tab)
             main { activity.onBackPressed() }
-            await { !resumed(activity) }
+            awaitBackground(activity)
             main { assertEquals(tab, selected(activity)) }
         }
     }
@@ -78,7 +122,7 @@ class MainBackNavigationTest {
                 assertEquals(tab, selected(activity))
             }
             back()
-            await { !resumed(activity) }
+            awaitBackground(activity)
             main { assertEquals(tab, selected(activity)) }
         }
     }
@@ -88,9 +132,150 @@ class MainBackNavigationTest {
             val activity = launch(BottomPillBar.Tab.TIMETABLE)
             main { dock(activity).onTab!!(tab) }
             back()
-            await { !resumed(activity) }
+            awaitBackground(activity)
             main { assertEquals(tab, selected(activity)) }
         }
+    }
+
+    @Test fun coldDownloadNotificationReturnsTheTaskToBackgroundOnEveryTab() {
+        val manager = instrumentation.targetContext.getSystemService(NotificationManager::class.java)
+        for (tab in BottomPillBar.Tab.entries) {
+            main { activities.forEach { it.finish() } }
+            val notification = downloadNotification()
+            notification.contentIntent.send()
+            val activity = awaitMain()
+            main { dock(activity).onTab!!(tab) }
+            await { selected(activity) == tab }
+            back()
+            awaitBackground(activity)
+            assertTrue(manager.activeNotifications.any { it.id == downloadId })
+        }
+    }
+
+    @Test fun repeatedCourseAndDownloadNotificationClicksReuseTheTaskAndSettingsForm() {
+        val context = instrumentation.targetContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val activity = launch(BottomPillBar.Tab.SETTINGS)
+        lateinit var input: EditText
+        main {
+            input = descendants(activity.window.decorView).filterIsInstance<SettingsPage>().single()
+                .let { descendants(it).filterIsInstance<EditText>().first() }
+            input.setText("live-return-fixture")
+        }
+        assertTrue(LiveNotificationManager.postTest(context, live = true))
+        await { manager.activeNotifications.any { it.id == 9102 } }
+        val course = manager.activeNotifications.single { it.id == 9102 }.notification
+        val download = downloadNotification()
+        val task = activity.taskId
+        for (notification in listOf(course, download, course, download)) {
+            back()
+            awaitBackground(activity)
+            notification.contentIntent.send()
+            assertSame("通知应恢复同一个主窗口", activity, awaitMain())
+            notification.contentIntent.send()
+            instrumentation.waitForIdleSync()
+            main {
+                val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+                val mainActivities = Stage.entries.filter { it != Stage.DESTROYED }.flatMap {
+                    monitor.getActivitiesInStage(it).filterIsInstance<MainActivity>()
+                }.distinct()
+                assertEquals(1, mainActivities.size)
+                assertSame(activity, mainActivities.single())
+                assertEquals(task, activity.taskId)
+                assertEquals(BottomPillBar.Tab.SETTINGS, selected(activity))
+                assertEquals("live-return-fixture", input.text.toString())
+            }
+        }
+    }
+
+    @Test fun cancelledBackDoesNotLeaveOrChangeTheSelectedTab() {
+        for (tab in BottomPillBar.Tab.entries) {
+            val activity = launch(tab)
+            main {
+                val dispatcher = activity.onBackPressedDispatcher
+                dispatcher.dispatchOnBackStarted(BackEventCompat(0f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+                dispatcher.dispatchOnBackProgressed(BackEventCompat(100f, 0f, .7f, BackEventCompat.EDGE_LEFT))
+                dispatcher.dispatchOnBackCancelled()
+                assertTrue(resumed(activity))
+                assertEquals(tab, selected(activity))
+                assertFalse(activity.isFinishing)
+            }
+            back()
+            awaitBackground(activity)
+        }
+    }
+
+    @Test fun nonRootWindowFallsBackToNormalBackWithoutMovingAnotherTask() {
+        val base = launch(BottomPillBar.Tab.SETTINGS)
+        main { base.startActivity(Intent(base, MainActivity::class.java)) }
+        lateinit var child: MainActivity
+        await {
+            val current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().singleOrNull()
+            if (current != null && current !== base) { child = current; true } else false
+        }
+        activities += child
+        main { assertFalse(child.isTaskRoot) }
+        back()
+        await { resumed(base) && (child.isFinishing || child.isDestroyed) }
+        main { assertEquals(BottomPillBar.Tab.SETTINGS, selected(base)) }
+    }
+
+    @Test fun backHidesTheKeyboardBeforeMovingTheTaskToBackground() {
+        val previous = shell("settings get secure show_ime_with_hard_keyboard").trim()
+        try {
+            shell("settings put secure show_ime_with_hard_keyboard 1")
+            val activity = launch(BottomPillBar.Tab.SETTINGS)
+            main {
+                val input = descendants(activity.window.decorView).filterIsInstance<SettingsPage>().single()
+                    .let { descendants(it).filterIsInstance<EditText>().first() }
+                input.requestFocus()
+                (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                    .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            }
+            fun keyboardVisible() = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            await { keyboardVisible() }
+            back()
+            await { !keyboardVisible() }
+            main {
+                assertTrue("第一次返回应先收起键盘", resumed(activity))
+                assertEquals(BottomPillBar.Tab.SETTINGS, selected(activity))
+            }
+            back()
+            awaitBackground(activity)
+        } finally {
+            shell(if (previous == "null") "settings delete secure show_ime_with_hard_keyboard"
+                else "settings put secure show_ime_with_hard_keyboard $previous")
+        }
+    }
+
+    private fun downloadNotification(): android.app.Notification {
+        val context = instrumentation.targetContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(downloadChannel, "返回检查", NotificationManager.IMPORTANCE_LOW))
+        val notification = UpdateDownloadNotification.create(context, downloadChannel, "3.2.5", 37)
+        manager.notify(downloadId, notification)
+        await { manager.activeNotifications.any { it.id == downloadId } }
+        return notification
+    }
+
+    private fun awaitMain(): MainActivity {
+        lateinit var activity: MainActivity
+        await {
+            val current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().singleOrNull()
+            if (current != null) { activity = current; true } else false
+        }
+        if (activity !in activities) activities += activity
+        return activity
+    }
+
+    private fun awaitBackground(activity: MainActivity) {
+        await {
+            ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) in setOf(Stage.STOPPED, Stage.DESTROYED)
+        }
+        main { assertFalse("应保留主窗口并将任务退到后台", activity.isFinishing || activity.isDestroyed) }
     }
 
     private fun launch(tab: BottomPillBar.Tab): MainActivity {
@@ -127,9 +312,10 @@ class MainBackNavigationTest {
     private fun field(value: Any, name: String) = value.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(value)
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
-    private fun back() = instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").use {
+    private fun shell(command: String) = instrumentation.uiAutomation.executeShellCommand(command).use {
         FileInputStream(it.fileDescriptor).bufferedReader().use { reader -> reader.readText() }
     }
+    private fun back() = shell("input keyevent KEYCODE_BACK")
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun await(condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 10_000L
