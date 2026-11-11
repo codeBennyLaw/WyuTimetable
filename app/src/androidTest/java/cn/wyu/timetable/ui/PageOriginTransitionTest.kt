@@ -11,8 +11,6 @@ import android.view.ViewTreeObserver
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.activity.BackEventCompat
-import androidx.activity.OnBackPressedCallback
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
@@ -25,7 +23,7 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 真实页面与入口坐标、连续操作及系统返回回调；同时检查可见性与缓存表单。 */
+/** 真实页面与入口坐标、连续切页及转场；同时检查可见性与缓存表单。 */
 @RunWith(AndroidJUnit4::class)
 class PageOriginTransitionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -113,90 +111,6 @@ class PageOriginTransitionTest {
         main {
             assertEquals("cached-form", descendants(settings).filterIsInstance<EditText>().first().text.toString())
             assertSame(settings, visiblePages().single())
-        }
-    }
-
-    @Test fun predictiveBackCanCancelRedragAndCommitWithoutJumping() {
-        select(BottomPillBar.Tab.SETTINGS)
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
-        val back = field(activity, "pageBack") as OnBackPressedCallback
-        main {
-            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f))
-            val settings = page(BottomPillBar.Tab.SETTINGS)!!
-            assertTrue(settings.surfaceBounds().width() < settings.width * .8f)
-            val pose = settings.surfaceBounds()
-            back.handleOnBackCancelled()
-            assertEquals("取消直接承接当前姿态", pose, settings.surfaceBounds())
-        }
-        Thread.sleep(40)
-        main {
-            val settings = page(BottomPillBar.Tab.SETTINGS)!!
-            val pose = settings.surfaceBounds()
-            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(0f))
-            assertEquals("取消回弹中再次拖动不跳到终点", pose, settings.surfaceBounds())
-            back.handleOnBackProgressed(event(.3f)); back.handleOnBackCancelled()
-        }
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
-        main {
-            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.6f))
-            val settings = page(BottomPillBar.Tab.SETTINGS)!!
-            val pose = settings.surfaceBounds()
-            back.handleOnBackPressed()
-            assertEquals("提交返回不重置手势进度", pose, settings.surfaceBounds())
-        }
-        await { page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true && visiblePages().size == 1 }
-        main { assertEquals(BottomPillBar.Tab.TIMETABLE, field(activity, "tab")) }
-    }
-
-    @Test fun disablingSystemAnimationsDuringAPreviewRestoresOnlyTheCurrentPage() {
-        select(BottomPillBar.Tab.SETTINGS)
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
-        val back = field(activity, "pageBack") as OnBackPressedCallback
-        main { back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f)) }
-        shell("settings put global animator_duration_scale 0")
-        await { !ValueAnimator.areAnimatorsEnabled() }
-        main { back.handleOnBackCancelled() }
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
-        select(BottomPillBar.Tab.TIMETABLE)
-        main { assertTrue(settled(page(BottomPillBar.Tab.TIMETABLE)!!)); assertEquals(1, visiblePages().size) }
-    }
-
-    @Test fun selectingTheCurrentPageDuringBackPreviewAlsoRemovesThePreviewBackground() {
-        select(BottomPillBar.Tab.SETTINGS)
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
-        val back = field(activity, "pageBack") as OnBackPressedCallback
-        main {
-            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(.5f))
-            assertEquals(2, visiblePages().size)
-            dock.onTab!!(BottomPillBar.Tab.SETTINGS)
-        }
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true && visiblePages().size == 1 }
-        main { assertSame(page(BottomPillBar.Tab.SETTINGS), visiblePages().single()) }
-    }
-
-    @Test fun aCoalescedFastBackGestureDoesNotCollapseThePageToZeroSize() {
-        select(BottomPillBar.Tab.SETTINGS)
-        await { page(BottomPillBar.Tab.SETTINGS)?.let(::settled) == true }
-        val back = field(activity, "pageBack") as OnBackPressedCallback
-        val widths = mutableListOf<Float>()
-        lateinit var settings: View
-        lateinit var source: RectF
-        val listener = ViewTreeObserver.OnPreDrawListener {
-            if (settings.visibility == View.VISIBLE && settings.alpha > 0f) widths += settings.surfaceBounds().width()
-            true
-        }
-        main {
-            settings = page(BottomPillBar.Tab.SETTINGS)!!
-            source = dock.originFor(BottomPillBar.Tab.SETTINGS)!!.boundsIn(host)!!
-            host.viewTreeObserver.addOnPreDrawListener(listener)
-            back.handleOnBackStarted(event(0f)); back.handleOnBackProgressed(event(1f)); back.handleOnBackPressed()
-        }
-        await { settings.visibility == View.INVISIBLE && visiblePages().size == 1 }
-        main {
-            host.viewTreeObserver.removeOnPreDrawListener(listener)
-            assertTrue("快速返回也应持续绘制窗口", widths.size > 2)
-            val fittedWidth = settings.width * minOf(source.width() / settings.width, source.height() / settings.height)
-            assertTrue("合并手势事件不能让窗口小于真实入口内的等比窗口：$widths", widths.all { it > fittedWidth * .8f })
         }
     }
 
@@ -432,7 +346,6 @@ class PageOriginTransitionTest {
         }
     }
 
-    private fun event(progress: Float) = BackEventCompat(0f, 0f, progress, BackEventCompat.EDGE_LEFT)
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
     private fun page(tab: BottomPillBar.Tab): View? = field(activity, when(tab) {

@@ -1,6 +1,5 @@
 package cn.wyu.timetable.ui
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
@@ -11,32 +10,24 @@ import androidx.core.view.doOnPreDraw
 internal class PageTransitions(private val host: FrameLayout, private val dock: BottomPillBar) {
     private inner class Entry(val view: View, tab: BottomPillBar.Tab) {
         val accessibility = view.importantForAccessibility
-        val motion = DialogOriginMotion(view, dock.originFor(tab), expandedCornerDp = 0, onExpanded = {
-            if (active === this) {
-                previewTarget?.takeIf { it !== this }?.let(::hide)
-                previewTarget = null
-            }
-        })
+        val motion = DialogOriginMotion(view, dock.originFor(tab), expandedCornerDp = 0)
     }
     private val entries = mutableMapOf<View, Entry>()
     private var active: Entry? = null
-    private var previewTarget: Entry? = null
 
     val isTransitioning: Boolean get() = active?.motion?.isAnimating == true
 
     fun show(view: View, tab: BottomPillBar.Tab, animate: Boolean) {
         val entry = entries.getOrPut(view) { Entry(view, tab) }
         val previous = active
-        val wasPreview = previewTarget === entry
         active = entry
         makeVisible(entry)
         view.importantForAccessibility = entry.accessibility
         host.bringChildToFront(view)
         if (previous === entry) { entry.motion.cancelBack(); return }
-        previewTarget = null
         fun reveal() {
             if (active !== entry) return
-            if (!animate || previous == null || wasPreview) entry.motion.showImmediately() else entry.motion.enter()
+            if (!animate || previous == null) entry.motion.showImmediately() else entry.motion.enter()
         }
         if (view.isLaidOut && !view.isLayoutRequested) reveal() else {
             view.alpha = 0f
@@ -48,22 +39,6 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
             else if (!outgoing.motion.exit { if (active !== outgoing) hide(outgoing) }) hide(outgoing)
         }
     }
-
-    fun beginBack(target: View?) {
-        if (!ValueAnimator.areAnimatorsEnabled()) return
-        val background = entries[target] ?: return
-        val current = active ?: return
-        if (background === current) return
-        previewTarget = background
-        makeVisible(background)
-        background.motion.showImmediately()
-        background.view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        host.bringChildToFront(current.view)
-        current.motion.beginBack()
-    }
-
-    fun updateBack(progress: Float) { active?.motion?.updateBack(progress) }
-    fun cancelBack() { active?.motion?.cancelBack() }
 
     private fun makeVisible(entry: Entry) {
         val wasHidden = entry.view.visibility != View.VISIBLE
