@@ -511,7 +511,7 @@ class DialogFrostTest {
         main {
             val views = descendants(dialog!!.window!!.decorView)
             assertTrue(views.none { it is android.widget.EditText })
-            assertNotNull(views.filterIsInstance<TextView>().firstOrNull { it.text == "课程信息" })
+            assertNotNull(views.filterIsInstance<TextView>().firstOrNull { it.text == "课程名称" })
         }
         capture("current-course-editor-frost") {
             descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
