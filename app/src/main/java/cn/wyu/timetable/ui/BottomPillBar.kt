@@ -102,6 +102,8 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     /** 固定标签宽度。 */
     private val tabWidth: Int get() = if (appearance.fitWidth && width > 0)
         (width - paddingLeft - paddingRight) / appearance.labels.size else Glass.dp(context, appearance.tabWidthDp)
+    private val tabSpan: Float get() = if (appearance.fitWidth && width > 0)
+        (width - paddingLeft - paddingRight).toFloat() / appearance.labels.size else tabWidth.toFloat()
 
     /** 液滴高度高于底栏并溢出。 */
     private val capsuleHeight = Glass.dp(context, appearance.capsuleHeightDp)
@@ -284,7 +286,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     }
 
     /** 获取标签中心位置。 */
-    private fun tabCenter(index: Int): Float = index * tabWidth + tabWidth / 2f
+    private fun tabCenter(index: Int): Float = index * tabSpan + tabSpan / 2f
 
     /** 标签切换使用独立位置弹簧。 */
     private fun startSpring() {
@@ -510,7 +512,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                 // 导航位置与整体微移分别计算，使用屏幕坐标避免跟手反馈循环。
                 if (dragged) {
                     followFinger(dx / downDockScale)
-                    val index = ((downTouchX + dx / downDockScale) / tabWidth).toInt().coerceIn(0, appearance.labels.lastIndex)
+                    val index = ((downTouchX + dx / downDockScale) / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
                     if (index != hapticTab) {
                         hapticTab = index
                         performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -548,8 +550,8 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                     .coerceIn(capsuleTargetFor(0), capsuleTargetFor(appearance.labels.lastIndex))
                 if (tap || horizontalDrag) springX?.animateToFinalPosition(touchTarget)
                 val destination = when {
-                    tap -> (touchX / tabWidth).toInt().coerceIn(0, appearance.labels.lastIndex)
-                    horizontalDrag -> ((touchX) / tabWidth)
+                    tap -> (touchX / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
+                    horizontalDrag -> ((touchX) / tabSpan)
                         .toInt().coerceIn(0, appearance.labels.lastIndex)
                     else -> selectedIndex
                 }
