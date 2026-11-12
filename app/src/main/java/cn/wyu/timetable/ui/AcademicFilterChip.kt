@@ -46,7 +46,8 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()
         }
-        AnchoredTouch.install(this, cornerDp = 18)
+        AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
+            maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {

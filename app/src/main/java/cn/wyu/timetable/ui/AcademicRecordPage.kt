@@ -84,6 +84,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
         clipToPadding = false; setPadding(dp(20), dp(8), dp(20), dp(112))
     }
+    private val listViewport = FrameLayout(context).apply {
+        // 列表可在自身的内边距中滚动，不能越过正文区覆盖标题与筛选栏。
+        clipChildren = true; clipToPadding = true
+        addView(list, LayoutParams(-1, -1))
+        addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            view.clipBounds = android.graphics.Rect(0, 0, view.width, view.height)
+        }
+    }
     private val initialReveal = InitialContentReveal(list)
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
@@ -109,9 +117,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     init {
-        val column = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
-        }
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val heading = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(16), dp(14), 0)
             addView(LinearLayout(context).apply {
@@ -120,22 +126,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0)
-            clipChildren = false; clipToPadding = false
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
             if (tab != MoreTab.FITNESS) addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                clipChildren = false; clipToPadding = false
-                addView(FrameLayout(context).apply {
-                    clipChildren = false; clipToPadding = false
-                    addView(filter, LayoutParams(-2, -2))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                if (tab == MoreTab.GRADES) addView(sort, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+                addView(filterSlot(filter), LinearLayout.LayoutParams(0, -2, 1f))
+                if (tab == MoreTab.GRADES) addView(filterSlot(sort), LinearLayout.LayoutParams(-2, -2))
             }, LinearLayout.LayoutParams(-1, -2))
-            addView(status, LinearLayout.LayoutParams(-1, -2))
+            addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
         })
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ -> visibleRows[position].date?.let(onDate) }
-        column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(listViewport, LinearLayout.LayoutParams(-1, 0, 1f))
         bodyScene.addView(column, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
@@ -148,6 +149,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         setTextColor(palette.color(color, fraction, fromNight, toNight))
     }
     private fun dp(value: Int) = Glass.dp(context, value)
+
+    private fun filterSlot(chip: View) = FrameLayout(context).apply {
+        // 紧凑按钮的物理反馈在自己的槽位内完成，不向正文或标题借用空间。
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        clipChildren = false; clipToPadding = false
+        addView(chip, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
+    }
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
     fun pause() { hostActive = false; timer.removeCallbacks(examTick) }
