@@ -1,0 +1,84 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+import cn.wyu.timetable.R
+import cn.wyu.timetable.data.FitnessCardContent
+import cn.wyu.timetable.data.FitnessMetric
+
+/** 总分与等级优先展示，原始项目按身体指标、体能项目排成双列，滚动复用槽位。 */
+internal class FitnessCardView(context: Context) : LinearLayout(context) {
+    private data class Slot(val root: LinearLayout, val name: TextView, val value: TextView, val details: TextView)
+    private val palette = ThemePalette(context)
+    private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
+    private val title = label(16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val grade = label(12, R.color.accent)
+    private val total = label(26, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
+    private val caption = label(11, R.color.on_surface_muted).apply { gravity = Gravity.END }
+    private val basicTitle = label(13, R.color.on_surface_muted).apply { text = "身体指标" }
+    private val projectTitle = label(13, R.color.on_surface_muted).apply { text = "体能项目" }
+    private val basics = Metrics()
+    private val projects = Metrics()
+    private val notes = label(12, R.color.on_surface_muted)
+
+    init {
+        orientation = VERTICAL; background = fill
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.TOP
+            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(title); addView(grade) }, LayoutParams(0, -2, 1f))
+            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(total); addView(caption) }, LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        })
+        addView(basicTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(basics, LayoutParams(-1, -2))
+        addView(projectTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(projects, LayoutParams(-1, -2))
+        addView(notes, LayoutParams(-1, -2).apply { topMargin = dp(14) })
+    }
+
+    fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean) {
+        title.text = data.title; total.text = data.total; caption.text = data.totalCaption
+        grade.text = data.grade; grade.visibility = if (data.grade.isBlank()) GONE else VISIBLE
+        basicTitle.visibility = if (data.measurements.isEmpty()) GONE else VISIBLE
+        projectTitle.visibility = if (data.projects.isEmpty()) GONE else VISIBLE
+        notes.text = data.notes; notes.visibility = if (data.notes.isBlank()) GONE else VISIBLE
+        fill.setColor(palette.color(R.color.surface, t, from, to)); fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
+        listOf(title, total, caption, grade, basicTitle, projectTitle, notes).forEach { it.setTextColor(palette.color(it.tag as Int, t, from, to)) }
+        basics.bind(data.measurements, t, from, to); projects.bind(data.projects, t, from, to)
+        contentDescription = listOf(data.title, "${data.totalCaption} ${data.total}", data.grade,
+            (data.measurements + data.projects).joinToString("，") { "${it.name} ${it.value} ${it.details}" }, data.notes).filter { it.isNotBlank() }.joinToString("，")
+    }
+
+    private inner class Metrics : LinearLayout(context) {
+        private val slots = mutableListOf<Slot>()
+        init { orientation = VERTICAL }
+        fun bind(values: List<FitnessMetric>, t: Float, from: Boolean, to: Boolean) {
+            while (slots.size < values.size) {
+                val row = LinearLayout(context)
+                repeat(2) {
+                    val name = label(12, R.color.on_surface_muted)
+                    val value = label(18, R.color.on_surface)
+                    val detail = label(11, R.color.on_surface_muted)
+                    val cell = LinearLayout(context).apply {
+                        orientation = VERTICAL; setPadding(0, dp(12), dp(8), 0)
+                        addView(name); addView(value, LayoutParams(-1, -2).apply { topMargin = dp(3) }); addView(detail, LayoutParams(-1, -2).apply { topMargin = dp(3) })
+                    }
+                    row.addView(cell, LayoutParams(0, -2, 1f)); slots += Slot(cell, name, value, detail)
+                }
+                addView(row, LayoutParams(-1, -2))
+            }
+            slots.forEachIndexed { index, slot ->
+                val item = values.getOrNull(index)
+                slot.root.visibility = if (item == null) INVISIBLE else VISIBLE
+                slot.name.text = item?.name.orEmpty(); slot.value.text = item?.value.orEmpty(); slot.details.text = item?.details.orEmpty()
+                slot.details.visibility = if (item?.details.isNullOrBlank()) GONE else VISIBLE
+                listOf(slot.name, slot.value, slot.details).forEach { it.setTextColor(palette.color(it.tag as Int, t, from, to)) }
+            }
+            for (i in 0 until childCount) getChildAt(i).visibility = if (i * 2 < values.size) VISIBLE else GONE
+        }
+    }
+    private fun label(size: Int, color: Int) = TextView(context).apply { textSize = size.toFloat(); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false }
+    private fun dp(value: Int) = Glass.dp(context, value)
+}

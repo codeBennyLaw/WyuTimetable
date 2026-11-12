@@ -23,6 +23,8 @@ import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
+import cn.wyu.timetable.data.FitnessPresentation
+import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
@@ -45,7 +47,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private data class Row(val title: String, val value: String, val details: String, val semester: String = "",
         val date: LocalDate? = null, val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null)
+        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessRecord? = null)
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -116,7 +118,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight)
                 }
-                else -> ((recycled as? RecordCard) ?: RecordCard()).apply { bind(row) }
+                else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
+                    bind(FitnessPresentation.of(requireNotNull(row.fitness)), fraction, fromNight, toNight)
+                }
             }
         }
     }
@@ -373,7 +377,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
         AcademicContent.fitness(body, names).map { record -> Row(record.title, "",
-            record.fields.joinToString("\n") { "${it.first}　${it.second}" }) }
+            record.fields.joinToString("\n") { "${it.first}　${it.second}" }, fitness = record) }
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
@@ -427,31 +431,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         timer.postDelayed(examTick, (next - now + 20L).coerceAtLeast(100L))
     }
 
-    private inner class RecordCard : LinearLayout(context) {
-        private val fill = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(18).toFloat() }
-        private val heading = label("", 16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
-        private val value = label("", 16, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
-        private val details = label("", 14, R.color.on_surface_muted).apply { setLineSpacing(dp(3).toFloat(), 1f) }
-        init {
-            orientation = VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); background = fill
-            foreground = context.getDrawable(R.drawable.glass_row)
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.TOP
-                addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(value, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
-            })
-            addView(details, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        }
-        fun bind(row: Row) {
-            heading.text = row.title; value.text = row.value; details.text = row.details
-            value.visibility = if (row.value.isEmpty()) GONE else VISIBLE
-            fill.setColor(palette.color(R.color.surface, fraction, fromNight, toNight))
-            fill.setStroke(dp(1), palette.color(R.color.grid_line, fraction, fromNight, toNight))
-            contentDescription = "${row.title}，${row.value}，${row.details}" + if (row.date != null) "，点击查看当日日程" else ""
-            listOf(heading, value, details).forEach { it.setTextColor(palette.color(it.tag as Int, fraction, fromNight, toNight)) }
-        }
-    }
-
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
@@ -464,7 +443,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val row = visibleRows.getOrNull(list.firstVisiblePosition + i) ?: continue
             when (val view = list.getChildAt(i)) {
                 is AcademicCardView -> view.bind(richCard(row), t, from, to)
-                is RecordCard -> view.bind(row)
+                is FitnessCardView -> view.bind(FitnessPresentation.of(requireNotNull(row.fitness)), t, from, to)
                 is TextView -> row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
             }
         }
