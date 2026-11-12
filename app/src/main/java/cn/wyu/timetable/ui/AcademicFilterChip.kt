@@ -50,6 +50,16 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // 由文字确定紧凑尺寸；装饰玻璃不能把短标签撑成上一轮的宽度。
+        label.measure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(resolveSize(label.measuredWidth, widthMeasureSpec),
+            resolveSize(label.measuredHeight, heightMeasureSpec))
+        val exactWidth = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val exactHeight = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        material.measure(exactWidth, exactHeight); label.measure(exactWidth, exactHeight)
+    }
+
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         label.setTextColor(palette.color(R.color.accent, t, from, to))
         (material as? LiquidGlassView)?.let {
