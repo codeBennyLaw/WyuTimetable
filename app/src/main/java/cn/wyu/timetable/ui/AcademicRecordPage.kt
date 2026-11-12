@@ -66,6 +66,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var loaded = false
     private var owner: String? = null
     private var updated = 0L
+    private var examRefreshTimes = emptyMap<String, Long>()
     private var readError: String? = null
     private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
@@ -264,15 +265,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (loading) return
         status.text = readError ?: when {
             !loaded -> ""
-            visibleRows.isEmpty() -> "当前范围暂无${tab.label}记录"
+            visibleRows.isEmpty() -> listOf("当前范围暂无${tab.label}记录", timestamp()).filter { it.isNotBlank() }.joinToString(" · ")
             else -> timestamp()
         }
         status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
     }
 
-    private fun timestamp(): String = if (updated == 0L) "" else "最近更新 " +
-        java.time.Instant.ofEpochMilli(updated).atZone(ZoneId.of("Asia/Shanghai"))
-            .format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+    private fun timestamp(): String = RefreshTime.text(if (tab == MoreTab.EXAMS) {
+        val semester = effectiveSemester()
+        if (semester.isNotBlank()) examRefreshTimes[semester] ?: 0L
+        else examRefreshTimes.values.maxOrNull() ?: 0L
+    } else updated)
 
     private fun load(force: Boolean) {
         if (loading) return
@@ -286,13 +289,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val accountOwner = AppCore.account.get()?.username
             val cache = AcademicReadRepository(AppCore.db)
             fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
-                fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
+                fromNetwork: Boolean = false, needsLogin: Boolean = false,
+                refreshTimes: Map<String, Long> = emptyMap()) = post {
                 if (request != token || !isAttachedToWindow) return@post
                 if (AppCore.account.get()?.username != accountOwner) {
                     loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
-                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
+                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time &&
+                    examRefreshTimes == refreshTimes && error == null
                 loading = false; refresh.setBusy(false)
                 if (!loaded || changedOwner || fromNetwork || error != null) {
                     readError = error; readErrorNeedsLogin = error != null && needsLogin
@@ -300,6 +305,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 if (unchanged) { renderStatus(); return@post }
                 if (changedOwner) { positions.clear(); selectedSemester = null }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
+                examRefreshTimes = refreshTimes
                 loaded = true; loading = false; refresh.setBusy(false)
                 render(false)
             }
@@ -335,9 +341,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         exam = exam, examTag = classifications[exam.id] ?: exam.intrinsicTag.orEmpty())
                 }
                 val options = (all.map { it.semester } + AppCore.courses.semesters().map { it.code }).distinct().sortedDescending()
-                deliver(mapped, options, if (force && result.isSuccess) System.currentTimeMillis() else 0L,
+                val refreshTimes = if (accountOwner == null) emptyMap() else
+                    (options + effectiveSemester()).filter { it.isNotBlank() }.distinct().associateWith {
+                        cache.get(accountOwner, "EXAMS:$it")?.updatedAt ?: 0L
+                    }
+                deliver(mapped, options, 0L,
                     result.exceptionOrNull()?.message, fromNetwork = force && accountOwner != null,
-                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired, refreshTimes = refreshTimes)
                 return@execute
             }
             if (accountOwner == null) {
@@ -361,7 +371,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }
             val data = result.getOrNull() ?: previous.orEmpty()
             deliver(data, data.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(),
-                if (result.isSuccess) System.currentTimeMillis() else saved?.updatedAt ?: 0L,
+                cache.get(accountOwner, kind)?.updatedAt ?: saved?.updatedAt ?: 0L,
                 result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
                 fromNetwork = true, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
         }

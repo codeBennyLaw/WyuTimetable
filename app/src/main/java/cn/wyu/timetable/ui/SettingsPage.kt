@@ -1137,7 +1137,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 text = buildString {
                     if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门")
                     else append("未同步")
-                    if (info.lastSyncAt > 0) append(" · 最近刷新 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
+                    if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
                 }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))

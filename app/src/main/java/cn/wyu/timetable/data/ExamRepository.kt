@@ -68,6 +68,10 @@ class ExamRepository(private val db: TimetableDb) {
                 put("location", exam.location); put("seat", exam.seat); put("raw", exam.raw)
             })
         }
+        val owner = writable.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        if (owner != null) AcademicReadRepository(db).put(owner, "EXAMS:$semester", "{}")
     }
 }
 
