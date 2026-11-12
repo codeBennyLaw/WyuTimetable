@@ -1,0 +1,153 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import androidx.core.view.doOnPreDraw
+import java.time.LocalDate
+import java.util.concurrent.Executors
+
+/** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
+internal class MorePage(context: Context) : FrameLayout(context) {
+    private val opacity = SurfaceOpacity()
+    init { setWillNotDraw(false) }
+    override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
+    override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
+    var onDataChanged: (() -> Unit)? = null
+    var onOpenSettings: (() -> Unit)? = null
+    val agenda = AgendaPage(context)
+    private val executor = Executors.newSingleThreadExecutor()
+    private val source = GlassSceneLayout(context)
+    private val host = PageTransitionHost(context)
+    private val dock = MoreTabDock(context)
+    private data class Entry(val view: View, val motion: DialogOriginMotion)
+    private val entries = linkedMapOf<MoreTab, Entry>()
+    private var selected = MoreTab.AGENDA
+    private var active = false
+    private var placement: DockPlacement? = null
+    private var fromNight = Glass.isNight(context)
+    private var toNight = fromNight
+    private var tone = 1f
+    private var restoredState: Bundle? = null
+
+    init {
+        addView(source, LayoutParams(-1, -1).apply { topMargin = Glass.dp(context, 64) })
+        source.addView(host, LayoutParams(-1, -1))
+        addView(dock, LayoutParams(-1, Glass.dp(context, 48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = Glass.dp(context, 8); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
+        })
+        dock.bind(source)
+        dock.onTab = { show(it) }
+        host.transitioning = { entries.values.any { it.motion.isAnimating } }
+        agenda.onDataChanged = { onDataChanged?.invoke() }
+        agenda.onOpenExams = { show(MoreTab.EXAMS) }
+        show(MoreTab.AGENDA, animate = false)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val available = MeasureSpec.getSize(widthMeasureSpec) - Glass.dp(context, 40)
+        val desired = minOf(Glass.dp(context, 360), available.coerceAtLeast(0))
+        if (dock.layoutParams.width != desired) dock.layoutParams = (dock.layoutParams as LayoutParams).apply { width = desired }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    fun openAgenda(date: LocalDate? = null) {
+        date?.let(agenda::prepareDate)
+        show(MoreTab.AGENDA)
+    }
+
+    private fun show(tab: MoreTab, animate: Boolean = true) {
+        if (selected != tab) {
+            if (selected == MoreTab.AGENDA) agenda.onHostHidden()
+            (entries[selected]?.view as? AcademicCalendarPage)?.pause()
+        }
+        val previous = entries[selected]
+        selected = tab
+        dock.select(tab, animate)
+        val entry = entries.getOrPut(tab) {
+            val page: View = when (tab) {
+                MoreTab.AGENDA -> agenda
+                MoreTab.CALENDAR -> AcademicCalendarPage(context, executor) { onOpenSettings?.invoke() }
+                else -> AcademicRecordPage(context, tab, executor, { date -> openAgenda(date) },
+                    { onDataChanged?.invoke() }, { onOpenSettings?.invoke() })
+            }
+            (page as? AcademicRecordPage)?.let {
+                restoredState?.let(it::restoreState); placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
+            }
+            (page as? AcademicCalendarPage)?.let {
+                placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
+            }
+            host.addView(page, LayoutParams(-1, -1))
+            Entry(page, DialogOriginMotion(page, dock.originFor(tab), expandedCornerDp = 0))
+        }
+        entry.view.visibility = VISIBLE; entry.view.invalidate()
+        entry.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        host.bringChildToFront(entry.view)
+        fun reveal() {
+            if (selected != tab) return
+            if (previous === entry) entry.motion.cancelBack()
+            else if (animate && previous != null && isShown) entry.motion.enter() else entry.motion.showImmediately()
+        }
+        if (entry.view.isLaidOut && !entry.view.isLayoutRequested) reveal()
+        else { entry.view.alpha = 0f; entry.view.doOnPreDraw { reveal() } }
+        entries.filterKeys { it != tab }.values.filter { it.view.visibility == VISIBLE }.forEach { outgoing ->
+            outgoing.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            fun hide() { if (entries[selected] !== outgoing) { outgoing.motion.hide(); outgoing.view.visibility = INVISIBLE } }
+            if (animate && isShown) { if (!outgoing.motion.exit { hide() }) hide() } else hide()
+        }
+        if (active && isShown) resumeSelected()
+    }
+
+    fun alignWithDock(value: DockPlacement) {
+        placement = value; agenda.alignWithDock(value)
+        entries.values.forEach {
+            (it.view as? AcademicRecordPage)?.alignWithDock(value)
+            (it.view as? AcademicCalendarPage)?.alignWithDock(value)
+        }
+    }
+
+    fun refresh() { agenda.refresh(); entries.values.forEach { (it.view as? AcademicRecordPage)?.invalidateData() } }
+    fun onHostResume() { active = true; if (isShown) resumeSelected() }
+    private fun resumeSelected() {
+        if (selected == MoreTab.AGENDA) agenda.onHostResume()
+        (entries[selected]?.view as? AcademicRecordPage)?.resume()
+        (entries[selected]?.view as? AcademicCalendarPage)?.resume()
+    }
+    fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach { (it.view as? AcademicCalendarPage)?.pause() } }
+    fun onHostHidden() {
+        onHostPause(); agenda.onHostHidden()
+        entries.forEach { (tab, entry) ->
+            entry.motion.cancel()
+            if (tab == selected) entry.motion.showImmediately()
+            else { entry.motion.hide(); entry.view.visibility = INVISIBLE }
+        }
+    }
+
+    fun saveState(state: Bundle) {
+        state.putString("moreTab", selected.name)
+        entries.values.forEach { (it.view as? AcademicRecordPage)?.saveState(state) }
+    }
+    fun restoreState(state: Bundle) {
+        restoredState = Bundle(state)
+        entries.values.forEach { (it.view as? AcademicRecordPage)?.restoreState(state) }
+        show(MoreTab.entries.firstOrNull { it.name == state.getString("moreTab") } ?: MoreTab.AGENDA, animate = false)
+    }
+
+    fun retheme(fraction: Float, from: Boolean, to: Boolean) {
+        tone = fraction; fromNight = from; toNight = to
+        dock.retheme(fraction, from, to)
+        agenda.retheme(fraction, from, to)
+        entries.values.forEach {
+            (it.view as? AcademicRecordPage)?.retheme(fraction, from, to)
+            (it.view as? AcademicCalendarPage)?.retheme(fraction, from, to)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        onHostPause(); entries.values.forEach { it.motion.cancel() }; executor.shutdownNow()
+        super.onDetachedFromWindow()
+    }
+}

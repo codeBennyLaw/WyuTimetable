@@ -48,6 +48,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
     override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
     var onDataChanged: (() -> Unit)? = null
+    var onOpenExams: (() -> Unit)? = null
     private var agendaEditor: android.app.Dialog? = null
     private enum class CountdownMode(val label: String) {
         REAL("跟随真实课表"), FORCE_CLASS_END("距离这次下课"),
@@ -398,6 +399,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         examButton.addView(examLabel, LayoutParams(-1, -1))
         AnchoredTouch.install(examButton, cornerDp = 30, pull = examPull)
         examButton.setOnDialogClickListener {
+            onOpenExams?.let { it(); return@setOnDialogClickListener }
             if (examDialog?.isShowing != true && semesterExams.exams.isNotEmpty()) {
                 examButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                 examDialog = SemesterExamsDialog.show(context as Activity, semesterExams) { date ->

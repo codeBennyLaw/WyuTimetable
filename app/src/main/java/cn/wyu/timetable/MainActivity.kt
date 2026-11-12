@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
+import cn.wyu.timetable.ui.MorePage
 import cn.wyu.timetable.ui.AgendaPage
 import cn.wyu.timetable.sync.ExamChanges
 import cn.wyu.timetable.net.WeekMath
@@ -53,7 +54,7 @@ import java.util.PriorityQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 三页外壳：课表、日程和设置。 */
+/** 三页外壳：课表、更多和设置；更多拥有独立的子导航。 */
 class MainActivity : AppCompatActivity() {
 
     private var fontResources: Resources? = null
@@ -102,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var updateProgress: UpdateProgressOverlay
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
+    private var morePage: MorePage? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
@@ -161,7 +163,7 @@ class MainActivity : AppCompatActivity() {
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized) {
                 timetablePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
-                agendaPage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
+                morePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
             }
         }
         if (!refreshQueued.compareAndSet(false, true)) return
@@ -235,6 +237,7 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
+        savedInstanceState?.let { morePage?.restoreState(it) }
         if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
             settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
@@ -258,6 +261,7 @@ class MainActivity : AppCompatActivity() {
             if (request == null || request != handledShortcutRequest) {
                 handledShortcutRequest = request
                 show(shortcutTab)
+                if (shortcutTab == BottomPillBar.Tab.AGENDA) morePage?.openAgenda()
             }
             return
         }
@@ -392,7 +396,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkStartupChangesInBackground()
         lockPortrait()
-        agendaPage?.onHostResume()
+        morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
@@ -412,14 +416,14 @@ class MainActivity : AppCompatActivity() {
         checkStartupChangesInBackground()
         AgendaPage.discardPrewarm()
         timetablePage?.refresh(recenter = false)
-        agendaPage?.refresh()
+        morePage?.refresh()
         scheduleDataRefresh(refreshTimetable = false)
         return true
     }
 
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
-        agendaPage?.onHostPause()
+        morePage?.onHostPause()
         super.onPause()
     }
 
@@ -432,6 +436,7 @@ class MainActivity : AppCompatActivity() {
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
             else -> TAB_TIMETABLE
         })
+        morePage?.saveState(outState)
         settingsPage?.scrollAnchor()?.let { (index, offset) ->
             outState.putInt(KEY_SETTINGS_ANCHOR, index)
             outState.putInt(KEY_SETTINGS_OFFSET, offset)
@@ -621,7 +626,7 @@ class MainActivity : AppCompatActivity() {
         }
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
-        agendaPage?.alignWithDock(placement)
+        morePage?.alignWithDock(placement)
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -632,7 +637,7 @@ class MainActivity : AppCompatActivity() {
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage
-            BottomPillBar.Tab.AGENDA -> agendaPage
+            BottomPillBar.Tab.AGENDA -> morePage
             BottomPillBar.Tab.SETTINGS -> settingsPage
         }?.takeIf { it.parent === content } ?: if (content.childCount > 0) content.getChildAt(content.childCount - 1) else null
         val page: android.view.View = runCatching {
@@ -650,10 +655,12 @@ class MainActivity : AppCompatActivity() {
                     it.enter()
                 }
             } else if (target == BottomPillBar.Tab.AGENDA) {
-                agendaPage ?: AgendaPage(this).also {
+                morePage ?: MorePage(this).also {
                     it.onDataChanged = dataChanged
+                    it.onOpenSettings = { show(BottomPillBar.Tab.SETTINGS) }
                     it.alignWithDock(dockPlacement())
-                    agendaPage = it
+                    morePage = it
+                    agendaPage = it.agenda
                 }
             } else {
                 val wasCreated = settingsPage == null
@@ -692,22 +699,19 @@ class MainActivity : AppCompatActivity() {
             Log.e("WyuTimetable", "page failed", error)
             errorView(error)
         }
-        if (page is AgendaPage && agendaDate != null) {
-            if (from == target && page.parent === content) page.jumpToDate(agendaDate)
-            else page.prepareDate(agendaDate)
-        }
+        if (page is MorePage && agendaDate != null) page.openAgenda(agendaDate)
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         applyPageInsets()
         updateDockLayout()
-        if (target != BottomPillBar.Tab.AGENDA) agendaPage?.onHostHidden()
+        if (target != BottomPillBar.Tab.AGENDA) morePage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
         if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         pageTransition?.show(page, target, animate = from != target && previous != null && content.isLaidOut)
         // 恢复计时之前先显示页面，避免缓存页仍不可见而跳过恢复。
-        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume()
+        if (target == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
     }
 
     private fun applyFontSizeWithTransition() {
@@ -769,7 +773,7 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
                     timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    agendaPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                     updateProgress.retheme(fraction, startNight, targetNight)
@@ -783,7 +787,7 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     displayedNight = targetNight
                     timetablePage?.retheme(1f, startNight, targetNight)
-                    agendaPage?.retheme(1f, startNight, targetNight)
+                    morePage?.retheme(1f, startNight, targetNight)
                     settingsPage?.retheme(1f, startNight, targetNight)
                     animatingToNight = null
                     themeAnimator = null
@@ -839,7 +843,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             pill.refreshMaterials()
             (timetablePage)?.refresh()
-            agendaPage?.refresh()
+            morePage?.refresh()
         }
     }
 

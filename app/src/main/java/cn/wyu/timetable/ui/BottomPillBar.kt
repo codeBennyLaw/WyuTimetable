@@ -104,7 +104,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         initCapsule()
         Tab.values().forEach { tab ->
             val label = TextView(context).apply {
-                text = when (tab) { Tab.TIMETABLE -> "课表"; Tab.AGENDA -> "日程"; Tab.SETTINGS -> "设置" }
+                text = when (tab) { Tab.TIMETABLE -> "课表"; Tab.AGENDA -> "更多"; Tab.SETTINGS -> "设置" }
                 textSize = 15f
                 setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM)
                 gravity = Gravity.CENTER
