@@ -22,8 +22,10 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     val agenda = AgendaPage(context)
     private val executor = Executors.newSingleThreadExecutor()
     private val palette = ThemePalette(context)
-    private val source = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
-    private val host = PageTransitionHost(context)
+    private val source = GlassSceneLayout(context).apply {
+        setBackgroundColor(context.getColor(R.color.app_bg)); clipChildren = false; clipToPadding = false
+    }
+    private val host = PageTransitionHost(context).apply { clipChildren = false; clipToPadding = false }
     private val dock = MoreTabDock(context)
     private data class Entry(val view: View, val motion: DialogOriginMotion)
     private val entries = linkedMapOf<MoreTab, Entry>()
@@ -75,6 +77,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
                 else -> AcademicRecordPage(context, tab, executor, { date -> openAgenda(date) },
                     { onDataChanged?.invoke() }, { onOpenSettings?.invoke() })
             }
+            page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
             (page as? AcademicRecordPage)?.let {
                 restoredState?.let(it::restoreState); placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
             }
@@ -145,6 +148,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         dock.retheme(fraction, from, to)
         agenda.retheme(fraction, from, to)
         entries.values.forEach {
+            it.view.setBackgroundColor(palette.color(R.color.app_bg, fraction, from, to))
             (it.view as? AcademicRecordPage)?.retheme(fraction, from, to)
             (it.view as? AcademicCalendarPage)?.retheme(fraction, from, to)
         }
