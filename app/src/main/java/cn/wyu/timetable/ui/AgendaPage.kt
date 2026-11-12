@@ -843,7 +843,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         updateActionOffsets(fabShown, animate = false)
-        running = true; refresh(); tick.run()
+        running = isShown; refresh(); if (running) tick.run()
     }
     override fun onDetachedFromWindow() {
         running = false

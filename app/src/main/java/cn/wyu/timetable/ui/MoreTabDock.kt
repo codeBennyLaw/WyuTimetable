@@ -120,7 +120,11 @@ internal class MoreTabDock(context: Context) : FrameLayout(context) {
         toneFraction = fraction; toneFrom = fromNight; toneTo = toNight
         recolor()
         (surface as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.apply(it, GlassMaterial.Tier.BASE, context, cornerDp = 18)
+            val night = (if (fromNight) 1f - fraction else 0f) + (if (toNight) fraction else 0f)
+            it.setTintColorRed(.82f - .20f * night)
+            it.setTintColorGreen(.86f - .19f * night)
+            it.setTintColorBlue(.92f - .16f * night)
+            it.setTintAlpha(.035f + .065f * night)
         }
         GlassMaterial.updateControlContrast(bead, (if (fromNight) 1f - fraction else 0f) + (if (toNight) fraction else 0f))
     }

@@ -166,7 +166,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val cache = AcademicReadRepository(AppCore.db)
             fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null) = post {
                 if (request != token || !isAttachedToWindow) return@post
-                val changedOwner = owner != accountOwner
+                if (AppCore.account.get()?.username != accountOwner) {
+                    loading = false; load(false); return@post
+                }
+                val changedOwner = loaded && owner != accountOwner
                 if (changedOwner) { positions.clear(); selectedSemester = "" }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
                 loaded = true; loading = false; refresh.isEnabled = true; refresh.text = "刷新"
@@ -257,11 +260,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private inner class RecordCard : LinearLayout(context) {
+        private val fill = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(18).toFloat() }
         private val heading = label("", 16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
         private val value = label("", 16, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
         private val details = label("", 14, R.color.on_surface_muted).apply { setLineSpacing(dp(3).toFloat(), 1f) }
         init {
-            orientation = VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); setBackgroundResource(R.drawable.glass_row)
+            orientation = VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(14)); background = fill
+            foreground = context.getDrawable(R.drawable.glass_row)
             addView(LinearLayout(context).apply {
                 gravity = Gravity.TOP
                 addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
@@ -272,6 +277,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         fun bind(row: Row) {
             heading.text = row.title; value.text = row.value; details.text = row.details
             value.visibility = if (row.value.isEmpty()) GONE else VISIBLE
+            fill.setColor(palette.color(R.color.surface, fraction, fromNight, toNight))
+            fill.setStroke(dp(1), palette.color(R.color.grid_line, fraction, fromNight, toNight))
             contentDescription = "${row.title}，${row.value}，${row.details}" + if (row.date != null) "，点击查看当日日程" else ""
             listOf(heading, value, details).forEach { it.setTextColor(palette.color(it.tag as Int, fraction, fromNight, toNight)) }
         }

@@ -87,7 +87,9 @@ internal object AcademicContent {
                 is JSONObject -> {
                     val name = value.value("text", "name", "title", "mc", "cdmc", "menuName", "menuname")
                     if (name.contains("校历")) {
-                        val path = value.value("url", "href", "link", "menuUrl", "menuurl", "cdlj", "cdurl")
+                        val keys = arrayOf("url", "href", "link", "menuUrl", "menuurl", "cdlj", "cdurl")
+                        val rawPath = value.value(*keys).ifBlank { value.optJSONObject("attributes")?.value(*keys).orEmpty() }
+                        val path = if (rawPath.startsWith("new/")) "/$rawPath" else rawPath
                         val uri = runCatching { URI("https://jxgl.wyu.edu.cn/new/").resolve(path) }.getOrNull()
                         if (path.isNotBlank() && uri?.scheme == "https" && uri.host == "jxgl.wyu.edu.cn" &&
                             uri.rawUserInfo == null && uri.path.startsWith("/new/")) return uri.toString()
