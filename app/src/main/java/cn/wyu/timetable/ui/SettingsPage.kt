@@ -494,6 +494,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
         }
         refreshAccountState()
+        Widgets.glassButtons(column)
+        GlassActionFrame.wrap(checkUpdatesButton, R.color.app_bg)
+        GlassActionFrame.wrap(releaseNotesButton, R.color.app_bg)
     }
 
     fun prefill(name: String) {
@@ -1168,6 +1171,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             })
             // 动态行完成后再设置样式，同时释放两层布局对按钮跟手位移的裁切。
             Widgets.applyTo(row)
+            Widgets.glassButtons(row)
         // 分隔学期，而不是分隔每一行。
             if (index > 0) {
                 semesterBox.addView(View(context).apply {

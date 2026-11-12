@@ -1,0 +1,77 @@
+package cn.wyu.timetable.ui
+
+import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
+import android.widget.TextView
+import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.GlassSource
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+/** 保留真实按钮及其点击语义，只为页面操作补上与筛选胶囊相同的玻璃材质。 */
+internal class GlassActionFrame(val button: TextView, private val baseColor: Int) : FrameLayout(button.context), GlassSource {
+    private val palette = ThemePalette(context)
+    private val material = Glass.surface(context, 18)
+    private var sourceColor = context.getColor(baseColor)
+    private val syncState = ViewTreeObserver.OnPreDrawListener {
+        val changed = visibility != button.visibility
+        if (changed) visibility = button.visibility
+        material.alpha = if (button.isEnabled) 1f else .45f
+        !changed
+    }
+
+    init {
+        addView(material, LayoutParams(-1, -1))
+        addView(button, LayoutParams(-1, -2))
+        button.background = null
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        (material as? LiquidGlassView)?.let {
+            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 18)
+            it.setBlurRadius(0f)
+        }
+        Glass.clipToRoundedSurface(this, 18)
+        // 采样仅绘制当前底色，不回采按钮、文字或玻璃自身，避免递归与残影。
+        Glass.bind(material, this)
+        AnchoredTouch.rebind(button, 18, GlassMaterial.AnchoredPull(this,
+            maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
+    }
+
+    override fun drawGlassSource(canvas: Canvas) { canvas.drawColor(sourceColor) }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        button.measure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(resolveSize(button.measuredWidth, widthMeasureSpec), resolveSize(button.measuredHeight, heightMeasureSpec))
+        val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        material.measure(width, height); button.measure(width, height)
+    }
+
+    fun retheme(t: Float, from: Boolean, to: Boolean) {
+        sourceColor = palette.color(baseColor, t, from, to)
+        button.setTextColor(palette.color(R.color.accent, t, from, to))
+        (material as? LiquidGlassView)?.let { GlassMaterial.rethemeDockButton(it, sourceColor, t, from, to) }
+            ?: (material.background as? android.graphics.drawable.GradientDrawable)?.setColor(sourceColor)
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow(); viewTreeObserver.addOnPreDrawListener(syncState)
+    }
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(syncState); super.onDetachedFromWindow()
+    }
+
+    companion object {
+        fun wrap(button: TextView, baseColor: Int = R.color.surface) {
+            val parent = button.parent as? ViewGroup ?: return
+            if (parent is GlassActionFrame) return
+            val index = parent.indexOfChild(button)
+            val params = button.layoutParams
+            parent.removeViewAt(index)
+            val frame = GlassActionFrame(button, baseColor).apply { visibility = button.visibility }
+            parent.addView(frame, index, params)
+        }
+    }
+}

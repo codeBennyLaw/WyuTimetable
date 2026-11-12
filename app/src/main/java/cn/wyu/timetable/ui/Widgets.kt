@@ -54,6 +54,7 @@ object Widgets {
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
     fun styleButton(button: Button) {
         if (button is CheckBox) return
+        if (button.parent is GlassActionFrame) return
         val context = button.context
         button.background = ContextCompat.getDrawable(context, R.drawable.glass_button)
         button.backgroundTintList = null
@@ -72,6 +73,17 @@ object Widgets {
             Glass.dp(context, 10), Glass.dp(context, 6)
         )
         AnchoredTouch.install(button, cornerDp = 24)
+    }
+
+    internal fun glassButtons(root: ViewGroup) {
+        for (i in 0 until root.childCount) {
+            when (val child = root.getChildAt(i)) {
+                is GlassActionFrame -> Unit
+                is CheckBox -> Unit
+                is Button -> GlassActionFrame.wrap(child)
+                is ViewGroup -> glassButtons(child)
+            }
+        }
     }
 
     fun styleCheck(box: CheckBox) {
@@ -124,6 +136,7 @@ object Widgets {
                     child.thumbTintList = accent
                     child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
                 }
+                is GlassActionFrame -> child.retheme(fraction, startNight, endNight)
                 is Button -> {
                     val background = child.background as? GradientDrawable ?: GradientDrawable().also {
                         it.cornerRadius = root.resources.getDimension(R.dimen.glass_button_radius)
