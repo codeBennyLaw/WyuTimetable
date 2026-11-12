@@ -65,21 +65,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var owner: String? = null
     private var updated = 0L
     private var filterDialog: android.app.Dialog? = null
+    private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
-    private val filter = label("全部学期 ▾", 14, R.color.accent).apply {
-        gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48); isFocusable = true
-        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-        setOnDialogClickListener { chooseSemester() }
-    }
-    private val sort = label(gradeSort.shortLabel, 13, R.color.accent).apply {
-        gravity = Gravity.CENTER_VERTICAL or Gravity.END; minimumHeight = dp(48); isFocusable = true
+    private val filter = AcademicFilterChip(context, materialScene) { chooseSemester() }.apply { text = "全部学期 ▾" }
+    private val sort = AcademicFilterChip(context, materialScene, 13) { chooseSort() }.apply {
+        text = gradeSort.shortLabel
         contentDescription = "成绩排序"
-        setOnDialogClickListener { chooseSort() }
     }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
-    private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = GONE
@@ -415,7 +410,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
-        listOf(title, summary, filter, sort, status).forEach {
+        filter.retheme(t, from, to); sort.retheme(t, from, to)
+        listOf(title, summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
