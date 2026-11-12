@@ -184,6 +184,33 @@ class SemesterTransitionTest {
         main { assertTrue(movements.isEmpty()) }
     }
 
+    @Test fun returningToCurrentWeekNeverFlashesTheWeeksFirstDate() {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val monday = today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        main {
+            for (week in 2..3) AppCore.courses.saveWeekDates(codes[0], week,
+                (1..7).map { it to monday.plusWeeks((week - 2).toLong()).plusDays((it - 1).toLong()).toString() })
+            page.refresh()
+        }
+        await { field(page, "currentTeachingWeek") == 2 }
+        chooseWeek(3); awaitWeek(3)
+        val changes = mutableListOf<String>()
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changes += s.toString() }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        }
+        main { (field(page, "dateLine") as TextView).addTextChangedListener(watcher); (field(page, "fab") as View).performClick() }
+        try {
+            awaitWeek(2)
+            main {
+                val expected = "${today.year}/${today.monthValue}/${today.dayOfMonth}"
+                assertTrue("日期确实完成切换", changes.isNotEmpty())
+                assertTrue("切回本周的每次日期更新都直接使用当天：$changes", changes.all { it == expected })
+            }
+        } finally { main { (field(page, "dateLine") as TextView).removeTextChangedListener(watcher) } }
+    }
+
     private fun awaitSettled(index: Int) {
         await { field(page, "displayedSemester") == codes[index] && field(page, "switchOverlay") == null }
         main {
