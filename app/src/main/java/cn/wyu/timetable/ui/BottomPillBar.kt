@@ -65,6 +65,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     private var contentTarget: ViewGroup? = null
     private var lastMotionAt = 0L
     private var selectedIndex = 0
+    private var contentScrolling = false
     private var pressing = false
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downRawX = 0f
@@ -143,6 +144,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                 else LinearLayout.LayoutParams(tabWidth, LinearLayout.LayoutParams.MATCH_PARENT))
         }
         selectIndex(0, animate = false)
+        setScrolling(false)
     }
 
     /** 按玻璃、液滴、文字顺序添加覆盖层。 */
@@ -323,6 +325,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             setColor(ContextCompat.getColor(context, R.color.glass_indicator))
         }
         capsule.foreground = LensReflection(resources.displayMetrics.density)
+        setScrolling(contentScrolling)
     }
 
     /** 主题过渡时保持底栏和液滴位置不变。 */
@@ -363,6 +366,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
 
     /** 内容滚动时降低玻璃强度。 */
     fun setScrolling(scrolling: Boolean) {
+        contentScrolling = scrolling
         if (GlassMaterial.Budget.level(context) == 2) return
         runCatching { setBlurRadius(if (scrolling || GlassMaterial.Budget.level(context) == 1) 4f else 2.5f) }
     }
