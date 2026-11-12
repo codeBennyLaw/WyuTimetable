@@ -131,7 +131,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         bodyScene.addView(column, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
-        addView(refresh, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(14); marginEnd = dp(12) })
+        addView(refresh, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(14); rightMargin = dp(12) })
         refresh.bind(bodyScene)
     }
 
@@ -169,9 +169,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf(null, "") + (semesterOptions + effectiveSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
+        val options = listOf(null, "") + (semesterOptions + effectiveSemester() + timetableSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
-            when (it) { null -> "跟随课表 · ${semesterLabel(effectiveSemester())}"; "" -> "全部学期"; else -> semesterLabel(it) }
+            when (it) { null -> "跟随课表 · ${semesterLabel(timetableSemester())}"; "" -> "全部学期"; else -> semesterLabel(it) }
         }) { index ->
             positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
             selectedSemester = options[index]
@@ -182,9 +182,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
         SemesterDiscovery.synthesizeLabel(code) else code.ifBlank { "学期待定" }
 
-    private fun effectiveSemester(): String = selectedSemester ?: AppCore.prefs.selectedSemester.ifBlank {
+    private fun timetableSemester(): String = AppCore.prefs.selectedSemester.ifBlank {
         WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
     }
+    private fun effectiveSemester(): String = selectedSemester ?: timetableSemester()
 
     private fun render(restoreScroll: Boolean) {
         val semester = effectiveSemester()
@@ -211,7 +212,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
             MoreTab.EXAMS -> "${filtered.size} 场考试 · 待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}"
-            MoreTab.GRADES -> "${filtered.size} 门课程 · 已出成绩 ${filtered.count { it.grade?.let(GradePresentation::score) != null }} 门"
+            MoreTab.GRADES -> "${filtered.size} 门课程 · 已出成绩 ${filtered.count { it.grade?.let { grade -> !grade.pendingEvaluation && grade.score.isNotBlank() } == true }} 门"
             else -> "${filtered.size} 次体测"
         }
         adapter.notifyDataSetChanged()

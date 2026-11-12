@@ -64,7 +64,7 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         }, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
         addView(refresh, LayoutParams(Glass.dp(context, 60), Glass.dp(context, 60), Gravity.BOTTOM or Gravity.END).apply {
-            bottomMargin = Glass.dp(context, 14); marginEnd = Glass.dp(context, 12)
+            bottomMargin = Glass.dp(context, 14); rightMargin = Glass.dp(context, 12)
         })
         refresh.bind(bodyScene)
     }
