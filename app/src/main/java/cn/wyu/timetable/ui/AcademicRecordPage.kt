@@ -69,6 +69,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = label("全部学期 ▾", 14, R.color.accent).apply {
         gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48); isFocusable = true
+        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         setOnDialogClickListener { chooseSemester() }
     }
     private val sort = label(gradeSort.shortLabel, 13, R.color.accent).apply {
@@ -124,7 +125,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0)
             if (tab != MoreTab.FITNESS) addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(filter, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(FrameLayout(context).apply {
+                    addView(filter, LayoutParams(-2, -2))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
                 if (tab == MoreTab.GRADES) addView(sort, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
             }, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2))
@@ -172,12 +175,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf(null, "") + (semesterOptions + effectiveSemester() + timetableSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
+        val options = listOf("") + (semesterOptions + effectiveSemester() + timetableSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
-            when (it) { null -> "跟随课表 · ${semesterLabel(timetableSemester())}"; "" -> "全部学期"; else -> semesterLabel(it) }
+            if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
             positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
-            selectedSemester = options[index]
+            selectedSemester = options[index].takeUnless { it == timetableSemester() }
             render(true)
         }
     }
@@ -208,7 +211,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         sort.text = gradeSort.shortLabel
         sort.contentDescription = "成绩排序：${gradeSort.label}"
         filter.text = when (selectedSemester) {
-            null -> "跟随课表 · ${semesterLabel(semester)} ▾"
+            null -> "${semesterLabel(semester)} ▾"
             "" -> "全部学期 ▾"
             else -> "${semesterLabel(semester)} ▾"
         }
