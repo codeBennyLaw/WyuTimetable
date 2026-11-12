@@ -81,13 +81,14 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         if (loading) return
         loading = true
         val request = ++token
-        refresh.setBusy(true); status.text = "正在读取校历…"
+        refresh.setBusy(true)
         executor.execute {
             val current = AppCore.account.get()?.username
             if (!force && current != null && current == owner && calendarUrl != null) {
-                post { if (request == token) { loading = false; refresh.setBusy(false); status.text = "教务完整校历" } }
+                post { if (request == token) { loading = false; refresh.setBusy(false) } }
                 return@execute
             }
+            post { if (request == token) status.text = "正在读取校历…" }
             val result = runCatching {
                 check(current != null && AppCore.session.ensureSession(silent = true)) { "请先在设置中登录教务系统，点击前往" }
                 val url = AcademicReadClient(AppCore.engine).calendarUrl()

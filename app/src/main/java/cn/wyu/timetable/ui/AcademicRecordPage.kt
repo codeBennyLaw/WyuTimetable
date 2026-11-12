@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
@@ -79,6 +80,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val bodyScene = GlassSceneLayout(context)
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        visibility = GONE
+        doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
