@@ -27,11 +27,6 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
         return JSONObject(body).put("columns", JSONObject(columns)).toString()
     }
 
-    fun calendarUrl(): String {
-        val response = engine.request("POST", "$base/new/desktop/getMenu", referer = AcademicApiClient.PAGE_REFERER)
-        return AcademicContent.calendarUrl(response.checked())
-    }
-
     private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
     private fun cn.wyu.timetable.net.HttpResponse.checked(): String {
         if (status in 300..399 || body.contains("login-form") || body.contains("pwdEncryptSalt"))

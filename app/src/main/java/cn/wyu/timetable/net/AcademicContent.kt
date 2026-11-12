@@ -3,7 +3,6 @@ package cn.wyu.timetable.net
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import java.net.URI
 
 data class GradeRecord(val id: String, val semester: String, val name: String, val score: String,
     val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean)
@@ -84,29 +83,4 @@ internal object AcademicContent {
         }
     }
 
-    /** 从账号实际菜单发现校历地址，避免硬编码某个学期或猜测接口。 */
-    fun calendarUrl(body: String): String {
-        fun visit(value: Any?): String? {
-            when (value) {
-                is JSONArray -> for (i in 0 until value.length()) visit(value.opt(i))?.let { return it }
-                is JSONObject -> {
-                    val name = value.value("text", "name", "title", "mc", "cdmc", "menuName", "menuname")
-                    if (name.contains("校历")) {
-                        val keys = arrayOf("url", "href", "link", "menuUrl", "menuurl", "cdlj", "cdurl")
-                        val rawPath = value.value(*keys).ifBlank { value.optJSONObject("attributes")?.value(*keys).orEmpty() }
-                        val path = if (rawPath.startsWith("new/")) "/$rawPath" else rawPath
-                        val uri = runCatching { URI("https://jxgl.wyu.edu.cn/new/").resolve(path) }.getOrNull()
-                        if (path.isNotBlank() && uri?.scheme == "https" && uri.host == "jxgl.wyu.edu.cn" &&
-                            uri.rawUserInfo == null && uri.path.startsWith("/new/")) return uri.toString()
-                    }
-                    value.keys().forEach { key -> visit(value.opt(key))?.let { return it } }
-                }
-            }
-            return null
-        }
-        val root = org.json.JSONTokener(body).nextValue()
-        if (root is JSONObject && root.optString("code") in listOf("401", "-401"))
-            throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-        return visit(root) ?: throw IllegalArgumentException("当前教务菜单未提供校历，请刷新重试")
-    }
 }

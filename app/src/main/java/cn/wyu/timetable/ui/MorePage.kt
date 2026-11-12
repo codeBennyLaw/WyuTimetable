@@ -52,7 +52,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - Glass.dp(context, 40)
-        val desired = minOf(Glass.dp(context, 300), available.coerceAtLeast(0))
+        val desired = minOf(Glass.dp(context, MoreTab.entries.size * 60), available.coerceAtLeast(0))
         if (dock.layoutParams.width != desired) dock.layoutParams = (dock.layoutParams as LayoutParams).apply { width = desired }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
@@ -65,7 +65,6 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     private fun show(tab: MoreTab, animate: Boolean = true) {
         if (selected != tab) {
             if (selected == MoreTab.AGENDA) agenda.onHostHidden()
-            (entries[selected]?.view as? AcademicCalendarPage)?.pause()
             (entries[selected]?.view as? AcademicRecordPage)?.pause()
         }
         val previous = entries[selected]
@@ -74,16 +73,12 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         val entry = entries.getOrPut(tab) {
             val page: View = when (tab) {
                 MoreTab.AGENDA -> agenda
-                MoreTab.CALENDAR -> AcademicCalendarPage(context, executor) { onOpenSettings?.invoke() }
                 else -> AcademicRecordPage(context, tab, executor, { date -> openAgenda(date) },
                     { onDataChanged?.invoke() }, { onOpenSettings?.invoke() })
             }
             page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
             (page as? AcademicRecordPage)?.let {
                 restoredState?.let(it::restoreState); placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
-            }
-            (page as? AcademicCalendarPage)?.let {
-                placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
             }
             host.addView(page, LayoutParams(-1, -1))
             Entry(page, DialogOriginMotion(page, dock.originFor(tab), expandedCornerDp = 0))
@@ -110,7 +105,6 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         placement = value; agenda.alignWithDock(value)
         entries.values.forEach {
             (it.view as? AcademicRecordPage)?.alignWithDock(value)
-            (it.view as? AcademicCalendarPage)?.alignWithDock(value)
         }
     }
 
@@ -119,10 +113,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     private fun resumeSelected() {
         if (selected == MoreTab.AGENDA) agenda.onHostResume()
         (entries[selected]?.view as? AcademicRecordPage)?.resume()
-        (entries[selected]?.view as? AcademicCalendarPage)?.resume()
     }
     fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach {
-        (it.view as? AcademicCalendarPage)?.pause(); (it.view as? AcademicRecordPage)?.pause()
+        (it.view as? AcademicRecordPage)?.pause()
     } }
     fun onHostHidden() {
         onHostPause(); agenda.onHostHidden()
@@ -162,7 +155,6 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         entries.values.forEach {
             it.view.setBackgroundColor(palette.color(R.color.app_bg, fraction, from, to))
             (it.view as? AcademicRecordPage)?.retheme(fraction, from, to)
-            (it.view as? AcademicCalendarPage)?.retheme(fraction, from, to)
         }
     }
 

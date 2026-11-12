@@ -67,7 +67,7 @@ class MoreNavigationTest {
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
     }
 
-    @Test fun topDockFitsFiveAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
+    @Test fun topDockFitsFourAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
         main {
             val dock = descendants(more).filterIsInstance<MoreTabDock>().single()
             val bottom = field(activity, "pill") as BottomPillBar
@@ -115,7 +115,7 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun realTouchesSelectAllFiveTabsAndCancelledDraggingReturnsToTheSameEntry() {
+    @Test fun realTouchesSelectAllFourTabsAndCancelledDraggingReturnsToTheSameEntry() {
         lateinit var dock: MoreTabDock
         main { dock = descendants(more).filterIsInstance<MoreTabDock>().single() }
         for (tab in MoreTab.entries) {
@@ -124,7 +124,7 @@ class MoreNavigationTest {
         }
         touchDock(dock, 0, 0)
         await { selected() == MoreTab.AGENDA && settled(more.agenda) }
-        touchDock(dock, 0, 4, cancel = true)
+        touchDock(dock, 0, MoreTab.entries.lastIndex, cancel = true)
         await {
             val surface = field(dock, "surface") as BottomPillBar
             val bead = field(dock, "bead") as View
@@ -132,8 +132,8 @@ class MoreNavigationTest {
             selected() == MoreTab.AGENDA && kotlin.math.abs(bead.translationX - expected.left) < 1f &&
                 kotlin.math.abs(surface.scaleX - 1f) < .002f
         }
-        touchDock(dock, 0, 4)
-        await { selected() == MoreTab.CALENDAR && activePage()?.let(::settled) == true }
+        touchDock(dock, 0, MoreTab.entries.lastIndex)
+        await { selected() == MoreTab.FITNESS && activePage()?.let(::settled) == true }
     }
 
     private fun touchDock(dock: MoreTabDock, from: Int, to: Int, cancel: Boolean = false) {
@@ -141,8 +141,8 @@ class MoreNavigationTest {
         var x0 = 0f; var x1 = 0f; var y = 0f
         main {
             val pos = IntArray(2); dock.getLocationOnScreen(pos)
-            x0 = pos[0] + (from + .5f) * dock.width / 5f
-            x1 = pos[0] + (to + .5f) * dock.width / 5f
+            x0 = pos[0] + (from + .5f) * dock.width / MoreTab.entries.size
+            x1 = pos[0] + (to + .5f) * dock.width / MoreTab.entries.size
             y = pos[1] + dock.height / 2f
         }
         val down = SystemClock.uptimeMillis()
@@ -221,7 +221,7 @@ class MoreNavigationTest {
 
     @Test fun recreationOnSettingsRestoresTheHiddenMoreTabAndAgendaDateWhenOpenedLater() {
         seedReadCache()
-        val preview = LocalDate.of(2030, 4, 18)
+        val preview = LocalDate.of(2030, MoreTab.entries.lastIndex, 18)
         main { more.openAgenda(preview) }
         select(MoreTab.GRADES)
         val page = records(MoreTab.GRADES)
@@ -293,7 +293,7 @@ class MoreNavigationTest {
         screenshot("more400-grades-rich")
     }
 
-    @Test fun allFourReadTabsUseTheTodayStyleIconButtonOnTheBottomDockBaseline() {
+    @Test fun allThreeReadTabsUseTheTodayStyleIconButtonOnTheBottomDockBaseline() {
         main { assumeTrue(AppCore.account.get() == null) }
         val bottom = field(activity, "pill") as View
         for (tab in MoreTab.entries.drop(1)) {
@@ -515,34 +515,6 @@ class MoreNavigationTest {
             val label = descendants(chip).filterIsInstance<TextView>().single()
             val natural = kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + label.paddingLeft + label.paddingRight
             assertTrue("短学期名称不应撑成整条点击区域：${chip.width} / $natural", chip.width <= natural + dp(2))
-        }
-    }
-
-    @Test fun calendarPageFinishedDoesNotEraseAMainFrameLoadingError() {
-        main { assumeTrue(AppCore.account.get() == null) }
-        select(MoreTab.CALENDAR)
-        lateinit var page: AcademicCalendarPage
-        await { (activePage() as? AcademicCalendarPage)?.let { page = it; field(it, "loading") == false && settled(it) } == true }
-        main {
-            val url = "https://jxgl.wyu.edu.cn/new/xlxx/show.page"
-            val web = page.javaClass.getDeclaredMethod("createBrowser").apply { isAccessible = true }.invoke(page) as android.webkit.WebView
-            page.javaClass.getDeclaredField("browser").apply { isAccessible = true }.set(page, web)
-            page.javaClass.getDeclaredField("calendarUrl").apply { isAccessible = true }.set(page, url)
-            (field(page, "webHost") as ViewGroup).addView(web)
-            val client = web.webViewClient
-            val request = object : android.webkit.WebResourceRequest {
-                override fun getUrl() = android.net.Uri.parse(url)
-                override fun isForMainFrame() = true
-                override fun isRedirect() = false
-                override fun hasGesture() = false
-                override fun getMethod() = "GET"
-                override fun getRequestHeaders() = emptyMap<String, String>()
-            }
-            client.onPageStarted(web, url, null)
-            client.onReceivedHttpError(web, request, android.webkit.WebResourceResponse("text/html", "UTF-8", 503,
-                "Unavailable", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf())))
-            client.onPageFinished(web, url)
-            assertTrue("加载失败后不能显示为成功", (field(page, "status") as TextView).text.contains("无法访问"))
         }
     }
 

@@ -45,14 +45,4 @@ class AcademicContentTest {
         assertFalse(record.fields.any { it.second == "private" })
     }
 
-    @Test fun discoversCalendarOnlyInsideTrustedPortalMenu() {
-        assertEquals("https://jxgl.wyu.edu.cn/new/xlxx/show.page", AcademicContent.calendarUrl(
-            """[{"text":"教学日历 / 校历","attributes":{"url":"new/xlxx/show.page"}}]"""))
-        assertEquals("https://jxgl.wyu.edu.cn/new/xlxx/show.page", AcademicContent.calendarUrl(
-            """{"code":0,"data":[{"text":"信息查询","children":[{"text":"教学日历","url":""},
-                {"text":"校历","url":"/new/xlxx/show.page"}]}]}"""))
-        listOf("https://evil.test/a", "javascript:alert(1)", "https://jxgl.wyu.edu.cn@evil.test/new/xl").forEach {
-            assertTrue(runCatching { AcademicContent.calendarUrl("""[{"text":"校历","url":"$it"}]""") }.isFailure)
-        }
-    }
 }
