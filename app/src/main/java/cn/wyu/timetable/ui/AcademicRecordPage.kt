@@ -24,7 +24,7 @@ import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
 import cn.wyu.timetable.data.FitnessPresentation
-import cn.wyu.timetable.net.FitnessRecord
+import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
@@ -47,7 +47,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private data class Row(val title: String, val value: String, val details: String, val semester: String = "",
         val date: LocalDate? = null, val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessRecord? = null)
+        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null)
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -119,7 +119,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     bind(richCard(row), fraction, fromNight, toNight)
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
-                    bind(FitnessPresentation.of(requireNotNull(row.fitness)), fraction, fromNight, toNight)
+                    bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
                 }
             }
         }
@@ -376,8 +376,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     } else {
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
-        AcademicContent.fitness(body, names).map { record -> Row(record.title, "",
-            record.fields.joinToString("\n") { "${it.first}　${it.second}" }, fitness = record) }
+        AcademicContent.fitness(body, names).map { record -> Row(record.title, "", "", fitness = FitnessPresentation.of(record)) }
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
@@ -443,7 +442,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val row = visibleRows.getOrNull(list.firstVisiblePosition + i) ?: continue
             when (val view = list.getChildAt(i)) {
                 is AcademicCardView -> view.bind(richCard(row), t, from, to)
-                is FitnessCardView -> view.bind(FitnessPresentation.of(requireNotNull(row.fitness)), t, from, to)
+                is FitnessCardView -> view.bind(requireNotNull(row.fitness), t, from, to)
                 is TextView -> row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
             }
         }
