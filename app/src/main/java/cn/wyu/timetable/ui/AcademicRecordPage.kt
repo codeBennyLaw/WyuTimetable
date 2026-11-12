@@ -63,6 +63,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val examTick = Runnable { if (hostActive && isShown) render(false) }
     private var token = 0
     private var loading = false
+    private var reloadAfterLoad = false
     private var loaded = false
     private var owner: String? = null
     private var updated = 0L
@@ -169,10 +170,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
     fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish() }
     fun invalidateData() {
-        if (tab == MoreTab.EXAMS) {
+        if (tab == MoreTab.EXAMS || tab == MoreTab.GRADES) {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
             if (hostActive && isShown) render(false)
-            load(false)
+            if (loading) reloadAfterLoad = true else load(false)
         }
     }
     fun alignWithDock(placement: DockPlacement) {
@@ -294,6 +295,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 if (request != token || !isAttachedToWindow) return@post
                 if (AppCore.account.get()?.username != accountOwner) {
                     loading = false; load(false); return@post
+                }
+                // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
+                if (reloadAfterLoad) {
+                    reloadAfterLoad = false; loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
                 val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time &&
