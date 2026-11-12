@@ -13,7 +13,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */
 internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int = 14,
-    action: () -> Unit) : FrameLayout(context) {
+    private val fixedWidthDp: Int? = null, action: () -> Unit) : FrameLayout(context) {
     private val material = Glass.surface(context, 18)
     private val palette = ThemePalette(context)
     private val label = TextView(context).apply {
@@ -23,14 +23,43 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         setPadding(Glass.dp(context, 10), 0, Glass.dp(context, 10), 0)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
+    private var targetText: CharSequence = ""
+    private var textAnimator: android.animation.ValueAnimator? = null
     var text: CharSequence
-        get() = label.text
+        get() = targetText
         set(value) {
-            if (TextUtils.equals(label.text, value)) return
-            label.text = value
-            // 文字层最后按精确宽度绘制，文本变化时需主动重测外层胶囊。
-            label.requestLayout(); requestLayout()
+            if (TextUtils.equals(targetText, value)) return
+            targetText = value
+            val start = label.alpha
+            val previous = textAnimator; textAnimator = null; previous?.cancel()
+            if (!isLaidOut || !isShown || label.text.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                finishText(); return
+            }
+            var swapped = false
+            textAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                addUpdateListener {
+                    val t = it.animatedValue as Float
+                    if (t < .4f) label.alpha = start * (1f - t / .4f)
+                    else {
+                        if (!swapped) { updateLabel(); swapped = true }
+                        label.alpha = (t - .4f) / .6f
+                    }
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (textAnimator === animation) { textAnimator = null; updateLabel(); label.alpha = 1f }
+                    }
+                })
+                start()
+            }
         }
+
+    private fun updateLabel() { label.text = targetText; label.requestLayout(); requestLayout() }
+    private fun finishText() {
+        val previous = textAnimator; textAnimator = null; previous?.cancel()
+        updateLabel(); label.alpha = 1f
+    }
 
     init {
         addView(material, LayoutParams(-1, -1))
@@ -58,12 +87,14 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // 由文字确定紧凑尺寸；装饰玻璃不能把短标签撑成上一轮的宽度。
         label.measure(widthMeasureSpec, heightMeasureSpec)
-        setMeasuredDimension(resolveSize(label.measuredWidth, widthMeasureSpec),
+        setMeasuredDimension(resolveSize(fixedWidthDp?.let { Glass.dp(context, it) } ?: label.measuredWidth, widthMeasureSpec),
             resolveSize(label.measuredHeight, heightMeasureSpec))
         val exactWidth = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val exactHeight = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
         material.measure(exactWidth, exactHeight); label.measure(exactWidth, exactHeight)
     }
+
+    override fun onDetachedFromWindow() { finishText(); super.onDetachedFromWindow() }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         label.setTextColor(palette.color(R.color.accent, t, from, to))

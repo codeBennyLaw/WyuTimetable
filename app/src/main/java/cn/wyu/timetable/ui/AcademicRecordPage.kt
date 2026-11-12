@@ -70,8 +70,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
-    private val filter = AcademicFilterChip(context, materialScene) { chooseSemester() }.apply { text = "全部学期 ▾" }
-    private val sort = AcademicFilterChip(context, materialScene, 13) { chooseSort() }.apply {
+    private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216) { chooseSemester() }.apply { text = "全部学期 ▾" }
+    private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
         text = gradeSort.shortLabel
         contentDescription = "成绩排序"
     }
@@ -97,6 +97,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
     private val initialReveal = InitialContentReveal(list)
+    private val contentTransition = ReadingContentTransition(list)
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
@@ -161,7 +162,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
-    fun pause() { hostActive = false; timer.removeCallbacks(examTick) }
+    fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish() }
     fun invalidateData() {
         if (tab == MoreTab.EXAMS) {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
@@ -187,8 +188,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
         filterDialog = GlassDialog.showList(context as Activity, "成绩排序", GradeSort.entries.map { it.label }) { index ->
-            gradeSort = GradeSort.entries[index]
-            render(false); list.setSelection(0)
+            val choice = GradeSort.entries[index]
+            if (choice != gradeSort) changeReading {
+                gradeSort = choice; render(false); list.setSelection(0)
+            }
         }
     }
 
@@ -198,10 +201,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
-            positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
-            selectedSemester = options[index].takeUnless { it == timetableSemester() }
-            render(true)
+            val choice = options[index].takeUnless { it == timetableSemester() }
+            if (choice != selectedSemester) changeReading {
+                positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
+                selectedSemester = choice; render(true)
+            }
         }
+    }
+
+    private fun changeReading(action: () -> Unit) {
+        if (loaded) contentTransition.change(action) else action()
     }
 
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
