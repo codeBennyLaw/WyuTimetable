@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.MotionEvent
 import android.widget.ListView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.SemesterDiscovery
 import org.json.JSONArray
@@ -42,6 +44,7 @@ class MoreNavigationTest {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
             }
+            saved["themeMode"] = AppCore.prefs.getString("themeMode")
         }
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
@@ -72,7 +75,80 @@ class MoreNavigationTest {
             assertTrue((field(dock, "bead") as View).height < bottom.capsule.height)
             labels.forEach { assertTrue(it.width in dp(44)..dp(60) && it.height >= dp(48)); assertTrue(it.isFocusable) }
             assertTrue(dock.left >= 0 && dock.right <= more.width)
+            MoreTab.entries.forEachIndexed { index, tab ->
+                val bounds = dock.originFor(tab)!!.boundsIn(dock)!!
+                assertEquals("入口跟随实际标签中心", labels[index].x + labels[index].width / 2f, bounds.centerX(), 1f)
+            }
         }
+    }
+
+    @Test fun bothDockSizesShareTheMaterialReflectionAndThemeParameters() {
+        lateinit var top: BottomPillBar
+        lateinit var bottom: BottomPillBar
+        main {
+            top = field(descendants(more).filterIsInstance<MoreTabDock>().single(), "surface") as BottomPillBar
+            bottom = field(activity, "pill") as BottomPillBar
+            assertEquals(bottom.javaClass, top.javaClass)
+            assertEquals(bottom.capsule.foreground.javaClass, top.capsule.foreground.javaClass)
+            assertTrue("底座需要有与主导航相同的浮起阴影", top.elevation > 0f)
+        }
+        for (night in listOf(true, false)) {
+            main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night) }
+            await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
+            main {
+                fun optics(view: Any, key: String): Float = com.qmdeve.liquidglass.widget.LiquidGlassView::class.java
+                    .getDeclaredField(key).apply { isAccessible = true }.getFloat(view)
+                for (key in listOf("tintAlpha", "tintColorRed", "tintColorGreen", "tintColorBlue", "dispersion", "blurRadius"))
+                    assertEquals("底座材质 $key", optics(bottom, key), optics(top, key), .0001f)
+                for (key in listOf("tintAlpha", "surfaceAlpha", "blurRadius", "dispersion", "refractionHeight", "refractionOffset"))
+                    assertEquals("液滴光学 $key", optics(bottom.capsule, key), optics(top.capsule, key), .0001f)
+                val source = field(more, "source") as View
+                assertEquals("采样包含顶部背景", 0, source.top)
+                assertEquals(more.height, source.height)
+                val color = (source.background as android.graphics.drawable.ColorDrawable).color
+                assertEquals(activity.getColor(R.color.app_bg), color)
+            }
+            screenshot(if (night) "more400-dock-dark" else "more400-dock-light")
+        }
+    }
+
+    @Test fun realTouchesSelectAllFiveTabsAndCancelledDraggingReturnsToTheSameEntry() {
+        lateinit var dock: MoreTabDock
+        main { dock = descendants(more).filterIsInstance<MoreTabDock>().single() }
+        for (tab in MoreTab.entries) {
+            touchDock(dock, tab.ordinal, tab.ordinal)
+            await { selected() == tab && activePage()?.let(::settled) == true }
+        }
+        touchDock(dock, 0, 0)
+        await { selected() == MoreTab.AGENDA && settled(more.agenda) }
+        touchDock(dock, 0, 4, cancel = true)
+        await {
+            val surface = field(dock, "surface") as BottomPillBar
+            val bead = field(dock, "bead") as View
+            val expected = dock.originFor(MoreTab.AGENDA)!!.boundsIn(dock)!!
+            selected() == MoreTab.AGENDA && kotlin.math.abs(bead.translationX - expected.left) < 1f &&
+                kotlin.math.abs(surface.scaleX - 1f) < .002f
+        }
+        touchDock(dock, 0, 4)
+        await { selected() == MoreTab.CALENDAR && activePage()?.let(::settled) == true }
+    }
+
+    private fun touchDock(dock: MoreTabDock, from: Int, to: Int, cancel: Boolean = false) {
+        var x0 = 0f; var x1 = 0f; var y = 0f
+        main {
+            val pos = IntArray(2); dock.getLocationOnScreen(pos)
+            x0 = pos[0] + (from + .5f) * dock.width / 5f
+            x1 = pos[0] + (to + .5f) * dock.width / 5f
+            y = pos[1] + dock.height / 2f
+        }
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, x0)
+        if (from != to) for (step in 1..8) { SystemClock.sleep(16); send(MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * step / 8f) }
+        send(if (cancel) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP, x1)
     }
 
     @Test fun repeatedSwitchesCachePagesAndPauseTheHiddenAgendaTimer() {
