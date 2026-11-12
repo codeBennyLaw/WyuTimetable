@@ -74,6 +74,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
+    private val refreshedAt = label("", 12, R.color.on_surface_muted).apply {
+        setPadding(0, dp(6), 0, dp(6))
+    }
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
         text = gradeSort.shortLabel
@@ -129,18 +132,33 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     init {
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val heading = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(16), dp(14), 0)
+        val semesterSlot = filterSlot(filter)
+        val heading = object : LinearLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (tab != MoreTab.FITNESS) {
+                    val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                    val target = minOf(dp(232), (available * .64f).toInt())
+                    semesterSlot.layoutParams = semesterSlot.layoutParams.apply { width = target }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(12), dp(12), 0)
             addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; addView(title); addView(summary)
+                orientation = LinearLayout.VERTICAL
+                if (tab == MoreTab.FITNESS) addView(title)
+                summary.textSize = if (tab == MoreTab.FITNESS) 12f else 13f
+                summary.includeFontPadding = false
+                addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (tab != MoreTab.FITNESS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-            if (tab != MoreTab.FITNESS) addView(LinearLayout(context).apply {
+            addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(filterSlot(filter), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(refreshedAt, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
                 if (tab == MoreTab.GRADES) addView(filterSlot(sort), LinearLayout.LayoutParams(-2, -2))
             }, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
@@ -164,7 +182,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         // 紧凑按钮的物理反馈在自己的槽位内完成，不向正文或标题借用空间。
         setPadding(dp(8), dp(6), dp(8), dp(6))
         clipChildren = false; clipToPadding = false
-        addView(chip, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
+        addView(chip, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END))
     }
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
@@ -251,8 +269,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
-            MoreTab.EXAMS -> "${filtered.size} 场考试 · 待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}"
-            MoreTab.GRADES -> "${filtered.size} 门课程 · 已出成绩 ${filtered.count { it.grade?.let { grade -> !grade.pendingEvaluation && grade.score.isNotBlank() } == true }} 门"
+            MoreTab.EXAMS -> statistics("共 ${filtered.size} 场", "待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}")
+            MoreTab.GRADES -> statistics("共 ${filtered.size} 门", "已出成绩 ${filtered.count { it.grade?.let { grade -> !grade.pendingEvaluation && grade.score.isNotBlank() } == true }} 门")
             else -> "${filtered.size} 次体测"
         }
         adapter.notifyDataSetChanged()
@@ -263,13 +281,20 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun renderStatus() {
+        refreshedAt.text = timestamp()
+        refreshedAt.visibility = if (refreshedAt.text.isBlank()) INVISIBLE else VISIBLE
         if (loading) return
         status.text = readError ?: when {
             !loaded -> ""
-            visibleRows.isEmpty() -> listOf("当前范围暂无${tab.label}记录", timestamp()).filter { it.isNotBlank() }.joinToString(" · ")
-            else -> timestamp()
+            visibleRows.isEmpty() -> "当前范围暂无${tab.label}记录"
+            else -> ""
         }
         status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
+    }
+
+    private fun statistics(total: String, detail: String): CharSequence = android.text.SpannableString("$total\n$detail").apply {
+        setSpan(android.text.style.RelativeSizeSpan(1.45f), 0, total.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, total.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     private fun timestamp(): String = RefreshTime.text(if (tab == MoreTab.EXAMS) {
@@ -450,7 +475,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
-        listOf(title, summary, status).forEach {
+        listOf(title, summary, status, refreshedAt).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
