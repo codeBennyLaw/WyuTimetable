@@ -377,9 +377,9 @@ class MoreNavigationTest {
         val bounds = android.graphics.Rect()
         main { chip.getGlobalVisibleRect(bounds) }
         val pressAt = SystemClock.uptimeMillis()
-        fun pointer(action: Int) {
+        fun pointer(action: Int, dy: Float = 0f) {
             val event = MotionEvent.obtain(pressAt, SystemClock.uptimeMillis(), action,
-                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                bounds.exactCenterX(), bounds.exactCenterY() + dy, 0)
             instrumentation.sendPointerSync(event); event.recycle()
         }
         pointer(MotionEvent.ACTION_DOWN)
@@ -399,11 +399,80 @@ class MoreNavigationTest {
                         kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) > 5
                 })
             } finally { pressed.recycle() }
+            for (dy in listOf(-dp(120).toFloat(), dp(120).toFloat())) {
+                pointer(MotionEvent.ACTION_MOVE, dy)
+                main {
+                    val slot = chip.parent as ViewGroup
+                    val actual = android.graphics.RectF(0f, 0f, chip.width.toFloat(), chip.height.toFloat())
+                    chip.matrix.mapRect(actual); actual.offset(chip.left.toFloat(), chip.top.toFloat())
+                    assertTrue("上拉或下拉时按钮不能越过专属槽位遮挡其他内容：$actual",
+                        actual.left >= 0f && actual.top >= 0f && actual.right <= slot.width && actual.bottom <= slot.height)
+                }
+            }
         } finally { idle.recycle(); pointer(MotionEvent.ACTION_CANCEL) }
         await { kotlin.math.abs(chip.scaleY - 1f) < .002f }
         main { chip.performClick() }
         await { dialogs().isNotEmpty() }
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
+    }
+
+    @Test fun scrollingExamGradeAndFitnessListsCannotPaintOverTheirHeaders() {
+        seedReadCache()
+        val manualIds = mutableListOf<Long>()
+        main {
+            val fitness = JSONArray()
+            for (i in 0 until 20) fitness.put(JSONObject().put("xnmc", "体测样例 $i").put("zcj", 88).put("fhl", 4200).put("bmi", 20.3))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS",
+                JSONObject().put("total", fitness.length()).put("rows", fitness).put("columns", JSONObject()).toString())
+            for (i in 0 until 12) manualIds += AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(
+                title = "边界检查考试 $i", date = LocalDate.of(2026, 11, 13).plusDays(i.toLong()).toString(),
+                startTime = "09:00", endTime = "11:00", tags = listOf("考试")))
+        }
+        try {
+            for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES, MoreTab.FITNESS)) {
+                select(tab)
+                val page = records(tab)
+                await { settled(page) && list(page).adapter.count >= 10 && field(page, "loading") == false }
+                main { list(page).setSelection(0) }
+                await { list(page).firstVisiblePosition == 0 && list(page).alpha == 1f }
+                instrumentation.waitForIdleSync()
+                val header = android.graphics.Rect()
+                main {
+                    val top = IntArray(2); page.getLocationOnScreen(top)
+                    val listTop = IntArray(2); (field(page, "listViewport") as View).getLocationOnScreen(listTop)
+                    header.set(top[0] + dp(4), top[1], top[0] + page.width - dp(4), listTop[1] - 1)
+                }
+                val baseline = instrumentation.uiAutomation.takeScreenshot()!!
+                fun assertHeaderUnchanged(phase: String) {
+                    val current = instrumentation.uiAutomation.takeScreenshot()!!
+                    try {
+                        java.io.File(activity.getExternalFilesDir(null), "more400-$tab-$phase.png").outputStream().use {
+                            current.compress(Bitmap.CompressFormat.PNG, 100, it)
+                        }
+                        var changed = 0
+                        for (y in header.top until header.bottom step 3) for (x in header.left until header.right step 3) {
+                            val a = baseline.getPixel(x, y); val b = current.getPixel(x, y)
+                            val delta = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
+                                kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
+                                kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
+                            if (delta > 8) changed++
+                        }
+                        assertTrue("$tab $phase 时列表不能盖住标题、统计或筛选文字，变化像素=$changed", changed <= 4)
+                    } finally { current.recycle() }
+                }
+                try {
+                    main { list(page).smoothScrollBy(dp(650), 400) }
+                    SystemClock.sleep(120)
+                    assertHeaderUnchanged("scrolling")
+                    await { list(page).firstVisiblePosition > 0 }
+                    SystemClock.sleep(450)
+                    assertHeaderUnchanged("scrolled")
+                    select(MoreTab.AGENDA); await { settled(more.agenda) }
+                    select(tab); await { settled(page) }
+                    assertHeaderUnchanged("returned")
+                } finally { baseline.recycle() }
+            }
+        } finally { main { manualIds.forEach(AppCore.agendaTasks::delete) } }
     }
 
     private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = list(page).let { list ->
