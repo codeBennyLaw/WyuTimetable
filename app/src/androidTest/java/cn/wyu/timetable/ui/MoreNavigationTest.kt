@@ -349,11 +349,37 @@ class MoreNavigationTest {
         }
     }
 
+    @Test fun semesterChipLeavesItsSurroundingBlankSpaceNonClickableAndShowsOnlySemesterNames() {
+        seedReadCache(); select(MoreTab.GRADES)
+        val page = records(MoreTab.GRADES)
+        await { list(page).adapter.count == 61 && settled(page) && activity.hasWindowFocus() }
+        lateinit var chip: View
+        var blankX = 0f; var blankY = 0f
+        main {
+            chip = descendants(page).single { it.contentDescription?.startsWith("成绩学期筛选") == true }
+            val holder = chip.parent as ViewGroup
+            assertTrue("学期入口不再扩展到右侧空白", holder.width - chip.width >= dp(8))
+            assertEquals("筛选胶囊保持紧凑高度", dp(36), chip.height)
+            assertFalse(texts(page).any { "跟随" in it })
+            val pos = IntArray(2); holder.getLocationOnScreen(pos)
+            blankX = pos[0] + holder.width - dp(4).toFloat(); blankY = pos[1] + holder.height / 2f
+        }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, blankX, blankY, 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        instrumentation.waitForIdleSync()
+        main { assertTrue("空白处不会打开学期选择", dialogs().isEmpty()); chip.performClick() }
+        await { dialogs().isNotEmpty() }
+        main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
+    }
+
     private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = list(page).let { list ->
         (0 until list.adapter.count).mapNotNull { field(list.adapter.getItem(it), "grade") as? cn.wyu.timetable.net.GradeRecord }
     }
     private fun chooseSort(page: View, label: String) {
-        main { descendants(page).filterIsInstance<TextView>().single { it.contentDescription?.startsWith("成绩排序") == true }.performClick() }
+        main { descendants(page).single { it.contentDescription?.startsWith("成绩排序") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
@@ -377,10 +403,10 @@ class MoreNavigationTest {
     }
 
     private fun chooseGradeSemester(page: View, code: String?) {
-        main { descendants(page).filterIsInstance<TextView>().single { it.contentDescription?.startsWith("成绩学期筛选") == true }.performClick() }
+        main { descendants(page).single { it.contentDescription?.startsWith("成绩学期筛选") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main {
-            val text = when (code) { null -> "跟随课表 · ${SemesterDiscovery.synthesizeLabel(AppCore.prefs.selectedSemester)}"; "" -> "全部学期"; else -> SemesterDiscovery.synthesizeLabel(code) }
+            val text = when (code) { null -> SemesterDiscovery.synthesizeLabel(AppCore.prefs.selectedSemester); "" -> "全部学期"; else -> SemesterDiscovery.synthesizeLabel(code) }
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == text }.performClick()
         }
         await { dialogs().isEmpty() }

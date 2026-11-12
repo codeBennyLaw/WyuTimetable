@@ -156,7 +156,7 @@ class SemesterExamsTest {
     private fun examPage(): AcademicRecordPage { lateinit var value: AcademicRecordPage; await { descendants(more).filterIsInstance<AcademicRecordPage>()
         .firstOrNull { it.tab == MoreTab.EXAMS }?.let { value = it; true } == true }; return value }
     private fun chooseSemester(page: View, code: String) {
-        main { descendants(page).filterIsInstance<TextView>().single { it.contentDescription?.startsWith("考试学期筛选") == true }.performClick() }
+        main { descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main { val label = if (code.isEmpty()) "全部学期" else SemesterDiscovery.synthesizeLabel(code)
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
