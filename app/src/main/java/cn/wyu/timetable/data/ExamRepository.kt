@@ -29,8 +29,9 @@ data class Exam(
         }
     }.getOrDefault(false)
     val intrinsicTag: String? get() = when {
+        kind.contains("已缓考") -> "已缓考"
         kind.contains("补考") -> "补考"
-        kind.contains("缓考") -> "缓考"
+        deferred -> "缓考"
         else -> null
     }
     fun description(): String = "${if (deferred) "缓考" else "考试"} · $name · $date $startTime-$endTime" +
@@ -77,7 +78,7 @@ class ExamRepository(private val db: TimetableDb) {
 
 /** 根据跨学期考试和对应学期课表，区分已缓考、缓考和补考。 */
 object ExamClassification {
-    private fun normalizeName(value: String): String = value
+    internal fun normalizeName(value: String): String = value
         .replace(Regex("[（(][^）)]*[）)]"), "")
         .replace(Regex("\\s+"), "")
         .replace(Regex("[^\\p{L}\\p{N}]"), "")

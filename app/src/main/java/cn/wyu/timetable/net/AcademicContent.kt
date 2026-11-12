@@ -5,7 +5,7 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 
 data class GradeRecord(val id: String, val semester: String, val name: String, val score: String,
-    val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean)
+    val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "")
 
 data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>)
 
@@ -39,7 +39,10 @@ internal object AcademicContent {
             require(name.isNotBlank()) { "成绩缺少课程名称" }
             GradeRecord(row.value("cjdm", "kcrwdm", "kcdm"), row.value("xnxqdm"), name,
                 row.value("zcj", "zcjmc"), row.value("xf"), row.value("cjjd"), row.value("kcflmc", "kcdlmc"),
-                row.value("wpj") == "1")
+                row.value("wpj") == "1", listOf("已缓考", "缓考", "补考").firstOrNull { tag ->
+                    listOf("ksxzmc", "ksfsmc", "cjxzmc", "cjlxmc", "cjztmc", "ksztmc", "zcj", "bz")
+                        .any { row.value(it).contains(tag) }
+                }.orEmpty())
         }
     }
 

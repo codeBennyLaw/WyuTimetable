@@ -13,7 +13,7 @@ import java.time.LocalDate
 
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
     val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
-    val muted: Boolean = false, val agendaDate: LocalDate? = null)
+    val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList())
 
 /** 固定复用状态、主信息及四个明细槽位，滚动时不重建卡片内部视图。 */
 internal class AcademicCardView(context: Context, private val source: ViewGroup,
@@ -22,6 +22,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
     private val badgeFill = GradientDrawable().apply { cornerRadius = dp(9).toFloat() }
     private val badge = label(12).apply { setPadding(dp(8), dp(4), dp(8), dp(4)); background = badgeFill }
+    private val badges = TagFlowLayout(context).apply { addView(badge) }
+    private val stateTags = mutableListOf<TextView>()
     private val title = label(17).apply { setTypeface(typeface, Typeface.BOLD) }
     private val hero = label(24).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(118) }
     private val heroCaption = label(11).apply { gravity = Gravity.END }
@@ -48,7 +50,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         addView(LinearLayout(context).apply {
             gravity = Gravity.TOP
             addView(LinearLayout(context).apply {
-                orientation = VERTICAL; addView(badge, LayoutParams(-2, -2))
+                orientation = VERTICAL; addView(badges, LayoutParams(-1, -2))
                 addView(title, LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }, LayoutParams(0, -2, 1f))
             addView(LinearLayout(context).apply {
@@ -70,6 +72,18 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         title.setTextColor(if (content.muted) muted else text)
         badge.setTextColor(accent); hero.setTextColor(accent)
         badgeFill.setColor((accent and 0x00ffffff) or 0x18000000)
+        while (stateTags.size < content.tags.size) {
+            stateTags += AgendaBadge.create(context, "", accent).also { badges.addView(it) }
+        }
+        stateTags.forEachIndexed { index, tag ->
+            val value = content.tags.getOrNull(index)
+            tag.visibility = if (value == null) GONE else VISIBLE
+            if (value != null) {
+                val color = palette.color(AgendaBadge.resource(value) ?: R.color.accent, t, from, to)
+                tag.text = value; tag.contentDescription = value; tag.setTextColor(color)
+                tag.background = AgendaBadge.surface(context, color)
+            }
+        }
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
         val surface = palette.color(R.color.surface, t, from, to)
         fill.setColor(if (content.muted) ThemePalette.blend(surface, palette.color(R.color.app_bg, t, from, to), .25f) else surface)
@@ -98,7 +112,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             button.contentDescription = "查看日程：${content.title}，$agendaDate"
             button.retheme(t, from, to)
         } else agendaSlot?.visibility = GONE
-        contentDescription = listOf(content.badge, content.title, content.hero, content.heroCaption,
+        contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
     }
 

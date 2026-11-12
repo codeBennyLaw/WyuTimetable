@@ -365,7 +365,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         it.date, it.startTime, it.endTime, it.location)
                 }
                 val all = exams + manual
-                val classifications = ExamClassification.tags(exams)
+                val classifications = classifyExams(exams)
                 val mapped = all.map { exam ->
                     Row(exam.name, "", "", exam.semester, runCatching { LocalDate.parse(exam.date) }.getOrNull(),
                         exam = exam, examTag = classifications[exam.id] ?: exam.intrinsicTag.orEmpty())
@@ -407,12 +407,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    private fun decode(body: String): List<Row> = if (tab == MoreTab.GRADES) AcademicContent.grades(body).map { grade ->
+    private fun classifyExams(exams: List<Exam>): Map<String, String> = ExamClassification.tags(exams,
+        AppCore.courses.displayedDatedCourses(includeConflicts = true).groupBy { it.semester }
+            .mapValues { (_, courses) -> courses.map { it.name }.toSet() })
+
+    private fun decode(body: String): List<Row> = if (tab == MoreTab.GRADES) {
+        val exams = AppCore.exams.all()
+        val classifications = classifyExams(exams)
+        val tagsByCourse = exams.groupBy { it.semester to ExamClassification.normalizeName(it.name) }.mapValues { (_, sameCourse) ->
+            sameCourse.mapNotNull { classifications[it.id] ?: it.intrinsicTag }.distinct().singleOrNull().orEmpty()
+        }
+        AcademicContent.grades(body).map { grade ->
         Row(grade.name, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
             listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
                 listOfNotNull(grade.credits.takeIf { it.isNotBlank() }?.let { "$it 学分" },
                     grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ").takeIf { it.isNotBlank() })
-                .joinToString("\n"), grade.semester, grade = grade)
+                .joinToString("\n"), grade.semester, grade = grade,
+            examTag = grade.examTag.ifBlank { tagsByCourse[grade.semester to ExamClassification.normalizeName(grade.name)].orEmpty() })
+        }
     } else {
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
@@ -425,9 +437,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         else -> R.color.on_surface_muted
     }
 
-    private fun richCard(row: Row): AcademicCardContent = if (row.grade != null) gradeCard(row.grade) else examCard(row)
+    private fun richCard(row: Row): AcademicCardContent = if (row.grade != null) gradeCard(row) else examCard(row)
 
-    private fun gradeCard(grade: GradeRecord): AcademicCardContent {
+    private fun gradeCard(row: Row): AcademicCardContent {
+        val grade = requireNotNull(row.grade)
         val score = GradePresentation.score(grade)
         val pending = grade.pendingEvaluation || grade.score.isBlank()
         val color = when { pending -> R.color.on_surface_muted; score != null && score < 60 -> R.color.countdown_next
@@ -437,7 +450,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return AcademicCardContent(grade.name, status, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
             "总评成绩", color, listOf("学分" to grade.credits.ifBlank { "—" },
                 "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
-            listOf(semesterLabel(grade.semester), grade.category).filter { it.isNotBlank() }.distinct().joinToString(" · "))
+            listOf(semesterLabel(grade.semester), grade.category).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+            tags = listOf(row.examTag).filter { it.isNotBlank() })
     }
 
     private fun examCard(row: Row): AcademicCardContent {
@@ -455,8 +469,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (state.phase == ExamPresentation.Phase.UPCOMING) "距离考试" else "考试状态", phaseColor(state.phase),
             listOf("日期" to date, "时间" to "${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
                 "考场" to exam.location.ifBlank { "地点待定" }, "座位" to exam.seat.ifBlank { "未分配" }),
-            listOf(semesterLabel(exam.semester), kind, row.examTag).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-            muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date)
+            listOf(semesterLabel(exam.semester), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
+                .filter { it.isNotBlank() }.distinct().joinToString(" · "),
+            muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
+            tags = listOf(row.examTag).filter { it.isNotBlank() })
     }
 
     private fun scheduleExamTick() {
