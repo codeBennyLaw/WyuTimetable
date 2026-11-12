@@ -870,6 +870,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val dates = snapshot.currentDates
             post {
                 if (semester != selectedSemester || viewedWeek != fromWeek) return@post
+                currentTeachingWeek = snapshot.currentWeek
                 val delta = target - fromWeek
                 pager.animateJump(delta) {
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
@@ -903,7 +904,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val isCurrentWeek = viewedWeek == currentTeachingWeek
             weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
             else "第 $viewedWeek 周 （非本周）"
-            val shown = headerDates[1][1]?.let { WeekMath.parseDate(it) }
+            val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
             setFabVisible(currentTeachingWeek != null && !isCurrentWeek)
             applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
