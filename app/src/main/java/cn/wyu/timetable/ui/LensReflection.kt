@@ -14,7 +14,8 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
 /** 只绘制边缘反光，中间保持采样内容。 */
-class LensReflection(private val density: Float, nightFraction: Float = 1f) : Drawable() {
+class LensReflection(private val density: Float, nightFraction: Float = 1f,
+    private val cornerRadiusDp: Float? = null) : Drawable() {
     private val rect = RectF()
     private val contourRect = RectF()
     private val innerRimRect = RectF()
@@ -72,22 +73,26 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
 
     override fun draw(canvas: Canvas) {
         if (rect.isEmpty) return
-        val radius = rect.height() / 2f
+        val radius = radius(rect)
         // 小液滴用外侧银灰轮廓托住内侧白光；大按钮继续使用柔白细边。
         val daylight = (1f - night) * drawableAlpha / 255f
         halo.color = if (compactRim) Color.argb(((48f + strain * 90f) * daylight).toInt(), 105, 130, 149)
             else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
         contour.color = Color.argb((((if (compactRim) 245f else 184f) + strain * 160f) * daylight)
             .toInt().coerceAtMost(255), 255, 255, 255)
-        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
-        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
+        canvas.drawRoundRect(contourRect, radius(contourRect), radius(contourRect), halo)
+        canvas.drawRoundRect(contourRect, radius(contourRect), radius(contourRect), contour)
         if (compactRim && !innerRimRect.isEmpty) {
             innerRim.color = Color.argb((220f * daylight).toInt(), 255, 255, 255)
-            canvas.drawRoundRect(innerRimRect, innerRimRect.height() / 2f, innerRimRect.height() / 2f, innerRim)
+            canvas.drawRoundRect(innerRimRect, radius(innerRimRect), radius(innerRimRect), innerRim)
         }
         canvas.drawRoundRect(rect, radius, radius, light)
         canvas.drawRoundRect(rect, radius, radius, reflected)
     }
+
+    private fun radius(bounds: RectF): Float = cornerRadiusDp?.let {
+        minOf(it * density, bounds.width() / 2f, bounds.height() / 2f)
+    } ?: (bounds.height() / 2f)
 
     /** 曲面变形时反光随之偏移；只移动反光，不改玻璃采样位置。 */
     fun setInteraction(x: Float, y: Float, deformation: Float) {

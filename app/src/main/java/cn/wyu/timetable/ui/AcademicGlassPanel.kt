@@ -11,11 +11,13 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 internal open class AcademicGlassPanel(context: Context, source: ViewGroup, cornerDp: Int = 20) : FrameLayout(context) {
     protected val material = Glass.surface(context, cornerDp)
     private val palette = ThemePalette(context)
+    private val reflection = LensReflection(context.resources.displayMetrics.density,
+        GlassMaterial.controlNightFraction(context), cornerDp.toFloat())
     private val rim = GradientDrawable().apply { cornerRadius = Glass.dp(context, cornerDp).toFloat() }
 
     init {
         addView(material, LayoutParams(-1, -1))
-        material.foreground = Glass.edge(context, cornerDp)
+        material.foreground = reflection
         (material as? LiquidGlassView)?.apply {
             setDraggableEnabled(false); setElasticEnabled(false); setTouchEffectEnabled(false)
             setRefractionHeight(Glass.dp(context, 8).toFloat())
@@ -28,6 +30,7 @@ internal open class AcademicGlassPanel(context: Context, source: ViewGroup, corn
 
     protected fun rethemePanel(t: Float, from: Boolean, to: Boolean, muted: Boolean = false) {
         val night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
+        reflection.setNightFraction(night)
         (material as? LiquidGlassView)?.apply {
             setTintColorRed(.82f - .20f * night); setTintColorGreen(.86f - .19f * night)
             setTintColorBlue(.92f - .16f * night)
