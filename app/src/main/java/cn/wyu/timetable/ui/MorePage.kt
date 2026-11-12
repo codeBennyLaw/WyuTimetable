@@ -134,6 +134,15 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     }
 
     fun saveState(state: Bundle) {
+        // 延迟创建的子页也要延续上次恢复的筛选，不能在第二次重建时丢失。
+        restoredState?.let { previous ->
+            MoreTab.entries.forEach { tab ->
+                listOf("moreFilter", "moreSort").forEach { prefix ->
+                    val key = "$prefix:${tab.name}"
+                    if (previous.containsKey(key)) state.putString(key, previous.getString(key))
+                }
+            }
+        }
         state.putString("moreTab", selected.name)
         state.putString("moreAgendaDate", agenda.selectedDate().toString())
         entries.values.forEach { (it.view as? AcademicRecordPage)?.saveState(state) }
