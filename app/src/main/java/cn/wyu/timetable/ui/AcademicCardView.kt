@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
@@ -13,9 +14,9 @@ internal data class AcademicCardContent(val title: String, val badge: String, va
     val muted: Boolean = false)
 
 /** 固定复用状态、主信息及四个明细槽位，滚动时不重建卡片内部视图。 */
-internal class AcademicCardView(context: Context) : LinearLayout(context) {
+internal class AcademicCardView(context: Context, source: ViewGroup) : AcademicGlassPanel(context, source) {
     private val palette = ThemePalette(context)
-    private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
+    private val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val badgeFill = GradientDrawable().apply { cornerRadius = dp(9).toFloat() }
     private val badge = label(12).apply { setPadding(dp(8), dp(4), dp(8), dp(4)); background = badgeFill }
     private val title = label(17).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -25,30 +26,30 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
     private val fieldLabels = List(4) { label(11) }
     private val fieldValues = List(4) { label(14) }
     private val fieldSlots = List(4) { index -> LinearLayout(context).apply {
-        orientation = VERTICAL
-        addView(fieldLabels[index]); addView(fieldValues[index], LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        orientation = LinearLayout.VERTICAL
+        addView(fieldLabels[index]); addView(fieldValues[index], LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
     } }
     private val fieldRows = List(2) { row -> LinearLayout(context).apply {
-        addView(fieldSlots[row * 2], LayoutParams(0, -2, 1f))
-        addView(fieldSlots[row * 2 + 1], LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
+        addView(fieldSlots[row * 2], LinearLayout.LayoutParams(0, -2, 1f))
+        addView(fieldSlots[row * 2 + 1], LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) })
     } }
 
     init {
-        orientation = VERTICAL; setPadding(dp(16), dp(15), dp(16), dp(15))
-        background = fill; foreground = context.getDrawable(R.drawable.glass_row)
-        addView(LinearLayout(context).apply {
+        column.setPadding(dp(16), dp(15), dp(16), dp(15))
+        addView(column, LayoutParams(-1, -2))
+        column.addView(LinearLayout(context).apply {
             gravity = Gravity.TOP
             addView(LinearLayout(context).apply {
-                orientation = VERTICAL; addView(badge, LayoutParams(-2, -2))
-                addView(title, LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            }, LayoutParams(0, -2, 1f))
+                orientation = LinearLayout.VERTICAL; addView(badge, LinearLayout.LayoutParams(-2, -2))
+                addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(LinearLayout(context).apply {
-                orientation = VERTICAL; gravity = Gravity.END
-                addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(3) })
-            }, LayoutParams(-2, -2).apply { marginStart = dp(12) })
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+                addView(hero); addView(heroCaption, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
         })
-        fieldRows.forEach { addView(it, LayoutParams(-1, -2).apply { topMargin = dp(14) }) }
-        addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        fieldRows.forEach { column.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) }) }
+        column.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
     }
 
     fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
@@ -61,9 +62,7 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
         badge.setTextColor(accent); hero.setTextColor(accent)
         badgeFill.setColor((accent and 0x00ffffff) or 0x18000000)
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
-        val surface = palette.color(R.color.surface, t, from, to)
-        fill.setColor(if (content.muted) ThemePalette.blend(surface, palette.color(R.color.app_bg, t, from, to), .25f) else surface)
-        fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
+        rethemePanel(t, from, to, content.muted)
         fieldSlots.forEachIndexed { index, slot ->
             val item = content.fields.getOrNull(index)
             slot.visibility = if (item == null) GONE else VISIBLE
