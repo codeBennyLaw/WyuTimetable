@@ -228,6 +228,7 @@ class SemesterExamsTest {
         main { val label = if (code.isEmpty()) "全部学期" else SemesterDiscovery.synthesizeLabel(code)
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
+        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f }
     }
     private fun list(page: View) = descendants(page).filterIsInstance<ListView>().single()
     private fun selected() = field(more, "selected") as MoreTab

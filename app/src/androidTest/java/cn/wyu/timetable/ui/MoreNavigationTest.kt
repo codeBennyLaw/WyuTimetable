@@ -213,15 +213,32 @@ class MoreNavigationTest {
         val page = records(MoreTab.FITNESS)
         await { list(page).adapter.count == 1 && settled(page) }
         main {
-            assertTrue(texts(page).any { "肺活量" in it && "4200" in it })
+            assertTrue(texts(page).contains("肺活量")); assertTrue(texts(page).contains("4200"))
+            assertTrue(texts(page).contains("身体指标")); assertTrue(texts(page).contains("体能项目"))
+            assertTrue(texts(page).contains("良好")); assertTrue(texts(page).contains("评分 85 · 等级 良好"))
+            assertTrue(texts(page).containsAll(listOf("身高", "体重", "50米跑", "1000米跑", "立定跳远", "坐位体前屈", "引体向上")))
             assertFalse(descendants(page).any { it.contentDescription?.contains("学期筛选") == true })
         }
         screenshot("more400-fitness")
+        main { list(page).scrollListBy(list(page).height) }
+        instrumentation.waitForIdleSync()
+        main {
+            val lastProject = descendants(page).filterIsInstance<TextView>().single { it.text == "引体向上" }
+            assertTrue("体测卡片底部项目可以完整滑入正文", lastProject.getGlobalVisibleRect(android.graphics.Rect()))
+        }
+        screenshot("more400-fitness-bottom")
+        main {
+            list(page).setSelectionFromTop(0, 0)
+            AppCore.prefs.themeMode = "dark"; activity.applyThemeInPlace(true)
+        }
+        await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
+        instrumentation.waitForIdleSync()
+        screenshot("more400-fitness-dark")
     }
 
     @Test fun recreationOnSettingsRestoresTheHiddenMoreTabAndAgendaDateWhenOpenedLater() {
         seedReadCache()
-        val preview = LocalDate.of(2030, MoreTab.entries.lastIndex, 18)
+        val preview = LocalDate.of(2030, 4, 18)
         main { more.openAgenda(preview) }
         select(MoreTab.GRADES)
         val page = records(MoreTab.GRADES)
@@ -503,19 +520,39 @@ class MoreNavigationTest {
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
-    @Test fun semesterChipShrinksWithItsLabelInsteadOfKeepingThePreviousLongWidth() {
+    @Test fun semesterAndSortChipsKeepTheirWidthWhileTextAndContentCrossfade() {
         seedReadCache(); select(MoreTab.GRADES)
         val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
-        chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
-        await { descendants(page).filterIsInstance<AcademicFilterChip>().all { !it.isLayoutRequested } }
+        await { list(page).adapter.count == 61 && settled(page) && list(page).alpha == 1f }
+        lateinit var chip: AcademicFilterChip
+        lateinit var sort: AcademicFilterChip
+        val widths = mutableListOf<Int>(); val textAlpha = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
         main {
-            val chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩学期筛选") == true }
-            val label = descendants(chip).filterIsInstance<TextView>().single()
-            val natural = kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + label.paddingLeft + label.paddingRight
-            assertTrue("短学期名称不应撑成整条点击区域：${chip.width} / $natural", chip.width <= natural + dp(2))
+            chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩学期筛选") == true }
+            sort = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩排序") == true }
         }
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            widths += chip.width; textAlpha += (field(chip, "label") as View).alpha; listAlpha += list(page).alpha; true
+        }
+        main { page.viewTreeObserver.addOnPreDrawListener(observer) }
+        try {
+            chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
+            main {
+                assertEquals(dp(216), chip.width); assertEquals(dp(92), sort.width)
+                assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == dp(216) })
+                assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
+                assertTrue("列表更换范围或排序时有过渡", listAlpha.any { it in .01f.. .99f })
+            }
+        } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun settingsNoLongerContainsDataImportOrExportAndMoreHasOnlyFourTabs() {
+        main {
+            assertEquals(listOf("日程", "考试", "成绩", "体测"), MoreTab.entries.map { it.label })
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+        }
+        await { (field(activity, "settingsPage") as View).let(::settled) }
+        main { assertTrue(texts(field(activity, "settingsPage") as View).none { it in listOf("数据", "导入数据", "导出数据") }) }
     }
 
     @Test fun filtersOfUnopenedTabsSurviveTwoConsecutiveActivityRecreations() {
@@ -585,6 +622,8 @@ class MoreNavigationTest {
         await { dialogs().isNotEmpty() }
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
+        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f &&
+            descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
     private fun entryView(tab: MoreTab): View? {
         val entries = field(more, "entries") as Map<*, *>
@@ -601,7 +640,11 @@ class MoreNavigationTest {
             .put("xnxqdm", if (i % 2 == 0) "202601" else "202502").put("xf", "2").put("cjjd", "4.0").put("kcflmc", "专业必修"))
         val cache = AcademicReadRepository(AppCore.db)
         cache.put(fixtureOwner, "GRADES", JSONObject().put("rows", rows).put("total", rows.length()).toString())
-        cache.put(fixtureOwner, "FITNESS", """{"total":1,"rows":[{"xnmc":"2026学年","zcj":88,"fhl":4200,"bmi":20.3}],"columns":{}}""")
+        cache.put(fixtureOwner, "FITNESS", """{"total":1,"rows":[{"xnmc":"2026学年","zcj":88,"dj":"良好",
+            "sg":172,"tz":65,"fhl":4200,"bmi":20.3,"fhlScore":85,"fhlGrade":"良好",
+            "p50":"7.2","p1000":"4:10","jump":220,"reach":15,"pullups":10}],
+            "columns":{"dj":"总评等级","sg":"身高","tz":"体重","fhlScore":"肺活量评分","fhlGrade":"肺活量等级",
+            "p50":"50米跑成绩","p1000":"1000米跑成绩","jump":"立定跳远成绩","reach":"坐位体前屈成绩","pullups":"引体向上成绩"}}""")
     }
 
     private fun chooseGradeSemester(page: View, code: String?) {
@@ -612,6 +655,8 @@ class MoreNavigationTest {
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == text }.performClick()
         }
         await { dialogs().isEmpty() }
+        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f &&
+            descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
     private fun screenshot(name: String) {
         val image = instrumentation.uiAutomation.takeScreenshot()!!
