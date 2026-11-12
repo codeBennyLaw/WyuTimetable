@@ -41,7 +41,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
-/** 设置页：登录、课表、提醒、外观和数据。 */
+/** 设置页：登录、课表、提醒和外观。 */
 class SettingsPage(context: Context) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -56,8 +56,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
-    var onExportData: (() -> Unit)? = null
-    var onImportData: (() -> Unit)? = null
     @Volatile private var syncDialogOrigin: DialogOrigin? = null
 
     internal fun takeSyncDialogOrigin(): DialogOrigin? = syncDialogOrigin.also { syncDialogOrigin = null }
@@ -345,22 +343,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             card.addView(row)
         }
         updateFontSizePreview()
-        card("数据") { card ->
-            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
-                .forEachIndexed { index, (label, action) ->
-                    actions.addView(Button(context).apply { text = label; setOnDialogClickListener {
-                        // 登录框即使已滚出屏幕也可能保留焦点。打开新窗口前把焦点
-                        // 交给页面，避免窗口/输入法切换重新定位到旧输入框。
-                        this@SettingsPage.requestFocus()
-                        action()
-                    } },
-                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (index > 0) marginStart = Glass.dp(context, 8)
-                        })
-                }
-            card.addView(actions)
-        }
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
