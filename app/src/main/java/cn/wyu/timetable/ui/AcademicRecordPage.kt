@@ -20,6 +20,9 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.GradePresentation
+import cn.wyu.timetable.data.GradeSort
+import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.net.AcademicContent
@@ -41,7 +44,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private data class Row(val title: String, val value: String, val details: String, val semester: String = "",
         val date: LocalDate? = null, val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null)
+        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null)
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -50,6 +53,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
     private var selectedSemester: String? = null
+    private var gradeSort = GradeSort.SCORE_DESC
     private val positions = mutableMapOf<String, Parcelable?>()
     private var hostActive = false
     private val timer = android.os.Handler(android.os.Looper.getMainLooper())
@@ -65,6 +69,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val filter = label("全部学期 ▾", 14, R.color.accent).apply {
         gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48); isFocusable = true
         setOnDialogClickListener { chooseSemester() }
+    }
+    private val sort = label(gradeSort.shortLabel, 13, R.color.accent).apply {
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END; minimumHeight = dp(48); isFocusable = true
+        contentDescription = "成绩排序"
+        setOnDialogClickListener { chooseSort() }
     }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
@@ -83,7 +92,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleRows[position].date != null
         override fun getViewTypeCount() = 3
-        override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null -> 2; else -> 0 }
+        override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null || visibleRows[position].grade != null -> 2; else -> 0 }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val row = visibleRows[position]
             return when (getItemViewType(position)) {
@@ -92,7 +101,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply { text = "${row.title} · ${row.value} 场"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context)).apply {
-                    bind(examCard(row), fraction, fromNight, toNight)
+                    bind(richCard(row), fraction, fromNight, toNight)
                 }
                 else -> ((recycled as? RecordCard) ?: RecordCard()).apply { bind(row) }
             }
@@ -110,7 +119,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0)
-            if (tab != MoreTab.FITNESS) addView(filter, LinearLayout.LayoutParams(-1, -2))
+            if (tab != MoreTab.FITNESS) addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(filter, LinearLayout.LayoutParams(0, -2, 1f))
+                if (tab == MoreTab.GRADES) addView(sort, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+            }, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2))
         })
         list.adapter = adapter
@@ -136,8 +149,23 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(1, dp(72), dp(14)))
     }
 
-    fun saveState(state: Bundle) { state.putString("moreFilter:${tab.name}", selectedSemester) }
-    fun restoreState(state: Bundle) { selectedSemester = state.getString("moreFilter:${tab.name}"); render(false) }
+    fun saveState(state: Bundle) {
+        state.putString("moreFilter:${tab.name}", selectedSemester)
+        state.putString("moreSort:${tab.name}", gradeSort.name)
+    }
+    fun restoreState(state: Bundle) {
+        selectedSemester = state.getString("moreFilter:${tab.name}")
+        gradeSort = GradeSort.entries.firstOrNull { it.name == state.getString("moreSort:${tab.name}") } ?: GradeSort.SCORE_DESC
+        render(false)
+    }
+
+    private fun chooseSort() {
+        if (filterDialog?.isShowing == true) return
+        filterDialog = GlassDialog.showList(context as Activity, "成绩排序", GradeSort.entries.map { it.label }) { index ->
+            gradeSort = GradeSort.entries[index]
+            render(false); list.setSelection(0)
+        }
+    }
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
@@ -168,7 +196,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
             if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
                 if (phase == ExamPresentation.Phase.COMPLETED) ordered.reversed() else ordered
+        } else if (tab == MoreTab.GRADES) {
+            val order = GradePresentation.sorted(filtered.mapNotNull { it.grade }, gradeSort)
+            val records = filtered.associateBy { it.grade }
+            order.mapNotNull { records[it] }
         } else filtered
+        sort.text = gradeSort.shortLabel
+        sort.contentDescription = "成绩排序：${gradeSort.label}"
         filter.text = when (selectedSemester) {
             null -> "跟随课表 · ${semesterLabel(semester)} ▾"
             "" -> "全部学期 ▾"
@@ -177,7 +211,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
             MoreTab.EXAMS -> "${filtered.size} 场考试 · 待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}"
-            MoreTab.GRADES -> "${filtered.size} 门课程"
+            MoreTab.GRADES -> "${filtered.size} 门课程 · 已出成绩 ${filtered.count { it.grade?.let(GradePresentation::score) != null }} 门"
             else -> "${filtered.size} 次体测"
         }
         adapter.notifyDataSetChanged()
@@ -286,7 +320,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
                 listOfNotNull(grade.credits.takeIf { it.isNotBlank() }?.let { "$it 学分" },
                     grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ").takeIf { it.isNotBlank() })
-                .joinToString("\n"), grade.semester)
+                .joinToString("\n"), grade.semester, grade = grade)
     } else {
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
@@ -298,6 +332,21 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         ExamPresentation.Phase.ACTIVE -> R.color.countdown_live
         ExamPresentation.Phase.UPCOMING -> R.color.accent
         else -> R.color.on_surface_muted
+    }
+
+    private fun richCard(row: Row): AcademicCardContent = if (row.grade != null) gradeCard(row.grade) else examCard(row)
+
+    private fun gradeCard(grade: GradeRecord): AcademicCardContent {
+        val score = GradePresentation.score(grade)
+        val pending = grade.pendingEvaluation || grade.score.isBlank()
+        val color = when { pending -> R.color.on_surface_muted; score != null && score < 60 -> R.color.countdown_next
+            score != null -> R.color.countdown_live; else -> R.color.accent }
+        val status = when { grade.pendingEvaluation -> "未评教"; grade.score.isBlank() -> "待公布"
+            score != null && score < 60 -> "未通过"; else -> grade.category.ifBlank { "已出成绩" } }
+        return AcademicCardContent(grade.name, status, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
+            "总评成绩", color, listOf("学分" to grade.credits.ifBlank { "—" },
+                "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
+            listOf(semesterLabel(grade.semester), grade.category).filter { it.isNotBlank() }.distinct().joinToString(" · "))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
@@ -357,13 +406,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         fraction = t; fromNight = from; toNight = to
         refresh.retheme(t, from, to)
-        listOf(title, summary, filter, status).forEach {
+        listOf(title, summary, filter, sort, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
             val row = visibleRows.getOrNull(list.firstVisiblePosition + i) ?: continue
             when (val view = list.getChildAt(i)) {
-                is AcademicCardView -> view.bind(examCard(row), t, from, to)
+                is AcademicCardView -> view.bind(richCard(row), t, from, to)
                 is RecordCard -> view.bind(row)
                 is TextView -> row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
             }
