@@ -66,6 +66,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         if (selected != tab) {
             if (selected == MoreTab.AGENDA) agenda.onHostHidden()
             (entries[selected]?.view as? AcademicCalendarPage)?.pause()
+            (entries[selected]?.view as? AcademicRecordPage)?.pause()
         }
         val previous = entries[selected]
         selected = tab
@@ -120,7 +121,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         (entries[selected]?.view as? AcademicRecordPage)?.resume()
         (entries[selected]?.view as? AcademicCalendarPage)?.resume()
     }
-    fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach { (it.view as? AcademicCalendarPage)?.pause() } }
+    fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach {
+        (it.view as? AcademicCalendarPage)?.pause(); (it.view as? AcademicRecordPage)?.pause()
+    } }
     fun onHostHidden() {
         onHostPause(); agenda.onHostHidden()
         entries.forEach { (tab, entry) ->
