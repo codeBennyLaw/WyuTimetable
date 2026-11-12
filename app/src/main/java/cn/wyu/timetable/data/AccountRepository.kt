@@ -48,10 +48,10 @@ class AccountRepository(private val db: TimetableDb) {
         }, "id = 1", null)
     }
 
-    fun clearAll() {
-        db.writableDatabase.delete("academic_read_cache", null, null)
-        db.writableDatabase.delete("account", null, null)
-        db.writableDatabase.delete("http_cookies", null, null)
+    fun clearAll() = db.withTransaction { writable ->
+        writable.delete("academic_read_cache", null, null)
+        writable.delete("account", null, null)
+        writable.delete("http_cookies", null, null)
     }
 
     fun loadCookies(): List<CookieJar.Entry> =
