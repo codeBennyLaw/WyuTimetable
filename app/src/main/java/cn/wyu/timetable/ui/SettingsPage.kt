@@ -694,13 +694,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 })
             return
         }
-        checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
         releaseIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
-                checkUpdatesButton.text = "检查更新"
                 checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 showUpdateResult(result, origin)
@@ -719,13 +717,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private fun showReleaseNotes() {
         val origin = DialogOrigin.current
         if (!loadingReleaseNotes.compareAndSet(false, true)) return
-        releaseNotesButton.text = "加载中…"
         releaseNotesButton.isEnabled = false
         releaseIo.execute {
             val result = runCatching { ReleaseUpdates.releaseNotes() }
             post {
                 loadingReleaseNotes.set(false)
-                releaseNotesButton.text = "更新日志"
                 releaseNotesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 val releases = result.getOrNull()
