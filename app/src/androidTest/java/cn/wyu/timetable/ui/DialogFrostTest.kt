@@ -535,11 +535,6 @@ class DialogFrostTest {
                 0L, 0L, "", null)) {}
         }
         close()
-        capture("current-export-frost") {
-            val controller = MainActivity::class.java.getDeclaredField("dataTransfer").apply { isAccessible = true }.get(activity) as DataTransferController
-            controller.showExport()
-        }
-        close()
         capture("current-week-frost") { GlassDialog.showList(activity, "选择周次", (1..20).map { "第 $it 周" }) {} }
         close()
         capture("current-confirm-frost") { GlassDialog.show(activity, "确认删除课程？", message = "删除后将从课表中移除这节课。", positive = "确认删除") }

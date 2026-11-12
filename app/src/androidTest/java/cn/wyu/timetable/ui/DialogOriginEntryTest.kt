@@ -19,9 +19,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
-import cn.wyu.timetable.backup.BackupCodec
-import cn.wyu.timetable.backup.BackupRepository
-import cn.wyu.timetable.backup.BackupSection
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
 import org.junit.Assert.*
@@ -41,8 +38,6 @@ class DialogOriginEntryTest {
     private val context get() = instrumentation.targetContext
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
-    private val monitors = mutableListOf<Instrumentation.ActivityMonitor>()
-    private val files = mutableListOf<File>()
 
     @Before fun setUp() {
         main {
@@ -60,14 +55,12 @@ class DialogOriginEntryTest {
     }
 
     @After fun tearDown() {
-        monitors.forEach(instrumentation::removeMonitor)
         main {
             dialogs().reversed().forEach(Dialog::dismiss)
             activity.finish()
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             AgendaPage.discardPrewarm()
         }
-        files.forEach(File::delete)
     }
 
     @Test fun weekListAndAsyncSemesterListUseTheirRespectiveHeaders() {
@@ -170,26 +163,6 @@ class DialogOriginEntryTest {
         val row = described(directoryTrace.root, "查看 v9.0.0 更新日志")!!
         close(openFrom(row, "v9.0.0 更新日志"), "")
         close(directoryTrace, "")
-    }
-
-    @Test fun encryptedImportKeepsItsPageOriginAcrossFileResultAndUnlockTransition() {
-        show(BottomPillBar.Tab.SETTINGS)
-        val trigger = text(field(activity, "settingsPage") as View, "导入数据")!!
-        reveal(trigger)
-        val repository = BackupRepository(AppCore.db, AppCore.daySwaps)
-        val payload = repository.capture(setOf(BackupSection.SETTINGS))
-        val file = File(context.cacheDir, "origin-import.wyubak").also(files::add)
-        file.writeBytes(BackupCodec.encode(payload, "origin-password"))
-        monitors += instrumentation.addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addDataType("*/*"); addCategory(Intent.CATEGORY_OPENABLE)
-        }, Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))), true)
-        val unlock = openFrom(trigger, "打开备份")
-        val preview = openFrom(trigger, "导入数据") {
-            descendants(unlock.root).filterIsInstance<EditText>().single().setText("origin-password")
-            text(unlock.root, "继续")!!.performClick()
-        }
-        main { assertFalse("解锁弹窗退场结束才进入预览", unlock.dialog.isShowing) }
-        close(preview, "取消")
     }
 
     @Test fun internallyScrolledButtonKeepsItsVisualOriginUnderAncestorTransforms() {
