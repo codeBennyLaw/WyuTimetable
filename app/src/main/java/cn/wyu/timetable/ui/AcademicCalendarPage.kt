@@ -135,6 +135,12 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         webViewClient = object : WebViewClient() {
             private fun trusted(url: Uri) = url.scheme == "https" && url.host == "jxgl.wyu.edu.cn" && url.userInfo == null
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.isForMainFrame && (request.url.host == "authserver.wyu.edu.cn" ||
+                        request.url.path?.contains("login", ignoreCase = true) == true)) {
+                    status.text = "教务登录已失效，点击前往设置重新登录"
+                    status.setOnClickListener { onLogin() }
+                    return true
+                }
                 val allowedPath = calendarUrl?.let { Uri.parse(it).path?.substringBeforeLast('/') }.orEmpty()
                 return !trusted(request.url) || request.url.path?.startsWith("$allowedPath/") != true
             }
@@ -145,6 +151,9 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                 if (request.isForMainFrame) status.text = "校历加载失败，请点击刷新重试"
+            }
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame) status.text = "校历暂时无法访问，请稍后刷新重试"
             }
         }
         applyWebTheme(this)

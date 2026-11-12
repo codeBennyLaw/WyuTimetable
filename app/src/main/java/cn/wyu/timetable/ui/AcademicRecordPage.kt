@@ -73,6 +73,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
         clipToPadding = false; setPadding(dp(20), dp(8), dp(20), dp(112))
     }
+    private val initialReveal = InitialContentReveal(list)
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
@@ -147,6 +148,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             else -> "${visibleRows.size} 次体测"
         }
         adapter.notifyDataSetChanged()
+        if (loaded) initialReveal.reveal()
         if (restoreScroll) positions[selectedSemester]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
         if (!loading && rows.isNotEmpty()) status.text = timestamp()
         else if (!loading && loaded && status.text.isBlank()) status.text = "当前范围暂无${tab.label}记录"

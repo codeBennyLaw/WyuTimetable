@@ -33,6 +33,7 @@ class AcademicContentTest {
         assertTrue(runCatching { client.pages { n -> if (n == 1) """{"total":2,"rows":[{}]}"""
             else """{"total":3,"rows":[]}""" } }.isFailure)
         assertTrue(runCatching { client.pages { """{"total":2,"rows":[]}""" } }.isFailure)
+        assertTrue(runCatching { client.pages { """{"total":2,"rows":[{"kcmc":"重复页"}]}""" } }.isFailure)
     }
 
     @Test fun usesFitnessColumnLabelsWithoutDisplayingIdentityFields() {

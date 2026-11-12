@@ -82,7 +82,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var emptyNextDeadline = 0L
 
     private var semesterExams = SemesterExamOverview.create(emptyList(), LocalDate.now(zone))
-    private var examDialog: android.app.Dialog? = null
     private data class AgendaSnapshot(val events: List<AgendaEvent>, val exams: SemesterExamOverview)
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
@@ -399,12 +398,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         examButton.addView(examLabel, LayoutParams(-1, -1))
         AnchoredTouch.install(examButton, cornerDp = 30, pull = examPull)
         examButton.setOnDialogClickListener {
-            onOpenExams?.let { it(); return@setOnDialogClickListener }
-            if (examDialog?.isShowing != true && semesterExams.exams.isNotEmpty()) {
+            if (semesterExams.exams.isNotEmpty()) {
                 examButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                examDialog = SemesterExamsDialog.show(context as Activity, semesterExams) { date ->
-                    if (isAttachedToWindow) jumpToDate(date)
-                }
+                onOpenExams?.invoke()
             }
         }
         Glass.bind(examButton, pager)

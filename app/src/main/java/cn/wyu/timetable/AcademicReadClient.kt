@@ -42,9 +42,11 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
 
     internal fun pages(request: (Int) -> String): String {
         val all = JSONArray()
+        val batches = mutableSetOf<String>()
         var expected: Int? = null
         for (n in 1..100) {
             val batch = AcademicContent.batch(request(n))
+            check(batch.rows.length() == 0 || batches.add(batch.rows.toString())) { "教务分页重复，已保留上次结果" }
             check(expected == null || expected == batch.total) { "教务记录正在变化，请稍后刷新" }
             expected = batch.total
             for (i in 0 until batch.rows.length()) all.put(batch.rows.getJSONObject(i))
