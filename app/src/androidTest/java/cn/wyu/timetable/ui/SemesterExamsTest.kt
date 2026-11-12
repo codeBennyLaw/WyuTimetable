@@ -85,19 +85,86 @@ class SemesterExamsTest {
         await { texts(page).containsAll(listOf("本学期考试样例", "历史学期考试样例")) }
     }
 
-    @Test fun choosingAnExamOpensItsDayWithoutOpeningAnotherDialog() {
+    @Test fun onlyTheGlassButtonOpensTheExamDayWhileCardTextStaysNonNavigating() {
         main { openExams() }
         val page = examPage()
         await { settled(page) }
         chooseSemester(page, current)
         await { texts(page).contains("本学期考试样例") && settled(page) }
+        await { descendants(list(page)).any { it.contentDescription?.startsWith("查看日程：本学期考试样例") == true && it.width > 0 && !it.isLayoutRequested } }
+        lateinit var card: View
+        lateinit var button: View
         main {
-            val list = list(page)
-            val index = (0 until list.childCount).first { texts(list.getChildAt(it)).contains("本学期考试样例") }
-            list.performItemClick(list.getChildAt(index), list.firstVisiblePosition + index, 0)
+            card = (0 until list(page).childCount).map { list(page).getChildAt(it) }.first { texts(it).contains("本学期考试样例") }
+            button = descendants(card).single { it.contentDescription?.startsWith("查看日程：本学期考试样例") == true }
+            assertTrue("跳转按钮只占卡片的一小部分", button.width < card.width / 2)
+            assertEquals(Glass.dp(activity, 36), button.height)
+            assertNull("整张卡片不再处理跳转", list(page).onItemClickListener)
         }
+        val title = descendants(card).filterIsInstance<TextView>().single { it.text == "本学期考试样例" }
+        tap(title)
+        main { assertEquals("点击课程文字不会跳走", MoreTab.EXAMS, selected()) }
+        tap(button)
         await { selected() == MoreTab.AGENDA && field(agenda, "day") == today.plusDays(1) && settled(agenda) }
         main { assertTrue(dialogs().isEmpty()) }
+    }
+
+    @Test fun scrollingFromTheGlassButtonDoesNotNavigateAndRecycledButtonsUseTheCurrentExamDate() {
+        main {
+            for (i in 2..12) ids += AppCore.agendaTasks.save(ManualAgenda(title = "滚动考试 $i", date = today.plusDays(i.toLong()).toString(),
+                startTime = "09:00", endTime = "11:00", tags = listOf("考试")))
+            AppCore.prefs.selectedSemester = current; openExams()
+        }
+        val page = examPage()
+        await { settled(page) && texts(page).contains("查看日程") }
+        lateinit var first: View
+        main { first = descendants(list(page)).first { it.contentDescription?.startsWith("查看日程：") == true } }
+        val pos = IntArray(2)
+        main { first.getLocationOnScreen(pos) }
+        val x = pos[0] + first.width / 2f
+        val y = pos[1] + first.height / 2f
+        val down = SystemClock.uptimeMillis()
+        for (step in 0..10) {
+            val event = android.view.MotionEvent.obtain(down, SystemClock.uptimeMillis(),
+                if (step == 0) android.view.MotionEvent.ACTION_DOWN else if (step == 10) android.view.MotionEvent.ACTION_UP else android.view.MotionEvent.ACTION_MOVE,
+                x, y - Glass.dp(activity, 180) * step / 10f, 0)
+            instrumentation.sendPointerSync(event); event.recycle(); SystemClock.sleep(16)
+        }
+        await { list(page).firstVisiblePosition > 0 }
+        main {
+            assertEquals("从按钮起手滚动也不能误跳转", MoreTab.EXAMS, selected())
+            list(page).smoothScrollBy(0, 0)
+            list(page).setSelection(list(page).adapter.count - 1)
+        }
+        await { list(page).lastVisiblePosition == list(page).adapter.count - 1 && !list(page).isLayoutRequested }
+        lateinit var target: View
+        var expected = today
+        await {
+            descendants(list(page)).lastOrNull { it.contentDescription?.startsWith("查看日程：") == true }?.let {
+                target = it; expected = LocalDate.parse(it.contentDescription.toString().substringAfterLast('，')); true
+            } == true
+        }
+        val image = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "exam-action-recycled.png").outputStream().use {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        image.recycle()
+        tap(target)
+        await { selected() == MoreTab.AGENDA && settled(agenda) }
+        main { assertEquals("复用的按钮应打开当前考试日期", expected, field(agenda, "day")); assertTrue(dialogs().isEmpty()) }
+    }
+
+    private fun tap(view: View) {
+        await { activity.hasWindowFocus() && view.isShown && !view.isLayoutRequested }
+        val location = IntArray(2)
+        main { view.getLocationOnScreen(location) }
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(now, SystemClock.uptimeMillis(), action,
+                location[0] + view.width / 2f, location[1] + view.height / 2f, 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        instrumentation.waitForIdleSync()
     }
 
     @Test fun manualExamAppearsAndUntaggingRemovesItWithoutDeletingTheSchedule() {
