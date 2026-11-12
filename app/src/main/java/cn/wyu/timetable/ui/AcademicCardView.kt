@@ -4,16 +4,20 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
+import java.time.LocalDate
 
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
     val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
-    val muted: Boolean = false)
+    val muted: Boolean = false, val agendaDate: LocalDate? = null)
 
 /** 固定复用状态、主信息及四个明细槽位，滚动时不重建卡片内部视图。 */
-internal class AcademicCardView(context: Context) : LinearLayout(context) {
+internal class AcademicCardView(context: Context, private val source: ViewGroup,
+    private val onAgenda: (LocalDate) -> Unit) : LinearLayout(context) {
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
     private val badgeFill = GradientDrawable().apply { cornerRadius = dp(9).toFloat() }
@@ -22,6 +26,10 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
     private val hero = label(24).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(118) }
     private val heroCaption = label(11).apply { gravity = Gravity.END }
     private val footer = label(12)
+    private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private var agendaDate: LocalDate? = null
+    private var agendaButton: AcademicFilterChip? = null
+    private var agendaSlot: FrameLayout? = null
     private val fieldLabels = List(4) { label(11) }
     private val fieldValues = List(4) { label(14) }
     private val fieldSlots = List(4) { index -> LinearLayout(context).apply {
@@ -35,7 +43,8 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL; setPadding(dp(16), dp(15), dp(16), dp(15))
-        background = fill; foreground = context.getDrawable(R.drawable.glass_row)
+        background = fill
+        descendantFocusability = FOCUS_AFTER_DESCENDANTS
         addView(LinearLayout(context).apply {
             gravity = Gravity.TOP
             addView(LinearLayout(context).apply {
@@ -48,7 +57,8 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
             }, LayoutParams(-2, -2).apply { marginStart = dp(12) })
         })
         fieldRows.forEach { addView(it, LayoutParams(-1, -2).apply { topMargin = dp(14) }) }
-        addView(footer, LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        footerBar.addView(footer, LayoutParams(0, -2, 1f))
+        addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(12) })
     }
 
     fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
@@ -71,6 +81,23 @@ internal class AcademicCardView(context: Context) : LinearLayout(context) {
             fieldValues[index].text = item?.second.orEmpty(); fieldValues[index].setTextColor(if (content.muted) muted else text)
         }
         fieldRows.forEachIndexed { index, row -> row.visibility = if (content.fields.size > index * 2) VISIBLE else GONE }
+        agendaDate = content.agendaDate
+        if (agendaDate != null) {
+            val button = agendaButton ?: AcademicFilterChip(context, source, 13) {
+                agendaDate?.let(onAgenda)
+            }.also { button ->
+                button.text = "查看日程"
+                agendaSlot = FrameLayout(context).apply {
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                    clipChildren = false; clipToPadding = false
+                    addView(button, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
+                }.also { footerBar.addView(it, LayoutParams(-2, -2).apply { marginStart = dp(4) }) }
+                agendaButton = button
+            }
+            agendaSlot?.visibility = VISIBLE
+            button.contentDescription = "查看日程：${content.title}，$agendaDate"
+            button.retheme(t, from, to)
+        } else agendaSlot?.visibility = GONE
         contentDescription = listOf(content.badge, content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
     }

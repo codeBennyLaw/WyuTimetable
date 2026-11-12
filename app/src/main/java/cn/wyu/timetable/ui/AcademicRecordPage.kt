@@ -85,6 +85,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
         clipToPadding = false; setPadding(dp(20), dp(8), dp(20), dp(112))
+        itemsCanFocus = true
+        setSelector(android.R.color.transparent)
     }
     private val listViewport = FrameLayout(context).apply {
         // 列表可在自身的内边距中滚动，不能越过正文区覆盖标题与筛选栏。
@@ -110,7 +112,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply { text = "${row.title} · ${row.value} 场"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
-                2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context)).apply {
+                2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight)
                 }
                 else -> ((recycled as? RecordCard) ?: RecordCard()).apply { bind(row) }
@@ -137,7 +139,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
         })
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, position, _ -> visibleRows[position].date?.let(onDate) }
         column.addView(listViewport, LinearLayout.LayoutParams(-1, 0, 1f))
         bodyScene.addView(column, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
@@ -403,7 +404,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             listOf("日期" to date, "时间" to "${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
                 "考场" to exam.location.ifBlank { "地点待定" }, "座位" to exam.seat.ifBlank { "未分配" }),
             listOf(semesterLabel(exam.semester), kind, row.examTag).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-            muted = state.phase == ExamPresentation.Phase.COMPLETED)
+            muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date)
     }
 
     private fun scheduleExamTick() {
