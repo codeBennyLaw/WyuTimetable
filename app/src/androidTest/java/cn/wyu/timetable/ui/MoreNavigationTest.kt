@@ -370,7 +370,38 @@ class MoreNavigationTest {
             instrumentation.sendPointerSync(event); event.recycle()
         }
         instrumentation.waitForIdleSync()
-        main { assertTrue("空白处不会打开学期选择", dialogs().isEmpty()); chip.performClick() }
+        main { assertTrue("空白处不会打开学期选择", dialogs().isEmpty()) }
+        main { AppCore.prefs.themeMode = "dark"; activity.applyThemeInPlace(true) }
+        await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
+        val idle = instrumentation.uiAutomation.takeScreenshot()!!
+        val bounds = android.graphics.Rect()
+        main { chip.getGlobalVisibleRect(bounds) }
+        val pressAt = SystemClock.uptimeMillis()
+        fun pointer(action: Int) {
+            val event = MotionEvent.obtain(pressAt, SystemClock.uptimeMillis(), action,
+                bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        pointer(MotionEvent.ACTION_DOWN)
+        try {
+            await { chip.scaleY > 1.015f }
+            val pressed = instrumentation.uiAutomation.takeScreenshot()!!
+            try {
+                java.io.File(activity.getExternalFilesDir(null), "filter-idle.png").outputStream().use { idle.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                java.io.File(activity.getExternalFilesDir(null), "filter-pressed.png").outputStream().use { pressed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                java.io.File(activity.getExternalFilesDir(null), "filter-bounds.txt").writeText(bounds.toString())
+                val y = bounds.top - 1
+                val samples = (bounds.left + bounds.width() / 3)..(bounds.right - bounds.width() / 3)
+                assertTrue("按压放大的上缘应真实画出，不能被行高平切", samples.any { x ->
+                    val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
+                    kotlin.math.abs(android.graphics.Color.red(after) - android.graphics.Color.red(before)) +
+                        kotlin.math.abs(android.graphics.Color.green(after) - android.graphics.Color.green(before)) +
+                        kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) > 5
+                })
+            } finally { pressed.recycle() }
+        } finally { idle.recycle(); pointer(MotionEvent.ACTION_CANCEL) }
+        await { kotlin.math.abs(chip.scaleY - 1f) < .002f }
+        main { chip.performClick() }
         await { dialogs().isNotEmpty() }
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
     }
