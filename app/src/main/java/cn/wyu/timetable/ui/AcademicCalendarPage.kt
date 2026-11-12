@@ -90,7 +90,9 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
             }
             post { if (request == token) status.text = "正在读取校历…" }
             val result = runCatching {
-                check(current != null && AppCore.session.ensureSession(silent = true)) { "请先在设置中登录教务系统，点击前往" }
+                check(current != null) { "请先在设置中登录教务系统，点击前往" }
+                if (!AppCore.session.ensureSession(silent = true))
+                    throw cn.wyu.timetable.net.HttpEngine.SessionExpired("教务登录已失效，点击前往设置重新登录")
                 val url = AcademicReadClient(AppCore.engine).calendarUrl()
                 url to AppCore.cookieJar.snapshot().filter { !AppCore.cookieJar.isExpired(it) &&
                     (it.domain.removePrefix(".") == "jxgl.wyu.edu.cn" || it.domain.removePrefix(".") == "wyu.edu.cn") }
@@ -118,7 +120,8 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
                     status.setOnClickListener(null)
                 }.onFailure {
                     status.text = it.message ?: "校历读取失败，请点击刷新重试"
-                    status.setOnClickListener(if (current == null) OnClickListener { onLogin() } else null)
+                    status.setOnClickListener(if (current == null || it is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+                        OnClickListener { onLogin() } else null)
                 }
             }
         }
@@ -136,10 +139,18 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         settings.mediaPlaybackRequiresUserGesture = true
         isVerticalScrollBarEnabled = false
         webViewClient = object : WebViewClient() {
+            private var mainFrameFailed = false
             private fun trusted(url: Uri) = url.scheme == "https" && url.host == "jxgl.wyu.edu.cn" && url.userInfo == null
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (view !== browser) return
+                mainFrameFailed = false
+                status.text = "正在加载教务完整校历…"; status.setOnClickListener(null)
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (view !== browser) return true
                 if (request.isForMainFrame && (request.url.host == "authserver.wyu.edu.cn" ||
                         request.url.path?.contains("login", ignoreCase = true) == true)) {
+                    mainFrameFailed = true
                     status.text = "教务登录已失效，点击前往设置重新登录"
                     status.setOnClickListener { onLogin() }
                     return true
@@ -150,13 +161,21 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (trusted(request.url)) null else WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(byteArrayOf()))
             override fun onPageFinished(view: WebView, url: String) {
-                if (url == calendarUrl) status.text = "教务完整校历 · 可双指缩放"
+                if (view === browser && !mainFrameFailed && url == calendarUrl) {
+                    status.text = "教务完整校历 · 可双指缩放"; status.setOnClickListener(null)
+                }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
-                if (request.isForMainFrame) status.text = "校历加载失败，请点击刷新重试"
+                if (view === browser && request.isForMainFrame) {
+                    mainFrameFailed = true; status.text = "校历加载失败，请点击刷新重试"
+                    status.setOnClickListener(null)
+                }
             }
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame) status.text = "校历暂时无法访问，请稍后刷新重试"
+                if (view === browser && request.isForMainFrame) {
+                    mainFrameFailed = true; status.text = "校历暂时无法访问，请稍后刷新重试"
+                    status.setOnClickListener(null)
+                }
             }
         }
         applyWebTheme(this)
