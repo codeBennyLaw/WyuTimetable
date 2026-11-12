@@ -45,7 +45,6 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         dock.onTab = { show(it) }
         host.transitioning = { entries.values.any { it.motion.isAnimating } }
         agenda.onDataChanged = { onDataChanged?.invoke() }
-        agenda.onOpenExams = { show(MoreTab.EXAMS) }
         show(MoreTab.AGENDA, animate = false)
     }
 

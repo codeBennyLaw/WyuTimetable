@@ -47,7 +47,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var rows = emptyList<Row>()
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
-    private var selectedSemester = ""
+    private var selectedSemester: String? = null
     private val positions = mutableMapOf<String, Parcelable?>()
     private var token = 0
     private var loading = false
@@ -114,22 +114,22 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private fun dp(value: Int) = Glass.dp(context, value)
 
-    fun resume() { load(false) }
+    fun resume() { if (selectedSemester == null) render(false); load(false) }
     fun invalidateData() { if (tab == MoreTab.EXAMS) load(false) }
     fun alignWithDock(placement: DockPlacement) {
         list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(0, dp(72), dp(14)))
     }
 
     fun saveState(state: Bundle) { state.putString("moreFilter:${tab.name}", selectedSemester) }
-    fun restoreState(state: Bundle) { selectedSemester = state.getString("moreFilter:${tab.name}").orEmpty(); render(false) }
+    fun restoreState(state: Bundle) { selectedSemester = state.getString("moreFilter:${tab.name}"); render(false) }
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf("") + semesterOptions
+        val options = listOf(null, "") + (semesterOptions + effectiveSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
-            if (it.isEmpty()) "全部学期" else semesterLabel(it)
+            when (it) { null -> "跟随课表 · ${semesterLabel(effectiveSemester())}"; "" -> "全部学期"; else -> semesterLabel(it) }
         }) { index ->
-            positions[selectedSemester] = list.onSaveInstanceState()
+            positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
             selectedSemester = options[index]
             render(true)
         }
@@ -138,9 +138,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
         SemesterDiscovery.synthesizeLabel(code) else code.ifBlank { "学期待定" }
 
+    private fun effectiveSemester(): String = selectedSemester ?: AppCore.prefs.selectedSemester.ifBlank {
+        WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
+    }
+
     private fun render(restoreScroll: Boolean) {
-        visibleRows = rows.filter { selectedSemester.isEmpty() || it.semester == selectedSemester }
-        filter.text = if (selectedSemester.isEmpty()) "全部学期 ▾" else "${semesterLabel(selectedSemester)} ▾"
+        val semester = effectiveSemester()
+        visibleRows = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
+        filter.text = when (selectedSemester) {
+            null -> "跟随课表 · ${semesterLabel(semester)} ▾"
+            "" -> "全部学期 ▾"
+            else -> "${semesterLabel(semester)} ▾"
+        }
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
             MoreTab.EXAMS -> "${visibleRows.size} 场考试"
@@ -149,7 +158,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         adapter.notifyDataSetChanged()
         if (loaded) initialReveal.reveal()
-        if (restoreScroll) positions[selectedSemester]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
+        if (restoreScroll) positions[selectedSemester ?: "follow"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
         if (!loading && rows.isNotEmpty()) status.text = timestamp()
         else if (!loading && loaded && status.text.isBlank()) status.text = "当前范围暂无${tab.label}记录"
     }
@@ -178,7 +187,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
                 loading = false; refresh.isEnabled = true; refresh.text = "刷新"
                 if (unchanged) return@post
-                if (changedOwner) { positions.clear(); selectedSemester = "" }
+                if (changedOwner) { positions.clear(); selectedSemester = null }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
                 loaded = true; loading = false; refresh.isEnabled = true; refresh.text = "刷新"
                 render(false)
@@ -189,7 +198,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val result = runCatching {
                     if (force && accountOwner != null) {
                         check(AppCore.session.ensureSession(silent = true)) { "请到设置中重新登录教务系统" }
-                        val codes = if (selectedSemester.isNotEmpty()) listOf(selectedSemester) else
+                        val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
                             (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
                                 WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
                                 .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
