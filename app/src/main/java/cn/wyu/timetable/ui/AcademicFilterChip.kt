@@ -25,7 +25,12 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     }
     var text: CharSequence
         get() = label.text
-        set(value) { label.text = value }
+        set(value) {
+            if (TextUtils.equals(label.text, value)) return
+            label.text = value
+            // 文字层最后按精确宽度绘制，文本变化时需主动重测外层胶囊。
+            label.requestLayout(); requestLayout()
+        }
 
     init {
         addView(material, LayoutParams(-1, -1))
