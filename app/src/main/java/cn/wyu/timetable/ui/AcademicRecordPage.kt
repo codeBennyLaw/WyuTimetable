@@ -109,7 +109,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     init {
-        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+        }
         val heading = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(16), dp(14), 0)
             addView(LinearLayout(context).apply {
@@ -119,9 +121,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0)
+            clipChildren = false; clipToPadding = false
             if (tab != MoreTab.FITNESS) addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
+                clipChildren = false; clipToPadding = false
                 addView(FrameLayout(context).apply {
+                    clipChildren = false; clipToPadding = false
                     addView(filter, LayoutParams(-2, -2))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 if (tab == MoreTab.GRADES) addView(sort, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
