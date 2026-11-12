@@ -475,6 +475,136 @@ class MoreNavigationTest {
         } finally { main { manualIds.forEach(AppCore.agendaTasks::delete) } }
     }
 
+    @Test fun changingToASemesterWithoutGradesShowsAnEmptyState() {
+        seedReadCache(); select(MoreTab.GRADES)
+        val page = records(MoreTab.GRADES)
+        await { list(page).adapter.count == 61 && field(page, "loading") == false }
+        main { AppCore.prefs.selectedSemester = "202701"; page.resume() }
+        await { list(page).adapter.count == 0 && field(page, "loading") == false }
+        main { assertTrue((field(page, "status") as TextView).text.contains("暂无成绩")) }
+    }
+
+    @Test fun failedGradeRefreshStaysVisibleAfterSortingAndReturningToThePage() {
+        seedReadCache(); select(MoreTab.GRADES)
+        val page = records(MoreTab.GRADES)
+        await { list(page).adapter.count == 61 && settled(page) }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        try {
+            // 独立模拟器中阻断联网，稳定覆盖失败后的本地阅读行为。
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            main { descendants(page).single { it.contentDescription == "刷新成绩" }.performClick() }
+            await { field(page, "loading") == false && (field(page, "status") as TextView).text.contains("登录") }
+            chooseSort(page, "名称正序")
+            main { assertTrue("排序不能擦掉刷新失败提示", (field(page, "status") as TextView).text.contains("登录")) }
+            select(MoreTab.AGENDA); await { settled(more.agenda) }
+            select(MoreTab.GRADES); await { settled(page) && field(page, "loading") == false }
+            main { assertTrue("缓存命中不等于在线刷新成功", (field(page, "status") as TextView).text.contains("登录")) }
+        } finally { cooldown.setLong(AppCore.engine, previous) }
+    }
+
+    @Test fun semesterChipShrinksWithItsLabelInsteadOfKeepingThePreviousLongWidth() {
+        seedReadCache(); select(MoreTab.GRADES)
+        val page = records(MoreTab.GRADES)
+        await { list(page).adapter.count == 61 && settled(page) }
+        chooseGradeSemester(page, "")
+        await { list(page).adapter.count == 122 }
+        await { descendants(page).filterIsInstance<AcademicFilterChip>().all { !it.isLayoutRequested } }
+        main {
+            val chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩学期筛选") == true }
+            val label = descendants(chip).filterIsInstance<TextView>().single()
+            val natural = kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + label.paddingLeft + label.paddingRight
+            assertTrue("短学期名称不应撑成整条点击区域：${chip.width} / $natural", chip.width <= natural + dp(2))
+        }
+    }
+
+    @Test fun calendarPageFinishedDoesNotEraseAMainFrameLoadingError() {
+        main { assumeTrue(AppCore.account.get() == null) }
+        select(MoreTab.CALENDAR)
+        lateinit var page: AcademicCalendarPage
+        await { (activePage() as? AcademicCalendarPage)?.let { page = it; field(it, "loading") == false && settled(it) } == true }
+        main {
+            val url = "https://jxgl.wyu.edu.cn/new/xlxx/show.page"
+            val web = page.javaClass.getDeclaredMethod("createBrowser").apply { isAccessible = true }.invoke(page) as android.webkit.WebView
+            page.javaClass.getDeclaredField("browser").apply { isAccessible = true }.set(page, web)
+            page.javaClass.getDeclaredField("calendarUrl").apply { isAccessible = true }.set(page, url)
+            (field(page, "webHost") as ViewGroup).addView(web)
+            val client = web.webViewClient
+            val request = object : android.webkit.WebResourceRequest {
+                override fun getUrl() = android.net.Uri.parse(url)
+                override fun isForMainFrame() = true
+                override fun isRedirect() = false
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            }
+            client.onPageStarted(web, url, null)
+            client.onReceivedHttpError(web, request, android.webkit.WebResourceResponse("text/html", "UTF-8", 503,
+                "Unavailable", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf())))
+            client.onPageFinished(web, url)
+            assertTrue("加载失败后不能显示为成功", (field(page, "status") as TextView).text.contains("无法访问"))
+        }
+    }
+
+    @Test fun filtersOfUnopenedTabsSurviveTwoConsecutiveActivityRecreations() {
+        seedReadCache(); select(MoreTab.GRADES)
+        val page = records(MoreTab.GRADES)
+        await { list(page).adapter.count == 61 && settled(page) }
+        chooseGradeSemester(page, "")
+        await { list(page).adapter.count == 122 }
+        select(MoreTab.AGENDA); await { settled(more.agenda) }
+        repeat(2) {
+            val original = activity
+            main { original.recreate() }
+            await {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+                    .firstOrNull { it !== original }?.let { activity = it; true } == true
+            }
+            main { more = field(activity, "morePage") as MorePage }
+            await { selected() == MoreTab.AGENDA && settled(more) }
+        }
+        select(MoreTab.GRADES)
+        await { recordsOrNull(MoreTab.GRADES)?.let { field(it, "loaded") == true && settled(it) } == true }
+        main { assertEquals("中途没有打开的成绩标签仍应保留全部学期", 122, list(recordsOrNull(MoreTab.GRADES)!!).adapter.count) }
+    }
+
+    @Test fun unchangedExamSnapshotRecomputesItsPhaseAfterTheClockMoves() {
+        main { assumeTrue(AppCore.account.get() == null) }
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        lateinit var page: AcademicRecordPage
+        var added = false
+        var id = 0L
+        fun at(time: String) = java.time.LocalDateTime.parse("2026-11-13T$time").atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        var now = at("08:00")
+        try {
+            main {
+                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "时钟变化考试", date = "2026-11-13",
+                    startTime = "09:00", endTime = "11:00", tags = listOf("考试")))
+                page = AcademicRecordPage(activity, MoreTab.EXAMS, executor, {}, {}, {}, { now })
+                added = true
+                (field(more, "host") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
+                page.resume()
+            }
+            await { field(page, "loaded") == true && field(page, "loading") == false }
+            fun phase(): cn.wyu.timetable.data.ExamPresentation.Phase? {
+                var section: cn.wyu.timetable.data.ExamPresentation.Phase? = null
+                for (row in (field(page, "visibleRows") as List<*>).filterNotNull()) {
+                    (field(row, "section") as? cn.wyu.timetable.data.ExamPresentation.Phase)?.let { section = it }
+                    if (field(row, "title") == "时钟变化考试") return section
+                }
+                return null
+            }
+            main { assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase()); now = at("09:30"); page.invalidateData() }
+            await { field(page, "loading") == false }
+            main { assertEquals("数据没变也要随时钟进入正在考试", cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase()); now = at("11:01"); page.invalidateData() }
+            await { field(page, "loading") == false }
+            main { assertEquals("时钟越过结束时间后应显示已结束", cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED, phase()) }
+        } finally {
+            main { if (added) { page.pause(); (page.parent as? ViewGroup)?.removeView(page) }; if (id != 0L) AppCore.agendaTasks.delete(id) }
+            executor.shutdownNow()
+        }
+    }
+
     private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = list(page).let { list ->
         (0 until list.adapter.count).mapNotNull { field(list.adapter.getItem(it), "grade") as? cn.wyu.timetable.net.GradeRecord }
     }
