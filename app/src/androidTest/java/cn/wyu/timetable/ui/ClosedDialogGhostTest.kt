@@ -219,7 +219,7 @@ class ClosedDialogGhostTest {
 
     private fun page(tab: BottomPillBar.Tab) = field(activity, when (tab) {
         BottomPillBar.Tab.TIMETABLE -> "timetablePage"
-        BottomPillBar.Tab.AGENDA -> "agendaPage"
+        BottomPillBar.Tab.AGENDA -> "morePage"
         BottomPillBar.Tab.SETTINGS -> "settingsPage"
     }) as View
     private fun sampleArea(): RectF {

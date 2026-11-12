@@ -200,7 +200,8 @@ class MainBackNavigationTest {
                 assertEquals(tab, selected(activity))
                 assertFalse(activity.isFinishing)
             }
-            back()
+            // 合成的预览取消继续走同一个 dispatcher；真实按键与输入法优先级由其余用例单独覆盖。
+            main { activity.onBackPressedDispatcher.onBackPressed() }
             awaitBackground(activity)
         }
     }
@@ -286,10 +287,10 @@ class MainBackNavigationTest {
         await {
             val page = field(activity, when (tab) {
                 BottomPillBar.Tab.TIMETABLE -> "timetablePage"
-                BottomPillBar.Tab.AGENDA -> "agendaPage"
+                BottomPillBar.Tab.AGENDA -> "morePage"
                 BottomPillBar.Tab.SETTINGS -> "settingsPage"
             }) as? View
-            resumed(activity) && page != null && settled(page)
+            resumed(activity) && activity.hasWindowFocus() && page != null && settled(page)
         }
         return activity
     }

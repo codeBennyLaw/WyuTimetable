@@ -349,7 +349,7 @@ class PageOriginTransitionTest {
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null
     private fun visiblePages() = (0 until host.childCount).map(host::getChildAt).filter { it.visibility == View.VISIBLE }
     private fun page(tab: BottomPillBar.Tab): View? = field(activity, when(tab) {
-        BottomPillBar.Tab.TIMETABLE -> "timetablePage"; BottomPillBar.Tab.AGENDA -> "agendaPage"; BottomPillBar.Tab.SETTINGS -> "settingsPage"
+        BottomPillBar.Tab.TIMETABLE -> "timetablePage"; BottomPillBar.Tab.AGENDA -> "morePage"; BottomPillBar.Tab.SETTINGS -> "settingsPage"
     }) as? View
     private fun panel(dialog: Dialog) = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
     private fun text(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == value }

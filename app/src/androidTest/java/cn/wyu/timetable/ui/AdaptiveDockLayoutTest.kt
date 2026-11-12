@@ -151,7 +151,9 @@ class AdaptiveDockLayoutTest {
         agenda.refresh()
     }
 
-    private fun assertAligned(action: View) = main {
+    private fun assertAligned(action: View) {
+        await { resting(action) }
+        main {
         val d = bounds(dock); val b = bounds(action)
         assertEquals("保留底栏长度", dp(72) * 3, dock.width)
         assertEquals("保留按钮尺寸", dp(60), action.width)
@@ -162,6 +164,7 @@ class AdaptiveDockLayoutTest {
         assertTrue(d.left >= 0f)
         assertTrue(b.right <= activity.window.decorView.width)
         assertDockLayers()
+        }
     }
 
     private fun assertDockLayers() {
@@ -177,8 +180,8 @@ class AdaptiveDockLayoutTest {
         val pos = IntArray(2); view.getLocationOnScreen(pos)
         return RectF(pos[0].toFloat(), pos[1].toFloat(), (pos[0] + view.width).toFloat(), (pos[1] + view.height).toFloat())
     }
-    private fun resting(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f &&
-        view.scaleY == 1f && view.clipBounds == null
+    private fun resting(view: View): Boolean = view.isShown && view.width > 0 && view.alpha == 1f && view.scaleX == 1f &&
+        view.scaleY == 1f && view.clipBounds == null && ((view.parent as? View)?.let(::resting) != false)
     private fun field(value: Any, name: String) = value.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(value)
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
     private fun await(condition: () -> Boolean) {
