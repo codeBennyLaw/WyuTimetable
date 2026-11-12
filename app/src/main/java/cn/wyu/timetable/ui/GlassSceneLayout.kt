@@ -10,8 +10,8 @@ import androidx.annotation.RequiresApi
 import com.qmdeve.liquidglass.GlassSource
 
 /** 只在源视图自己的绘制周期更新；小尺寸玻璃和跨窗口采样只引用这份动态画面。 */
-private class GlassSceneFrame {
-    private val hardware = if (Build.VERSION.SDK_INT >= 31) HardwareFrame() else null
+private class GlassSceneFrame(clipToBounds: Boolean = true) {
+    private val hardware = if (Build.VERSION.SDK_INT >= 31) HardwareFrame(clipToBounds) else null
 
     fun draw(canvas: Canvas, width: Int, height: Int, drawSource: (Canvas) -> Unit) {
         val frame = hardware
@@ -30,8 +30,8 @@ private class GlassSceneFrame {
     fun release() { if (Build.VERSION.SDK_INT >= 31) hardware?.release() }
 
     @RequiresApi(31)
-    private class HardwareFrame {
-        private val node = RenderNode("LiveGlassScene")
+    private class HardwareFrame(clipToBounds: Boolean) {
+        private val node = RenderNode("LiveGlassScene").apply { setClipToBounds(clipToBounds) }
         fun record(width: Int, height: Int, drawSource: (Canvas) -> Unit) {
             node.setPosition(0, 0, width, height)
             val recording = node.beginRecording(width, height)
@@ -43,8 +43,8 @@ private class GlassSceneFrame {
 }
 
 /** 页面、底栏或分页器的实时采样边界，不让外部采样重入原生滚动和绘制状态。 */
-internal open class GlassSceneLayout(context: Context) : FrameLayout(context), GlassSource {
-    private val frame = GlassSceneFrame()
+internal open class GlassSceneLayout(context: Context, clipFrameToBounds: Boolean = true) : FrameLayout(context), GlassSource {
+    private val frame = GlassSceneFrame(clipFrameToBounds)
     init { setWillNotDraw(false) }
     override fun draw(canvas: Canvas) = frame.draw(canvas, width, height) { super.draw(it) }
     override fun drawGlassSource(canvas: Canvas) = frame.sample(canvas)

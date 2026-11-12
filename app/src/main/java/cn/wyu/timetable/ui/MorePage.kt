@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
 internal class MorePage(context: Context) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
-    init { setWillNotDraw(false) }
+    init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
     var onDataChanged: (() -> Unit)? = null

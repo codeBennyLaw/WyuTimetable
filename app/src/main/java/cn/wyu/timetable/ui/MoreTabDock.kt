@@ -17,7 +17,7 @@ internal class MoreTabDock(context: Context) : FrameLayout(context) {
     ))
     private val bead = surface.capsule
     // 与底栏相同：液滴采样底座所在的独立图层，文字不进入液滴采样，避免递归与重复高亮。
-    private val dockScene = GlassSceneLayout(context).apply { clipChildren = false; clipToPadding = false }
+    private val dockScene = GlassSceneLayout(context, clipFrameToBounds = false).apply { clipChildren = false; clipToPadding = false }
 
     init {
         clipChildren = false; clipToPadding = false
