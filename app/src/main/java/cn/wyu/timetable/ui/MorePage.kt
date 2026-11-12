@@ -49,7 +49,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - Glass.dp(context, 40)
-        val desired = minOf(Glass.dp(context, 360), available.coerceAtLeast(0))
+        val desired = minOf(Glass.dp(context, 300), available.coerceAtLeast(0))
         if (dock.layoutParams.width != desired) dock.layoutParams = (dock.layoutParams as LayoutParams).apply { width = desired }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
