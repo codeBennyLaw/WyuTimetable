@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.doOnPreDraw
+import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.Executors
 
@@ -20,7 +21,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     var onOpenSettings: (() -> Unit)? = null
     val agenda = AgendaPage(context)
     private val executor = Executors.newSingleThreadExecutor()
-    private val source = GlassSceneLayout(context)
+    private val palette = ThemePalette(context)
+    private val source = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val host = PageTransitionHost(context)
     private val dock = MoreTabDock(context)
     private data class Entry(val view: View, val motion: DialogOriginMotion)
@@ -34,8 +36,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     private var restoredState: Bundle? = null
 
     init {
-        addView(source, LayoutParams(-1, -1).apply { topMargin = Glass.dp(context, 64) })
-        source.addView(host, LayoutParams(-1, -1))
+        addView(source, LayoutParams(-1, -1))
+        source.addView(host, LayoutParams(-1, -1).apply { topMargin = Glass.dp(context, 64) })
         addView(dock, LayoutParams(-1, Glass.dp(context, 48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = Glass.dp(context, 8); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
         })
@@ -140,6 +142,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
 
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
         tone = fraction; fromNight = from; toNight = to
+        source.setBackgroundColor(palette.color(R.color.app_bg, fraction, from, to))
         dock.retheme(fraction, from, to)
         agenda.retheme(fraction, from, to)
         entries.values.forEach {
