@@ -1,6 +1,6 @@
 # 五邑课表
 
-五邑大学教务课表的 Android 客户端。登录后可同步学期课表，也能自己加课、改课；平时打开应用先看本地数据，没网时照样能查。课程提醒、桌面组件和手动检查更新都在应用里。
+五邑大学教务课表的 Android 客户端。登录后可同步学期课表，也能自己加课、改课；平时打开应用先看本地数据，没网时照样能查。“更多”统一查看日程、考试、成绩、体测与校历，另有课程提醒、桌面组件和手动检查更新。
 
 ## 功能在哪
 
@@ -9,10 +9,12 @@
 | 想找的功能 | 代码入口 | 具体做什么 |
 | --- | --- | --- |
 | 桌面图标快捷入口 | [`LauncherShortcutActivity.kt`](app/src/main/java/cn/wyu/timetable/LauncherShortcutActivity.kt)、[`shortcuts.xml`](app/src/main/res/xml/shortcuts.xml) | 长按应用图标，选择“课表”或“日程”进入对应标签页；已打开的主界面复用原任务。 |
-| 启动、课表/设置切换 | [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 初始化本地服务、预读课表；`MainActivity` 负责页面切换，以及课程变化后的组件和提醒刷新。 |
+| 启动与主页面切换 | [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 初始化本地服务、预读课表；`MainActivity` 负责页面切换，以及课程变化后的组件和提醒刷新。 |
 | 课表页、周次和课程卡片 | [`ui/TimetablePage.kt`](app/src/main/java/cn/wyu/timetable/ui/TimetablePage.kt)、[`ui/WeekPager.kt`](app/src/main/java/cn/wyu/timetable/ui/WeekPager.kt)、[`TimetableGridView.kt`](app/src/main/java/cn/wyu/timetable/TimetableGridView.kt) | 学期/周次展示、左右滑周、回到本周、课表网格和点按课程；表头圆点沿用考试或自建日程首个标签的颜色，同日不同颜色并排显示、相同颜色合并，无标签日程不显示圆点。 |
 | 日程、考试和自建日程 | [`ui/AgendaPage.kt`](app/src/main/java/cn/wyu/timetable/ui/AgendaPage.kt)、[`data/AgendaEvent.kt`](app/src/main/java/cn/wyu/timetable/data/AgendaEvent.kt)、[`data/ManualAgendaRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ManualAgendaRepository.kt)、[`data/ExamRepository.kt`](app/src/main/java/cn/wyu/timetable/data/ExamRepository.kt) | 按日期汇总课程、考试和手动日程；支持左右滑动、日期选择、考试状态标签、日程新增/编辑/删除。时间使用 24 小时制分钟滚轮，切换小时、分钟刻度时提供轻微震动反馈，也能点数字输入；点击标签胶囊进入较紧凑的固定高度选择弹窗，无标签时显示彩色“＋”。勾选与锁定状态平滑过渡，自建标签长按删除。“日程”与其他默认标签互斥，课程属性与考试状态交叉互斥，“线上”可与考试及其状态搭配；“考试”可搭配一种缓考/已缓考/补考状态，选择状态时自动勾选“考试”；取消状态保留“考试”，取消“考试”时一并移除其状态。旧冲突组合需修正才能确认或保存，自建标签不受互斥限制；已被日程使用的标签保留删除保护。 |
-| 本学期考试列表 | [`ui/SemesterExamsDialog.kt`](app/src/main/java/cn/wyu/timetable/ui/SemesterExamsDialog.kt)、[`data/SemesterExamOverview.kt`](app/src/main/java/cn/wyu/timetable/data/SemesterExamOverview.kt) | 日程页在本学期有考试时显示“考试”浮动按钮，放在“＋”和“今天”之间；按真实日期确定学期，不跟随正在查看的学期或日期。以日志同款固定大小窗口列出进行中、待考、时间待定及已结束的考试，显示日期时间、地点、座位与剩余天数，点单项先收回考试窗口，再跳转日程的对应日期。 |
+| 更多与子标签 | [`ui/MorePage.kt`](app/src/main/java/cn/wyu/timetable/ui/MorePage.kt)、[`ui/MoreTabDock.kt`](app/src/main/java/cn/wyu/timetable/ui/MoreTabDock.kt) | 底部“更多”聚合日程、考试、成绩、体测和校历，顶部紧凑液态玻璃 dock 支持点击和拖动选择；缓存各子页面、筛选与阅读位置，隐藏日程暂停计时，快捷方式和组件可直达日程。 |
+| 考试与学期筛选 | [`ui/AcademicRecordPage.kt`](app/src/main/java/cn/wyu/timetable/ui/AcademicRecordPage.kt)、[`data/SemesterExamOverview.kt`](app/src/main/java/cn/wyu/timetable/data/SemesterExamOverview.kt) | 考试页汇总本地各学期教务考试与带“考试”标签的自建日程，支持全部或指定学期筛选，点击考试进入对应日期的日程。日程仍按真实日期判断本学期是否显示考试快捷按钮，点击统一进入考试子标签。 |
+| 成绩、体测与校历 | [`AcademicReadClient.kt`](app/src/main/java/cn/wyu/timetable/AcademicReadClient.kt)、[`net/AcademicContent.kt`](app/src/main/java/cn/wyu/timetable/net/AcademicContent.kt)、[`data/AcademicReadRepository.kt`](app/src/main/java/cn/wyu/timetable/data/AcademicReadRepository.kt)、[`ui/AcademicCalendarPage.kt`](app/src/main/java/cn/wyu/timetable/ui/AcademicCalendarPage.kt) | 成绩支持全部或各学期筛选，展示教务成绩、学分和绩点；体测按门户项目名称展示历次结果。两者使用按账号隔离的 SQLite 缓存，完整读取分页后才更新，失败保留上次结果。校历从实际教务菜单发现入口，直接展示完整校历并支持缩放，不用本地课表推算学校安排。 |
 | 加课、改课与冲突课程 | [`ui/CourseEditDialog.kt`](app/src/main/java/cn/wyu/timetable/ui/CourseEditDialog.kt)、[`data/TimetableRepository.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableRepository.kt)、[`conflict/SemesterConflictProjection.kt`](app/src/main/java/cn/wyu/timetable/conflict/SemesterConflictProjection.kt)、[`CourseColorSlots.kt`](app/src/main/java/cn/wyu/timetable/CourseColorSlots.kt) | 编辑弹窗、本地保存、冲突课选择与课程颜色分配。 |
 | 登录和教务请求 | [`auth/SessionManager.kt`](app/src/main/java/cn/wyu/timetable/auth/SessionManager.kt)、[`auth/CasAuthClient.kt`](app/src/main/java/cn/wyu/timetable/auth/CasAuthClient.kt)、[`auth/ChengfangAuthClient.kt`](app/src/main/java/cn/wyu/timetable/auth/ChengfangAuthClient.kt)、[`AcademicApiClient.kt`](app/src/main/java/cn/wyu/timetable/AcademicApiClient.kt) | CAS/教务登录、会话续期；拉取整学期课表、上课任务等数据。解析逻辑在 [`net/TimetableParser.kt`](app/src/main/java/cn/wyu/timetable/net/TimetableParser.kt)。 |
 | 同步和冷启动检查 | [`sync/SyncEngine.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncEngine.kt)、[`sync/SyncMerger.kt`](app/src/main/java/cn/wyu/timetable/sync/SyncMerger.kt)、[`sync/ColdStartScheduleCheck.kt`](app/src/main/java/cn/wyu/timetable/sync/ColdStartScheduleCheck.kt) | 写入教务课表、保留本地改课记录；冷启动在后台比对当前学期，有变化才提示，不自动覆盖。 |
@@ -66,7 +68,7 @@
 - **玻璃静止时也持续重绘。** 同一窗口共用绘制前回调，跨窗口分别监听来源变化与面板变化，只在需要时更新采样；移除弹窗每 32 毫秒唤醒页面和面板的定时循环。移动、滚动和材质变化仍按显示帧更新，暗度与模糊跟随面板进度，窗口参数变化按可见精度合并。
 - **拖动控件有追赶感。** 按钮、滑块和液滴的受力位移在输入事件中直接更新，松手后按释放速度回弹；停住后再松手不沿用过期惯性，细小到不可见的回弹和光学变化及时收敛。
 
-- **日志阅读窗口。** 更新日志目录和详情不设关闭按钮，使用系统返回或点击窗口外关闭；考试列表复用同样的固定宽高、玻璃表面和滚动区域。
+- **日志阅读窗口。** 更新日志目录和详情不设关闭按钮，使用系统返回或点击窗口外关闭。考试列表已迁入“更多 → 考试”子页面，点击考试进入对应日期。
 
 - **切换标签页时短暂停顿。** 缓存页面隐藏后保留测量与布局，再次显示无需重新布局整棵页面树；隐藏页停止绘制与玻璃采样，日程恢复可见后再恢复计时。返回课表仍在后台核对数据，相同快照不重复设置三页课表、表头和文字布局。收放首帧计入等待显示帧的时间，收起至不可见时完成交接，避免继续等待弹簧尾段；被入口裁切、滚动视口遮住或整层透明的玻璃停止采样，重新露出时使用当前背景。
 
