@@ -64,6 +64,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var loaded = false
     private var owner: String? = null
     private var updated = 0L
+    private var readError: String? = null
+    private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -235,8 +237,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         scheduleExamTick()
         if (loaded) initialReveal.reveal()
         if (restoreScroll) positions[selectedSemester ?: "follow"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
-        if (!loading && rows.isNotEmpty()) status.text = timestamp()
-        else if (!loading && loaded && status.text.isBlank()) status.text = "当前范围暂无${tab.label}记录"
+        renderStatus()
+    }
+
+    private fun renderStatus() {
+        if (loading) return
+        status.text = readError ?: when {
+            !loaded -> ""
+            visibleRows.isEmpty() -> "当前范围暂无${tab.label}记录"
+            else -> timestamp()
+        }
+        status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
     }
 
     private fun timestamp(): String = if (updated == 0L) "" else "最近更新 " +
@@ -254,7 +265,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         executor.execute {
             val accountOwner = AppCore.account.get()?.username
             val cache = AcademicReadRepository(AppCore.db)
-            fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null) = post {
+            fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
+                fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
                 if (request != token || !isAttachedToWindow) return@post
                 if (AppCore.account.get()?.username != accountOwner) {
                     loading = false; load(false); return@post
@@ -262,18 +274,19 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val changedOwner = loaded && owner != accountOwner
                 val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
                 loading = false; refresh.setBusy(false)
-                if (unchanged) return@post
+                if (!loaded || changedOwner || fromNetwork || error != null) {
+                    readError = error; readErrorNeedsLogin = error != null && needsLogin
+                }
+                if (unchanged) { renderStatus(); return@post }
                 if (changedOwner) { positions.clear(); selectedSemester = null }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
                 loaded = true; loading = false; refresh.setBusy(false)
                 render(false)
-                status.text = error ?: if (visibleRows.isEmpty()) "当前范围暂无${tab.label}记录" else timestamp()
-                status.setOnClickListener(if (accountOwner == null && tab != MoreTab.EXAMS) OnClickListener { onLogin() } else null)
             }
             if (tab == MoreTab.EXAMS) {
                 val result = runCatching {
                     if (force && accountOwner != null) {
-                        check(AppCore.session.ensureSession(silent = true)) { "请到设置中重新登录教务系统" }
+                        if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
                         val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
                             (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
                                 WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
@@ -303,11 +316,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 val options = (all.map { it.semester } + AppCore.courses.semesters().map { it.code }).distinct().sortedDescending()
                 deliver(mapped, options, if (force && result.isSuccess) System.currentTimeMillis() else 0L,
-                    result.exceptionOrNull()?.message)
+                    result.exceptionOrNull()?.message, fromNetwork = force && accountOwner != null,
+                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
                 return@execute
             }
             if (accountOwner == null) {
-                deliver(emptyList(), emptyList(), 0L, "请先在设置中登录教务系统，点击前往")
+                deliver(emptyList(), emptyList(), 0L, "请先在设置中登录教务系统，点击前往", needsLogin = true)
                 return@execute
             }
             val kind = tab.name
@@ -318,7 +332,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 return@execute
             }
             val result = runCatching {
-                check(AppCore.session.ensureSession(silent = true)) { "请到设置中重新登录教务系统" }
+                if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
                 val client = AcademicReadClient(AppCore.engine)
                 val body = if (tab == MoreTab.GRADES) client.grades() else client.fitness()
                 val decoded = decode(body)
@@ -328,7 +342,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val data = result.getOrNull() ?: previous.orEmpty()
             deliver(data, data.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(),
                 if (result.isSuccess) System.currentTimeMillis() else saved?.updatedAt ?: 0L,
-                result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" })
+                result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
+                fromNetwork = true, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
         }
     }
 
