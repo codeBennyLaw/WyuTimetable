@@ -86,7 +86,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             val button = agendaButton ?: AcademicFilterChip(context, source, 13) {
                 agendaDate?.let(onAgenda)
             }.also { button ->
-                button.text = "查看日程"
+                button.text = "日程"
                 agendaSlot = FrameLayout(context).apply {
                     setPadding(dp(8), dp(6), dp(8), dp(6))
                     clipChildren = false; clipToPadding = false

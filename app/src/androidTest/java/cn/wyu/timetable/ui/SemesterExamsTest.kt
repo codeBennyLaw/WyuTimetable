@@ -116,7 +116,7 @@ class SemesterExamsTest {
             AppCore.prefs.selectedSemester = current; openExams()
         }
         val page = examPage()
-        await { settled(page) && texts(page).contains("查看日程") }
+        await { settled(page) && descendants(list(page)).any { it.contentDescription?.startsWith("查看日程：") == true } }
         lateinit var first: View
         main { first = descendants(list(page)).first { it.contentDescription?.startsWith("查看日程：") == true } }
         val pos = IntArray(2)
