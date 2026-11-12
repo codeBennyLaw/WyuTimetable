@@ -37,7 +37,7 @@ import java.util.concurrent.ExecutorService
 /** 考试、成绩和体测共用的原生阅读页；列表复用行视图，筛选在本地完成。 */
 internal class AcademicRecordPage(context: Context, val tab: MoreTab, private val executor: ExecutorService,
     private val onDate: (LocalDate) -> Unit, private val onChanged: () -> Unit,
-    private val onLogin: () -> Unit) : FrameLayout(context) {
+    private val onLogin: () -> Unit, private val currentTime: () -> Long = System::currentTimeMillis) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
     init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
@@ -161,7 +161,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
     fun pause() { hostActive = false; timer.removeCallbacks(examTick) }
-    fun invalidateData() { if (tab == MoreTab.EXAMS) load(false) }
+    fun invalidateData() {
+        if (tab == MoreTab.EXAMS) {
+            // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
+            if (hostActive && isShown) render(false)
+            load(false)
+        }
+    }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(1, dp(72), dp(14)))
@@ -208,7 +214,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun render(restoreScroll: Boolean) {
         val semester = effectiveSemester()
         val filtered = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
-        val now = System.currentTimeMillis()
+        val now = currentTime()
         val groups = if (tab == MoreTab.EXAMS) filtered.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
         visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.flatMap { phase ->
             val entries = groups[phase].orEmpty()
@@ -383,7 +389,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun examCard(row: Row): AcademicCardContent {
         val exam = requireNotNull(row.exam)
-        val state = ExamPresentation.of(exam, System.currentTimeMillis())
+        val state = ExamPresentation.of(exam, currentTime())
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
             ExamPresentation.Phase.ACTIVE -> "进行中"
@@ -403,8 +409,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun scheduleExamTick() {
         timer.removeCallbacks(examTick)
         if (tab != MoreTab.EXAMS || !hostActive || !isShown) return
-        val now = System.currentTimeMillis()
-        val tomorrow = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val now = currentTime()
+        val zone = ZoneId.of("Asia/Shanghai")
+        val tomorrow = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val next = rows.mapNotNull { it.exam?.let(AgendaEvent::from) }.flatMap { listOf(it.start, it.end) }
             .filter { it > now }.plus(tomorrow).minOrNull() ?: tomorrow
         timer.postDelayed(examTick, (next - now + 20L).coerceAtLeast(100L))
