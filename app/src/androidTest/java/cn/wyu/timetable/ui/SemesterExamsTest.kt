@@ -55,7 +55,7 @@ class SemesterExamsTest {
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
             more = field(activity, "morePage") as MorePage; agenda = more.agenda
         }
-        await { settled(more) && (field(agenda, "examHolder") as View).visibility == View.VISIBLE }
+        await { settled(more) && field(agenda, "initialDataReady") == true }
     }
 
     @After fun tearDown() = main {
@@ -66,10 +66,12 @@ class SemesterExamsTest {
         AgendaPage.discardPrewarm()
     }
 
-    @Test fun quickEntryOpensTheFullPageAndFiltersCurrentAndHistoricalSemesters() {
-        main { (field(agenda, "examButton") as View).performClick() }
+    @Test fun tabOpensTheFullPageAndFiltersCurrentAndHistoricalSemesters() {
+        main { openExams() }
         val page = examPage()
         await { list(page).adapter.count >= 2 && settled(page) }
+        chooseSemester(page, "")
+        await { texts(page).contains("本学期考试样例") }
         main {
             assertTrue(texts(page).contains("本学期考试样例"))
             assertTrue(texts(page).contains("历史学期考试样例"))
@@ -84,8 +86,10 @@ class SemesterExamsTest {
     }
 
     @Test fun choosingAnExamOpensItsDayWithoutOpeningAnotherDialog() {
-        main { (field(agenda, "examButton") as View).performClick() }
+        main { openExams() }
         val page = examPage()
+        await { settled(page) }
+        chooseSemester(page, current)
         await { texts(page).contains("本学期考试样例") && settled(page) }
         main {
             val list = list(page)
@@ -101,7 +105,7 @@ class SemesterExamsTest {
         main {
             id = AppCore.agendaTasks.save(ManualAgenda(title = "自建考试样例", date = today.plusDays(2).toString(),
                 startTime = "09:01", endTime = "11:02", tags = listOf("考试")))
-            ids += id; openExams()
+            ids += id; AppCore.prefs.selectedSemester = current; openExams()
         }
         val page = examPage()
         await { texts(page).contains("自建考试样例") }
@@ -116,13 +120,36 @@ class SemesterExamsTest {
         }
     }
 
-    @Test fun currentSemesterQuickButtonIsIndependentOfTheViewedSemester() {
-        main { assertEquals(older, AppCore.prefs.selectedSemester); assertEquals(View.VISIBLE, (field(agenda, "examHolder") as View).visibility) }
-        main { AppCore.exams.replace(current, emptyList()); agenda.refresh() }
-        await { (field(agenda, "examHolder") as View).visibility == View.GONE }
-        main { openExams() }
+    @Test fun defaultExamScopeFollowsTheViewedSemesterAndAgendaHasNoExamButton() {
+        main {
+            assertTrue(descendants(agenda).none { it.contentDescription == "本学期考试" })
+            openExams()
+        }
         val page = examPage()
-        await { texts(page).contains("历史学期考试样例") }
+        await { texts(page).contains("历史学期考试样例") && !texts(page).contains("本学期考试样例") }
+        main { AppCore.prefs.selectedSemester = current; page.resume() }
+        await { texts(page).contains("本学期考试样例") && !texts(page).contains("历史学期考试样例") }
+    }
+
+    @Test fun examCardsSeparateCompletedAndUpcomingAndShowRemainingDaysAndSeat() {
+        main {
+            AppCore.prefs.selectedSemester = current
+            val future = AppCore.exams.forSemester(current).single()
+            AppCore.exams.replace(current, listOf(future, future.copy(id = "more400-ended", name = "已结束考试样例", date = today.minusDays(1).toString())))
+            openExams()
+        }
+        val page = examPage()
+        await { settled(page) && texts(page).contains("1 天") }
+        main {
+            val adapter = list(page).adapter
+            val phases = (0 until adapter.count).mapNotNull { field(adapter.getItem(it), "section") as? cn.wyu.timetable.data.ExamPresentation.Phase }
+            assertEquals(listOf(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED), phases)
+            assertTrue(texts(page).contains("距离考试")); assertTrue(texts(page).contains("考场")); assertTrue(texts(page).contains("座位"))
+            assertTrue(texts(page).contains("12"))
+        }
+        val image = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "more400-exams-rich.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
     }
 
     private fun openExams() { descendants(more).filterIsInstance<TextView>().single { it.contentDescription == "更多：考试" }.performClick() }

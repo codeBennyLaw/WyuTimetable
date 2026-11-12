@@ -62,19 +62,18 @@ class AdaptiveDockLayoutTest {
         AgendaPage.discardPrewarm()
     }
 
-    @Test fun addTodayAndExamsShareTheDockBaselineAsTheVisibleActionCountChanges() {
+    @Test fun addAndTodayShareTheDockBaselineEvenWhenExamsExist() {
         assertAligned(holder("addHolder"))
         addExam()
-        await { holder("examHolder").visibility == View.VISIBLE && holder("addHolder").translationY == -dp(72).toFloat() }
-        assertAligned(holder("examHolder"))
+        await { holder("addHolder").translationY == 0f }
+        assertAligned(holder("addHolder"))
         main { agenda.prepareDate(today.plusDays(2)) }
         await { holder("fabHolder").visibility == View.VISIBLE && resting(holder("fabHolder")) &&
-            holder("addHolder").translationY == -dp(144).toFloat() }
+            holder("addHolder").translationY == -dp(72).toFloat() }
         assertAligned(holder("fabHolder"))
         main {
-            val frames = listOf("fabHolder", "examHolder", "addHolder").map { bounds(holder(it)) }
+            val frames = listOf("fabHolder", "addHolder").map { bounds(holder(it)) }
             assertEquals(dp(72).toFloat(), frames[0].centerY() - frames[1].centerY(), 1f)
-            assertEquals(dp(72).toFloat(), frames[1].centerY() - frames[2].centerY(), 1f)
             assertTrue(frames.all { it.top >= 0f && it.width() == dp(60).toFloat() })
         }
         val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
@@ -82,7 +81,7 @@ class AdaptiveDockLayoutTest {
             .outputStream().use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         screenshot.recycle()
         main { AppCore.exams.replace(semester, emptyList()); agenda.refresh() }
-        await { holder("examHolder").visibility == View.GONE && holder("addHolder").translationY == -dp(72).toFloat() }
+        await { holder("addHolder").translationY == -dp(72).toFloat() }
         assertAligned(holder("fabHolder"))
         main { agenda.prepareDate(today) }
         await { holder("fabHolder").visibility == View.GONE && holder("addHolder").translationY == 0f }
