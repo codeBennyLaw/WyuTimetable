@@ -28,7 +28,7 @@ import java.util.concurrent.ExecutorService
 internal class AcademicCalendarPage(context: Context, private val executor: ExecutorService,
     private val onLogin: () -> Unit) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
-    init { setWillNotDraw(false) }
+    init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
     private var token = 0
@@ -47,29 +47,31 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         setPadding(0, Glass.dp(context, 8), 0, Glass.dp(context, 12))
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val refresh = TextView(context).apply {
-        text = "刷新"; textSize = 14f; gravity = Gravity.CENTER; isFocusable = true
-        minimumWidth = Glass.dp(context, 56); minimumHeight = Glass.dp(context, 48)
-        setTextColor(context.getColor(R.color.accent)); contentDescription = "刷新校历"
-        setOnClickListener { load(true) }
-    }
+    private val refresh = DockRefreshButton(context, "刷新校历") { load(true) }
+    private val bodyScene = GlassSceneLayout(context)
     private val webHost = FrameLayout(context)
 
     init {
-        addView(LinearLayout(context).apply {
+        bodyScene.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(Glass.dp(context, 20), Glass.dp(context, 16), Glass.dp(context, 14), 0)
-                addView(heading, LinearLayout.LayoutParams(0, -2, 1f)); addView(refresh)
+                addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
             })
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20) })
             addView(webHost, LinearLayout.LayoutParams(-1, 0, 1f))
         }, LayoutParams(-1, -1))
+        addView(bodyScene, LayoutParams(-1, -1))
+        addView(refresh, LayoutParams(Glass.dp(context, 60), Glass.dp(context, 60), Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = Glass.dp(context, 14); marginEnd = Glass.dp(context, 12)
+        })
+        refresh.bind(bodyScene)
     }
 
     fun alignWithDock(placement: DockPlacement) {
-        webHost.setPadding(0, 0, 0, placement.contentBottomPadding(0, Glass.dp(context, 72), Glass.dp(context, 14)))
+        refresh.alignWithDock(placement)
+        webHost.setPadding(0, 0, 0, placement.contentBottomPadding(1, Glass.dp(context, 72), Glass.dp(context, 14)))
     }
 
     fun resume() { browser?.onResume(); load(false) }
@@ -79,11 +81,11 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
         if (loading) return
         loading = true
         val request = ++token
-        refresh.isEnabled = false; status.text = "正在读取校历…"
+        refresh.setBusy(true); status.text = "正在读取校历…"
         executor.execute {
             val current = AppCore.account.get()?.username
             if (!force && current != null && current == owner && calendarUrl != null) {
-                post { if (request == token) { loading = false; refresh.isEnabled = true; status.text = "教务完整校历" } }
+                post { if (request == token) { loading = false; refresh.setBusy(false); status.text = "教务完整校历" } }
                 return@execute
             }
             val result = runCatching {
@@ -94,7 +96,7 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
             }
             post {
                 if (request != token || !isAttachedToWindow) return@post
-                loading = false; refresh.isEnabled = true
+                loading = false; refresh.setBusy(false)
                 if (AppCore.account.get()?.username != current) { clear(); load(false); return@post }
                 if (owner != current) clear()
                 owner = current
@@ -167,7 +169,7 @@ internal class AcademicCalendarPage(context: Context, private val executor: Exec
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
         heading.setTextColor(palette.color(R.color.on_surface, fraction, from, to))
         status.setTextColor(palette.color(R.color.on_surface_muted, fraction, from, to))
-        refresh.setTextColor(palette.color(R.color.accent, fraction, from, to))
+        refresh.retheme(fraction, from, to)
         if (fraction == 1f) { night = to; browser?.let(::applyWebTheme) }
     }
 

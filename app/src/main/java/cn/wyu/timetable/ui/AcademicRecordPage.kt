@@ -34,7 +34,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val onDate: (LocalDate) -> Unit, private val onChanged: () -> Unit,
     private val onLogin: () -> Unit) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
-    init { setWillNotDraw(false) }
+    init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
 
@@ -61,11 +61,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(48); isFocusable = true
         setOnDialogClickListener { chooseSemester() }
     }
-    private val refresh = label("刷新", 14, R.color.accent).apply {
-        gravity = Gravity.CENTER; minimumHeight = dp(48); minimumWidth = dp(56); isFocusable = true
-        contentDescription = "刷新${tab.label}"
-        setOnClickListener { load(true) }
-    }
+    private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
+    private val bodyScene = GlassSceneLayout(context)
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -94,7 +91,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; addView(title); addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(refresh, LinearLayout.LayoutParams(-2, -2))
         }
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
@@ -105,7 +101,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ -> visibleRows[position].date?.let(onDate) }
         column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        addView(column, LayoutParams(-1, -1))
+        bodyScene.addView(column, LayoutParams(-1, -1))
+        addView(bodyScene, LayoutParams(-1, -1))
+        addView(refresh, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(14); marginEnd = dp(12) })
+        refresh.bind(bodyScene)
     }
 
     private fun label(value: String, size: Int, color: Int) = TextView(context).apply {
@@ -117,7 +116,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun resume() { if (selectedSemester == null) render(false); load(false) }
     fun invalidateData() { if (tab == MoreTab.EXAMS) load(false) }
     fun alignWithDock(placement: DockPlacement) {
-        list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(0, dp(72), dp(14)))
+        refresh.alignWithDock(placement)
+        list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(1, dp(72), dp(14)))
     }
 
     fun saveState(state: Bundle) { state.putString("moreFilter:${tab.name}", selectedSemester) }
@@ -172,7 +172,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val request = ++token
         loading = true
         if (force || !loaded) {
-            refresh.isEnabled = false; refresh.text = "读取中"
+            refresh.setBusy(true)
             status.text = if (loaded) "正在刷新…" else "正在读取${tab.label}…"
         }
         executor.execute {
@@ -185,11 +185,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 val changedOwner = loaded && owner != accountOwner
                 val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
-                loading = false; refresh.isEnabled = true; refresh.text = "刷新"
+                loading = false; refresh.setBusy(false)
                 if (unchanged) return@post
                 if (changedOwner) { positions.clear(); selectedSemester = null }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
-                loaded = true; loading = false; refresh.isEnabled = true; refresh.text = "刷新"
+                loaded = true; loading = false; refresh.setBusy(false)
                 render(false)
                 status.text = error ?: if (visibleRows.isEmpty()) "当前范围暂无${tab.label}记录" else timestamp()
                 status.setOnClickListener(if (accountOwner == null && tab != MoreTab.EXAMS) OnClickListener { onLogin() } else null)
@@ -303,7 +303,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         fraction = t; fromNight = from; toNight = to
-        listOf(title, summary, filter, refresh, status).forEach {
+        refresh.retheme(t, from, to)
+        listOf(title, summary, filter, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) (list.getChildAt(i) as? RecordCard)?.let { card ->
