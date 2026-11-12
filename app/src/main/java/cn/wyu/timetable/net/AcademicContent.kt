@@ -56,16 +56,39 @@ internal object AcademicContent {
         }
         val field = Regex("['\"]?field['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
         val title = Regex("['\"]?title['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
-        Regex("\\{[^{}<>]{0,4000}\\}").findAll(html).forEach { objectLiteral ->
-            val key = field.find(objectLiteral.value)?.groupValues?.get(1)
-            val caption = title.find(objectLiteral.value)?.groupValues?.get(1)
+        // 表头的 formatter 可能带函数体和比较符，不能只匹配没有嵌套花括号的对象。
+        columnObjects(html).forEach { objectLiteral ->
+            val key = field.find(objectLiteral)?.groupValues?.get(1)
+            val caption = title.find(objectLiteral)?.groupValues?.get(1)
             if (key != null && caption != null) columns.putIfAbsent(key, Jsoup.parse(caption).text())
         }
         return columns
     }
 
+    private fun columnObjects(html: String): List<String> {
+        val objects = mutableListOf<String>()
+        val starts = java.util.ArrayDeque<Int>()
+        var quote: Char? = null
+        var escaped = false
+        html.forEachIndexed { index, c ->
+            if (quote != null) {
+                if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == quote) quote = null
+            } else when (c) {
+                '\'', '"', '`' -> quote = c
+                '{' -> starts.addLast(index)
+                '}' -> if (starts.isNotEmpty()) {
+                    val start = starts.removeLast()
+                    if (index - start <= 20_000) objects += html.substring(start, index + 1)
+                }
+            }
+        }
+        return objects
+    }
+
     private val fitnessNames = linkedMapOf("xnxqmc" to "学期", "xnmc" to "学年", "tcrq" to "测试日期",
         "zcj" to "总成绩", "zpf" to "总分", "zf" to "总分", "djmc" to "等级", "tzdjmc" to "等级",
+        "bzzf" to "标准总分", "bzzfdj" to "标准总分等级", "bzzfdjmc" to "标准总分等级",
+        "zfdj" to "总分等级", "zfdjmc" to "总分等级", "zpcj" to "总评成绩", "zpcjdj" to "总评等级", "dj" to "总评等级",
         "sg" to "身高", "tz" to "体重", "bmi" to "BMI", "fhl" to "肺活量", "wsqq" to "坐位体前屈",
         "ldty" to "立定跳远", "wsm" to "50米跑", "p50" to "50米跑", "yytxs" to "引体向上",
         "ywqz" to "仰卧起坐", "bbm" to "800米跑", "yqm" to "1000米跑")
@@ -73,7 +96,21 @@ internal object AcademicContent {
     fun fitness(body: String, columns: Map<String, String>): List<FitnessRecord> {
         val batch = batch(body)
         require(batch.total == batch.rows.length()) { "体测记录未完整返回" }
-        val safeColumns = (fitnessNames + columns).filter { (key, title) ->
+        val allColumns = (fitnessNames + columns).toMutableMap()
+        // 门户可能只给评分列配置标题，但原始成绩仍在同组字段中；只补充实际存在的配对字段。
+        val scoreSuffix = Regex("(?i)(?:_?(?:score|grade)|_?(?:fs|df|dj))$")
+        val titleSuffix = Regex("(?:标准分|评分|得分|等级)$")
+        columns.forEach { (key, title) ->
+            if (!titleSuffix.containsMatchIn(title) || !scoreSuffix.containsMatchIn(key)) return@forEach
+            val base = key.replace(scoreSuffix, "")
+            val name = title.replace(titleSuffix, "")
+            if (base.isNotBlank() && name.isNotBlank() && !Regex("总分|总评|总成绩").containsMatchIn(name)) {
+                listOf(base, "${base}cj", "${base}_cj", "${base}Cj", "${base}Result", "${base}_result").forEach { rawKey ->
+                    if (rawKey !in columns) allColumns[rawKey] = "${name}成绩"
+                }
+            }
+        }
+        val safeColumns = allColumns.filter { (key, title) ->
             key !in setOf("xh", "xm", "xsid", "xsbh", "xsdm", "id", "pk", "sfzh", "xb", "xbmc", "csrq") &&
                 !Regex("学号|姓名|身份证|出生|操作").containsMatchIn(title)
         }

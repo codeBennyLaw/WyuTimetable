@@ -10,7 +10,10 @@ internal data class FitnessCardContent(val title: String, val total: String, val
 internal object FitnessPresentation {
     fun of(record: FitnessRecord): FitnessCardContent {
         val total = record.fields.firstOrNull { it.first in listOf("标准总分", "总成绩", "总分", "总评成绩") }
-        val grade = record.fields.firstOrNull { it.first in listOf("等级", "总等级", "总评等级") }
+        val grade = record.fields.firstOrNull { (name, _) ->
+            name in listOf("等级", "总等级", "总评等级", "总评", "综合评价") ||
+                Regex("(?:总分|总评|总成绩).*(?:等级|评价|评定)").containsMatchIn(name)
+        }
         val notes = record.fields.filter { it.first.contains("学年") || it.first.contains("学期") ||
             it.first.contains("日期") || it.first.contains("标志") || it.first.contains("备注") }
         val excluded = (notes + listOfNotNull(total, grade)).toSet()
