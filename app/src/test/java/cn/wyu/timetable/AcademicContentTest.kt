@@ -38,7 +38,7 @@ class AcademicContentTest {
 
     @Test fun usesFitnessColumnLabelsWithoutDisplayingIdentityFields() {
         val columns = AcademicContent.fitnessColumns("""<table><tr><th data-options="field:'p50'">50米跑成绩</th>
-            <th field="xh">学号</th></tr></table><script>var cols=[{field:'bmi',title:'体重指数'}]</script>""")
+            <th field="xh">学号</th></tr></table><script>var cols=[{title:'体重指数',field:'bmi'}]</script>""")
         val record = AcademicContent.fitness("""{"total":1,"rows":[{"p50":"7.8","bmi":"20.3","xh":"private"}]}""", columns).single()
         assertTrue(record.fields.contains("50米跑成绩" to "7.8"))
         assertTrue(record.fields.contains("体重指数" to "20.3"))

@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
     private var morePage: MorePage? = null
+    private var moreState: Bundle? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
@@ -222,6 +223,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        moreState = savedInstanceState?.getBundle("moreState")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // 通知、组件等非桌面入口的默认返回可能 finish 主窗口；统一保留任务交给系统收回。
@@ -237,7 +239,6 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
-        savedInstanceState?.let { morePage?.restoreState(it) }
         if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
             settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
                 savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
@@ -436,7 +437,8 @@ class MainActivity : AppCompatActivity() {
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
             else -> TAB_TIMETABLE
         })
-        morePage?.saveState(outState)
+        val childState = morePage?.let { page -> Bundle().also(page::saveState) } ?: moreState
+        childState?.let { outState.putBundle("moreState", it) }
         settingsPage?.scrollAnchor()?.let { (index, offset) ->
             outState.putInt(KEY_SETTINGS_ANCHOR, index)
             outState.putInt(KEY_SETTINGS_OFFSET, offset)
@@ -661,6 +663,8 @@ class MainActivity : AppCompatActivity() {
                     it.alignWithDock(dockPlacement())
                     morePage = it
                     agendaPage = it.agenda
+                    moreState?.let(it::restoreState)
+                    moreState = null
                 }
             } else {
                 val wasCreated = settingsPage == null

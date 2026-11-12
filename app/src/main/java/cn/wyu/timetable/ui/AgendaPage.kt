@@ -515,6 +515,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         pager.jumpTo(date)
     }
 
+    internal fun selectedDate(): LocalDate = day
+
     /** 页面进入前准备目标日期，页面滑入时就展示正确的日程。 */
     fun prepareDate(date: LocalDate) {
         pager.stop()

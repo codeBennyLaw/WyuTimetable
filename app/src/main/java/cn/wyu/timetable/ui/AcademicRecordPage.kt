@@ -161,8 +161,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun load(force: Boolean) {
         if (loading) return
         val request = ++token
-        loading = true; refresh.isEnabled = false; refresh.text = "读取中"
-        status.text = if (loaded) "正在刷新…" else "正在读取${tab.label}…"
+        loading = true
+        if (force || !loaded) {
+            refresh.isEnabled = false; refresh.text = "读取中"
+            status.text = if (loaded) "正在刷新…" else "正在读取${tab.label}…"
+        }
         executor.execute {
             val accountOwner = AppCore.account.get()?.username
             val cache = AcademicReadRepository(AppCore.db)
@@ -172,6 +175,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
+                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
+                loading = false; refresh.isEnabled = true; refresh.text = "刷新"
+                if (unchanged) return@post
                 if (changedOwner) { positions.clear(); selectedSemester = "" }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
                 loaded = true; loading = false; refresh.isEnabled = true; refresh.text = "刷新"

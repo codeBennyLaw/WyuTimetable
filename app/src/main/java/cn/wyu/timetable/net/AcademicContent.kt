@@ -52,8 +52,13 @@ internal object AcademicContent {
                 ?: th.attr("field")
             if (field.isNotBlank() && th.text().isNotBlank()) columns[field] = th.text()
         }
-        Regex("field\\s*:\\s*['\"]([^'\"]+)['\"][^}<>]{0,500}?title\\s*:\\s*['\"]([^'\"]+)['\"]")
-            .findAll(html).forEach { columns.putIfAbsent(it.groupValues[1], Jsoup.parse(it.groupValues[2]).text()) }
+        val field = Regex("['\"]?field['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
+        val title = Regex("['\"]?title['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
+        Regex("\\{[^{}<>]{0,4000}\\}").findAll(html).forEach { objectLiteral ->
+            val key = field.find(objectLiteral.value)?.groupValues?.get(1)
+            val caption = title.find(objectLiteral.value)?.groupValues?.get(1)
+            if (key != null && caption != null) columns.putIfAbsent(key, Jsoup.parse(caption).text())
+        }
         return columns
     }
 

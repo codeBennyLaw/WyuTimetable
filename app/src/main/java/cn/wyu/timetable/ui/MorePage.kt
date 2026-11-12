@@ -128,10 +128,12 @@ internal class MorePage(context: Context) : FrameLayout(context) {
 
     fun saveState(state: Bundle) {
         state.putString("moreTab", selected.name)
+        state.putString("moreAgendaDate", agenda.selectedDate().toString())
         entries.values.forEach { (it.view as? AcademicRecordPage)?.saveState(state) }
     }
     fun restoreState(state: Bundle) {
         restoredState = Bundle(state)
+        state.getString("moreAgendaDate")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let(agenda::prepareDate)
         entries.values.forEach { (it.view as? AcademicRecordPage)?.restoreState(state) }
         show(MoreTab.entries.firstOrNull { it.name == state.getString("moreTab") } ?: MoreTab.AGENDA, animate = false)
     }
