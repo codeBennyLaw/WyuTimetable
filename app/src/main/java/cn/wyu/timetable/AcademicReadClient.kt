@@ -1,0 +1,57 @@
+package cn.wyu.timetable
+
+import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.HttpEngine
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 更多页只读请求，复用限速和会话；完成所有分页后才交给缓存。 */
+internal class AcademicReadClient(private val engine: HttpEngine) {
+    private val base = "https://jxgl.wyu.edu.cn"
+
+    fun grades(): String {
+        val page = "$base/new/student/xskccj/main.page"
+        ready(page)
+        return pages { n -> engine.request("GET",
+            "$base/new/student/xskccj/kccjDatas?xnxqdm=&source=kccjlist&primarySort=cjdm%20desc&page=$n&rows=100",
+            referer = page).checked() }.also { AcademicContent.grades(it) }
+    }
+
+    fun fitness(): String {
+        val page = "$base/new/student/xstccj"
+        val html = ready(page)
+        val columns = AcademicContent.fitnessColumns(html)
+        val body = pages { n -> engine.request("POST", "$page/datas", mapOf("page" to "$n", "rows" to "100",
+            "sort" to "xnxqdm", "order" to "asc"), referer = page).checked() }
+        AcademicContent.fitness(body, columns)
+        return JSONObject(body).put("columns", JSONObject(columns)).toString()
+    }
+
+    fun calendarUrl(): String {
+        val response = engine.request("POST", "$base/new/desktop/getMenu", referer = AcademicApiClient.PAGE_REFERER)
+        return AcademicContent.calendarUrl(response.checked())
+    }
+
+    private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
+    private fun cn.wyu.timetable.net.HttpResponse.checked(): String {
+        if (status in 300..399 || body.contains("login-form") || body.contains("pwdEncryptSalt"))
+            throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+        check(status in 200..299) { "教务请求失败（$status），已保留上次结果" }
+        return body
+    }
+
+    internal fun pages(request: (Int) -> String): String {
+        val all = JSONArray()
+        var expected: Int? = null
+        for (n in 1..100) {
+            val batch = AcademicContent.batch(request(n))
+            check(expected == null || expected == batch.total) { "教务记录正在变化，请稍后刷新" }
+            expected = batch.total
+            for (i in 0 until batch.rows.length()) all.put(batch.rows.getJSONObject(i))
+            check(all.length() <= batch.total) { "教务分页超出总数" }
+            if (all.length() == batch.total) return JSONObject().put("rows", all).put("total", all.length()).toString()
+            check(batch.rows.length() > 0) { "教务分页不完整，已保留上次结果" }
+        }
+        error("教务分页超过限制，已保留上次结果")
+    }
+}

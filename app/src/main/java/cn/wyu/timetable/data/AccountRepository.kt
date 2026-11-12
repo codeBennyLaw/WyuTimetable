@@ -49,6 +49,7 @@ class AccountRepository(private val db: TimetableDb) {
     }
 
     fun clearAll() {
+        db.writableDatabase.delete("academic_read_cache", null, null)
         db.writableDatabase.delete("account", null, null)
         db.writableDatabase.delete("http_cookies", null, null)
     }

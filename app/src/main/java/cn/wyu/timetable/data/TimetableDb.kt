@@ -9,7 +9,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 8
+        const val DATABASE_VERSION = 9
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -91,6 +91,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
         createAgendaTasks(db)
+        createAcademicReadCache(db)
     }
 
     internal val preferenceCache = PreferenceCache(load = {
@@ -123,6 +124,13 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
         if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
         if (oldVersion < 8) db.execSQL("ALTER TABLE courses ADD COLUMN is_attendance_exempt INTEGER")
+        if (oldVersion < 9) createAcademicReadCache(db)
+    }
+
+    private fun createAcademicReadCache(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE academic_read_cache(
+            owner TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL,
+            PRIMARY KEY(owner, kind))""")
     }
 
     private fun createAgendaTasks(db: SQLiteDatabase) {
