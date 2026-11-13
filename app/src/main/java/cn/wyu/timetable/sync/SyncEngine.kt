@@ -34,6 +34,14 @@ class SyncEngine {
 
     /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
     var listener: Listener? = null
+    private val observers = java.util.concurrent.CopyOnWriteArraySet<Listener>()
+    fun addObserver(observer: Listener) { observers += observer }
+    fun removeObserver(observer: Listener) { observers -= observer }
+    private fun notifyListeners(action: (Listener) -> Unit) {
+        (listOfNotNull(listener) + observers).distinct().forEach { callback ->
+            runCatching { action(callback) }.onFailure { Log.w("WyuTimetable", "同步界面回调失败", it) }
+        }
+    }
 
     /** 基础课表已写入，元数据仍在后台补全。 */
     var afterSnapshot: ((String) -> Unit)? = null
@@ -53,11 +61,11 @@ class SyncEngine {
     /** 备份快照和恢复与网络刷新共用闸门，避免覆盖正在写入的学期。调用方在后台执行。 */
     fun <T> withLocalDataAccess(work: () -> T): T {
         check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
-        main.post { listener?.onRunningChanged(true) }
+        main.post { notifyListeners { it.onRunningChanged(true) } }
         return try { work() } finally {
             main.post {
                 admission.release()
-                listener?.onRunningChanged(false)
+                notifyListeners { it.onRunningChanged(false) }
             }
         }
     }
@@ -66,18 +74,18 @@ class SyncEngine {
     fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
-            val message = run(code, label, replaceLocal) { stage -> main.post { listener?.onProgress(stage) } }
+            val message = run(code, label, replaceLocal) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
             if (refreshExams) refreshSemesterExams(code)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
-                listener?.onDone(code, message)
+                notifyListeners { it.onDone(code, message) }
             }
         } catch (_: HttpEngine.SessionExpired) {
             val username = AppCore.account.get()?.username.orEmpty()
-            finish { listener?.onReLoginNeeded(username) }
+            finish { notifyListeners { it.onReLoginNeeded(username) } }
         } catch (error: Exception) {
-            finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+            finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
         }
     }
 
@@ -98,7 +106,7 @@ class SyncEngine {
             ) { target ->
                 val message = run(target.code, target.label, replaceLocal, client) { stage ->
                     val message = prefix + stage
-                    main.post { listener?.onProgress(message) }
+                    main.post { notifyListeners { it.onProgress(message) } }
                 }
                 if (refreshExams) refreshSemesterExams(target.code)
                 message
@@ -110,25 +118,25 @@ class SyncEngine {
                 else afterSync?.invoke(summary.succeeded.first())
             }
             finish {
-                if (summary.sessionExpired) listener?.onReLoginNeeded(username)
-                listener?.onBatchDone(summary)
+                if (summary.sessionExpired) notifyListeners { it.onReLoginNeeded(username) }
+                notifyListeners { it.onBatchDone(summary) }
             }
         }
     }
 
     private fun enqueue(work: () -> Unit): Boolean {
         if (!admission.acquire()) return false
-        main.post { listener?.onRunningChanged(true) }
+        main.post { notifyListeners { it.onRunningChanged(true) } }
         try {
             executor.execute {
                 try {
                     work()
                 } catch (error: Exception) {
-                    finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+                    finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
                 }
             }
         } catch (error: Exception) {
-            finish { listener?.onFailed(error.message ?: "无法启动同步") }
+            finish { notifyListeners { it.onFailed(error.message ?: "无法启动同步") } }
         }
         return true
     }
@@ -139,7 +147,7 @@ class SyncEngine {
                 deliver()
             } finally {
                 admission.release()
-                listener?.onRunningChanged(false)
+                notifyListeners { it.onRunningChanged(false) }
             }
         }
     }
