@@ -61,7 +61,11 @@ internal object FitnessPresentation {
                 strength -> name = name.replace(Regex("(?:引体向上.*仰卧起坐|仰卧起坐.*引体向上)"), if (male) "引体向上" else "仰卧起坐")
                 name.contains(if (male) "仰卧起坐" else "引体向上") -> return@mapNotNull null
             }
-            name to value
-        }.distinct()
+            Triple(name, value, !longRun && !strength)
+        }.groupBy { it.first.removeSuffix("成绩") }.values.map { candidates ->
+            // 分性别的专用列比合并列更明确，不能把两份值再拼成一个成绩。
+            val chosen = candidates.firstOrNull { it.third } ?: candidates.first()
+            chosen.first to chosen.second
+        }
     }
 }

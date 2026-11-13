@@ -44,4 +44,13 @@ class FitnessGenderTest {
         assertEquals(fields, FitnessPresentation.personalFields(record))
         assertEquals("3.58", FitnessPresentation.of(record).outdoor.first().value)
     }
+
+    @Test fun aGenderSpecificResultTakesPriorityOverTheCombinedProjectWithoutConcatenatingTimes() {
+        val fields = listOf("1000/800米跑成绩" to "4:08", "1000米跑" to "3:58", "800米跑成绩" to "3:40",
+            "引体向上/仰卧起坐成绩" to "40", "引体向上成绩" to "12", "仰卧起坐" to "42")
+        val male = FitnessPresentation.of(FitnessRecord("样例", fields, FitnessGender.MALE))
+        val female = FitnessPresentation.of(FitnessRecord("样例", fields, FitnessGender.FEMALE))
+        assertEquals(listOf("3:58", "12"), male.outdoor.map { it.value })
+        assertEquals(listOf("3:40", "42"), female.outdoor.map { it.value })
+    }
 }

@@ -109,7 +109,7 @@ internal object AcademicContent {
         columns.forEach { (key, title) ->
             if (!scoreSuffix.containsMatchIn(key)) return@forEach
             val base = key.replace(scoreSuffix, "")
-            val name = title.replace(titleSuffix, "")
+            val name = title.replace(titleSuffix, "").removeSuffix("成绩")
             if (base.isNotBlank() && name.isNotBlank() && !Regex("总分|总评|总成绩").containsMatchIn(name)) {
                 // 门户明确标注的成绩列优先；缺少标题时才使用同组结果字段，基础字段最后兜底。
                 // 一组项目只取一个原始成绩，不能把基础值、成绩值和其他别名拼成一个时间。
