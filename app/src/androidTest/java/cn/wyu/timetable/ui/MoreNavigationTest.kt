@@ -600,11 +600,12 @@ class MoreNavigationTest {
     private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = (field(page, "visibleRows") as List<*>).filterNotNull()
         .mapNotNull { field(it, "grade") as? cn.wyu.timetable.net.GradeRecord }
     private fun chooseSort(page: View, label: String) {
-        main { descendants(page).single { it.contentDescription?.startsWith("成绩排序") == true }.performClick() }
+        main { descendants(page).single { it.contentDescription?.startsWith("排序：") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
-        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f &&
+        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null &&
+            field(requireNotNull(field(page, "endedTransition")), "animator") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
     private fun entryView(tab: MoreTab): View? {

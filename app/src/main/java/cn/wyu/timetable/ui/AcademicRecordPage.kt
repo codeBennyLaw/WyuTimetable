@@ -29,6 +29,7 @@ import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.data.ExamRecordProjection
+import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -46,10 +47,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
 
-    private data class Row(val title: String, val value: String, val details: String, val semester: String = "",
-        val date: LocalDate? = null, val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-        val tags: List<String> = emptyList())
+    private data class Row(override val title: String, val value: String, val details: String, override val semester: String = "",
+        val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
+        val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
+        val tags: List<String> = emptyList()) : ExamResultOrdering.Item
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -59,6 +60,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var semesterOptions = emptyList<String>()
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
+    private var endedStartPosition = Int.MAX_VALUE
+    private var nextRowId = 1L
+    private val rowIds = java.util.IdentityHashMap<Row, Long>()
+    private data class Binding(val row: Row, val fraction: Float, val from: Boolean, val to: Boolean)
+    private val bindings = java.util.WeakHashMap<View, Binding>()
     private val positions = mutableMapOf<String, Parcelable?>()
     private var hostActive = false
     private val timer = android.os.Handler(android.os.Looper.getMainLooper())
@@ -76,7 +82,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
-    private val sort = DockRefreshButton(context, "成绩排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
+    private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
     private val status = label("", 13, R.color.on_surface_muted).apply {
@@ -100,17 +106,27 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val initialReveal = InitialContentReveal(list)
     private val contentTransition = ReadingContentTransition(list)
+    private val endedTransition = ListSectionTransition(list) { endedStartPosition }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
-        override fun getItemId(position: Int) = position.toLong()
+        override fun hasStableIds() = true
+        override fun getItemId(position: Int): Long {
+            val row = visibleRows[position]
+            return row.section?.let { -10L - it.ordinal } ?: rowIds.getOrPut(row) { nextRowId++ }
+        }
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleRows[position].date != null
         override fun getViewTypeCount() = 3
         override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null || visibleRows[position].grade != null -> 2; else -> 0 }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val row = visibleRows[position]
-            return when (getItemViewType(position)) {
+            val binding = Binding(row, fraction, fromNight, toNight)
+            if (recycled != null && bindings[recycled] == binding) {
+                endedTransition.style(recycled, position)
+                return recycled
+            }
+            val view = when (getItemViewType(position)) {
                 1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
                     setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
@@ -122,6 +138,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
                 }
             }
+            bindings[view] = binding
+            endedTransition.style(view, position)
+            return view
         }
     }
 
@@ -181,7 +200,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
-    fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish() }
+    fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish(); endedTransition.finish() }
     fun invalidateData() {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
             if (tab == MoreTab.EXAMS && hostActive && isShown) render(false)
@@ -211,10 +230,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
-        filterDialog = GlassDialog.showList(context as Activity, "成绩排序", GradeSort.entries.map { it.label }) { index ->
+        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map { it.label }, cancelLabel = null) { index ->
             val choice = GradeSort.entries[index]
-            if (choice != gradeSort) changeReading {
-                gradeSort = choice; render(false); list.setSelection(0)
+            if (choice != gradeSort) endedTransition.change {
+                val first = list.firstVisiblePosition
+                val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+                gradeSort = choice; render(false, sortingOnly = true)
+                list.setSelectionFromTop(first, offset)
             }
         }
     }
@@ -234,6 +256,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun changeReading(action: () -> Unit) {
+        endedTransition.finish()
         if (loaded) contentTransition.change(action) else action()
     }
 
@@ -263,26 +286,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return "$first–${(year + 1) % 100}·$term ▾"
     }
 
-    private fun render(restoreScroll: Boolean) {
+    private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false) {
+        if (!sortingOnly) bindings.clear()
         val semester = effectiveSemester()
         val filtered = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
         val now = currentTime()
         val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
-        fun ordered(records: List<Row>): List<Row> {
-            val grades = GradePresentation.sorted(records.mapNotNull { it.grade }, gradeSort)
-            val ranks = grades.withIndex().associate { it.value to it.index }
-            val names = java.text.Collator.getInstance(java.util.Locale.SIMPLIFIED_CHINESE)
-            return records.sortedWith { a, b ->
-                if (gradeSort == GradeSort.NAME_ASC || gradeSort == GradeSort.NAME_DESC) {
-                    names.compare(a.title, b.title).let { if (gradeSort == GradeSort.NAME_DESC) -it else it }
-                } else (ranks[a.grade] ?: Int.MAX_VALUE).compareTo(ranks[b.grade] ?: Int.MAX_VALUE)
-                    .takeIf { it != 0 } ?: compareValuesBy(a, b, { it.exam?.date.orEmpty() }, { it.exam?.startTime.orEmpty() }, { it.title })
-            }
-        }
         visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
-            val ordered = if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
-                entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title }) else ordered(entries)
+            val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
             if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
                 ordered
         } + run {
@@ -292,9 +304,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val heading = if (results.isNotEmpty() && groups.values.any { it.isNotEmpty() }) listOf(Row(
                 "已结束", "${results.size}", "",
                 section = ExamPresentation.Phase.COMPLETED)) else emptyList()
-            heading + ordered(results)
+            heading + ExamResultOrdering.sorted(results, gradeSort)
         } else filtered
-        sort.describe("成绩排序：${gradeSort.label}")
+        endedStartPosition = if (tab == MoreTab.EXAMS) visibleRows.indexOfFirst {
+            it.section == ExamPresentation.Phase.COMPLETED || (it.section == null &&
+                (it.exam == null || ExamPresentation.of(it.exam, now).phase == ExamPresentation.Phase.COMPLETED))
+        }.takeIf { it >= 0 } ?: Int.MAX_VALUE else Int.MAX_VALUE
+        sort.describe("排序：${gradeSort.label}")
+        if (!sortingOnly) {
         filter.text = filterCaption(semester)
         filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
         val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
@@ -302,6 +319,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         summary.text = when (tab) {
             MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             else -> ""
+        }
         }
         adapter.notifyDataSetChanged()
         scheduleExamTick()
@@ -355,6 +373,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 if (unchanged) { renderStatus(); return@post }
                 if (changedOwner) { positions.clear(); selectedSemester = null }
+                rowIds.clear()
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
                 loaded = true; loading = false; refresh.setBusy(false)
                 render(false)
@@ -517,6 +536,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
+        bindings.clear()
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)

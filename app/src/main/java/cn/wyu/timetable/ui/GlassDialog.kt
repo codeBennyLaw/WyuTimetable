@@ -500,6 +500,7 @@ object GlassDialog {
         title: String,
         items: List<String>,
         origin: DialogOrigin? = DialogOrigin.current,
+        cancelLabel: String? = "取消",
         onPick: (Int) -> Unit
     ): Dialog {
         val context = activity
@@ -527,7 +528,7 @@ object GlassDialog {
                 topMargin = Glass.dp(context, 2)
             })
         }
-        dialog = show(activity, title, content = column, negative = "取消", origin = origin)
+        dialog = show(activity, title, content = column, negative = cancelLabel, origin = origin)
         return dialog
     }
 }

@@ -5,6 +5,7 @@ import java.text.Collator
 import java.util.Locale
 
 enum class GradeSort(val label: String, val shortLabel: String) {
+    TIME_ASC("时间从早到晚", "时间 ↑"), TIME_DESC("时间从晚到早", "时间 ↓"),
     SCORE_DESC("成绩从高到低", "成绩 ↓"), SCORE_ASC("成绩从低到高", "成绩 ↑"),
     NAME_ASC("名称正序", "名称 A→Z"), NAME_DESC("名称倒序", "名称 Z→A")
 }
@@ -27,7 +28,9 @@ object GradePresentation {
     fun sorted(grades: List<GradeRecord>, mode: GradeSort): List<GradeRecord> {
         val names = Collator.getInstance(Locale.SIMPLIFIED_CHINESE)
         return grades.sortedWith { a, b ->
-            val order = if (mode == GradeSort.NAME_ASC || mode == GradeSort.NAME_DESC) {
+            val order = if (mode == GradeSort.TIME_ASC || mode == GradeSort.TIME_DESC) {
+                a.semester.compareTo(b.semester).let { if (mode == GradeSort.TIME_DESC) -it else it }
+            } else if (mode == GradeSort.NAME_ASC || mode == GradeSort.NAME_DESC) {
                 val comparison = names.compare(a.name, b.name)
                 if (mode == GradeSort.NAME_DESC) -comparison else comparison
             } else {
