@@ -325,12 +325,18 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 }
             }
         }
-        val targetLeft = normalLeftMargin + availableLeft - left
-        val targetRight = normalRightMargin + right - availableRight
+        // 常规窗口使用紧凑宽度并居中；只有真实操作列挡住时才收窄或小幅平移。
+        val targetWidth = minOf(availableRight - availableLeft, maxOf(Glass.dp(context, 232), minimumWidth))
+        val centeredLeft = parentPosition[0] + (host.width - targetWidth) / 2
+        val targetLeft = centeredLeft.coerceIn(availableLeft, maxOf(availableLeft, availableRight - targetWidth)) - parentPosition[0]
+        val targetRight = host.width - targetLeft - targetWidth
         val targetBottom = baselineMargin() + lift
+        val gravity = Gravity.BOTTOM or Gravity.LEFT
         obstructionLift = lift
-        if (params.leftMargin == targetLeft && params.rightMargin == targetRight && params.bottomMargin == targetBottom) return false
-        layoutParams = params.apply { leftMargin = targetLeft; rightMargin = targetRight; bottomMargin = targetBottom }
+        if (params.leftMargin == targetLeft && params.rightMargin == targetRight && params.bottomMargin == targetBottom &&
+            params.width == targetWidth && params.gravity == gravity) return false
+        layoutParams = params.apply { leftMargin = targetLeft; rightMargin = targetRight; bottomMargin = targetBottom
+            width = targetWidth; this.gravity = gravity }
         return true
     }
 
