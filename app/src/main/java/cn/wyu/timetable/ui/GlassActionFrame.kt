@@ -1,6 +1,8 @@
 package cn.wyu.timetable.ui
 
 import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -16,6 +18,9 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     private val palette = ThemePalette(context)
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
+    private var backdrop: java.lang.ref.WeakReference<ViewGroup>? = null
+    private val sourceMatrix = Matrix()
+    private val inverseMatrix = Matrix()
     private val syncState = ViewTreeObserver.OnPreDrawListener {
         val changed = visibility != button.visibility
         if (changed) visibility = button.visibility
@@ -30,7 +35,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         (material as? LiquidGlassView)?.let {
             GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 18)
-            it.setBlurRadius(0f)
+            it.setBlurRadius(1.6f)
         }
         Glass.clipToRoundedSurface(this, 18)
         // 采样仅绘制当前底色，不回采按钮、文字或玻璃自身，避免递归与残影。
@@ -41,7 +46,27 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         retheme(1f, night, night)
     }
 
-    override fun drawGlassSource(canvas: Canvas) { canvas.drawColor(sourceColor) }
+    fun bindBackground(source: ViewGroup) {
+        // 同一窗口的祖先会包含本按钮；只接入独立的下层场景，避免自我采样。
+        if (source === this || generateSequence(parent) { it.parent }.any { it === source }) return
+        backdrop = java.lang.ref.WeakReference(source)
+        invalidate()
+    }
+
+    override fun drawGlassSource(canvas: Canvas) {
+        val source = backdrop?.get()
+        if (source == null || !source.isAttachedToWindow) { canvas.drawColor(sourceColor); return }
+        val save = canvas.save()
+        sourceMatrix.reset(); transformMatrixToGlobal(sourceMatrix)
+        if (sourceMatrix.invert(inverseMatrix)) {
+            canvas.concat(inverseMatrix)
+            sourceMatrix.reset(); source.transformMatrixToGlobal(sourceMatrix); canvas.concat(sourceMatrix)
+            if (source is GlassSource) source.drawGlassSource(canvas) else source.draw(canvas)
+        }
+        canvas.restoreToCount(save)
+        // 保留当前弹窗自身底色，折射不会成为穿透面板的透明洞。
+        canvas.drawColor(Color.argb(112, Color.red(sourceColor), Color.green(sourceColor), Color.blue(sourceColor)))
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         button.measure(widthMeasureSpec, heightMeasureSpec)
@@ -67,14 +92,15 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     }
 
     companion object {
-        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent) {
-            val parent = button.parent as? ViewGroup ?: return
-            if (parent is GlassActionFrame) return
+        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent): GlassActionFrame? {
+            val parent = button.parent as? ViewGroup ?: return null
+            if (parent is GlassActionFrame) return parent
             val index = parent.indexOfChild(button)
             val params = button.layoutParams
             parent.removeViewAt(index)
             val frame = GlassActionFrame(button, baseColor, textColor).apply { visibility = button.visibility }
             parent.addView(frame, index, params)
+            return frame
         }
     }
 }

@@ -76,15 +76,15 @@ object Widgets {
         AnchoredTouch.install(button, cornerDp = 24)
     }
 
-    internal fun glassButtons(root: ViewGroup) {
+    internal fun glassButtons(root: ViewGroup, source: ViewGroup? = null) {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
                 is GlassActionFrame -> Unit
                 // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
                 is GlassSwitch -> Unit
                 is CompoundButton -> Unit
-                is Button -> GlassActionFrame.wrap(child)
-                is ViewGroup -> glassButtons(child)
+                is Button -> GlassActionFrame.wrap(child)?.let { frame -> source?.let(frame::bindBackground) }
+                is ViewGroup -> glassButtons(child, source)
             }
         }
     }
