@@ -152,15 +152,18 @@ class MoreRefinementsTest {
     @Test fun unifiedChangeWindowContainsGradesAndFitnessWithCourseAndExamChanges() {
         val grade = AcademicChangeSnapshot("demo", "GRADES", null, "", listOf("新增：操作系统 · 总评 86", "移除：课程样例"), "grades")
         val fitness = AcademicChangeSnapshot("demo", "FITNESS", null, "", listOf("变更：1000米跑 4′20″ → 4′10″"), "fitness")
+        val exam = cn.wyu.timetable.data.Exam("demo-exam", "202601", "数据库系统", "期末考试", "2026-12-12", "09:00", "11:00", "北主楼401")
+        val exams = ExamChangeSnapshot("202601", "exams", listOf(exam), ExamChanges(listOf(exam), emptyList(), emptyList()))
         lateinit var dialog: Dialog
         main {
             dialog = StartupChangesDialog.show(activity, StartupChanges(
-                ScheduleChangeSnapshot("202601", "本学期", "s", listOf("变更：课程教室")), null, listOf(grade, fitness)), { true }, {})
+                ScheduleChangeSnapshot("202601", "本学期", "s", listOf("变更：课程教室")), exams, listOf(grade, fitness)), { true }, {})
         }
         await { descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().firstOrNull()?.parent?.let { settled(it as View) } == true }
         main {
             val labels = texts(dialog.window!!.decorView).map { it.text.toString() }
             assertTrue(labels.contains("教务信息有变化")); assertTrue(labels.contains("考试成绩 · 2 项变化")); assertTrue(labels.contains("体测 · 1 项变化"))
+            assertTrue(labels.contains("考试安排 · 1 项变化"))
             assertTrue(labels.any { it.contains("1000米跑") }); assertTrue(labels.contains("全部更新"))
         }
         capture("next-unified-changes-light")
