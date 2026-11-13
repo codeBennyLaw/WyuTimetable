@@ -28,11 +28,11 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
 
     fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
         val blend = OriginAppearance.shapeBlend(progress)
-        // 整块窗口先等比缩小到入口内部；不能以覆盖入口的较大比例让正文提前接近全尺寸。
-        val scale = minOf(width / view.width, height / view.height).coerceAtLeast(.001f)
-        val maskScale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
-        val halfWidth = width / maskScale / 2f
-        val halfHeight = height / maskScale / 2f
+        // 同一个等比变换用于窗口与裁切：真实内容覆盖当前轮廓，再裁掉超出的部分。
+        // 分别使用 fit/cover 会二次缩窄可见范围，宽胶囊甚至退化成入口内部的一小块。
+        val scale = maxOf(width / view.width, height / view.height).coerceAtLeast(.001f)
+        val halfWidth = width / scale / 2f
+        val halfHeight = height / scale / 2f
         val windowRadius = corner + (expandedCorner - corner) * blend
         // 圆按钮和液滴先沿自身轮廓舒展，再过渡到窗口；避免只维持一个固定半径而过早变方。
         radius = originRoundness?.let {

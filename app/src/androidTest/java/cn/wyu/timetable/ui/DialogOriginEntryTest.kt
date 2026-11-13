@@ -308,8 +308,19 @@ class DialogOriginEntryTest {
                 "${it.javaClass.simpleName}(attached=${it.isAttachedToWindow}, shown=${it.isShown}, size=${it.width}x${it.height}, localVisible=${it.getLocalVisibleRect(visible)}:$visible, scroll=${it.scrollX},${it.scrollY})"
             }
             assertNotNull("触发入口可见 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}, $debug", trace.source)
-            assertTrue("展开过程必须缩放真实窗口，不能只有裁切变化", trace.openScales.any { it > 0f && it < .98f })
+            assertTrue("展开过程必须缩放真实窗口，不能只有裁切变化：${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
+                " source=${trace.source} target=${settled(trace.panel)} scales=${trace.openScales}", trace.openScales.any { it > 0f && kotlin.math.abs(it - 1f) > .02f })
             assertTrue("展开过程存在实际透明度过渡", trace.openAlpha.any { it > 0f && it < .98f })
+            val dx = settled(trace.panel).centerX() - trace.source!!.centerX()
+            val dy = settled(trace.panel).centerY() - trace.source!!.centerY()
+            val distance = dx * dx + dy * dy
+            if (distance > 80f * 80f) assertTrue("靠近入口时表面已经可辨，不能透明地移动到中央才出现",
+                trace.openFrames.indices.any { i ->
+                    val frame = trace.openFrames[i]
+                    val progress = ((frame.centerX() - trace.source!!.centerX()) * dx +
+                        (frame.centerY() - trace.source!!.centerY()) * dy) / distance
+                    progress in 0f.. .45f && trace.openAlpha[i] >= .15f
+                })
             assertTrue("从触发控件放大而非居中淡入 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
                 " source=${trace.source} target=${settled(trace.panel)} frames=${trace.openFrames}",
                 trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
@@ -325,7 +336,7 @@ class DialogOriginEntryTest {
         await { !trace.dialog.isShowing }
         main {
             if (anchored) {
-                assertTrue("收回过程必须缩放真实窗口", trace.closeScales.any { it > 0f && it < .98f })
+                assertTrue("收回过程必须缩放真实窗口", trace.closeScales.any { it > 0f && kotlin.math.abs(it - 1f) > .02f })
                 assertTrue("收回过程存在实际透明度过渡", trace.closeAlpha.any { it > 0f && it < .98f })
                 assertTrue("退场收回触发位置", trace.closeFrames.any { it.width() < trace.panel.width * .65f || it.height() < trace.panel.height * .65f })
                 assertPath(trace.closeFrames, trace.source!!, settled(trace.panel))
