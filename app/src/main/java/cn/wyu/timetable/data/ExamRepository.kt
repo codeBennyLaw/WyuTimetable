@@ -74,11 +74,15 @@ class ExamRepository(private val db: TimetableDb) {
 
 /** 根据跨学期考试和对应学期课表，区分已缓考、缓考和补考。 */
 object ExamClassification {
-    internal fun normalizeName(value: String): String = value
-        .replace(Regex("[（(][^）)]*[）)]"), "")
+    internal fun normalizeName(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)
+        .replace(Regex("\\(([^)]*)\\)")) { match ->
+            val part = match.groupValues[1].trim()
+            // (1)、(2)、上下册属于课程名称，不能和学时等附注一样删除。
+            if (part.matches(Regex("[0-9一二三四五六七八九十上中下]|I{1,3}|IV|V|VI{1,3}|IX|X", RegexOption.IGNORE_CASE))) part else ""
+        }
         .replace(Regex("\\s+"), "")
         .replace(Regex("[^\\p{L}\\p{N}]"), "")
-        .lowercase()
+        .lowercase(java.util.Locale.ROOT)
 
     private fun semesterOrder(value: String): String = value.filter { it.isDigit() }
 
