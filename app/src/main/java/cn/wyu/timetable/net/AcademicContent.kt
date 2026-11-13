@@ -102,6 +102,7 @@ internal object AcademicContent {
         val batch = batch(body)
         require(batch.total == batch.rows.length()) { "体测记录未完整返回" }
         val allColumns = (fitnessNames + columns).toMutableMap()
+        val rawResults = linkedMapOf<String, List<String>>()
         // 门户可能只给评分列配置标题，但原始成绩仍在同组字段中；只补充实际存在的配对字段。
         val scoreSuffix = Regex("(?i)(?:_?(?:score|grade)|_?(?:fs|df|dj))$")
         val titleSuffix = Regex("(?:标准分|评分|得分|等级)$")
@@ -110,25 +111,32 @@ internal object AcademicContent {
             val base = key.replace(scoreSuffix, "")
             val name = title.replace(titleSuffix, "")
             if (base.isNotBlank() && name.isNotBlank() && !Regex("总分|总评|总成绩").containsMatchIn(name)) {
-                val candidates = listOf(base, "${base}cj", "${base}_cj", "${base}Cj", "${base}Result", "${base}_result")
+                // 门户明确标注的成绩列优先；缺少标题时才使用同组结果字段，基础字段最后兜底。
+                // 一组项目只取一个原始成绩，不能把基础值、成绩值和其他别名拼成一个时间。
+                val declared = columns.filter { (rawKey, caption) -> rawKey != key &&
+                    !titleSuffix.containsMatchIn(caption) && caption.removeSuffix("成绩") == name }.keys
+                val candidates = (declared + listOf("${base}cj", "${base}_cj", "${base}Cj", "${base}Result", "${base}_result", base)).distinct()
                 val hasPair = candidates.any { rawKey -> (0 until batch.rows.length()).any {
                     batch.rows.getJSONObject(it).value(rawKey).isNotBlank()
                 } }
                 if (!titleSuffix.containsMatchIn(title) && !hasPair) return@forEach
                 if (!titleSuffix.containsMatchIn(title)) allColumns[key] = name +
                     if (key.endsWith("dj", true) || key.endsWith("grade", true)) "等级" else "评分"
-                candidates.forEach { rawKey ->
-                    if (rawKey !in columns) allColumns[rawKey] = "${name}成绩"
-                }
+                rawResults[name] = (rawResults[name].orEmpty() + candidates).distinct()
             }
         }
         val safeColumns = allColumns.filter { (key, title) ->
             key !in setOf("xh", "xm", "xsid", "xsbh", "xsdm", "id", "pk", "sfzh", "xb", "xbmc", "xbdm", "csrq") &&
                 !Regex("学号|姓名|身份证|出生|性别|操作").containsMatchIn(title)
         }
+        val pairedKeys = rawResults.values.flatten().toSet()
         return (0 until batch.total).map { i ->
             val row = batch.rows.getJSONObject(i)
-            val fields = safeColumns.mapNotNull { (key, title) -> row.value(key).takeIf { it.isNotBlank() }?.let { title to it } }
+            val fields = (safeColumns.filterKeys { it !in pairedKeys }.mapNotNull { (key, title) ->
+                row.value(key).takeIf { it.isNotBlank() }?.let { title to it }
+            } + rawResults.mapNotNull { (name, candidates) ->
+                candidates.firstNotNullOfOrNull { row.value(it).takeIf(String::isNotBlank) }?.let { "${name}成绩" to it }
+            })
                 .distinct()
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
             val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")

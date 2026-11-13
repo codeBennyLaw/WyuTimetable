@@ -40,6 +40,25 @@ class AcademicContentTest {
         assertTrue(card.outdoor.single().details.contains("90"))
     }
 
+    @Test fun runningUsesExplicitResultColumnInsteadOfCombiningBaseValueAndResultAliases() {
+        val record = AcademicContent.fitness("""{"total":1,"rows":[{"cp":95,"cp_cj":"4:08","cpResult":"4:10","cpfs":78}]}""",
+            mapOf("cpfs" to "1000/800米跑评分", "cp_cj" to "1000/800米跑成绩")).single()
+        val running = cn.wyu.timetable.data.FitnessPresentation.of(record).outdoor.single()
+        assertEquals("4:08", running.value)
+        assertEquals("评分 78", running.details)
+        assertFalse(record.fields.any { it.second == "95" || it.second == "4:10" })
+    }
+
+    @Test fun sparseRowsUseOnlyTheirOwnResultAndNeverConvertAScoreIntoRunningTime() {
+        val records = AcademicContent.fitness("""{"total":3,"rows":[
+            {"cp_cj":"3′58″","cpfs":90},{"cp":"4:08","cpfs":78},{"cpfs":85}]}""",
+            mapOf("cpfs" to "1000/800米跑评分"))
+        assertEquals(listOf("3′58″", "4:08", "—"), records.map {
+            cn.wyu.timetable.data.FitnessPresentation.of(it).outdoor.single().value
+        })
+        assertTrue(records.last().fields.single().first.endsWith("评分"))
+    }
+
     @Test fun keepsZeroAndTextScoresAndUnknownScoresDistinct() {
         val rows = AcademicContent.grades("""{"total":3,"rows":[
             {"kcmc":"甲","xnxqdm":"202601","zcj":0,"xf":2},
