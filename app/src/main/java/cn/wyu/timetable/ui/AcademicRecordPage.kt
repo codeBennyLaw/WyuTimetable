@@ -113,7 +113,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
                     setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-                }).apply { text = "${row.title} · ${row.value} 场"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
+                }).apply { text = "${row.title} · ${row.value}${if (row.title == "成绩与已结束") " 门" else " 场"}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight)
                 }
@@ -257,13 +257,21 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     .takeIf { it != 0 } ?: compareValuesBy(a, b, { it.exam?.date.orEmpty() }, { it.exam?.startTime.orEmpty() }, { it.title })
             }
         }
-        visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.flatMap { phase ->
+        visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
             val ordered = if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
                 entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title }) else ordered(entries)
             if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
                 ordered
-        } + ordered(filtered.filter { it.exam == null }) else filtered
+        } + run {
+            // 已结束安排和只有成绩的课程一起排序，不能把部分成绩锁在另一组中。
+            val completed = groups[ExamPresentation.Phase.COMPLETED].orEmpty()
+            val results = completed + filtered.filter { it.exam == null }
+            val heading = if (results.isNotEmpty() && groups.values.any { it.isNotEmpty() }) listOf(Row(
+                if (results.any { it.grade != null }) "成绩与已结束" else "已结束", "${results.size}", "",
+                section = ExamPresentation.Phase.COMPLETED)) else emptyList()
+            heading + ordered(results)
+        } else filtered
         sort.describe("成绩排序：${gradeSort.label}")
         filter.text = when (selectedSemester) {
             null -> "${semesterLabel(semester)} ▾"
@@ -316,6 +324,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
                 if (reloadAfterLoad) {
+                    if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
                     reloadAfterLoad = false; loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
@@ -442,9 +451,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val color = when { pending -> R.color.on_surface_muted; score != null && score < 60 -> R.color.countdown_next
             score != null -> R.color.countdown_live; else -> R.color.accent }
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
-            score != null && score < 60 -> "未通过"; else -> grade.category.ifBlank { "已出成绩" } }
+            score != null && score < 60 -> "未通过"; else -> "已出成绩" }
         val arrangement = row.exam?.let { examCard(row) }
-        val footer = listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
+        val footer = listOfNotNull(semesterLabel(grade.semester).takeIf { effectiveSemester().isEmpty() }, grade.category.takeIf { it.isNotBlank() },
             grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
             grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
         return AcademicCardContent(grade.name, arrangement?.badge ?: status,
@@ -470,7 +479,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (state.phase == ExamPresentation.Phase.UPCOMING) "距离考试" else "考试状态", phaseColor(state.phase),
             listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
                 "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
-            listOf(semesterLabel(exam.semester), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
+            listOf(semesterLabel(exam.semester).takeIf { effectiveSemester().isEmpty() }.orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
             tags = row.tags)
@@ -496,7 +505,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
-            val row = visibleRows.getOrNull(list.firstVisiblePosition + i) ?: continue
+            val row = visibleRows.getOrNull(list.firstVisiblePosition + i - list.headerViewsCount) ?: continue
             when (val view = list.getChildAt(i)) {
                 is AcademicCardView -> view.bind(richCard(row), t, from, to)
                 is FitnessCardView -> view.bind(requireNotNull(row.fitness), t, from, to)
