@@ -23,17 +23,25 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { visibility = GONE }.start()
         else visibility = GONE
     }
+    private val contentRow = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
+        addView(progress, LinearLayout.LayoutParams(dp(22), dp(22)))
+        addView(symbol, LinearLayout.LayoutParams(dp(22), dp(24)))
+        addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+    }
     init {
         visibility = GONE
         addView(material, LayoutParams(-1, -1))
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
-            addView(progress, LinearLayout.LayoutParams(dp(22), dp(22)))
-            addView(symbol, LinearLayout.LayoutParams(dp(22), dp(24)))
-            addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
-        }, LayoutParams(-2, -2))
+        addView(contentRow, LayoutParams(-2, -2))
         Glass.bind(material, source); Glass.clipToRoundedSurface(this, 20)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        contentRow.measure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(resolveSize(contentRow.measuredWidth, widthMeasureSpec), resolveSize(contentRow.measuredHeight, heightMeasureSpec))
+        val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
+        val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
+        material.measure(width, height); contentRow.measure(width, height)
     }
     fun show(message: String, busy: Boolean, success: Boolean = true) {
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
