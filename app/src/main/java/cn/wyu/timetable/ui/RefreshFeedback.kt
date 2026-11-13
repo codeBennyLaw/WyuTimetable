@@ -62,6 +62,18 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
         material.measure(width, height); contentRow.measure(width, height)
     }
+    /** 状态条贴近底栏，横向给操作列留空间，不因排序或“本周”按钮增加垂直留白。 */
+    internal fun alignWithDock(placement: DockPlacement) {
+        val params = layoutParams as? LayoutParams ?: return
+        val side = placement.actionEndMargin + placement.actionSize + dp(12)
+        val left = if (placement.rtl) side else dp(20)
+        val right = if (placement.rtl) dp(20) else side
+        val bottom = placement.dockBottomMargin + maxOf(placement.dockHeight, dp(BottomPillBar.CAPSULE_HEIGHT_DP)) + dp(10)
+        val gravity = Gravity.BOTTOM or Gravity.START
+        if (params.leftMargin == left && params.rightMargin == right && params.bottomMargin == bottom && params.gravity == gravity) return
+        layoutParams = params.apply { leftMargin = left; rightMargin = right; bottomMargin = bottom; this.gravity = gravity
+            marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
+    }
     fun show(message: String, busy: Boolean, success: Boolean = true) {
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
         syncOverlayLayout()

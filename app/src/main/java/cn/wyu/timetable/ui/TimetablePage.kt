@@ -421,7 +421,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         })
         refreshAction.bind(column)
         addView(refreshFeedback, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = Glass.dp(context, 86); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
+            bottomMargin = Glass.dp(context, 82); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
         })
     }
 
@@ -879,9 +879,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (dockPlacement == placement) return
         dockPlacement = placement
         refreshAction.alignWithDock(placement)
-        refreshFeedback.updateLayoutParams<LayoutParams> {
-            bottomMargin = placement.actionBottomMargin + placement.actionSize + Glass.dp(context, 12)
-        }
+        refreshFeedback.alignWithDock(placement)
         val params = fabHolder.layoutParams as LayoutParams
         val left = if (placement.rtl) placement.actionEndMargin else 0
         val right = if (placement.rtl) 0 else placement.actionEndMargin
@@ -1038,8 +1036,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val previous = refreshOffsetAnimator; refreshOffsetAnimator = null; previous?.cancel()
         fun apply(value: Float) {
             refreshAction.translationY = value
-            // 独立于状态胶囊自身的淡出动画，防止任务完成时打断按钮让位。
-            refreshFeedback.translationY = value
         }
         if (!animate || !isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled() || refreshAction.translationY == target) {
             apply(target); return

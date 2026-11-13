@@ -188,7 +188,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             sort.bind(bodyScene)
         }
         addView(refreshFeedback, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(if (tab == MoreTab.EXAMS) 158 else 86)
+            bottomMargin = dp(82)
             marginStart = dp(20); marginEnd = dp(20)
         })
     }
@@ -216,9 +216,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        refreshFeedback.layoutParams = (refreshFeedback.layoutParams as LayoutParams).apply {
-            bottomMargin = placement.actionBottomMargin + placement.actionSize + dp(if (tab == MoreTab.EXAMS) 84 else 12)
-        }
+        refreshFeedback.alignWithDock(placement)
         list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }

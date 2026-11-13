@@ -155,10 +155,10 @@ class MainActivity : AppCompatActivity() {
         val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
             academicFeedback = it
             rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dockPlacement().contentBottomPadding(2, Glass.dp(this@MainActivity, 72), Glass.dp(this@MainActivity, 14))
                 marginStart = Glass.dp(this@MainActivity, 20); marginEnd = marginStart
             })
         }
+        feedback.alignWithDock(dockPlacement())
         feedback.show(message, busy, success)
     }
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
@@ -648,6 +648,7 @@ class MainActivity : AppCompatActivity() {
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
         morePage?.alignWithDock(placement)
+        academicFeedback?.alignWithDock(placement)
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
