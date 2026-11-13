@@ -81,10 +81,12 @@ class FeedbackConcurrencyTest {
         main { showReturn.invoke(page, false, false); feedback.show("正在更新课表", true) }
         await { feedback.isShown && !feedback.isLayoutRequested && feedback.height > 0 }
         assertLow(feedback)
+        assertCentered(feedback)
         capture("refresh-low-timetable")
         main { showReturn.invoke(page, true, false) }
         await { !feedback.isLayoutRequested && (field(page, "refreshAction") as View).translationY < 0f }
         assertLow(feedback)
+        main { assertTrue("只在实际遮挡时少量横移", kotlin.math.abs(feedback.translationX) <= dp(20)) }
         main { assertFalse(Rect.intersects(bounds(feedback), bounds(field(page, "refreshAction") as View))) }
         capture("refresh-low-timetable-return-visible")
         lateinit var more: MorePage
@@ -100,6 +102,7 @@ class FeedbackConcurrencyTest {
             main { local.show("正在更新${tab.label}", true) }
             await { local.height > 0 && !local.isLayoutRequested }
             assertLow(local)
+            if (tab == MoreTab.FITNESS || activity.resources.configuration.screenWidthDp >= 340) assertCentered(local)
             main { descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
                 assertFalse("刷新状态横向避让操作列", Rect.intersects(bounds(local), bounds(it)))
             } }
@@ -114,6 +117,7 @@ class FeedbackConcurrencyTest {
         val global = field(activity, "academicFeedback") as RefreshFeedback
         await { !more.isShown && global.height > 0 && !global.isLayoutRequested }
         assertLow(global)
+        assertCentered(global)
         capture("refresh-low-global")
     }
 
@@ -122,6 +126,10 @@ class FeedbackConcurrencyTest {
             kotlin.math.abs(lowMargin() - (view.layoutParams as FrameLayout.LayoutParams).bottomMargin) <= 1)
         assertEquals("没有并行提示时不额外抬高", 0f, view.translationY, .1f)
         assertTrue("刷新状态留在窗口内", bounds(view).left >= 0 && bounds(view).right <= activity.resources.displayMetrics.widthPixels)
+    }
+
+    private fun assertCentered(view: View) = main {
+        assertTrue("没有遮挡时以整个页面为准居中", kotlin.math.abs(bounds(view).centerX() - bounds(view.parent as View).centerX()) <= 1)
     }
 
     @Test fun cancellingTheDownloadKeepsTheRefreshProgressAndReleasesItsReservedSpace() {
@@ -209,8 +217,9 @@ class FeedbackConcurrencyTest {
         main {
             val params = download.layoutParams as FrameLayout.LayoutParams
             assertEquals("默认保持底栏上方常规高度", lowMargin(), params.bottomMargin)
-            assertEquals(dp(24), params.leftMargin); assertEquals(dp(24), params.rightMargin)
+            assertEquals("下载条改为紧凑宽度", minOf(dp(232), (download.parent as View).width - dp(48)), download.width)
         }
+        assertCentered(download)
         capture("download-default-low")
         for (rtl in listOf(false, true)) {
             main {
@@ -220,7 +229,8 @@ class FeedbackConcurrencyTest {
             }
             await {
                 !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
-                    it.bottomMargin == lowMargin() && if (rtl) it.leftMargin > dp(24) else it.rightMargin > dp(24)
+                    it.bottomMargin == lowMargin() && descendants(page).filterIsInstance<DockRefreshButton>().filter { control -> control.isShown }
+                        .none { control -> Rect.intersects(bounds(download), bounds(control)) }
                 }
             }
             main {
@@ -232,7 +242,8 @@ class FeedbackConcurrencyTest {
             capture("download-compact-${if (rtl) "rtl" else "ltr"}")
             main { method.invoke(page, false, false) }
             await { !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
-                it.leftMargin == dp(24) && it.rightMargin == dp(24) && it.bottomMargin == lowMargin()
+                download.width == minOf(dp(232), (download.parent as View).width - dp(48)) && it.bottomMargin == lowMargin() &&
+                    kotlin.math.abs(bounds(download).centerX() - bounds(download.parent as View).centerX()) <= 1
             } }
         }
     }
@@ -267,7 +278,7 @@ class FeedbackConcurrencyTest {
             more.openAgenda(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1))
         }
         await { more.alpha == 1f && more.clipBounds == null && more.agenda.alpha == 1f &&
-            !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).rightMargin > dp(24) }
+            !download.isLayoutRequested && !Rect.intersects(bounds(download), bounds(field(more.agenda, "addHolder") as View)) }
         main {
             assertEquals(lowMargin(), (download.layoutParams as FrameLayout.LayoutParams).bottomMargin)
             assertFalse(Rect.intersects(bounds(download), bounds(field(more.agenda, "addHolder") as View)))
@@ -276,7 +287,8 @@ class FeedbackConcurrencyTest {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         await {
             !more.isShown && !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
-                it.leftMargin == dp(24) && it.rightMargin == dp(24) && it.bottomMargin == lowMargin()
+                download.width == minOf(dp(232), (download.parent as View).width - dp(48)) && it.bottomMargin == lowMargin() &&
+                    kotlin.math.abs(bounds(download).centerX() - bounds(download.parent as View).centerX()) <= 1
             }
         }
         capture("download-settings-default-low")
