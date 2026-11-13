@@ -75,6 +75,55 @@ class FeedbackConcurrencyTest {
         }
     }
 
+    @Test fun standaloneRefreshStaysLowAcrossRaisedActionsAndReadingPages() {
+        val showReturn = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main { showReturn.invoke(page, false, false); feedback.show("正在更新课表", true) }
+        await { feedback.isShown && !feedback.isLayoutRequested && feedback.height > 0 }
+        assertLow(feedback)
+        capture("refresh-low-timetable")
+        main { showReturn.invoke(page, true, false) }
+        await { !feedback.isLayoutRequested && (field(page, "refreshAction") as View).translationY < 0f }
+        assertLow(feedback)
+        main { assertFalse(Rect.intersects(bounds(feedback), bounds(field(page, "refreshAction") as View))) }
+        capture("refresh-low-timetable-return-visible")
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            lateinit var target: AcademicRecordPage
+            await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let {
+                target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+            } == true }
+            val local = descendants(target).filterIsInstance<RefreshFeedback>().single()
+            main { local.show("正在更新${tab.label}", true) }
+            await { local.height > 0 && !local.isLayoutRequested }
+            assertLow(local)
+            main { descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                assertFalse("刷新状态横向避让操作列", Rect.intersects(bounds(local), bounds(it)))
+            } }
+            capture("refresh-low-${tab.name.lowercase()}")
+        }
+        main {
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            activity.javaClass.getDeclaredMethod("showAcademicFeedback", String::class.java,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, "正在更新教务信息", true, true)
+        }
+        val global = field(activity, "academicFeedback") as RefreshFeedback
+        await { !more.isShown && global.height > 0 && !global.isLayoutRequested }
+        assertLow(global)
+        capture("refresh-low-global")
+    }
+
+    private fun assertLow(view: RefreshFeedback) = main {
+        assertTrue("单独刷新只留底栏所需间距",
+            kotlin.math.abs(lowMargin() - (view.layoutParams as FrameLayout.LayoutParams).bottomMargin) <= 1)
+        assertEquals("没有并行提示时不额外抬高", 0f, view.translationY, .1f)
+        assertTrue("刷新状态留在窗口内", bounds(view).left >= 0 && bounds(view).right <= activity.resources.displayMetrics.widthPixels)
+    }
+
     @Test fun cancellingTheDownloadKeepsTheRefreshProgressAndReleasesItsReservedSpace() {
         main { publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 35)); feedback.show("正在更新体测", true) }
         await { separated(feedback, download) }

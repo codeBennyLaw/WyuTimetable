@@ -131,7 +131,8 @@ class AdaptiveDockLayoutTest {
         main {
             assertEquals(dp(72).toFloat(), bounds(back).centerY() - bounds(refresh).centerY(), 1f)
             assertEquals(bounds(back).centerX(), bounds(refresh).centerX(), 1f)
-            assertEquals(offset, descendants(table).filterIsInstance<RefreshFeedback>().single().translationY, 0f)
+            assertEquals("刷新状态留在底栏上方，不跟随按钮上移", 0f,
+                descendants(table).filterIsInstance<RefreshFeedback>().single().translationY, 0f)
         }
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "timetable-refresh-raised-${activity.resources.configuration.screenWidthDp}dp.png")
