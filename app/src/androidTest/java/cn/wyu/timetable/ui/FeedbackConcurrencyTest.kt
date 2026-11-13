@@ -6,6 +6,8 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
@@ -139,12 +141,99 @@ class FeedbackConcurrencyTest {
             main {
                 assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage); assertEquals(42, UpdateDownloads.state.progress)
                 descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
-                    assertTrue("下载提示不能盖住刷新或排序按钮", bounds(download).bottom <= bounds(it).top - dp(11))
+                    assertFalse("下载提示不能盖住刷新或排序按钮", Rect.intersects(bounds(download), bounds(it)))
                 }
+                assertEquals("横向空间足够时不抬高下载提示", lowMargin(), (download.layoutParams as FrameLayout.LayoutParams).bottomMargin)
             }
             capture("feedback-parallel-${tab.name.lowercase()}")
         }
     }
+
+    @Test fun downloadStartsLowAndOnlyNarrowsForAnActualVisibleControl() {
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main {
+            method.invoke(page, false, false)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+        }
+        await { download.alpha == 1f && download.translationY == 0f && !download.isLayoutRequested }
+        main {
+            val params = download.layoutParams as FrameLayout.LayoutParams
+            assertEquals("默认保持底栏上方常规高度", lowMargin(), params.bottomMargin)
+            assertEquals(dp(24), params.leftMargin); assertEquals(dp(24), params.rightMargin)
+        }
+        capture("download-default-low")
+        for (rtl in listOf(false, true)) {
+            main {
+                (field(activity, "rootView") as View).layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                activity.javaClass.getDeclaredMethod("updateDockLayout").apply { isAccessible = true }.invoke(activity)
+                method.invoke(page, true, false)
+            }
+            await {
+                !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                    it.bottomMargin == lowMargin() && if (rtl) it.leftMargin > dp(24) else it.rightMargin > dp(24)
+                }
+            }
+            main {
+                descendants(page).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertFalse("下载提示为实际按钮让出横向空间", Rect.intersects(bounds(download), bounds(it)))
+                }
+                assertTrue("保留可读的下载进度", download.width >= dp(152))
+            }
+            capture("download-compact-${if (rtl) "rtl" else "ltr"}")
+            main { method.invoke(page, false, false) }
+            await { !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                it.leftMargin == dp(24) && it.rightMargin == dp(24) && it.bottomMargin == lowMargin()
+            } }
+        }
+    }
+
+    @Test fun compactReadyAndFailedDownloadsKeepTheirTextAndActionsUsable() {
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main { method.invoke(page, true, false) }
+        for (stage in listOf(UpdateDownloads.Stage.READY, UpdateDownloads.Stage.FAILED)) {
+            main { publish(UpdateDownloads.State(stage, update, 100, autoInstall = false)) }
+            await { download.isShown && download.alpha == 1f && !download.isLayoutRequested }
+            main {
+                val label = field(download, "label") as TextView
+                val action = field(download, "action") as View
+                val close = field(download, "close") as View
+                assertTrue("安装／重试和关闭保持完整触摸尺寸", action.width >= dp(48) && close.width >= dp(48))
+                assertTrue("动作出现后进度文字仍能完整阅读", label.width >= kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt())
+                descendants(page).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertFalse(Rect.intersects(bounds(download), bounds(it)))
+                }
+            }
+            capture("download-${stage.name.lowercase()}")
+        }
+    }
+
+    @Test fun agendaAvoidsItsRaisedAddButtonAndSettingsReleasesTheSpace() {
+        lateinit var more: MorePage
+        main {
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            more = field(activity, "morePage") as MorePage
+            more.openAgenda(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1))
+        }
+        await { more.alpha == 1f && more.clipBounds == null && more.agenda.alpha == 1f &&
+            !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).rightMargin > dp(24) }
+        main {
+            assertEquals(lowMargin(), (download.layoutParams as FrameLayout.LayoutParams).bottomMargin)
+            assertFalse(Rect.intersects(bounds(download), bounds(field(more.agenda, "addHolder") as View)))
+        }
+        capture("download-agenda-actual-button")
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        await {
+            !more.isShown && !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                it.leftMargin == dp(24) && it.rightMargin == dp(24) && it.bottomMargin == lowMargin()
+            }
+        }
+        capture("download-settings-default-low")
+    }
+
+    private fun lowMargin() = (field(activity, "bottomInset") as Int) + dp(82)
 
     private fun separated(upper: View, lower: View): Boolean = upper.isShown && lower.isShown && upper.width > 0 && lower.height > 0 &&
         !upper.isLayoutRequested && !lower.isLayoutRequested && bounds(upper).bottom <= bounds(lower).top - dp(11)
