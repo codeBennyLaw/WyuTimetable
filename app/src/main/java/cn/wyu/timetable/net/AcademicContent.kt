@@ -8,7 +8,8 @@ data class GradeRecord(val id: String, val semester: String, val name: String, v
     val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "",
     val taskId: String = "", val courseCode: String = "", val isRetake: Boolean = false)
 
-data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>, val gender: FitnessGender = FitnessGender.UNKNOWN)
+data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>, val gender: FitnessGender = FitnessGender.UNKNOWN,
+    val enrollmentYear: Int? = null)
 
 /** 新阅读页的严格解码；错误页、失效会话和不完整分页不会覆盖已有缓存。 */
 internal object AcademicContent {
@@ -114,7 +115,7 @@ internal object AcademicContent {
         return objects
     }
 
-    private val fitnessNames = linkedMapOf("xnxqmc" to "学期", "xnmc" to "学年", "tcrq" to "测试日期",
+    private val fitnessNames = linkedMapOf("xnxqmc" to "学期", "xnmc" to "学年", "tcrq" to "测试日期", "njmc" to "年级",
         "zcj" to "总成绩", "zpf" to "总分", "zf" to "总分", "djmc" to "等级", "tzdjmc" to "等级",
         "bzzf" to "标准总分", "bzzfdj" to "标准总分等级", "bzzfdjmc" to "标准总分等级",
         "zfdj" to "总分等级", "zfdjmc" to "总分等级", "zpcj" to "总评成绩", "zpcjdj" to "总评等级", "dj" to "总评等级",
@@ -124,6 +125,7 @@ internal object AcademicContent {
 
     fun fitness(body: String, columns: Map<String, String>): List<FitnessRecord> {
         val profileGender = FitnessGender.of(JSONObject(body).optString("gender"))
+        val enrollmentYear = JSONObject(body).optInt("enrollmentYear").takeIf { it in 1900..2099 }
         val batch = batch(body)
         require(batch.total == batch.rows.length()) { "体测记录未完整返回" }
         val allColumns = (fitnessNames + columns).toMutableMap()
@@ -166,7 +168,7 @@ internal object AcademicContent {
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
             val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")
                 .map { FitnessGender.of(row.value(it)) }.firstOrNull { it != FitnessGender.UNKNOWN } ?: FitnessGender.UNKNOWN
-            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" }, fields, gender)
+            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" }, fields, gender, enrollmentYear)
         }
     }
 

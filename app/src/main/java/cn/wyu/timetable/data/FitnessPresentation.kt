@@ -17,7 +17,7 @@ internal object FitnessPresentation {
                 Regex("(?:总分|总评|总成绩).*(?:等级|评价|评定)").containsMatchIn(name)
         }
         val notes = visible.filter { it.first.contains("学年") || it.first.contains("学期") ||
-            it.first.contains("日期") || it.first.contains("标志") || it.first.contains("备注") }
+            it.first.contains("日期") || it.first.contains("标志") || it.first.contains("备注") || it.first.contains("年级") }
         val excluded = (notes + listOfNotNull(total, grade)).toSet()
         val suffixes = listOf("标准分", "评分", "得分", "等级", "成绩")
         val grouped = visible.filter { it !in excluded }.groupBy { (name, _) ->
