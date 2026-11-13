@@ -1,7 +1,7 @@
 package cn.wyu.timetable
 
 import cn.wyu.timetable.ui.OriginAppearance
-import cn.wyu.timetable.ui.SpatialSpring
+import cn.wyu.timetable.ui.OriginMotionCurve
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
@@ -9,8 +9,7 @@ import kotlin.math.abs
 class OriginAppearanceTest {
     @Test fun fadeIsVisibleAcrossSeveralFramesAtBothRefreshRates() {
         for (rate in listOf(60, 120)) for (opening in listOf(true, false)) {
-            val spring = SpatialSpring(floatArrayOf(if (opening) 0f else 1f), stiffness =
-                if (opening) OriginAppearance.ENTER_OPACITY_STIFFNESS else OriginAppearance.EXIT_OPACITY_STIFFNESS)
+            val spring = OriginMotionCurve(floatArrayOf(if (opening) 0f else 1f))
             spring.target(floatArrayOf(if (opening) 1f else 0f))
             val alphas = mutableListOf(OriginAppearance.opacity(spring.position[0]))
             repeat(rate) {
@@ -27,8 +26,8 @@ class OriginAppearanceTest {
 
     @Test fun theSurfaceIsVisibleWhileStillNearItsEntry() {
         for (rate in listOf(60, 90, 120)) {
-            val geometry = SpatialSpring(floatArrayOf(0f), OriginAppearance.SPATIAL_STIFFNESS)
-            val opacity = SpatialSpring(floatArrayOf(0f), OriginAppearance.ENTER_OPACITY_STIFFNESS)
+            val geometry = OriginMotionCurve(floatArrayOf(0f))
+            val opacity = OriginMotionCurve(floatArrayOf(0f))
             geometry.target(floatArrayOf(1f)); opacity.target(floatArrayOf(1f))
             var visibleNearSource = 0f
             repeat(rate) {
