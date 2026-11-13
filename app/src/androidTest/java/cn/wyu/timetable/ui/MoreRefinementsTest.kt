@@ -89,9 +89,9 @@ class MoreRefinementsTest {
             assertEquals(0f, refresh.translationY, 0f)
             assertEquals(Glass.dp(activity, 60), refresh.width)
             if (AppCore.account.get() == null) descendants(refresh).single { it.contentDescription == "刷新课表" }.performClick()
-            else descendants(page).filterIsInstance<RefreshFeedback>().single().show("课表已更新", false)
+            else refreshFeedbackOf(page).show("课表已更新", false)
         }
-        val feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+        val feedback = refreshFeedbackOf(page)
         await { feedback.isShown && feedback.height > 0 && !feedback.isLayoutRequested }
         main {
             val glass = field(feedback, "material") as View

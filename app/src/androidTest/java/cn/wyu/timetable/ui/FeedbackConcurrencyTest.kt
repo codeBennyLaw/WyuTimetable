@@ -42,7 +42,7 @@ class FeedbackConcurrencyTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         main {
             page = field(activity, "timetablePage") as TimetablePage
-            feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+            feedback = refreshFeedbackOf(page)
             download = field(activity, "updateProgress") as UpdateProgressOverlay
         }
         await { activity.hasWindowFocus() && field(page, "appliedSnapshot") != null && page.alpha == 1f }
@@ -89,6 +89,8 @@ class FeedbackConcurrencyTest {
         main { assertTrue("只在实际遮挡时少量横移", kotlin.math.abs(feedback.translationX) <= dp(20)) }
         main { assertFalse(Rect.intersects(bounds(feedback), bounds(field(page, "refreshAction") as View))) }
         capture("refresh-low-timetable-return-visible")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE }
         lateinit var more: MorePage
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
         await { more.alpha == 1f && more.clipBounds == null }
@@ -98,7 +100,7 @@ class FeedbackConcurrencyTest {
             await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let {
                 target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
             } == true }
-            val local = descendants(target).filterIsInstance<RefreshFeedback>().single()
+            val local = refreshFeedbackOf(target)
             main { local.show("正在更新${tab.label}", true) }
             await { local.height > 0 && !local.isLayoutRequested }
             assertLow(local)
@@ -107,6 +109,8 @@ class FeedbackConcurrencyTest {
                 assertFalse("刷新状态横向避让操作列", Rect.intersects(bounds(local), bounds(it)))
             } }
             capture("refresh-low-${tab.name.lowercase()}")
+            main { local.show("${tab.label}已更新", false) }
+            await { local.visibility == View.GONE }
         }
         main {
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
@@ -119,6 +123,70 @@ class FeedbackConcurrencyTest {
         assertLow(global)
         assertCentered(global)
         capture("refresh-low-global")
+    }
+
+    @Test fun refreshProgressAndItsCompletionStayVisibleAcrossAllMainAndMoreTabs() {
+        main { feedback.show("正在更新课表", true) }
+        await { feedback.isShown && feedback.height > 0 && !feedback.isLayoutRequested }
+        val host = field(activity, "rootView") as ViewGroup
+        main {
+            assertSame(host, feedback.parent)
+            assertSame("始终采样当前主窗口的页面场景", field(activity, "scene"), field(field(feedback, "material")!!, "customSource"))
+        }
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS, MoreTab.AGENDA)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            await { descendants(more).firstOrNull { it is AcademicRecordPage && it.tab == tab || tab == MoreTab.AGENDA && it === more.agenda }
+                ?.let { it.alpha == 1f && it.clipBounds == null } == true }
+            main {
+                assertSame(host, feedback.parent); assertTrue(feedback.isShown)
+                assertEquals("正在更新课表", feedback.contentDescription); assertEquals(1f, feedback.alpha, 0f)
+            }
+            capture("global-refresh-${tab.name.lowercase()}")
+        }
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        await { !more.isShown }
+        main { assertTrue(feedback.isShown); feedback.show("课表已更新", false) }
+        val completedAt = SystemClock.uptimeMillis()
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+        await { page.isShown && page.alpha == 1f }
+        main { assertTrue(feedback.isShown); assertEquals("课表已更新", feedback.contentDescription) }
+        capture("global-refresh-completed-after-switch")
+        await { feedback.visibility == View.GONE }
+        assertTrue("切页不会重置结果自动收起的时间", SystemClock.uptimeMillis() - completedAt < 3000)
+    }
+
+    @Test fun finishingOneGlobalRefreshKeepsOtherRefreshesAndTheDownloadOnTheCurrentTab() {
+        lateinit var more: MorePage
+        main {
+            feedback.show("正在更新课表", true)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            more = field(activity, "morePage") as MorePage
+        }
+        await { more.alpha == 1f && more.clipBounds == null }
+        main { descendants(more).single { it.contentDescription == "更多：体测" }.performClick() }
+        lateinit var target: AcademicRecordPage
+        await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == MoreTab.FITNESS }?.let {
+            target = it; !it.isLayoutRequested && field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+        } == true }
+        val fitness = refreshFeedbackOf(target)
+        main {
+            fitness.show("正在更新体测", true)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+        }
+        await { !more.isShown && separated(feedback, download) && separated(fitness, feedback) }
+        capture("global-refresh-two-tasks-and-download")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE && separated(fitness, download) }
+        main {
+            assertTrue(fitness.isShown); assertEquals("正在更新体测", fitness.contentDescription)
+            assertTrue((field(fitness, "progress") as View).isShown)
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertEquals(42, UpdateDownloads.state.progress)
+        }
     }
 
     private fun assertLow(view: RefreshFeedback) = main {
@@ -192,7 +260,7 @@ class FeedbackConcurrencyTest {
                     target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
                 } == true
             }
-            val local = descendants(target).filterIsInstance<RefreshFeedback>().single()
+            val local = refreshFeedbackOf(target)
             main { local.show("正在更新${tab.label}", true) }
             await { separated(local, download) }
             main {

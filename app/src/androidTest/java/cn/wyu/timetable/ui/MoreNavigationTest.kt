@@ -523,7 +523,7 @@ class MoreNavigationTest {
                 executor.execute { entered.countDown(); gate.await(8, java.util.concurrent.TimeUnit.SECONDS) }
                 assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
                 var count = 0; var top = 0
-                val feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+                val feedback = refreshFeedbackOf(page)
                 try {
                     main {
                         count = dataAdapter(page).count; top = list(page).getChildAt(0).top
@@ -539,9 +539,20 @@ class MoreNavigationTest {
                     }
                     instrumentation.waitForIdleSync(); SystemClock.sleep(100)
                     screenshot("more400-refresh-progress-${tab.name.lowercase()}")
+                    select(MoreTab.AGENDA)
+                    await { settled(more.agenda) }
+                    main { assertTrue("切换子标签后继续显示正在刷新的任务", feedback.isShown) }
+                    main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+                    await { !more.isShown }
+                    main { assertTrue("切换主标签后继续显示正在刷新的任务", feedback.isShown) }
                 } finally { gate.countDown() }
                 await { field(page, "loading") == false && !(field(feedback, "progress") as View).isShown }
-                main { assertEquals(count, dataAdapter(page).count); assertEquals(View.GONE, (field(page, "status") as View).visibility) }
+                main {
+                    assertTrue("后台刷新结果也显示在当前标签页", feedback.isShown)
+                    assertEquals(count, dataAdapter(page).count); assertEquals(View.GONE, (field(page, "status") as View).visibility)
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+                }
+                await { more.isShown && settled(more) }
             }
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
@@ -549,7 +560,7 @@ class MoreNavigationTest {
     @Test fun cacheReloadAfterARefreshRetainsTheOutcomeAndDoesNotRebindUnchangedRows() {
         seedReadCache(); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
         await { settled(page) && field(page, "loading") == false && !list(page).isLayoutRequested }
-        val feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+        val feedback = refreshFeedbackOf(page)
         for (error in listOf(null, "体测读取失败；已保留本地记录")) {
             var row: View? = null
             main {
