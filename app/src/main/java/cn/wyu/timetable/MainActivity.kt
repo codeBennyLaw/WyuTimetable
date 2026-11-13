@@ -317,8 +317,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkStartupChangesInBackground() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val owner = AppCore.account.get()?.username ?: return
         if (!dailyStartupCheck.begin(today)) return
-        val owner = AppCore.account.get()?.username ?: run { dailyStartupCheck.complete(today); return }
         val batch = StartupChangeBatch(includeAcademic = true)
         Thread({
             val result = runCatching { checkScheduleChanges(today) }

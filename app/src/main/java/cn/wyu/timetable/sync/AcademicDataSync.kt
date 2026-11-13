@@ -4,7 +4,8 @@ import cn.wyu.timetable.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.AcademicContent
-import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.data.TimetableDb
+import cn.wyu.timetable.data.PrefsRepository
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -41,20 +42,24 @@ internal object AcademicDataSync {
         }
     }
 
-    fun requireCurrent(snapshots: List<AcademicChangeSnapshot>) {
-        val cache = AcademicReadRepository(AppCore.db)
+    fun requireCurrent(snapshots: List<AcademicChangeSnapshot>, db: TimetableDb = AppCore.db) {
+        val cache = AcademicReadRepository(db)
+        val currentOwner = db.readableDatabase.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
         snapshots.forEach { snapshot ->
-            requireOwner(snapshot.owner)
+            check(currentOwner == snapshot.owner) { "账号已变化，请重新刷新" }
             check(cache.get(snapshot.owner, snapshot.kind) == snapshot.previous) { "相关信息已在其他刷新中更新，请重新检查" }
         }
     }
-    fun apply(snapshots: List<AcademicChangeSnapshot>, today: String) = AppCore.db.withTransaction {
-        requireCurrent(snapshots)
-        val cache = AcademicReadRepository(AppCore.db)
+    fun apply(snapshots: List<AcademicChangeSnapshot>, today: String, db: TimetableDb = AppCore.db) = db.withTransaction {
+        requireCurrent(snapshots, db)
+        val cache = AcademicReadRepository(db)
+        val prefs = PrefsRepository(db)
         snapshots.forEach { snapshot ->
             cache.put(snapshot.owner, snapshot.kind, snapshot.body)
-            AppCore.prefs.putString("academicChecked:${snapshot.kind}:${snapshot.owner}", today)
-            AppCore.prefs.putString("ignoredAcademic:${snapshot.kind}:${snapshot.owner}", "")
+            prefs.putString("academicChecked:${snapshot.kind}:${snapshot.owner}", today)
+            prefs.putString("ignoredAcademic:${snapshot.kind}:${snapshot.owner}", "")
         }
     }
 
