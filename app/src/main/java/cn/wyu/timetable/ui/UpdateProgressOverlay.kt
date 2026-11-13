@@ -65,6 +65,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             else UpdateDownloads.dismiss(context)
         }
     }
+    private val body = object : FrameLayout(activity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // 只由操作行决定高度，玻璃背景不参与 wrap_content 的内容尺寸计算。
+            measureChildWithMargins(row, widthMeasureSpec, 0, heightMeasureSpec, 0)
+            setMeasuredDimension(resolveSize(row.measuredWidth, widthMeasureSpec),
+                resolveSize(row.measuredHeight, heightMeasureSpec))
+            surface.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+        }
+    }
     private var active = false
     private var shown = false
     private var bottomInset = 0
@@ -94,11 +104,10 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val glow = TouchGlow(surface, 24)
     private val opticalMotion = GlassMaterial.MotionEnergy(::applyMotion)
     private var feedback = GlassMaterial.PullFrame()
-    private val pull = GlassMaterial.dockPull(surface) { frame ->
+    private val pull = GlassMaterial.dockPull(body) { frame ->
         feedback = frame
-        // 入场、退场移动外层，跟手反馈只作用于同一平面内的玻璃和内容。
-        applyFeedback(surface, frame)
-        applyFeedback(row, frame)
+        // 玻璃、文字与阴影属于同一个运动实体，外层只负责布局及入退场。
+        applyFeedback(body, frame)
     }
     private var installUiOpen = false
     private val permission = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -116,11 +125,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val changed: (UpdateDownloads.State) -> Unit = { render(it) }
 
     init {
-        elevation = Glass.dp(context, 8).toFloat()
-        Glass.clipToRoundedSurface(this, 24)
+        // 定位层不保留静止轮廓；真实阴影跟随条体一起缩放、移动。
+        elevation = 0f
+        outlineProvider = null
         clipToOutline = false
         clipChildren = false
         clipToPadding = false
+        body.elevation = Glass.dp(context, 8).toFloat()
+        Glass.clipToRoundedSurface(body, 24)
+        body.clipToOutline = false
+        body.clipChildren = false; body.clipToPadding = false
         Glass.clipToRoundedSurface(row, 24)
         visibility = View.GONE
         val column = LinearLayout(context).apply {
@@ -135,21 +149,22 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             marginStart = Glass.dp(context, 8)
         })
         row.addView(close, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
-        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        body.addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val night = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         retheme(1f, night, night)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // 浮窗高度由操作行决定，背景玻璃不把 wrap_content 撑满整个视口。
-        measureChildWithMargins(row, widthMeasureSpec, 0, heightMeasureSpec, 0)
-        setMeasuredDimension(resolveSize(row.measuredWidth, widthMeasureSpec),
-            resolveSize(row.measuredHeight, heightMeasureSpec))
-        surface.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+        measureChildWithMargins(body, widthMeasureSpec, 0, heightMeasureSpec, 0)
+        setMeasuredDimension(resolveSize(body.measuredWidth, widthMeasureSpec),
+            resolveSize(body.measuredHeight, heightMeasureSpec))
     }
+
+    // 外层只有一个完整条体。淡出时直接合成条体，避免按静止外框创建离屏层并截断放大的边缘。
+    override fun hasOverlappingRendering(): Boolean = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
