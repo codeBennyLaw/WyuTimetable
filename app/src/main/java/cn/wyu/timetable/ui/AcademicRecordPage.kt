@@ -67,16 +67,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var loaded = false
     private var owner: String? = null
     private var updated = 0L
-    private var examRefreshTimes = emptyMap<String, Long>()
     private var readError: String? = null
     private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
-    private val refreshedAt = label("", 12, R.color.on_surface_muted).apply {
-        setPadding(0, dp(6), 0, dp(6))
-    }
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
         text = gradeSort.shortLabel
@@ -157,10 +153,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(refreshedAt, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-                if (tab == MoreTab.GRADES) addView(filterSlot(sort), LinearLayout.LayoutParams(-2, -2))
+            if (tab == MoreTab.GRADES) addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                addView(filterSlot(sort), LinearLayout.LayoutParams(-2, -2))
             }, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
         })
@@ -282,8 +277,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun renderStatus() {
-        refreshedAt.text = timestamp()
-        refreshedAt.visibility = if (refreshedAt.text.isBlank()) INVISIBLE else VISIBLE
         if (loading) return
         status.text = readError ?: when {
             !loaded -> ""
@@ -298,12 +291,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, total.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
-    private fun timestamp(): String = RefreshTime.text(if (tab == MoreTab.EXAMS) {
-        val semester = effectiveSemester()
-        if (semester.isNotBlank()) examRefreshTimes[semester] ?: 0L
-        else examRefreshTimes.values.maxOrNull() ?: 0L
-    } else updated)
-
     private fun load(force: Boolean) {
         if (loading) return
         val request = ++token
@@ -316,8 +303,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val accountOwner = AppCore.account.get()?.username
             val cache = AcademicReadRepository(AppCore.db)
             fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
-                fromNetwork: Boolean = false, needsLogin: Boolean = false,
-                refreshTimes: Map<String, Long> = emptyMap()) = post {
+                fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
                 if (request != token || !isAttachedToWindow) return@post
                 if (AppCore.account.get()?.username != accountOwner) {
                     loading = false; load(false); return@post
@@ -327,8 +313,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     reloadAfterLoad = false; loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
-                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time &&
-                    examRefreshTimes == refreshTimes && error == null
+                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
                 loading = false; refresh.setBusy(false)
                 if (!loaded || changedOwner || fromNetwork || error != null) {
                     readError = error; readErrorNeedsLogin = error != null && needsLogin
@@ -336,7 +321,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 if (unchanged) { renderStatus(); return@post }
                 if (changedOwner) { positions.clear(); selectedSemester = null }
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
-                examRefreshTimes = refreshTimes
                 loaded = true; loading = false; refresh.setBusy(false)
                 render(false)
             }
@@ -372,13 +356,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         exam = exam, examTag = classifications[exam.id] ?: exam.intrinsicTag.orEmpty())
                 }
                 val options = (all.map { it.semester } + AppCore.courses.semesters().map { it.code }).distinct().sortedDescending()
-                val refreshTimes = if (accountOwner == null) emptyMap() else
-                    (options + effectiveSemester()).filter { it.isNotBlank() }.distinct().associateWith {
-                        cache.get(accountOwner, "EXAMS:$it")?.updatedAt ?: 0L
-                    }
                 deliver(mapped, options, 0L,
                     result.exceptionOrNull()?.message, fromNetwork = force && accountOwner != null,
-                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired, refreshTimes = refreshTimes)
+                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
                 return@execute
             }
             if (accountOwner == null) {
@@ -492,7 +472,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
-        listOf(title, summary, status, refreshedAt).forEach {
+        listOf(title, summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
