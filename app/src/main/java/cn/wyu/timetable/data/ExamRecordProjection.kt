@@ -2,6 +2,8 @@ package cn.wyu.timetable.data
 
 import cn.wyu.timetable.net.GradeRecord
 import org.json.JSONObject
+import java.text.Normalizer
+import java.util.Locale
 
 /** 只将能确定为同一学期、同一课程的一对考试与成绩合并；多场考试不重复挂同一份成绩。 */
 internal object ExamRecordProjection {
@@ -10,17 +12,48 @@ internal object ExamRecordProjection {
         val semester get() = exam?.semester ?: requireNotNull(grade).semester
         val name get() = exam?.name ?: requireNotNull(grade).name
     }
-    private fun key(semester: String, name: String) = semester to name.replace(Regex("\\s+"), "").lowercase()
+    private fun key(semester: String, name: String) = semester.trim() to Normalizer.normalize(name, Normalizer.Form.NFKC)
+        .filterNot { it.isWhitespace() || Character.isSpaceChar(it) }.lowercase(Locale.ROOT)
 
     fun merge(exams: List<Exam>, grades: List<GradeRecord>, examTags: Map<String, String>,
         hints: List<CourseHint> = emptyList(), manualTags: Map<String, List<String>> = emptyMap()): List<Record> {
         val metadata = exams.associate { it.id to runCatching { JSONObject(it.raw) }.getOrNull() }
         fun field(exam: Exam, name: String) = metadata[exam.id]?.optString(name).orEmpty().takeUnless { it == "null" }.orEmpty()
         fun task(exam: Exam) = field(exam, "kcrwdm")
-        val portal = exams.filterNot { it.id.startsWith("manual:") }.groupBy { key(it.semester, it.name) }
-        val gradeGroups = grades.groupBy { key(it.semester, it.name) }
         val courseGroups = hints.groupBy { key(it.semester, it.name) }
-        val used = mutableSetOf<GradeRecord>()
+        val used = mutableSetOf<Int>()
+        val byName = grades.indices.groupBy { key(grades[it].semester, grades[it].name) }
+        val byTask = grades.indices.filter { grades[it].taskId.isNotBlank() }
+            .groupBy { grades[it].semester.trim() to grades[it].taskId.trim() }
+        val byCode = grades.indices.filter { grades[it].courseCode.isNotBlank() }
+            .groupBy { grades[it].semester.trim() to grades[it].courseCode.trim() }
+        fun conflict(left: String, right: String) = left.isNotBlank() && right.isNotBlank() && left.trim() != right.trim()
+        data class Match(val exam: Int, val grade: Int, val strength: Int)
+        val matches = exams.flatMapIndexed { index, exam ->
+            if (exam.id.startsWith("manual:")) return@flatMapIndexed emptyList()
+            val semester = exam.semester.trim()
+            val task = task(exam).trim()
+            val code = field(exam, "kcdm").trim()
+            val state = examTags[exam.id] ?: exam.intrinsicTag.orEmpty()
+            val candidates = (byName[key(semester, exam.name)].orEmpty() + byTask[semester to task].orEmpty() +
+                byCode[semester to code].orEmpty()).distinct()
+            candidates.mapNotNull { gradeIndex ->
+                val grade = grades[gradeIndex]
+                if (conflict(task, grade.taskId) || conflict(code, grade.courseCode) || conflict(state, grade.examTag)) null
+                else Match(index, gradeIndex, when {
+                    task.isNotBlank() && task == grade.taskId.trim() -> 3
+                    code.isNotBlank() && code == grade.courseCode.trim() -> 2
+                    else -> 1
+                })
+            }
+        }
+        // 只接受双方都唯一的最强匹配，不能因遍历顺序或先匹配一条就把剩余歧义强行消除。
+        fun strongest(group: List<Match>) = group.filter { it.strength == group.maxOf(Match::strength) }
+        val examChoices = matches.groupBy(Match::exam).mapValues { strongest(it.value) }
+        val gradeChoices = matches.groupBy(Match::grade).mapValues { strongest(it.value) }
+        val paired = examChoices.mapNotNull { (index, choices) ->
+            choices.singleOrNull()?.takeIf { gradeChoices[it.grade]?.singleOrNull() == it }?.let { index to it.grade }
+        }.toMap()
         fun tags(exam: Exam?, grade: GradeRecord?): List<String> {
             if (exam?.id?.startsWith("manual:") == true) return manualTags[exam.id].orEmpty().filter { it != "考试" }
             val semester = exam?.semester ?: requireNotNull(grade).semester
@@ -36,19 +69,11 @@ internal object ExamRecordProjection {
             val state = grade?.examTag?.takeIf { it.isNotBlank() } ?: exam?.let { examTags[it.id] ?: it.intrinsicTag }.orEmpty()
             return listOfNotNull(state.takeIf { it.isNotBlank() }, "重修".takeIf { retake })
         }
-        val result = exams.map { exam ->
-            val groupKey = key(exam.semester, exam.name)
-            val candidate = gradeGroups[groupKey]?.singleOrNull()?.takeIf { grade ->
-                !exam.id.startsWith("manual:") && portal[groupKey]?.size == 1 &&
-                    (task(exam).isBlank() || grade.taskId.isBlank() || task(exam) == grade.taskId) &&
-                    (field(exam, "kcdm").isBlank() || grade.courseCode.isBlank() || field(exam, "kcdm") == grade.courseCode) &&
-                    (grade.examTag.isBlank() || (examTags[exam.id] ?: exam.intrinsicTag).isNullOrBlank() ||
-                        grade.examTag == (examTags[exam.id] ?: exam.intrinsicTag))
-            }
-            candidate?.let(used::add)
+        val result = exams.mapIndexed { index, exam ->
+            val candidate = paired[index]?.let { used.add(it); grades[it] }
             Record(exam, candidate, tags(exam, candidate))
         }.toMutableList()
-        grades.filterNot { it in used }.forEach { result += Record(null, it, tags(null, it)) }
+        grades.forEachIndexed { index, grade -> if (index !in used) result += Record(null, grade, tags(null, grade)) }
         return result
     }
 }

@@ -58,4 +58,56 @@ class ExamRecordProjectionTest {
         assertEquals(2, ExamRecordProjection.merge(listOf(source), listOf(grade().copy(courseCode = "c2")), emptyMap()).size)
         assertEquals(2, ExamRecordProjection.merge(listOf(source), listOf(grade().copy(examTag = "缓考")), emptyMap()).size)
     }
+
+    @Test fun fullWidthPunctuationAndNonBreakingSpacesDoNotSplitOneCourse() {
+        val arrangement = exam(task = "").copy(name = "高等数学（下）")
+        val score = grade(task = "").copy(name = "高等数学\u00a0(下)")
+        val result = ExamRecordProjection.merge(listOf(arrangement), listOf(score), emptyMap())
+        assertEquals(1, result.size); assertEquals(score, result.single().grade)
+        assertEquals(2, ExamRecordProjection.merge(listOf(arrangement), listOf(score.copy(name = "高等数学(上)")), emptyMap()).size)
+    }
+
+    @Test fun matchingTaskOrCourseCodeBridgesDifferentPortalDisplayNames() {
+        for (arrangement in listOf(exam().copy(name = "操作系统原理"),
+            exam(task = "").copy(name = "操作系统原理", raw = """{"kcdm":"course-1"}"""))) {
+            val score = grade().copy(courseCode = "course-1")
+            assertEquals(score, ExamRecordProjection.merge(listOf(arrangement), listOf(score), emptyMap()).single().grade)
+        }
+    }
+
+    @Test fun sameNameTeachingClassesPairByTaskWithoutDependingOnInputOrder() {
+        val arrangements = listOf(exam("a", task = "class-a"), exam("b", task = "class-b"))
+        val scores = listOf(grade("gb", task = "class-b"), grade("ga", task = "class-a"))
+        for (order in listOf(scores, scores.reversed())) {
+            val result = ExamRecordProjection.merge(arrangements, order, emptyMap())
+            assertEquals(2, result.size)
+            assertEquals(listOf("ga", "gb"), result.map { it.grade?.id })
+        }
+    }
+
+    @Test fun explicitlyMarkedMakeupScoreFindsItsExamAmongMultipleArrangements() {
+        val regular = exam("regular").copy(kind = "缓考")
+        val makeup = exam("makeup").copy(kind = "补考")
+        val score = grade().copy(examTag = "补考")
+        val result = ExamRecordProjection.merge(listOf(regular, makeup), listOf(score), emptyMap())
+        assertEquals(2, result.size); assertNull(result[0].grade); assertEquals(score, result[1].grade)
+    }
+
+    @Test fun identifierMatchWinsOverANameOnlyCandidateWithoutAssigningAScoreTwice() {
+        val arrangements = listOf(exam("a", task = "known"), exam("b", task = ""))
+        val score = grade(task = "known")
+        for (order in listOf(arrangements, arrangements.reversed())) {
+            val result = ExamRecordProjection.merge(order, listOf(score), emptyMap())
+            assertEquals(2, result.size)
+            assertEquals("a", result.single { it.grade != null }.exam?.id)
+        }
+    }
+
+    @Test fun ambiguousIdentifiersAndConflictingCodesNeverBecomeGreedyMatches() {
+        val sameTask = ExamRecordProjection.merge(listOf(exam("a"), exam("b")), listOf(grade()), emptyMap())
+        assertEquals(3, sameTask.size); assertTrue(sameTask.none { it.exam != null && it.grade != null })
+        val conflict = exam().copy(raw = """{"kcrwdm":"t","kcdm":"other"}""")
+        assertEquals(2, ExamRecordProjection.merge(listOf(conflict), listOf(grade().copy(courseCode = "c")), emptyMap()).size)
+        assertEquals(2, ExamRecordProjection.merge(listOf(exam()), listOf(grade(semester = "202502")), emptyMap()).size)
+    }
 }
