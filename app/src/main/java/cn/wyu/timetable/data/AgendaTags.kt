@@ -4,7 +4,8 @@ package cn.wyu.timetable.data
 internal object AgendaTags {
     const val DEFAULT = "日程"
     val BUILT_IN = listOf(DEFAULT, "课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")
-    private val courseTags = setOf("课程", "调课", "重修", "免听", "实验")
+    private val courseAttributes = setOf("调课", "重修", "免听", "实验")
+    private val courseTags = courseAttributes + "课程"
     private val examStates = setOf("缓考", "已缓考", "补考")
     private val examTags = examStates + "考试"
 
@@ -36,9 +37,11 @@ internal object AgendaTags {
     fun toggle(selected: List<String>, tag: String): List<String> = when {
         // 状态属于考试：取消父标签时一起移除，取消状态则仍保留考试。
         tag == "考试" && tag in selected -> selected.filterNot { it == "考试" || it in examStates }
+        tag == "课程" && tag in selected -> selected.filterNot { it == "课程" || it in courseAttributes }
         tag in selected -> selected.filterNot { it == tag }
         unavailableReason(tag, selected) != null -> selected
         tag in examStates -> (selected + listOf("考试", tag)).distinct()
+        tag in courseAttributes -> (selected + listOf("课程", tag)).distinct()
         else -> selected + tag
     }
 

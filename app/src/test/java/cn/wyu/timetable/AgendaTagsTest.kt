@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AgendaTagsTest {
+    @Test fun courseAttributesSelectCourseAndRemovingCourseClearsOnlyItsAttributes() {
+        listOf("调课", "重修", "免听", "实验").forEach { attribute ->
+            val base = listOf("线上", "复习")
+            val selected = AgendaTags.toggle(base, attribute)
+            assertEquals(base + listOf("课程", attribute), selected)
+            assertEquals(base + "课程", AgendaTags.toggle(selected, attribute))
+            assertEquals(base, AgendaTags.toggle(selected, "课程"))
+            assertNull(AgendaTags.validationError(selected))
+        }
+        assertEquals(listOf("线上"), AgendaTags.toggle(emptyList(), "线上"))
+        assertEquals(listOf("考试", "线上"), AgendaTags.toggle(listOf("考试"), "线上"))
+    }
     @Test fun scheduleChangesPrecedeTeachingFormatAndTagsStayUnique() {
         val event = cn.wyu.timetable.data.AgendaEvent("2026-10-14", "实验课", "实验楼", 1, 2,
             false, swapped = true, retake = true, customTags = listOf("重修", "", "复习", "复习"))
