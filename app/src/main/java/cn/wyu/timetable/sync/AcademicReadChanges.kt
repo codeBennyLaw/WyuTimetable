@@ -20,7 +20,8 @@ internal object AcademicReadChanges {
                 val columns = JSONObject(body).optJSONObject("columns")
                 val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
                 AcademicContent.fitness(body, names).map { record ->
-                    val detail = record.fields.sortedBy { it.first }.joinToString(" · ") { "${it.first} ${it.second}" }
+                    val detail = cn.wyu.timetable.data.FitnessPresentation.personalFields(record).sortedBy { it.first }
+                        .joinToString(" · ") { "${it.first} ${it.second}" }
                     Entry(record.title, "${record.title} · $detail", detail)
                 }
             }

@@ -8,7 +8,7 @@ data class GradeRecord(val id: String, val semester: String, val name: String, v
     val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "",
     val taskId: String = "", val courseCode: String = "", val isRetake: Boolean = false)
 
-data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>)
+data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>, val gender: FitnessGender = FitnessGender.UNKNOWN)
 
 /** 新阅读页的严格解码；错误页、失效会话和不完整分页不会覆盖已有缓存。 */
 internal object AcademicContent {
@@ -98,6 +98,7 @@ internal object AcademicContent {
         "ywqz" to "仰卧起坐", "bbm" to "800米跑", "yqm" to "1000米跑")
 
     fun fitness(body: String, columns: Map<String, String>): List<FitnessRecord> {
+        val profileGender = FitnessGender.of(JSONObject(body).optString("gender"))
         val batch = batch(body)
         require(batch.total == batch.rows.length()) { "体测记录未完整返回" }
         val allColumns = (fitnessNames + columns).toMutableMap()
@@ -122,15 +123,17 @@ internal object AcademicContent {
             }
         }
         val safeColumns = allColumns.filter { (key, title) ->
-            key !in setOf("xh", "xm", "xsid", "xsbh", "xsdm", "id", "pk", "sfzh", "xb", "xbmc", "csrq") &&
-                !Regex("学号|姓名|身份证|出生|操作").containsMatchIn(title)
+            key !in setOf("xh", "xm", "xsid", "xsbh", "xsdm", "id", "pk", "sfzh", "xb", "xbmc", "xbdm", "csrq") &&
+                !Regex("学号|姓名|身份证|出生|性别|操作").containsMatchIn(title)
         }
         return (0 until batch.total).map { i ->
             val row = batch.rows.getJSONObject(i)
             val fields = safeColumns.mapNotNull { (key, title) -> row.value(key).takeIf { it.isNotBlank() }?.let { title to it } }
                 .distinct()
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
-            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" }, fields)
+            val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")
+                .map { FitnessGender.of(row.value(it)) }.firstOrNull { it != FitnessGender.UNKNOWN } ?: FitnessGender.UNKNOWN
+            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" }, fields, gender)
         }
     }
 

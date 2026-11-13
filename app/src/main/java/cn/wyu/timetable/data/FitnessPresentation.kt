@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import cn.wyu.timetable.net.FitnessRecord
+import cn.wyu.timetable.net.FitnessGender
 
 internal data class FitnessMetric(val name: String, val value: String, val details: String)
 internal data class FitnessCardContent(val title: String, val total: String, val totalCaption: String,
@@ -9,16 +10,17 @@ internal data class FitnessCardContent(val title: String, val total: String, val
 /** 仅重排教务原始项目和值，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
     fun of(record: FitnessRecord): FitnessCardContent {
-        val total = listOf("标准总分", "总成绩", "总分", "总评成绩").firstNotNullOfOrNull { name -> record.fields.firstOrNull { it.first == name } }
-        val grade = record.fields.firstOrNull { (name, _) ->
+        val visible = personalFields(record)
+        val total = listOf("标准总分", "总成绩", "总分", "总评成绩").firstNotNullOfOrNull { name -> visible.firstOrNull { it.first == name } }
+        val grade = visible.firstOrNull { (name, _) ->
             name in listOf("等级", "总等级", "总评等级", "总评", "综合评价") ||
                 Regex("(?:总分|总评|总成绩).*(?:等级|评价|评定)").containsMatchIn(name)
         }
-        val notes = record.fields.filter { it.first.contains("学年") || it.first.contains("学期") ||
+        val notes = visible.filter { it.first.contains("学年") || it.first.contains("学期") ||
             it.first.contains("日期") || it.first.contains("标志") || it.first.contains("备注") }
         val excluded = (notes + listOfNotNull(total, grade)).toSet()
         val suffixes = listOf("标准分", "评分", "得分", "等级", "成绩")
-        val grouped = record.fields.filter { it !in excluded }.groupBy { (name, _) ->
+        val grouped = visible.filter { it !in excluded }.groupBy { (name, _) ->
             suffixes.firstOrNull { name.endsWith(it) }?.let { name.removeSuffix(it) }?.ifBlank { name } ?: name
         }.map { (name, fields) ->
             val scores = fields.filter { it.first.endsWith("评分") || it.first.endsWith("得分") || it.first.endsWith("标准分") || it.first.endsWith("等级") }
@@ -39,5 +41,27 @@ internal object FitnessPresentation {
             indoor, outdoor,
             (notes.filter { it.second != record.title }.map { "${it.first} ${it.second}" } +
                 extra.map { listOf(it.name, it.value, it.details).filter(String::isNotBlank).joinToString(" ") }).joinToString(" · "))
+    }
+
+    /** 已知性别时只展示适用的项目；不从姓名、证件或体测数值推断性别。 */
+    internal fun personalFields(record: FitnessRecord): List<Pair<String, String>> {
+        if (record.gender == FitnessGender.UNKNOWN) return record.fields
+        val male = record.gender == FitnessGender.MALE
+        return record.fields.mapNotNull { (original, value) ->
+            var name = original.replace("ｍ", "米").replace(Regex("(?i)(1000|800)m"), "$1米")
+                .replace(Regex("[（(](?:男|女|男生|女生)[）)]"), "")
+            val longRun = name.contains("1000") && name.contains("800")
+            val strength = name.contains("引体向上") && name.contains("仰卧起坐")
+            when {
+                longRun -> name = name.replace(Regex("(?:1000.*800|800.*1000)(?:米)?(?:跑)?"),
+                    (if (male) "1000米" else "800米") + if (name.contains("跑")) "跑" else "")
+                Regex("(?:${if (male) "800" else "1000"})(?:米|跑)").containsMatchIn(name) -> return@mapNotNull null
+            }
+            when {
+                strength -> name = name.replace(Regex("(?:引体向上.*仰卧起坐|仰卧起坐.*引体向上)"), if (male) "引体向上" else "仰卧起坐")
+                name.contains(if (male) "仰卧起坐" else "引体向上") -> return@mapNotNull null
+            }
+            name to value
+        }.distinct()
     }
 }

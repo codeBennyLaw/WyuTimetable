@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.FitnessGender
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,7 +25,9 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
         val body = pages { n -> engine.request("POST", "$page/datas", mapOf("page" to "$n", "rows" to "100",
             "sort" to "xnxqdm", "order" to "asc"), referer = page).checked() }
         AcademicContent.fitness(body, columns)
-        return JSONObject(body).put("columns", JSONObject(columns)).toString()
+        val gender = runCatching { FitnessGender.fromProfile(ready("$base/new/student/xjkpxx/edit.page")) }
+            .getOrElse { if (it is HttpEngine.SessionExpired) throw it else FitnessGender.UNKNOWN }
+        return JSONObject(body).put("columns", JSONObject(columns)).put("gender", gender.name).toString()
     }
 
     private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
