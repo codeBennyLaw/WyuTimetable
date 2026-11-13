@@ -53,6 +53,10 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         invalidate()
     }
 
+    fun setSamplingEnabled(enabled: Boolean) {
+        (material as? LiquidGlassView)?.setSamplingEnabled(enabled)
+    }
+
     override fun drawGlassSource(canvas: Canvas) {
         val source = backdrop?.get()
         if (source == null || !source.isAttachedToWindow) { canvas.drawColor(sourceColor); return }

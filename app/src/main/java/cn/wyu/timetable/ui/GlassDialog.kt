@@ -350,11 +350,20 @@ object GlassDialog {
         onDismissed?.let(dialog::afterDismiss)
         var covered = false
         val accessibility = column.importantForAccessibility
+        fun sampleActions(group: ViewGroup, enabled: Boolean) {
+            for (index in 0 until group.childCount) {
+                when (val child = group.getChildAt(index)) {
+                    is GlassActionFrame -> child.setSamplingEnabled(enabled)
+                    is ViewGroup -> sampleActions(child, enabled)
+                }
+            }
+        }
         dialog.cover = { value ->
             if (covered != value) {
                 covered = value
                 backdrop.setCovered(value)
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
+                sampleActions(column, !value)
                 column.importantForAccessibility = if (value) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else accessibility
             }
         }
