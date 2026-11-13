@@ -147,7 +147,11 @@ class DialogLayerStateTest {
         lateinit var dialog: Dialog
         lateinit var bodyAction: android.widget.Button
         var confirmations = 0
+        var initialNight = false
+        var initialColor = 0
         main {
+            initialNight = Glass.isNight(activity)
+            initialColor = activity.getColor(cn.wyu.timetable.R.color.countdown_next)
             val body = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 bodyAction = android.widget.Button(activity).apply {
@@ -167,7 +171,11 @@ class DialogLayerStateTest {
                 assertTrue(action.parent is GlassActionFrame)
                 assertEquals(action.width, (action.parent as View).width)
             }
-            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), positive.currentTextColor)
+            val expected = activity.getColor(cn.wyu.timetable.R.color.countdown_next)
+            val palette = field(positive.parent, "palette") as ThemePalette
+            assertEquals("按钮颜色 initialNight=$initialNight initial=$initialColor nowNight=${Glass.isNight(activity)} " +
+                "mode=${AppCore.prefs.themeMode} day=${palette.color(cn.wyu.timetable.R.color.countdown_next, 1f, false, false)} " +
+                "night=${palette.color(cn.wyu.timetable.R.color.countdown_next, 1f, true, true)}", expected, positive.currentTextColor)
             assertEquals(activity.getColor(cn.wyu.timetable.R.color.on_surface_muted), negative.currentTextColor)
             positive.performClick(); assertEquals(1, confirmations); assertTrue(dialog.isShowing)
         }
@@ -204,7 +212,8 @@ class DialogLayerStateTest {
             activity.addContentView(scene, ViewGroup.LayoutParams(-1, -1))
             Glass.setScene(scene)
         }
-        await { scene.width > 0 }
+        await { scene.width > 0 && !Glass.isNight(activity) &&
+            (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
     }
 
     @After fun tearDown() = main {

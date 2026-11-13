@@ -93,6 +93,8 @@ class ReleaseNotesDialogTest {
         val pending = mutableListOf<Runnable>()
         lateinit var directory: Dialog
         var started = 0L
+        var firstLoadingFrame = 0L
+        var firstContentFrame = 0L
         val fading = mutableListOf<Float>()
         lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
         main {
@@ -104,8 +106,12 @@ class ReleaseNotesDialogTest {
             assertEquals(1, pending.size)
             assertTrue(descendants(root()).filterIsInstance<ProgressBar>().single().isShown)
             observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
+                if (firstLoadingFrame == 0L && panel.alpha > 0f && descendants(root()).filterIsInstance<ProgressBar>().single().isShown)
+                    firstLoadingFrame = SystemClock.uptimeMillis()
                 described(directory, "查看 v2.1.0 更新日志")?.takeIf { it.isShown }?.let { row ->
                     val alpha = (row.parent.parent as View).alpha
+                    if (firstContentFrame == 0L && alpha > 0f) firstContentFrame = SystemClock.uptimeMillis()
                     if (alpha in .01f.. .99f) fading += alpha
                 }
                 true
@@ -123,6 +129,7 @@ class ReleaseNotesDialogTest {
         await { (described(directory, "查看 v2.1.0 更新日志")!!.parent.parent as View).alpha == 1f }
         main {
             assertTrue("目录信息通过多帧透明度变化出现", fading.size >= 2)
+            assertTrue("加载动画从真实可见帧起至少保持750ms", firstLoadingFrame > 0L && firstContentFrame - firstLoadingFrame >= 750L)
             assertFalse(descendants(root()).filterIsInstance<ProgressBar>().single().isShown)
             root().viewTreeObserver.removeOnPreDrawListener(observer)
         }
@@ -219,6 +226,37 @@ class ReleaseNotesDialogTest {
         } finally {
             release.countDown()
             main { (settings.parent as? ViewGroup)?.removeView(settings) }
+        }
+    }
+
+    @Test fun disabledAnimationsKeepTheLoadingStageThenShowTheDirectoryDirectly() {
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+        val previous = shell("settings get global animator_duration_scale")
+        try {
+            shell("settings put global animator_duration_scale 0")
+            await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            lateinit var directory: Dialog
+            var started = 0L
+            main {
+                started = SystemClock.uptimeMillis()
+                directory = ReleaseNotesDialog.showLoading(activity, Executor { it.run() }) {
+                    ReleaseUpdates.NotesPage(listOf(note(1)), null)
+                }
+                assertTrue(directory.isShowing)
+                assertNull(described(directory, "查看 v2.1.0 更新日志"))
+            }
+            await { described(directory, "查看 v2.1.0 更新日志")?.isShown == true }
+            assertTrue(SystemClock.uptimeMillis() - started >= 750)
+            main {
+                assertEquals(1f, (described(directory, "查看 v2.1.0 更新日志")!!.parent.parent as View).alpha, 0f)
+                assertFalse(descendants(root()).filterIsInstance<ProgressBar>().single().isShown)
+                directory.dismiss()
+            }
+            await { dialogs().isEmpty() }
+        } finally {
+            shell(if (previous == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $previous")
+            await { android.animation.ValueAnimator.areAnimatorsEnabled() == (previous != "0" && previous != "0.0") }
         }
     }
 

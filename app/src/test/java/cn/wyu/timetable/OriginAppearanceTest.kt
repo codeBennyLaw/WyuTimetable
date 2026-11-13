@@ -32,7 +32,7 @@ class OriginAppearanceTest {
             var visibleNearSource = 0f
             repeat(rate) {
                 geometry.advance(1f / rate); opacity.advance(1f / rate)
-                if (geometry.position[0] <= .45f && opacity.position[0] >= .15f) visibleNearSource += 1f / rate
+                if (geometry.position[0] <= .45f && OriginAppearance.opacity(opacity.position[0]) >= .15f) visibleNearSource += 1f / rate
             }
             assertTrue("$rate Hz：入口附近至少有40毫秒清晰可辨的展开，而非透明地移到中央", visibleNearSource >= .039f)
         }
@@ -53,5 +53,8 @@ class OriginAppearanceTest {
             assertTrue(OriginAppearance.opacity(progress) in 0f..1f)
             assertTrue(OriginAppearance.shapeBlend(progress) in 0f..1f)
         }
+        assertTrue("几何进度4%时表面已能辨识入口", OriginAppearance.opacity(.04f) >= .15f)
+        for (alpha in listOf(0f, .1f, .5f, .9f, 1f))
+            assertEquals(alpha, OriginAppearance.opacity(OriginAppearance.opacityProgress(alpha)), .00001f)
     }
 }

@@ -92,7 +92,7 @@ internal class DialogOriginMotion(
         if (!ready) {
             ready = true
             spring.snap(expanded)
-            opaque[0] = panel.alpha
+            opaque[0] = OriginAppearance.opacityProgress(panel.alpha)
             opacitySpring.snap(opaque)
             opaque[0] = 1f
         }

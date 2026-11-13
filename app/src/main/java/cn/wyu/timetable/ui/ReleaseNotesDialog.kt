@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -91,9 +92,14 @@ internal object ReleaseNotesDialog {
         var details: Dialog? = null
         val handler = Handler(Looper.getMainLooper())
         var pendingFirst: Runnable? = null
+        var loadingDraw: ViewTreeObserver.OnPreDrawListener? = null
         var transition: ValueAnimator? = null
         lateinit var dialog: Dialog
         fun alive() = !closed.get() && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed
+        fun stopLoadingDraw() {
+            loadingDraw?.let { if (loading.viewTreeObserver.isAlive) loading.viewTreeObserver.removeOnPreDrawListener(it) }
+            loadingDraw = null
+        }
 
         fun append(page: ReleaseUpdates.NotesPage) {
             page.notes.forEach { release ->
@@ -174,8 +180,17 @@ internal object ReleaseNotesDialog {
         fun loadFirst() {
             if (busy || !alive()) return
             busy = true
-            val started = SystemClock.uptimeMillis()
+            var started: Long? = null
             directory.visibility = View.GONE; loading.visibility = View.VISIBLE; loading.alpha = 1f
+            stopLoadingDraw()
+            loadingDraw = ViewTreeObserver.OnPreDrawListener {
+                if (alive() && loading.isShown && generateSequence<View>(loading) { it.parent as? View }.all { it.alpha > 0f }) {
+                    started = SystemClock.uptimeMillis()
+                    stopLoadingDraw()
+                    pendingFirst?.let { handler.postDelayed(it, MIN_LOADING_MILLIS) }
+                }
+                true
+            }.also { loading.viewTreeObserver.addOnPreDrawListener(it) }
             io.execute {
                 if (closed.get()) return@execute
                 val result = runCatching { loadPage(1) }
@@ -226,7 +241,8 @@ internal object ReleaseNotesDialog {
                         }
                     }
                     pendingFirst = delivery
-                    handler.postDelayed(delivery, (MIN_LOADING_MILLIS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0L))
+                    started?.let { handler.postDelayed(delivery,
+                        (MIN_LOADING_MILLIS - (SystemClock.uptimeMillis() - it)).coerceAtLeast(0L)) }
                 }
             }
         }
@@ -235,6 +251,7 @@ internal object ReleaseNotesDialog {
         dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, negative = null,
             fixedHeight = true, onDismissed = {
                 closed.set(true)
+                stopLoadingDraw()
                 pendingFirst?.let(handler::removeCallbacks); pendingFirst = null
                 val running = transition; transition = null; running?.cancel()
                 loading.visibility = View.GONE
