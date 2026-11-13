@@ -14,6 +14,8 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
     private val occupied = ArrayList<RectF>()
     private val matrix = Matrix()
     private val values = FloatArray(9)
+    private val location = IntArray(2)
+    private val point = FloatArray(2)
     private var observer: ViewTreeObserver? = null
     private val gap = Glass.dp(root.context, 12).toFloat()
 
@@ -36,7 +38,7 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
     private fun measure(entry: Entry, extra: Float = 0f): Boolean {
         val view = entry.view
         if (!view.isShown || view.width == 0 || view.height == 0) return false
-        matrix.reset(); view.transformMatrixToGlobal(matrix); matrix.getValues(values)
+        screenMatrix(view); matrix.getValues(values)
         entry.scaleY = values[Matrix.MSCALE_Y]
         if (entry.scaleY <= .001f) return false
         entry.bounds.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
@@ -44,6 +46,21 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
         // 扣除本协调器的偏移，始终从页面自己的目标位置计算，避免逐帧越抬越高。
         entry.bounds.offset(0f, -extra * entry.scaleY)
         return true
+    }
+
+    /** 与转场入口相同的坐标语义，同时兼容 Android 8–9 尚未公开全局矩阵 API 的设备。 */
+    private fun screenMatrix(view: View) {
+        val parent = view.parent as? View
+        if (parent != null) {
+            screenMatrix(parent)
+            matrix.preTranslate(-parent.scrollX.toFloat(), -parent.scrollY.toFloat())
+            matrix.preTranslate(view.left.toFloat(), view.top.toFloat())
+            matrix.preConcat(view.matrix)
+        } else {
+            view.getLocationOnScreen(location)
+            matrix.set(view.matrix); point.fill(0f); matrix.mapPoints(point)
+            matrix.postTranslate(location[0] - point[0], location[1] - point[1])
+        }
     }
 
     override fun onPreDraw(): Boolean {
