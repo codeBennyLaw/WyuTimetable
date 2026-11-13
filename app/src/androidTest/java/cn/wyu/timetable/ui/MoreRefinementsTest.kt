@@ -77,7 +77,7 @@ class MoreRefinementsTest {
         capture("next-settings-light")
     }
 
-    @Test fun timetableRefreshSitsAboveThisWeekAndUsesTransientFeedbackWithoutOpeningADialog() {
+    @Test fun timetableRefreshSharesTheDockBaselineAndUsesTransientFeedbackWithoutOpeningADialog() {
         val page = field(activity, "timetablePage") as TimetablePage
         await { settled(page) && (field(page, "refreshAction") as View).width > 0 }
         main {
@@ -85,7 +85,8 @@ class MoreRefinementsTest {
             val first = today.layoutParams as FrameLayout.LayoutParams
             val second = refresh.layoutParams as FrameLayout.LayoutParams
             assertEquals(first.rightMargin, second.rightMargin)
-            assertEquals(Glass.dp(activity, 72), second.bottomMargin - first.bottomMargin)
+            assertEquals(first.bottomMargin, second.bottomMargin)
+            assertEquals(0f, refresh.translationY, 0f)
             assertEquals(Glass.dp(activity, 60), refresh.width)
             if (AppCore.account.get() == null) descendants(refresh).single { it.contentDescription == "刷新课表" }.performClick()
             else descendants(page).filterIsInstance<RefreshFeedback>().single().show("课表已更新", false)

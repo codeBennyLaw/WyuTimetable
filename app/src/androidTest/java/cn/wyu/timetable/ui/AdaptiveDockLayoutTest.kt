@@ -107,6 +107,107 @@ class AdaptiveDockLayoutTest {
         assertAligned(holder("addHolder"))
     }
 
+    @Test fun timetableRefreshSharesTheBaselineAndContinuouslyMovesOutOfTheReturnButtonsWay() {
+        lateinit var table: TimetablePage
+        main { dock.onTab!!(BottomPillBar.Tab.TIMETABLE); table = field(activity, "timetablePage") as TimetablePage }
+        await { resting(table) && field(table, "appliedSnapshot") != null }
+        val refresh = field(table, "refreshAction") as View
+        val back = field(table, "fabHolder") as View
+        fun show(value: Boolean, animate: Boolean = true) = main {
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, value, animate)
+        }
+        show(false, false)
+        assertAligned(refresh)
+        main {
+            assertEquals((back.layoutParams as FrameLayout.LayoutParams).bottomMargin,
+                (refresh.layoutParams as FrameLayout.LayoutParams).bottomMargin)
+        }
+        val offset = -dp(72).toFloat()
+        show(true)
+        await { refresh.translationY < 0f && refresh.translationY > offset && field(table, "refreshOffsetAnimator") != null }
+        await { refresh.translationY == offset && resting(back) && field(table, "refreshOffsetAnimator") == null }
+        assertAligned(back)
+        main {
+            assertEquals(dp(72).toFloat(), bounds(back).centerY() - bounds(refresh).centerY(), 1f)
+            assertEquals(bounds(back).centerX(), bounds(refresh).centerX(), 1f)
+            assertEquals(offset, descendants(table).filterIsInstance<RefreshFeedback>().single().translationY, 0f)
+        }
+        val image = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "timetable-refresh-raised-${activity.resources.configuration.screenWidthDp}dp.png")
+            .outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+        show(false)
+        await { refresh.translationY > offset && refresh.translationY < 0f }
+        main {
+            val current = refresh.translationY
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, true)
+            assertEquals("反向承接当前姿态", current, refresh.translationY, .1f)
+        }
+        show(false)
+        await { refresh.translationY == 0f && back.visibility == View.GONE && field(table, "refreshOffsetAnimator") == null }
+        assertAligned(refresh)
+    }
+
+    @Test fun hidingTheTimetableDuringTheMoveSettlesBothActionLayers() {
+        lateinit var table: TimetablePage
+        main { dock.onTab!!(BottomPillBar.Tab.TIMETABLE); table = field(activity, "timetablePage") as TimetablePage }
+        await { resting(table) && field(table, "appliedSnapshot") != null }
+        val method = table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val refresh = field(table, "refreshAction") as View
+        main { method.invoke(table, false, false); method.invoke(table, true, true) }
+        await { field(table, "refreshOffsetAnimator") != null && refresh.translationY < 0f }
+        main {
+            table.onHostHidden()
+            assertNull(field(table, "refreshOffsetAnimator"))
+            assertEquals(-dp(72).toFloat(), refresh.translationY, 0f)
+            val back = field(table, "fabHolder") as View
+            assertEquals(1f, back.alpha, 0f); assertEquals(1f, back.scaleX, 0f); assertEquals(0f, back.translationY, 0f)
+            method.invoke(table, false, false)
+        }
+        assertAligned(refresh)
+    }
+
+    @Test fun systemAnimationsDisabledPlacesRefreshAndReturnButtonsImmediately() {
+        val automation = instrumentation.uiAutomation
+        fun shell(command: String) = automation.executeShellCommand(command).use {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { stream -> stream.readBytes() }
+        }
+        val previous = android.provider.Settings.Global.getString(activity.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE) ?: "1"
+        try {
+            shell("settings put global animator_duration_scale 0")
+            await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            lateinit var table: TimetablePage
+            main { dock.onTab!!(BottomPillBar.Tab.TIMETABLE); table = field(activity, "timetablePage") as TimetablePage }
+            await { resting(table) && field(table, "appliedSnapshot") != null }
+            main {
+                val method = table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                method.invoke(table, true, true)
+                assertNull(field(table, "refreshOffsetAnimator"))
+                assertEquals(-dp(72).toFloat(), (field(table, "refreshAction") as View).translationY, 0f)
+                val back = field(table, "fabHolder") as View
+                assertEquals(View.VISIBLE, back.visibility)
+                assertEquals(1f, back.alpha, 0f); assertEquals(1f, back.scaleX, 0f); assertEquals(0f, back.translationY, 0f)
+            }
+            await { resting(field(table, "fabHolder") as View) }
+            main {
+                val method = table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                method.invoke(table, false, true)
+                assertEquals(View.GONE, (field(table, "fabHolder") as View).visibility)
+                assertEquals(0f, (field(table, "refreshAction") as View).translationY, 0f)
+            }
+            assertAligned(field(table, "refreshAction") as View)
+        } finally {
+            shell("settings put global animator_duration_scale $previous")
+            await { android.animation.ValueAnimator.areAnimatorsEnabled() == (previous.toFloatOrNull() != 0f) }
+        }
+    }
+
     @Test fun asymmetricSafeAreasAndNavigationInsetsAreAppliedOnceToEveryLayer() {
         val root = field(activity, "rootView") as FrameLayout
         lateinit var original: WindowInsetsCompat
@@ -174,6 +275,8 @@ class AdaptiveDockLayoutTest {
         assertEquals(d.centerY(), bounds(dock.capsule).centerY(), 1f)
     }
     private fun holder(name: String) = field(agenda, name) as View
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is android.view.ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun dp(value: Int) = Glass.dp(activity, value)
     private fun bounds(view: View): RectF {
         val pos = IntArray(2); view.getLocationOnScreen(pos)
