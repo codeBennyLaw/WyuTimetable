@@ -42,7 +42,8 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒和外观。 */
-class SettingsPage(context: Context) : AppScrollView(context) {
+class SettingsPage(context: Context,
+    private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
@@ -677,22 +678,14 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     private fun showReleaseNotes() {
         val origin = DialogOrigin.current
+        if (isFinishingContext()) return
         if (!loadingReleaseNotes.compareAndSet(false, true)) return
         releaseNotesButton.isEnabled = false
-        releaseIo.execute {
-            val result = runCatching { ReleaseUpdates.releaseNotes() }
-            post {
+        ReleaseNotesDialog.showLoading(context as android.app.Activity, releaseIo, origin = origin,
+            onDismissed = {
                 loadingReleaseNotes.set(false)
                 releaseNotesButton.isEnabled = true
-                if (isFinishingContext()) return@post
-                val releases = result.getOrNull()
-                if (releases == null || (releases.notes.isEmpty() && releases.nextPage == null)) {
-                    toast(if (releases == null) "暂时无法获取更新日志" else "暂无更新日志")
-                    return@post
-                }
-                ReleaseNotesDialog.show(context as android.app.Activity, releases, releaseIo, origin = origin)
-            }
-        }
+            }, loadPage = readReleaseNotes)
     }
 
     private fun showUpdate(update: ReleaseUpdates.Update, origin: DialogOrigin?) {

@@ -2,12 +2,20 @@ package cn.wyu.timetable.ui
 
 import android.app.Activity
 import android.app.Dialog
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
@@ -17,9 +25,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {
+    private const val MIN_LOADING_MILLIS = 750L
+
     fun show(activity: Activity, first: ReleaseUpdates.NotesPage, io: Executor,
         origin: DialogOrigin? = DialogOrigin.current,
-        loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog {
+        loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog =
+        showInternal(activity, first, io, origin, {}, loadPage)
+
+    fun showLoading(activity: Activity, io: Executor, origin: DialogOrigin? = DialogOrigin.current,
+        onDismissed: () -> Unit = {},
+        loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog =
+        showInternal(activity, null, io, origin, onDismissed, loadPage)
+
+    private fun showInternal(activity: Activity, first: ReleaseUpdates.NotesPage?, io: Executor,
+        origin: DialogOrigin?, onDismissed: () -> Unit, loadPage: (Int) -> ReleaseUpdates.NotesPage): Dialog {
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -36,21 +55,45 @@ internal object ReleaseNotesDialog {
             setTextColor(activity.getColor(R.color.on_surface_muted))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        content.addView(status)
-        content.addView(rows)
+        val loading = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            minimumHeight = Glass.dp(activity, 144)
+            addView(ProgressBar(activity).apply {
+                isIndeterminate = true
+                indeterminateTintList = ColorStateList.valueOf(activity.getColor(R.color.accent))
+                contentDescription = "正在加载更新日志"
+            }, LinearLayout.LayoutParams(Glass.dp(activity, 36), Glass.dp(activity, 36)))
+            addView(TextView(activity).apply {
+                text = "正在加载更新日志…"; textSize = 13f
+                setTextColor(activity.getColor(R.color.on_surface_muted))
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Glass.dp(activity, 14) })
+            visibility = if (first == null) View.VISIBLE else View.GONE
+        }
+        val directory = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
+            visibility = if (first == null) View.GONE else View.VISIBLE
+            addView(status); addView(rows)
+        }
+        content.addView(loading, LinearLayout.LayoutParams(-1, -2))
+        content.addView(directory, LinearLayout.LayoutParams(-1, -2))
         val retry = Button(activity).apply {
             Widgets.styleButton(this)
             minHeight = Glass.dp(activity, 48)
             text = "重试加载"
             visibility = View.GONE
         }
-        content.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
+        directory.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
         val seen = mutableSetOf<String>()
-        var nextPage = first.nextPage
+        var nextPage = first?.nextPage
         var busy = false
         val closed = AtomicBoolean(false)
         var details: Dialog? = null
+        val handler = Handler(Looper.getMainLooper())
+        var pendingFirst: Runnable? = null
+        var transition: ValueAnimator? = null
         lateinit var dialog: Dialog
+        fun alive() = !closed.get() && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed
 
         fun append(page: ReleaseUpdates.NotesPage) {
             page.notes.forEach { release ->
@@ -116,7 +159,7 @@ internal object ReleaseNotesDialog {
                 val result = runCatching { loadPage(page) }
                 activity.runOnUiThread {
                     busy = false
-                    if (closed.get() || !dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (!alive()) return@runOnUiThread
                     result.onSuccess {
                         append(it)
                         loadRemaining()
@@ -128,11 +171,77 @@ internal object ReleaseNotesDialog {
                 }
             }
         }
-        retry.setOnDialogClickListener { loadRemaining() }
-        append(first)
+        fun loadFirst() {
+            if (busy || !alive()) return
+            busy = true
+            val started = SystemClock.uptimeMillis()
+            directory.visibility = View.GONE; loading.visibility = View.VISIBLE; loading.alpha = 1f
+            io.execute {
+                if (closed.get()) return@execute
+                val result = runCatching { loadPage(1) }
+                activity.runOnUiThread {
+                    if (!alive()) return@runOnUiThread
+                    val delivery = Runnable {
+                        pendingFirst = null
+                        if (!alive() || !GlassDialog.canInteract(content)) return@Runnable
+                        busy = false
+                        result.onSuccess(::append).onFailure {
+                            status.text = "暂时无法获取更新日志，请重试"
+                            status.setTextColor(activity.getColor(R.color.countdown_next))
+                            retry.visibility = View.VISIBLE
+                        }
+                        var swapped = false
+                        fun swap() {
+                            if (swapped) return
+                            swapped = true
+                            loading.visibility = View.GONE
+                            directory.visibility = View.VISIBLE
+                        }
+                        fun finishReveal() {
+                            swap(); directory.alpha = 1f
+                            if (result.isSuccess) loadRemaining()
+                        }
+                        if (!ValueAnimator.areAnimatorsEnabled()) finishReveal() else {
+                            transition = ValueAnimator.ofFloat(0f, 1f).apply {
+                                duration = 240L
+                                addUpdateListener { animation ->
+                                    if (!alive()) return@addUpdateListener
+                                    val fraction = animation.animatedValue as Float
+                                    if (fraction < .35f) loading.alpha = 1f - fraction / .35f
+                                    else {
+                                        directory.alpha = (fraction - .35f) / .65f
+                                        swap()
+                                    }
+                                }
+                                addListener(object : AnimatorListenerAdapter() {
+                                    override fun onAnimationEnd(animation: Animator) {
+                                        if (transition === animation) {
+                                            transition = null
+                                            if (alive()) finishReveal()
+                                        }
+                                    }
+                                })
+                                start()
+                            }
+                        }
+                    }
+                    pendingFirst = delivery
+                    handler.postDelayed(delivery, (MIN_LOADING_MILLIS - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0L))
+                }
+            }
+        }
+        retry.setOnDialogClickListener { if (seen.isEmpty()) loadFirst() else loadRemaining() }
+        first?.let(::append)
         dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, negative = null,
-            fixedHeight = true, onDismissed = { closed.set(true); details?.dismiss() })
-        loadRemaining()
+            fixedHeight = true, onDismissed = {
+                closed.set(true)
+                pendingFirst?.let(handler::removeCallbacks); pendingFirst = null
+                val running = transition; transition = null; running?.cancel()
+                loading.visibility = View.GONE
+                details?.dismiss(); onDismissed()
+            })
+        if (!dialog.isShowing) onDismissed()
+        else if (first == null) loadFirst() else loadRemaining()
         return dialog
     }
 }
