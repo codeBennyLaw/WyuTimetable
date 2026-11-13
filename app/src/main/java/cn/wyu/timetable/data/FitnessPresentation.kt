@@ -4,7 +4,7 @@ import cn.wyu.timetable.net.FitnessRecord
 
 internal data class FitnessMetric(val name: String, val value: String, val details: String)
 internal data class FitnessCardContent(val title: String, val total: String, val totalCaption: String,
-    val grade: String, val measurements: List<FitnessMetric>, val projects: List<FitnessMetric>, val notes: String)
+    val grade: String, val indoor: List<FitnessMetric>, val outdoor: List<FitnessMetric>, val notes: String)
 
 /** 仅重排教务原始项目和值，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
@@ -26,11 +26,18 @@ internal object FitnessPresentation {
             FitnessMetric(name, values.joinToString(" / ") { it.second }.ifBlank { "—" },
                 scores.joinToString(" · ") { "${it.first.removePrefix(name)} ${it.second}" })
         }
-        val basics = setOf("身高", "体重", "BMI", "体重指数")
+        // 按五邑大学体育部公布的项目分类；未识别的门户字段保留在备注，不猜测测试场地。
+        // https://www.wyu.edu.cn/tyb/info/1208/5784.htm
+        val indoorNames = Regex("身高|体重|BMI|肺活量|立定跳远|坐位体前屈", RegexOption.IGNORE_CASE)
+        val outdoorNames = Regex("跑|引体向上|仰卧起坐|(?:50|800|1000)米")
+        val indoor = grouped.filter { indoorNames.containsMatchIn(it.name) }
+        val outdoor = grouped.filter { outdoorNames.containsMatchIn(it.name) && it !in indoor }
+        val extra = grouped.filter { it !in indoor && it !in outdoor }
         val term = Regex("(20\\d{2})-(20\\d{2})-([12])").matchEntire(record.title)
         val title = term?.let { "${it.groupValues[1]}-${it.groupValues[2]}学年第${if (it.groupValues[3] == "1") "一" else "二"}学期" } ?: record.title
         return FitnessCardContent(title, total?.second ?: "—", total?.first ?: "总成绩未提供", grade?.second.orEmpty(),
-            grouped.filter { it.name in basics }, grouped.filter { it.name !in basics },
-            notes.filter { it.second != record.title }.joinToString(" · ") { "${it.first} ${it.second}" })
+            indoor, outdoor,
+            (notes.filter { it.second != record.title }.map { "${it.first} ${it.second}" } +
+                extra.map { listOf(it.name, it.value, it.details).filter(String::isNotBlank).joinToString(" ") }).joinToString(" · "))
     }
 }

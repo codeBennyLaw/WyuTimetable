@@ -71,7 +71,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
-    private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
@@ -143,14 +142,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(12), dp(12), 0)
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                if (tab == MoreTab.FITNESS) addView(title)
-                summary.textSize = if (tab == MoreTab.FITNESS) 12f else 13f
+                summary.textSize = 13f
                 summary.includeFontPadding = false
                 addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (tab != MoreTab.FITNESS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
-        column.addView(heading)
+        if (tab != MoreTab.FITNESS) column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
             if (tab == MoreTab.GRADES) addView(LinearLayout(context).apply {
@@ -267,7 +265,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         summary.text = when (tab) {
             MoreTab.EXAMS -> statistics("共 ${filtered.size} 场", "待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}")
             MoreTab.GRADES -> statistics("共 ${filtered.size} 门", "已出成绩 ${filtered.count { it.grade?.let(GradePresentation::isPublished) == true }} 门")
-            else -> "${filtered.size} 次体测"
+            else -> ""
         }
         adapter.notifyDataSetChanged()
         scheduleExamTick()
@@ -472,7 +470,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
-        listOf(title, summary, status).forEach {
+        listOf(summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {

@@ -27,7 +27,7 @@ class AcademicContentTest {
         val record = AcademicContent.fitness("""{"total":1,"rows":[{"cp":"4:08","cpfs":78,"bzzf":85,"bzzfdj":"良好"}]}""", columns).single()
         val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
         assertEquals("85", card.total); assertEquals("良好", card.grade)
-        val running = card.projects.single { it.name == "1000/800米跑" }
+        val running = card.outdoor.single { it.name == "1000/800米跑" }
         assertEquals("4:08", running.value); assertTrue(running.details.contains("78"))
     }
 
@@ -36,8 +36,8 @@ class AcademicContentTest {
             mapOf("cp_score" to "1000/800米跑")).single()
         val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
         assertEquals("优秀", card.grade)
-        assertEquals("3′58″", card.projects.single().value)
-        assertTrue(card.projects.single().details.contains("90"))
+        assertEquals("3′58″", card.outdoor.single().value)
+        assertTrue(card.outdoor.single().details.contains("90"))
     }
 
     @Test fun keepsZeroAndTextScoresAndUnknownScoresDistinct() {

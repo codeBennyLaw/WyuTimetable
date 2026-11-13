@@ -10,17 +10,17 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.data.FitnessMetric
 
-/** 总分与等级优先展示，原始项目按身体指标、体能项目排成双列，滚动复用槽位。 */
+/** 总成绩与评级上下对应，室内、室外项目分组排成双列，滚动复用槽位。 */
 internal class FitnessCardView(context: Context) : LinearLayout(context) {
     private data class Slot(val root: LinearLayout, val name: TextView, val value: TextView, val details: TextView)
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
     private val title = label(16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
-    private val grade = label(12, R.color.accent)
+    private val grade = label(11, R.color.on_surface_muted).apply { gravity = Gravity.END }
     private val total = label(26, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
     private val caption = label(11, R.color.on_surface_muted).apply { gravity = Gravity.END }
-    private val basicTitle = label(13, R.color.on_surface_muted).apply { text = "身体指标" }
-    private val projectTitle = label(13, R.color.on_surface_muted).apply { text = "体能项目" }
+    private val basicTitle = label(13, R.color.on_surface_muted).apply { text = "室内项目" }
+    private val projectTitle = label(13, R.color.on_surface_muted).apply { text = "室外项目" }
     private val basics = Metrics()
     private val projects = Metrics()
     private val notes = label(12, R.color.on_surface_muted)
@@ -30,8 +30,11 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         setPadding(dp(16), dp(16), dp(16), dp(16))
         addView(LinearLayout(context).apply {
             gravity = Gravity.TOP
-            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(title); addView(grade) }, LayoutParams(0, -2, 1f))
-            addView(LinearLayout(context).apply { orientation = VERTICAL; addView(total); addView(caption) }, LayoutParams(-2, -2).apply { marginStart = dp(12) })
+            addView(title, LayoutParams(0, -2, 1f))
+            addView(LinearLayout(context).apply {
+                orientation = VERTICAL; addView(total); addView(caption)
+                addView(grade, LayoutParams(-1, -2).apply { topMargin = dp(3) })
+            }, LayoutParams(-2, -2).apply { marginStart = dp(12) })
         })
         addView(basicTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(basics, LayoutParams(-1, -2))
         addView(projectTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(projects, LayoutParams(-1, -2))
@@ -41,14 +44,14 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
     fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean) {
         title.text = data.title; total.text = data.total; caption.text = data.totalCaption
         grade.text = data.grade; grade.visibility = if (data.grade.isBlank()) GONE else VISIBLE
-        basicTitle.visibility = if (data.measurements.isEmpty()) GONE else VISIBLE
-        projectTitle.visibility = if (data.projects.isEmpty()) GONE else VISIBLE
+        basicTitle.visibility = if (data.indoor.isEmpty()) GONE else VISIBLE
+        projectTitle.visibility = if (data.outdoor.isEmpty()) GONE else VISIBLE
         notes.text = data.notes; notes.visibility = if (data.notes.isBlank()) GONE else VISIBLE
         fill.setColor(palette.color(R.color.surface, t, from, to)); fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
         listOf(title, total, caption, grade, basicTitle, projectTitle, notes).forEach { it.setTextColor(palette.color(it.tag as Int, t, from, to)) }
-        basics.bind(data.measurements, t, from, to); projects.bind(data.projects, t, from, to)
+        basics.bind(data.indoor, t, from, to); projects.bind(data.outdoor, t, from, to)
         contentDescription = listOf(data.title, "${data.totalCaption} ${data.total}", data.grade,
-            (data.measurements + data.projects).joinToString("，") { "${it.name} ${it.value} ${it.details}" }, data.notes).filter { it.isNotBlank() }.joinToString("，")
+            (data.indoor + data.outdoor).joinToString("，") { "${it.name} ${it.value} ${it.details}" }, data.notes).filter { it.isNotBlank() }.joinToString("，")
     }
 
     private inner class Metrics : LinearLayout(context) {
