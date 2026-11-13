@@ -21,7 +21,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
     private val title = label(18).apply { setTypeface(typeface, Typeface.BOLD) }
-    private val badge = label(12)
+    private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = TagFlowLayout(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
     private val hero = label(28).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(116) }
@@ -60,6 +60,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         val text = palette.color(R.color.on_surface, t, from, to)
         val muted = palette.color(R.color.on_surface_muted, t, from, to)
         title.setTextColor(text); badge.setTextColor(accent); hero.setTextColor(accent)
+        badge.background = AgendaBadge.surface(context, accent)
         while (stateTags.size < content.tags.size) stateTags += AgendaBadge.create(context, "", accent).also { badges.addView(it) }
         stateTags.forEachIndexed { index, tag ->
             val value = content.tags.getOrNull(index)

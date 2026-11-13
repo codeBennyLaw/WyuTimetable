@@ -113,7 +113,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
                     setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-                }).apply { text = "${row.title} · ${row.value}${if (row.title == "成绩与已结束") " 门" else " 场"}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
+                }).apply { text = "${row.title} · ${row.value}${if (row.section == ExamPresentation.Phase.COMPLETED && visibleRows.any { it.grade != null }) " 门" else " 场"}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight)
                 }
@@ -286,7 +286,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val completed = groups[ExamPresentation.Phase.COMPLETED].orEmpty()
             val results = completed + filtered.filter { it.exam == null }
             val heading = if (results.isNotEmpty() && groups.values.any { it.isNotEmpty() }) listOf(Row(
-                if (results.any { it.grade != null }) "成绩与已结束" else "已结束", "${results.size}", "",
+                "已结束", "${results.size}", "",
                 section = ExamPresentation.Phase.COMPLETED)) else emptyList()
             heading + ordered(results)
         } else filtered
