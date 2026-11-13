@@ -630,6 +630,173 @@ class MoreNavigationTest {
         return entries[tab]?.let { field(it, "view") as View }
     }
 
+    @Test fun summaryAndSemesterShareTheTopRowAndSortLivesBesideTheRefreshTime() {
+        seedReadCache()
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES)) {
+            select(tab)
+            val page = records(tab)
+            await { settled(page) && field(page, "loading") == false }
+            main {
+                val summary = field(page, "summary") as TextView
+                val filter = field(page, "filter") as View
+                val first = android.graphics.Rect(); val second = android.graphics.Rect()
+                assertTrue(summary.getGlobalVisibleRect(first)); assertTrue(filter.getGlobalVisibleRect(second))
+                assertTrue("学期在统计右侧", first.right <= second.left)
+                assertTrue("学期与统计处于同一行", first.top < second.bottom && second.top < first.bottom)
+                assertFalse("顶部不再附加页面标题", (field(page, "title") as View).isAttachedToWindow)
+                if (tab == MoreTab.GRADES) {
+                    val sort = android.graphics.Rect(); (field(page, "sort") as View).getGlobalVisibleRect(sort)
+                    assertTrue("排序放在下一行右侧", sort.top >= second.bottom)
+                    assertEquals(second.right, sort.right)
+                }
+            }
+            screenshot("more400-compact-${tab.name.lowercase()}")
+        }
+    }
+
+    @Test fun creatingEditingAndRemovingAManualExamCannotBeLostDuringAnExistingRead() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+        var id = 0L
+        try {
+            main {
+                page.invalidateData()
+                val finishedRead = java.util.concurrent.CountDownLatch(1)
+                executor.execute { finishedRead.countDown() }
+                assertTrue("先读完旧快照，回填尚在主线程排队", finishedRead.await(4, java.util.concurrent.TimeUnit.SECONDS))
+                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = "2026-11-14",
+                    startTime = "09:00", endTime = "11:00", tags = listOf("考试", "已缓考")))
+                more.agenda.onDataChanged?.invoke()
+            }
+            await { texts(page).contains("及时同步样例") && texts(page).contains("已缓考") && field(page, "loading") == false }
+            main {
+                val task = AppCore.agendaTasks.find(id)!!
+                AppCore.agendaTasks.save(task.copy(title = "改名后的考试", tags = listOf("考试", "补考")))
+                more.agenda.onDataChanged?.invoke()
+            }
+            await { texts(page).contains("改名后的考试") && texts(page).contains("补考") && !texts(page).contains("及时同步样例") }
+            main {
+                AppCore.agendaTasks.save(AppCore.agendaTasks.find(id)!!.copy(tags = listOf("日程")))
+                more.agenda.onDataChanged?.invoke()
+            }
+            await { !texts(page).contains("改名后的考试") && field(page, "loading") == false }
+        } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
+    }
+
+    @Test fun successfulRefreshDatesSurviveFilteringReturningAndAnEmptyExamList() {
+        seedReadCache()
+        var expected = ""
+        main {
+            val cache = AcademicReadRepository(AppCore.db)
+            cache.put(fixtureOwner, "EXAMS:202601", "{}")
+            expected = RefreshTime.text(cache.get(fixtureOwner, "EXAMS:202601")!!.updatedAt)
+        }
+        select(MoreTab.EXAMS)
+        val exams = records(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loading") == false }
+        main { assertEquals(expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val oldCooldown = cooldown.getLong(AppCore.engine)
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            main { descendants(exams).single { it.contentDescription == "刷新考试" }.performClick() }
+            await { field(exams, "loading") == false && (field(exams, "status") as TextView).text.contains("登录") }
+            main { assertEquals("失败不改写最近成功时间", expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
+        } finally { cooldown.setLong(AppCore.engine, oldCooldown) }
+        select(MoreTab.GRADES)
+        val grades = records(MoreTab.GRADES)
+        await { list(grades).adapter.count == 61 && settled(grades) }
+        val gradeTime = (field(grades, "refreshedAt") as TextView).text.toString()
+        chooseGradeSemester(grades, ""); chooseSort(grades, "名称正序")
+        main { assertEquals(gradeTime, (field(grades, "refreshedAt") as TextView).text.toString()) }
+        select(MoreTab.AGENDA); select(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loading") == false }
+        main { assertEquals(expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
+    }
+
+    @Test fun settingsGlassActionsRetainTheirButtonVisibilityAndStableFooterLabels() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        await { settled(settings) }
+        main {
+            val buttons = descendants(settings).filterIsInstance<android.widget.Button>().filterNot { it is android.widget.CheckBox }
+            assertTrue(buttons.isNotEmpty()); assertTrue(buttons.all { it.parent is GlassActionFrame })
+            val login = field(settings, "loginButton") as View
+            val logout = field(settings, "logoutButton") as View
+            assertEquals(login.visibility, (login.parent as View).visibility)
+            assertEquals(logout.visibility, (logout.parent as View).visibility)
+            assertEquals("检查更新", (field(settings, "checkUpdatesButton") as TextView).text.toString())
+            assertEquals("更新日志", (field(settings, "releaseNotesButton") as TextView).text.toString())
+        }
+        screenshot("more400-settings-glass")
+    }
+
+    @Test fun settingsGlassButtonMovesAsAWholeAndTracksHiddenAndDisabledStates() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        val button = field(settings, "loginButton") as View
+        val frame = button.parent as GlassActionFrame
+        await { settled(settings) && frame.width > 0 && activity.hasWindowFocus() }
+        val rect = android.graphics.Rect()
+        main { assertTrue(button.getGlobalVisibleRect(rect)) }
+        val down = SystemClock.uptimeMillis()
+        fun pointer(action: Int, offset: Float = 0f) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                rect.exactCenterX() + offset, rect.exactCenterY() + offset, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        pointer(MotionEvent.ACTION_DOWN)
+        try {
+            await { button.isPressed && frame.scaleX > 1.005f }
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
+            pointer(MotionEvent.ACTION_MOVE, dp(24).toFloat())
+            await { frame.translationY > .5f }
+            main { assertTrue("玻璃按钮跟手位移仍受限", frame.translationY <= dp(2).toFloat()) }
+            screenshot("more400-settings-glass-held")
+        } finally { pointer(MotionEvent.ACTION_CANCEL) }
+        await { !button.isPressed && kotlin.math.abs(frame.scaleX - 1f) < .002f && kotlin.math.abs(frame.translationY) < .5f }
+        main { button.isEnabled = false }
+        await { (field(frame, "material") as View).alpha == .45f }
+        main { button.isEnabled = true; (field(settings, "logoutButton") as View).visibility = View.VISIBLE }
+        await { ((field(settings, "logoutButton") as View).parent as View).visibility == View.VISIBLE }
+        main { (field(settings, "logoutButton") as View).visibility = View.GONE }
+        await { ((field(settings, "logoutButton") as View).parent as View).visibility == View.GONE }
+        screenshot("more400-settings-glass-recovered")
+    }
+
+    @Test fun gradeCardsShowAgendaStyleStatesFromPortalFieldsAndMatchingExams() {
+        seedReadCache()
+        var previous = emptyList<cn.wyu.timetable.data.Exam>()
+        main {
+            previous = AppCore.exams.forSemester("202601")
+            AppCore.exams.replace("202601", listOf(cn.wyu.timetable.data.Exam("badge-fixture", "202601", "乙课程", "补考",
+                "2026-11-14", "09:00", "11:00")))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":3,"rows":[
+                {"kcmc":"甲课程","xnxqdm":"202601","zcj":80,"ksxzmc":"已缓考"},
+                {"kcmc":"乙课程","xnxqdm":"202601","zcj":70},
+                {"kcmc":"丙课程","xnxqdm":"202601","zcj":"缓考"}]}""")
+        }
+        try {
+            select(MoreTab.GRADES)
+            val page = records(MoreTab.GRADES)
+            await { settled(page) && list(page).adapter.count == 3 }
+            main { assertTrue((field(page, "summary") as TextView).text.contains("已出成绩 2 门")) }
+            for (label in listOf("已缓考", "补考", "缓考")) {
+                main {
+                    val rows = field(page, "visibleRows") as List<*>
+                    val index = rows.indexOfFirst { field(it!!, "examTag") == label }
+                    assertTrue("可识别 $label", index >= 0)
+                    list(page).setSelection(index)
+                }
+                await { texts(page).contains(label) }
+            }
+            screenshot("more400-grade-state-badges")
+        } finally { main { AppCore.exams.replace("202601", previous) } }
+    }
+
     private fun seedReadCache() = main {
         assumeTrue("仅在无真实账号的独立模拟器中放入模拟记录", AppCore.account.get() == null)
         AppCore.account.save(fixtureOwner, "界面样例", null, null); ownsAccount = true
