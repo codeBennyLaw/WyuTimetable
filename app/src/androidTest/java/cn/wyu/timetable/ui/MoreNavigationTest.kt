@@ -682,7 +682,7 @@ class MoreNavigationTest {
         for ((gender, run, strength) in listOf(Triple("FEMALE", "800米跑", "仰卧起坐"), Triple("MALE", "1000米跑", "引体向上"))) {
             main {
                 AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", """{"gender":"$gender","total":1,
-                    "rows":[{"zcj":85,"djmc":"良好","cp":98,"cp_cj":"3:42","cpfs":78,"strength":12,"strengthfs":80}],
+                    "rows":[{"zcj":85,"djmc":"良好","cp":222,"cpfs":78,"strength":12,"strengthfs":80}],
                     "columns":{"cpfs":"1000/800米跑评分","cp_cj":"1000/800米跑成绩","strengthfs":"引体向上/仰卧起坐评分"}}""")
                 page.invalidateData()
             }

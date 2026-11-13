@@ -38,11 +38,13 @@ class FitnessGenderTest {
         assertEquals("良好", male.grade); assertEquals("85", female.total)
     }
 
-    @Test fun oldCacheWithUnknownGenderKeepsOriginalProjectsAndDoesNotGuessFromResults() {
-        val fields = listOf("1000/800米跑成绩" to "3.58", "引体向上/仰卧起坐" to "40")
+    @Test fun oldCacheWithUnknownGenderKeepsOriginalProjectsAndDoesNotGuessGenderFromResults() {
+        val fields = listOf("1000/800米跑成绩" to "222", "引体向上/仰卧起坐" to "40")
         val record = FitnessRecord("旧记录", fields)
-        assertEquals(fields, FitnessPresentation.personalFields(record))
-        assertEquals("3.58", FitnessPresentation.of(record).outdoor.first().value)
+        assertEquals(fields, record.fields)
+        assertEquals(fields.map { it.first }, FitnessPresentation.personalFields(record).map { it.first })
+        assertEquals("03'42″", FitnessPresentation.of(record).outdoor.first().value)
+        assertEquals("40", FitnessPresentation.of(record).outdoor.last().value)
     }
 
     @Test fun aGenderSpecificResultTakesPriorityOverTheCombinedProjectWithoutConcatenatingTimes() {

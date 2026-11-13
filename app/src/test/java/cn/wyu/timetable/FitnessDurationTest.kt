@@ -19,12 +19,21 @@ class FitnessDurationTest {
         assertEquals("03'42.5″", FitnessDuration.format("长跑", "3:42.5"))
     }
 
-    @Test fun ambiguousNumbersInvalidTimesAndNonResultsKeepTheirOriginalText() {
-        listOf("222", "3.42", "342", "03'60″", "3:99", "03:42:00", "待补测", "", "—").forEach {
+    @Test fun portalNumericSecondsMatchTheTimesObservedOnThePhone() {
+        for (value in listOf("222", "222.0", "222.00")) assertEquals("03'42″", FitnessDuration.format("1000/800米跑成绩", value))
+        assertEquals("03'52″", FitnessDuration.format("1000米跑成绩", "232"))
+        assertEquals("03'42.5″", FitnessDuration.format("800米跑成绩", "222.5"))
+        assertEquals("00'00″", FitnessDuration.format("长跑成绩", "0"))
+        assertEquals("00'03.42″", FitnessDuration.format("长跑成绩", "3.42"))
+    }
+
+    @Test fun invalidTimesAndNonResultsKeepTheirOriginalText() {
+        listOf("03'60″", "3:99", "03:42:00", "待补测", "", "—").forEach {
             assertEquals(it, FitnessDuration.format("1000米跑成绩", it))
         }
         for (name in listOf("1000米跑评分", "800米跑等级", "1000米跑标准分", "50米跑成绩", "备注")) {
             assertEquals("3:42", FitnessDuration.format(name, "3:42"))
+            assertEquals("222", FitnessDuration.format(name, "222"))
         }
     }
 }

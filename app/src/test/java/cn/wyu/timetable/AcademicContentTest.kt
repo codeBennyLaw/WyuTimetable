@@ -59,6 +59,17 @@ class AcademicContentTest {
         assertTrue(records.last().fields.single().first.endsWith("评分"))
     }
 
+    @Test fun portalRawRunningSecondsBecomeMinutesAndSecondsWhileScoresRemainSeparate() {
+        val columns = mapOf("cpfs" to "1000/800米跑评分", "cpdj" to "1000/800米跑等级")
+        val records = AcademicContent.fitness("""{"gender":"MALE","total":2,"rows":[
+            {"cp":222,"cpfs":80,"cpdj":"良好"},{"cp":232,"cpfs":78,"cpdj":"及格"}]}""", columns)
+        val running = records.map { cn.wyu.timetable.data.FitnessPresentation.of(it).outdoor.single() }
+        assertEquals(listOf("03'42″", "03'52″"), running.map { it.value })
+        assertEquals(listOf("1000米跑", "1000米跑"), running.map { it.name })
+        assertEquals("评分 80 · 等级 良好", running.first().details)
+        assertEquals("222", records.first().fields.single { it.first.endsWith("成绩") }.second)
+    }
+
     @Test fun keepsZeroAndTextScoresAndUnknownScoresDistinct() {
         val rows = AcademicContent.grades("""{"total":3,"rows":[
             {"kcmc":"甲","xnxqdm":"202601","zcj":0,"xf":2},
