@@ -861,7 +861,7 @@ class MoreNavigationTest {
                 assertTrue(texts(page).none { it.contains("最近刷新") || it.contains("最近更新") })
                 if (tab == MoreTab.FITNESS) {
                     assertTrue((field(page, "summary") as View).isAttachedToWindow)
-                    assertTrue((field(page, "summary") as TextView).text.startsWith("已获折算分  —"))
+                    assertTrue((field(page, "summary") as TextView).text.startsWith("已获折算分  14.67 分"))
                     assertTrue(texts(page).none { it == "体测" || it.contains("次体测") })
                     val card = descendants(page).filterIsInstance<FitnessCardView>().single()
                     val score = field(card, "total") as View
@@ -1413,7 +1413,7 @@ class MoreNavigationTest {
             scores.forEachIndexed { index, score -> rows.put(JSONObject().put("xnmc", "${2024 + index}-${2025 + index}学年")
                 .put("zcj", score).put("dj", "良好").put("fhl", 4200).put("bmi", 20.3)) }
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", JSONObject().put("total", rows.length())
-                .put("rows", rows).put("enrollmentYear", 2024).toString())
+                .put("rows", rows).toString())
         }
         save(listOf(60, 90)); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
         await { settled(page) && field(page, "loading") == false && (field(page, "summary") as TextView).text.startsWith("已获折算分  25 分") }

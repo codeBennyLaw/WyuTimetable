@@ -20,21 +20,17 @@ internal object FitnessGraduation {
     private fun yearName(year: Int) = listOf("大一", "大二", "大三", "大四")[year - 1]
 
     fun calculate(records: List<FitnessRecord>): Result {
+        val years = records.map { record -> FitnessAcademicYear.year(record.title) ?: record.fields
+            .filter { it.first in setOf("学年", "学期", "学年学期") }
+            .mapNotNull { FitnessAcademicYear.year(it.second) }.distinct().singleOrNull() }
+        val firstYear = years.filterNotNull().minOrNull()
         val scores = mutableMapOf<Int, MutableSet<BigDecimal>>()
         var unidentified = false
-        for (record in records) {
-            val explicit = record.fields.filter { it.first in setOf("年级", "测试年级", "年级名称") }
-                .mapNotNull { FitnessAcademicYear.studyYear(it.second) }.distinct()
-            val year = when {
-                explicit.size == 1 -> explicit.single()
-                explicit.size > 1 -> null
-                else -> FitnessAcademicYear.studyYear(record.title) ?: record.enrollmentYear?.let { enrollment ->
-                    val years = (listOfNotNull(FitnessAcademicYear.year(record.title)) + record.fields
-                        .filter { it.first in setOf("学年", "学期", "学年学期") }.mapNotNull { FitnessAcademicYear.year(it.second) }).distinct()
-                    years.singleOrNull()?.let { it - enrollment + 1 }?.takeIf { it in 1..4 }
-                }
-            }
-            if (year == null) { unidentified = true; continue }
+        for ((index, record) in records.withIndex()) {
+            val academicYear = years[index]
+            if (academicYear == null || firstYear == null) { unidentified = true; continue }
+            val year = academicYear - firstYear + 1
+            if (year !in 1..4) continue
             val total = FitnessPresentation.of(record).total.trim().removeSuffix("分").trim().toBigDecimalOrNull()
                 ?.takeIf { it >= BigDecimal.ZERO }
             if (total != null) scores.getOrPut(year) { mutableSetOf() }.add(total.stripTrailingZeros())

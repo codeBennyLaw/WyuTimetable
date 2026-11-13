@@ -3,7 +3,6 @@ package cn.wyu.timetable
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.FitnessGender
-import cn.wyu.timetable.net.FitnessAcademicYear
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,8 +27,7 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
         AcademicContent.fitness(body, columns)
         val profile = runCatching { ready("$base/new/student/xjkpxx/edit.page") }
             .getOrElse { if (it is HttpEngine.SessionExpired) throw it else "" }
-        return JSONObject(body).put("columns", JSONObject(columns)).put("gender", FitnessGender.fromProfile(profile).name)
-            .put("enrollmentYear", FitnessAcademicYear.enrollmentFromProfile(profile)).toString()
+        return JSONObject(body).put("columns", JSONObject(columns)).put("gender", FitnessGender.fromProfile(profile).name).toString()
     }
 
     fun credits(): String {

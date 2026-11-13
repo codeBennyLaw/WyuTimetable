@@ -24,11 +24,7 @@ internal object AcademicReadChanges {
                     val detail = cn.wyu.timetable.data.FitnessPresentation.personalFields(record).sortedBy { it.first }
                         .joinToString(" · ") { "${it.first} ${it.second}" }
                     Entry(record.title, "${record.title} · $detail", detail)
-                } + listOfNotNull(cn.wyu.timetable.data.FitnessGraduation.calculate(records).takeIf { it.score != null }?.let {
-                    val detail = "${it.heading} ${it.score ?: "—"}${if (it.score != null) " 分" else ""}" +
-                        it.detail.takeIf(String::isNotBlank)?.let { text -> " · $text" }.orEmpty()
-                    Entry("graduation-fitness", detail, detail)
-                })
+                }
             }
             "CREDITS" -> AcademicContent.credits(body).map { credit ->
                 val detail = listOf(credit.title, credit.type, credit.category, credit.award,
