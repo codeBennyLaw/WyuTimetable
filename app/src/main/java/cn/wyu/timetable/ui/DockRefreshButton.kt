@@ -9,10 +9,11 @@ import android.widget.ImageView
 import cn.wyu.timetable.R
 
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
-internal class DockRefreshButton(context: Context, description: String, action: () -> Unit) : FrameLayout(context) {
+internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,
+    dialogAction: Boolean = false, action: () -> Unit) : FrameLayout(context) {
     private val button = Glass.dockButton(context)
     private val icon = ImageView(context).apply {
-        setImageResource(R.drawable.ic_refresh); scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setImageResource(iconResource); scaleType = ImageView.ScaleType.CENTER_INSIDE
         val inset = Glass.dp(context, 17); setPadding(inset, inset, inset, inset)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context))
@@ -25,7 +26,8 @@ internal class DockRefreshButton(context: Context, description: String, action: 
         clipChildren = false; clipToPadding = false
         addView(button, LayoutParams(-1, -1)); button.addView(icon, LayoutParams(-1, -1))
         button.contentDescription = description
-        button.setOnClickListener { button.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action() }
+        val click: (android.view.View) -> Unit = { button.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action() }
+        if (dialogAction) button.setOnDialogClickListener(click) else button.setOnClickListener(click)
         AnchoredTouch.install(button, cornerDp = 30, pull = pull, onMotion = { speed ->
             (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
                 GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed)
@@ -34,12 +36,13 @@ internal class DockRefreshButton(context: Context, description: String, action: 
     }
 
     fun bind(source: ViewGroup) = Glass.bind(button, source)
+    fun describe(value: String) { button.contentDescription = value }
     fun setBusy(busy: Boolean) { button.isEnabled = !busy; icon.alpha = if (busy) .45f else 1f }
 
-    fun alignWithDock(placement: DockPlacement) {
+    fun alignWithDock(placement: DockPlacement, level: Int = 0) {
         layoutParams = (layoutParams as LayoutParams).apply {
             gravity = Gravity.BOTTOM or Gravity.END
-            bottomMargin = placement.actionBottomMargin
+            bottomMargin = placement.actionBottomMargin + level * Glass.dp(context, 72)
             leftMargin = if (placement.rtl) placement.actionEndMargin else 0
             rightMargin = if (placement.rtl) 0 else placement.actionEndMargin
         }

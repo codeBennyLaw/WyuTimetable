@@ -28,6 +28,7 @@ import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
+import cn.wyu.timetable.data.ExamRecordProjection
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -36,7 +37,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.ExecutorService
 
-/** 考试、成绩和体测共用的原生阅读页；列表复用行视图，筛选在本地完成。 */
+/** 考试安排与成绩合并阅读，体测沿用可复用的原生列表。 */
 internal class AcademicRecordPage(context: Context, val tab: MoreTab, private val executor: ExecutorService,
     private val onDate: (LocalDate) -> Unit, private val onChanged: () -> Unit,
     private val onLogin: () -> Unit, private val currentTime: () -> Long = System::currentTimeMillis) : FrameLayout(context) {
@@ -47,7 +48,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private data class Row(val title: String, val value: String, val details: String, val semester: String = "",
         val date: LocalDate? = null, val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null)
+        val section: ExamPresentation.Phase? = null, val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
+        val tags: List<String> = emptyList())
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -73,10 +75,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
-    private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
-        text = gradeSort.shortLabel
-        contentDescription = "成绩排序"
-    }
+    private val sort = DockRefreshButton(context, "成绩排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
     private val status = label("", 13, R.color.on_surface_muted).apply {
@@ -86,12 +85,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
-        clipToPadding = false; setPadding(dp(20), dp(8), dp(20), dp(112))
+        clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20), dp(184))
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
     }
     private val listViewport = FrameLayout(context).apply {
-        // 列表可在自身的内边距中滚动，不能越过正文区覆盖标题与筛选栏。
+        // 只裁切整个阅读页；顶端空位和标题随列表滚动，dock 独立叠在其上。
         clipChildren = true; clipToPadding = true
         addView(list, LayoutParams(-1, -1))
         addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
@@ -139,7 +138,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(20), dp(12), dp(12), 0)
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 summary.textSize = 13f
@@ -150,20 +149,21 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         if (tab != MoreTab.FITNESS) column.addView(heading)
         column.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-            if (tab == MoreTab.GRADES) addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                addView(filterSlot(sort), LinearLayout.LayoutParams(-2, -2))
-            }, LinearLayout.LayoutParams(-1, -2))
+            orientation = LinearLayout.VERTICAL
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
         })
+        // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
+        list.addHeaderView(column, null, false)
         list.adapter = adapter
-        column.addView(listViewport, LinearLayout.LayoutParams(-1, 0, 1f))
-        bodyScene.addView(column, LayoutParams(-1, -1))
+        bodyScene.addView(listViewport, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
         addView(refresh, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(14); rightMargin = dp(12) })
         refresh.bind(bodyScene)
+        if (tab == MoreTab.EXAMS) {
+            addView(sort, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(86); rightMargin = dp(12) })
+            sort.bind(bodyScene)
+        }
     }
 
     private fun label(value: String, size: Int, color: Int) = TextView(context).apply {
@@ -182,7 +182,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
     fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish() }
     fun invalidateData() {
-        if (tab == MoreTab.EXAMS || tab == MoreTab.GRADES) {
+        if (tab == MoreTab.EXAMS) {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
             if (hostActive && isShown) render(false)
             if (loading) reloadAfterLoad = true else load(false)
@@ -190,7 +190,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
-        list.setPadding(dp(20), dp(8), dp(20), placement.contentBottomPadding(1, dp(72), dp(14)))
+        sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
+        list.setPadding(dp(20), dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
+            placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
 
     fun saveState(state: Bundle) {
@@ -243,19 +245,26 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val semester = effectiveSemester()
         val filtered = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
         val now = currentTime()
-        val groups = if (tab == MoreTab.EXAMS) filtered.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
+        val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
+        fun ordered(records: List<Row>): List<Row> {
+            val grades = GradePresentation.sorted(records.mapNotNull { it.grade }, gradeSort)
+            val ranks = grades.withIndex().associate { it.value to it.index }
+            val names = java.text.Collator.getInstance(java.util.Locale.SIMPLIFIED_CHINESE)
+            return records.sortedWith { a, b ->
+                if (gradeSort == GradeSort.NAME_ASC || gradeSort == GradeSort.NAME_DESC) {
+                    names.compare(a.title, b.title).let { if (gradeSort == GradeSort.NAME_DESC) -it else it }
+                } else (ranks[a.grade] ?: Int.MAX_VALUE).compareTo(ranks[b.grade] ?: Int.MAX_VALUE)
+                    .takeIf { it != 0 } ?: compareValuesBy(a, b, { it.exam?.date.orEmpty() }, { it.exam?.startTime.orEmpty() }, { it.title })
+            }
+        }
         visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.flatMap { phase ->
             val entries = groups[phase].orEmpty()
-            val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
+            val ordered = if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
+                entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title }) else ordered(entries)
             if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
-                if (phase == ExamPresentation.Phase.COMPLETED) ordered.reversed() else ordered
-        } else if (tab == MoreTab.GRADES) {
-            val order = GradePresentation.sorted(filtered.mapNotNull { it.grade }, gradeSort)
-            val records = filtered.associateBy { it.grade }
-            order.mapNotNull { records[it] }
-        } else filtered
-        sort.text = gradeSort.shortLabel
-        sort.contentDescription = "成绩排序：${gradeSort.label}"
+                ordered
+        } + ordered(filtered.filter { it.exam == null }) else filtered
+        sort.describe("成绩排序：${gradeSort.label}")
         filter.text = when (selectedSemester) {
             null -> "${semesterLabel(semester)} ▾"
             "" -> "全部学期 ▾"
@@ -263,8 +272,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
-            MoreTab.EXAMS -> statistics("共 ${filtered.size} 场", "待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}")
-            MoreTab.GRADES -> statistics("共 ${filtered.size} 门", "已出成绩 ${filtered.count { it.grade?.let(GradePresentation::isPublished) == true }} 门")
+            MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "已出成绩 ${filtered.count { it.grade?.let(GradePresentation::isPublished) == true }} 门")
             else -> ""
         }
         adapter.notifyDataSetChanged()
@@ -342,21 +350,44 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     }
                 }
                 val exams = AppCore.exams.all()
-                val manual = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }.map {
+                val manualTasks = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
+                val manual = manualTasks.map {
                     Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
                         it.tags.firstOrNull { t -> t in listOf("缓考", "已缓考", "补考") }.orEmpty(),
                         it.date, it.startTime, it.endTime, it.location)
                 }
                 val all = exams + manual
                 val classifications = classifyExams(exams)
-                val mapped = all.map { exam ->
-                    Row(exam.name, "", "", exam.semester, runCatching { LocalDate.parse(exam.date) }.getOrNull(),
-                        exam = exam, examTag = classifications[exam.id] ?: exam.intrinsicTag.orEmpty())
+                val savedGrades = accountOwner?.let { cache.get(it, "GRADES") }
+                val previousGrades = savedGrades?.let { runCatching { AcademicContent.grades(it.body) }.getOrNull() }
+                // 两个来源各自刷新与保留缓存；考试接口失败不能清空成绩，反之亦然。
+                val gradeResult = if (accountOwner != null && (force || previousGrades == null)) runCatching {
+                    if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+                    val body = AcademicReadClient(AppCore.engine).grades()
+                    val data = AcademicContent.grades(body)
+                    cache.put(accountOwner, "GRADES", body)
+                    data
+                } else Result.success(previousGrades.orEmpty())
+                val grades = gradeResult.getOrNull() ?: previousGrades.orEmpty()
+                val hints = AppCore.courses.semesters().flatMap { AppCore.courses.allRows(it.code) }
+                    .filter { it.userState != cn.wyu.timetable.data.StoredCourse.STATE_DELETED }.map { course ->
+                    val task = runCatching { JSONObject(course.raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }.getOrDefault("")
+                    ExamRecordProjection.CourseHint(course.semester, course.name, task, course.isRetake)
                 }
-                val options = (all.map { it.semester } + AppCore.courses.semesters().map { it.code }).distinct().sortedDescending()
-                deliver(mapped, options, 0L,
-                    result.exceptionOrNull()?.message, fromNetwork = force && accountOwner != null,
-                    needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+                val mapped = ExamRecordProjection.merge(all, grades, classifications, hints,
+                    manualTasks.associate { "manual:${it.id}" to it.tags }).map { record ->
+                    Row(record.name, "", "", record.semester,
+                        record.exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                        exam = record.exam, grade = record.grade,
+                        examTag = record.tags.firstOrNull { it in listOf("缓考", "已缓考", "补考") }.orEmpty(), tags = record.tags)
+                }
+                val options = (mapped.map { it.semester } + AppCore.courses.semesters().map { it.code }).filter { it.isNotBlank() }.distinct().sortedDescending()
+                val failures = listOfNotNull(result.exceptionOrNull()?.let { "考试：${it.message}" },
+                    gradeResult.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
+                deliver(mapped, options, accountOwner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L,
+                    failures.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: if (accountOwner == null && mapped.isEmpty()) "请先在设置中登录教务系统，点击前往" else null,
+                    fromNetwork = force && accountOwner != null,
+                    needsLogin = accountOwner == null || listOf(result.exceptionOrNull(), gradeResult.exceptionOrNull()).any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
                 return@execute
             }
             if (accountOwner == null) {
@@ -373,7 +404,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val result = runCatching {
                 if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
                 val client = AcademicReadClient(AppCore.engine)
-                val body = if (tab == MoreTab.GRADES) client.grades() else client.fitness()
+                val body = client.fitness()
                 val decoded = decode(body)
                 cache.put(accountOwner, kind, body)
                 decoded
@@ -390,24 +421,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         AppCore.courses.displayedDatedCourses(includeConflicts = true).groupBy { it.semester }
             .mapValues { (_, courses) -> courses.map { it.name }.toSet() })
 
-    private fun decode(body: String): List<Row> = if (tab == MoreTab.GRADES) {
-        val exams = AppCore.exams.all()
-        val classifications = classifyExams(exams)
-        val tagsByCourse = exams.groupBy { it.semester to ExamClassification.normalizeName(it.name) }.mapValues { (_, sameCourse) ->
-            sameCourse.map { classifications[it.id] ?: it.intrinsicTag.orEmpty() }.distinct().singleOrNull().orEmpty()
-        }
-        AcademicContent.grades(body).map { grade ->
-        Row(grade.name, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
-            listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
-                listOfNotNull(grade.credits.takeIf { it.isNotBlank() }?.let { "$it 学分" },
-                    grade.points.takeIf { it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ").takeIf { it.isNotBlank() })
-                .joinToString("\n"), grade.semester, grade = grade,
-            examTag = grade.examTag.ifBlank { tagsByCourse[grade.semester to ExamClassification.normalizeName(grade.name)].orEmpty() })
-        }
-    } else {
+    private fun decode(body: String): List<Row> {
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
-        AcademicContent.fitness(body, names).map { record -> Row(record.title, "", "", fitness = FitnessPresentation.of(record)) }
+        return AcademicContent.fitness(body, names).map { record -> Row(record.title, "", "", fitness = FitnessPresentation.of(record)) }
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
@@ -426,11 +443,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             score != null -> R.color.countdown_live; else -> R.color.accent }
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
             score != null && score < 60 -> "未通过"; else -> grade.category.ifBlank { "已出成绩" } }
-        return AcademicCardContent(grade.name, status, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
-            if (pending) "成绩状态" else "总评成绩", color, listOf("学分" to grade.credits.ifBlank { "—" },
-                "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
-            listOf(semesterLabel(grade.semester), grade.category).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-            tags = listOf(row.examTag).filter { it.isNotBlank() })
+        val arrangement = row.exam?.let { examCard(row) }
+        val footer = listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
+            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
+            grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
+        return AcademicCardContent(grade.name, arrangement?.badge ?: status,
+            if (pending && arrangement != null) arrangement.hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
+            if (pending && arrangement != null) arrangement.heroCaption else if (pending) "成绩状态" else "总评成绩", color,
+            arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
+            footer, agendaDate = row.date, tags = row.tags +
+                listOfNotNull("未通过".takeIf { !pending && score != null && score < 60 && arrangement != null }))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
@@ -446,12 +468,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
         return AcademicCardContent(exam.name, state.phase.label, hero,
             if (state.phase == ExamPresentation.Phase.UPCOMING) "距离考试" else "考试状态", phaseColor(state.phase),
-            listOf("日期" to date, "时间" to "${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
-                "考场" to exam.location.ifBlank { "地点待定" }, "座位" to exam.seat.ifBlank { "未分配" }),
+            listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
+                "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
             listOf(semesterLabel(exam.semester), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = listOf(row.examTag).filter { it.isNotBlank() })
+            tags = row.tags)
     }
 
     private fun scheduleExamTick() {

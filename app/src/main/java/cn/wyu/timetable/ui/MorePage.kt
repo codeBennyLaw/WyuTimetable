@@ -39,7 +39,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
 
     init {
         addView(source, LayoutParams(-1, -1))
-        source.addView(host, LayoutParams(-1, -1).apply { topMargin = Glass.dp(context, 64) })
+        source.addView(host, LayoutParams(-1, -1))
         addView(dock, LayoutParams(-1, Glass.dp(context, 48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = Glass.dp(context, 8); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
         })
@@ -83,7 +83,10 @@ internal class MorePage(context: Context) : FrameLayout(context) {
             (page as? AcademicRecordPage)?.let {
                 restoredState?.let(it::restoreState); placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
             }
-            host.addView(page, LayoutParams(-1, -1))
+            host.addView(page, LayoutParams(-1, -1).apply {
+                // 日程保留日期栏；阅读页的顶端留空属于列表，允许内容滚入 dock 下方。
+                if (tab == MoreTab.AGENDA) topMargin = Glass.dp(context, 64)
+            })
             Entry(page, DialogOriginMotion(page, dock.originFor(tab), expandedCornerDp = 0))
         }
         entry.view.visibility = VISIBLE; entry.view.invalidate()
@@ -144,10 +147,17 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         entries.values.forEach { (it.view as? AcademicRecordPage)?.saveState(state) }
     }
     fun restoreState(state: Bundle) {
-        restoredState = Bundle(state)
+        restoredState = Bundle(state).apply {
+            if (getString("moreTab") == "GRADES") {
+                putString("moreTab", MoreTab.EXAMS.name)
+                if (containsKey("moreFilter:GRADES")) putString("moreFilter:EXAMS", getString("moreFilter:GRADES"))
+            }
+            if (!containsKey("moreSort:EXAMS") && containsKey("moreSort:GRADES"))
+                putString("moreSort:EXAMS", getString("moreSort:GRADES"))
+        }
         state.getString("moreAgendaDate")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let(agenda::prepareDate)
-        entries.values.forEach { (it.view as? AcademicRecordPage)?.restoreState(state) }
-        show(MoreTab.entries.firstOrNull { it.name == state.getString("moreTab") } ?: MoreTab.AGENDA, animate = false)
+        entries.values.forEach { (it.view as? AcademicRecordPage)?.restoreState(restoredState!!) }
+        show(MoreTab.entries.firstOrNull { it.name == restoredState!!.getString("moreTab") } ?: MoreTab.AGENDA, animate = false)
     }
 
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
