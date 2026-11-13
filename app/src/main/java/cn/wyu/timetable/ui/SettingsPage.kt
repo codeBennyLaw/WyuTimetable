@@ -1004,12 +1004,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                         password.text.clear()
                         status.text = "登录成功：${outcome.displayName}"
                         logoutButton.visibility = View.VISIBLE
-                        // 首先同步当前学期，使课表尽快可见；历史学期由“全部刷新”扫描。
+                        // 首先交付当前课表，再预取各子标签数据。
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                         ).first()
                         showSemesterStatus("正在同步当前学期…")
-                        if (!startSync(origin) { AppCore.syncEngine.syncSemester(
+                        if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
                                 current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
                             ) }) {
                             showSemesterStatus("同步任务正在进行，请稍后刷新")

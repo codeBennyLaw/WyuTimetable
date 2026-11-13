@@ -136,7 +136,31 @@ class MainActivity : AppCompatActivity() {
     private val widgetRequested = AtomicBoolean(false)
     private val refreshQueued = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
-    private data class StartupPrompt(val priority: Int, val order: Long, val show: () -> android.app.Dialog)
+    private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
+    private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
+    private var updatingStartupInformation = false
+    private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+        override fun onProgress(stage: String) = Unit
+        override fun onDone(semester: String, message: String) {
+            if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback("教务信息已更新", false) }
+        }
+        override fun onFailed(message: String) {
+            if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback(message, false, false) }
+        }
+        override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
+    }
+
+    private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
+        if (!::rootView.isInitialized || isFinishing || isDestroyed) return
+        val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
+            academicFeedback = it
+            rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dockPlacement().contentBottomPadding(2, Glass.dp(this@MainActivity, 72), Glass.dp(this@MainActivity, 14))
+                marginStart = Glass.dp(this@MainActivity, 20); marginEnd = marginStart
+            })
+        }
+        feedback.show(message, busy, success)
+    }
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
     private var startupPromptActive = false
     private var startupPromptWaiting = false
@@ -213,6 +237,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppCore.syncEngine.addObserver(startupSyncObserver)
         moreState = savedInstanceState?.getBundle("moreState")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -267,12 +292,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun enqueueStartupPrompt(priority: Int, show: () -> android.app.Dialog) {
         runOnUiThread {
-            startupPrompts += StartupPrompt(priority, startupPromptOrder++, show)
+            startupPrompts += StartupPrompt(priority, startupPromptOrder++, AppCore.account.get()?.username, show)
             drainStartupPrompts()
         }
     }
 
     private fun drainStartupPrompts() {
+        while (startupPrompts.peek()?.let { it.owner != null && it.owner != AppCore.account.get()?.username } == true) startupPrompts.remove()
         if (startupPromptActive || startupPrompts.isEmpty() || isFinishing || isDestroyed) return
         if (GlassDialog.hasOpenDialogs(this)) {
             if (!startupPromptWaiting) {
@@ -292,24 +318,31 @@ class MainActivity : AppCompatActivity() {
     private fun checkStartupChangesInBackground() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         if (!dailyStartupCheck.begin(today)) return
-        val batch = StartupChangeBatch()
+        val owner = AppCore.account.get()?.username ?: run { dailyStartupCheck.complete(today); return }
+        val batch = StartupChangeBatch(includeAcademic = true)
         Thread({
             val result = runCatching { checkScheduleChanges(today) }
                 .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
-            batch.completeSchedule(result)?.let { finishStartupChanges(it, today) }
+            batch.completeSchedule(result)?.let { finishStartupChanges(it, today, owner) }
         }, "schedule-compare").start()
         Thread({
-            val result = runCatching { checkExamChanges(today) }
-                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull()
-            batch.completeExams(result)?.let { finishStartupChanges(it, today) }
-        }, "exam-compare").start()
+            val records = runCatching { cn.wyu.timetable.sync.AcademicDataSync.compare(today) }.getOrDefault(emptyList())
+            batch.completeAcademic(records)?.let { finishStartupChanges(it, today, owner) }
+            val newCodes = records.filter { it.kind == "GRADES" }.flatMap { snapshot ->
+                runCatching { cn.wyu.timetable.net.AcademicContent.grades(snapshot.body).map { it.semester } }.getOrDefault(emptyList())
+            }
+            val exams = runCatching { checkExamChanges(today, newCodes) }
+                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrDefault(emptyList())
+            batch.completeExamSnapshots(exams)?.let { finishStartupChanges(it, today, owner) }
+        }, "academic-compare").start()
     }
 
-    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String) {
+    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String) {
         runOnUiThread {
             dailyStartupCheck.complete(checkedDate)
             if (isFinishing || isDestroyed) return@runOnUiThread
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (AppCore.account.get()?.username != owner) return@runOnUiThread
             if (checkedDate == today) presentStartupChanges(changes, checkedDate)
             else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 // 比对恰好跨过午夜时，不弹旧日期的结果，接着检查今天。
@@ -318,19 +351,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkExamChanges(today: String): ExamChangeSnapshot? {
-        if (AppCore.prefs.getString("examCheckedDate") == today) return null
-        val account = AppCore.account.get() ?: return null
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return null
-        val semester = WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))
-        val remote = AppCore.apiClient().fetchExams(semester)
-        val changes = ExamChanges.between(AppCore.exams.forSemester(semester), remote)
-        val fingerprint = ExamChanges.fingerprint(remote)
-        if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) {
-            AppCore.prefs.putString("examCheckedDate", today)
-            return null
+    private fun checkExamChanges(today: String, extraCodes: List<String> = emptyList()): List<ExamChangeSnapshot> {
+        if (AppCore.prefs.getString("examCheckedDate") == today) return emptyList()
+        val account = AppCore.account.get() ?: return emptyList()
+        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        val grades = cn.wyu.timetable.data.AcademicReadRepository(AppCore.db).get(account.username, "GRADES")
+            ?.let { runCatching { cn.wyu.timetable.net.AcademicContent.grades(it.body).map { it.semester } }.getOrDefault(emptyList()) }.orEmpty()
+        val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
+            WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+        var succeeded = true
+        val result = codes.mapNotNull { semester ->
+            runCatching {
+                check(AppCore.account.get()?.username == account.username) { "账号已变化" }
+                val saved = AppCore.exams.forSemester(semester)
+                val remote = AppCore.apiClient().fetchExams(semester)
+                val changes = ExamChanges.between(saved, remote)
+                val fingerprint = ExamChanges.fingerprint(remote)
+                if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) null
+                else ExamChangeSnapshot(semester, fingerprint, remote, changes, ExamChanges.fingerprint(saved), account.username)
+            }.onFailure { succeeded = false }.getOrNull()
         }
-        return ExamChangeSnapshot(semester, fingerprint, remote, changes)
+        if (succeeded && result.isEmpty() && AppCore.account.get()?.username == account.username) AppCore.prefs.putString("examCheckedDate", today)
+        return result
     }
 
     private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
@@ -349,33 +391,21 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@runOnUiThread
             enqueueStartupPrompt(100) {
                 StartupChangesDialog.show(this, changes, onUpdate = {
-                    val accepted = changes.update(refreshSchedule = { snapshot ->
-                        AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
-                            replaceLocal = true, refreshExams = true).also { started ->
-                            if (started) AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
-                        }
-                    }, saveExams = { snapshot ->
-                        Thread({
-                            runCatching {
-                                AppCore.exams.replace(snapshot.semester, snapshot.exams)
-                                AppCore.prefs.putString("examCheckedDate", today)
-                                AppCore.prefs.putString("ignoredExams:${snapshot.semester}", "")
-                                dataChanged()
-                            }.onFailure { Log.e("WyuTimetable", "Exam update failed", it) }
-                        }, "exam-save").start()
-                    })
-                    if (accepted) changes.exams?.let {
-                        AppCore.prefs.putString("ignoredExams:${it.semester}", "")
-                    }
+                    val accepted = AppCore.syncEngine.syncStartupChanges(changes, today)
+                    if (accepted) { updatingStartupInformation = true; showAcademicFeedback("正在更新教务信息", true) }
                     accepted
                 }, onIgnore = {
                     changes.schedule?.let {
                         AppCore.prefs.putString("ignoredSchedule:${it.semester}", it.fingerprint)
                         AppCore.prefs.putString("scheduleCheckedDate", today)
                     }
-                    changes.exams?.let {
+                    changes.examSnapshots.forEach {
                         AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
                         AppCore.prefs.putString("examCheckedDate", today)
+                    }
+                    changes.academic.forEach {
+                        AppCore.prefs.putString("ignoredAcademic:${it.kind}:${it.owner}", it.fingerprint)
+                        AppCore.prefs.putString("academicChecked:${it.kind}:${it.owner}", today)
                     }
                 })
             }
@@ -712,6 +742,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        AppCore.syncEngine.removeObserver(startupSyncObserver)
         pageTransition?.cancel()
         GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()

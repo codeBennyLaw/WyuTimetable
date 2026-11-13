@@ -13,10 +13,12 @@ import cn.wyu.timetable.sync.StartupChanges
 internal object StartupChangesDialog {
     fun show(activity: Activity, changes: StartupChanges, onUpdate: () -> Boolean, onIgnore: () -> Unit): Dialog {
         require(changes.hasChanges)
-        val combined = changes.schedule != null && changes.exams != null
+        val combined = listOf(changes.schedule != null, changes.examSnapshots.isNotEmpty(), changes.academic.any { it.kind == "GRADES" },
+            changes.academic.any { it.kind == "FITNESS" }).count { it } > 1
         val title = when {
-            combined -> "教务安排有变化"
+            combined -> "教务信息有变化"
             changes.schedule != null -> "课表安排有变化"
+            changes.academic.isNotEmpty() -> "${changes.academic.first().label}信息有变化"
             else -> "考试安排有变化"
         }
         val content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -49,7 +51,8 @@ internal object StartupChangesDialog {
             }
         }
         changes.schedule?.let { section("课表课程", it.lines) }
-        changes.exams?.let { section("考试安排", it.changes.summary().lines()) }
+        if (changes.examSnapshots.isNotEmpty()) section("考试安排", changes.examSnapshots.flatMap { it.changes.summary().lines() })
+        changes.academic.forEach { section(it.label, it.lines) }
         lateinit var dialog: Dialog
         var updating = false
         dialog = GlassDialog.show(activity, title, content = content,

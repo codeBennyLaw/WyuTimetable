@@ -183,11 +183,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
     fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish() }
     fun invalidateData() {
-        if (tab == MoreTab.EXAMS) {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
-            if (hostActive && isShown) render(false)
+            if (tab == MoreTab.EXAMS && hostActive && isShown) render(false)
             if (loading) reloadAfterLoad = true else load(false)
-        }
     }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)

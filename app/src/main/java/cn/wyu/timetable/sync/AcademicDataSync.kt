@@ -1,0 +1,85 @@
+package cn.wyu.timetable.sync
+
+import cn.wyu.timetable.AcademicReadClient
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.data.AcademicReadRepository
+import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.HttpEngine
+import java.time.LocalDate
+import java.time.ZoneId
+
+internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
+    val previous: AcademicReadRepository.Snapshot?, val body: String, val lines: List<String>, val fingerprint: String) {
+    val label get() = if (kind == "GRADES") "考试成绩" else "体测"
+}
+
+/** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
+internal object AcademicDataSync {
+    private val kinds = listOf("GRADES", "FITNESS")
+    private fun body(kind: String): String = AcademicReadClient(AppCore.engine).let { if (kind == "GRADES") it.grades() else it.fitness() }
+    private fun owner(): String? = AppCore.account.get()?.username
+    private fun requireOwner(expected: String) { check(owner() == expected) { "账号已变化，请重新刷新" } }
+
+    fun compare(today: String): List<AcademicChangeSnapshot> {
+        val account = AppCore.account.get() ?: return emptyList()
+        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        val cache = AcademicReadRepository(AppCore.db)
+        return kinds.mapNotNull { kind ->
+            if (AppCore.prefs.getString("academicChecked:$kind:${account.username}") == today) return@mapNotNull null
+            runCatching {
+                requireOwner(account.username)
+                val previous = cache.get(account.username, kind)
+                val latest = body(kind)
+                requireOwner(account.username)
+                val lines = AcademicReadChanges.between(kind, previous?.body, latest)
+                val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
+                if (lines.isEmpty() || AppCore.prefs.getString("ignoredAcademic:$kind:${account.username}") == fingerprint) {
+                    AppCore.prefs.putString("academicChecked:$kind:${account.username}", today)
+                    null
+                } else AcademicChangeSnapshot(account.username, kind, previous, latest, lines, fingerprint)
+            }.getOrNull()
+        }
+    }
+
+    fun requireCurrent(snapshots: List<AcademicChangeSnapshot>) {
+        val cache = AcademicReadRepository(AppCore.db)
+        snapshots.forEach { snapshot ->
+            requireOwner(snapshot.owner)
+            check(cache.get(snapshot.owner, snapshot.kind) == snapshot.previous) { "相关信息已在其他刷新中更新，请重新检查" }
+        }
+    }
+    fun apply(snapshots: List<AcademicChangeSnapshot>, today: String) = AppCore.db.withTransaction {
+        requireCurrent(snapshots)
+        val cache = AcademicReadRepository(AppCore.db)
+        snapshots.forEach { snapshot ->
+            cache.put(snapshot.owner, snapshot.kind, snapshot.body)
+            AppCore.prefs.putString("academicChecked:${snapshot.kind}:${snapshot.owner}", today)
+            AppCore.prefs.putString("ignoredAcademic:${snapshot.kind}:${snapshot.owner}", "")
+        }
+    }
+
+    /** 每个来源独立提交；一个接口失败不会抹去另一个来源的本地结果。 */
+    fun refreshAfterLogin(expectedOwner: String): List<String> {
+        val failed = mutableListOf<String>()
+        val cache = AcademicReadRepository(AppCore.db)
+        kinds.forEach { kind ->
+            runCatching {
+                requireOwner(expectedOwner)
+                val latest = body(kind)
+                cache.put(expectedOwner, kind, latest)
+            }.onFailure { failed += if (kind == "GRADES") "成绩" else "体测" }
+        }
+        requireOwner(expectedOwner)
+        val gradeCodes = cache.get(expectedOwner, "GRADES")?.let { runCatching { AcademicContent.grades(it.body).map { grade -> grade.semester } }.getOrDefault(emptyList()) }.orEmpty()
+        val codes = (gradeCodes + AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
+            cn.wyu.timetable.net.WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
+            .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+        codes.forEach { code ->
+            runCatching {
+                val exams = AppCore.apiClient().fetchExams(code)
+                AppCore.db.withTransaction { requireOwner(expectedOwner); AppCore.exams.replace(code, exams) }
+            }.onFailure { failed += "考试（$code）" }
+        }
+        return failed
+    }
+}
