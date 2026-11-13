@@ -87,13 +87,28 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        drawUnderlay(canvas, includeBody = true)
+        // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
+        try { super.dispatchDraw(canvas) } finally { frostedBody = null }
+    }
+
+    /** 底部按钮复用正文的真实模糊和渐变；正文按钮自身所在分支仍由前缀绘制排除。 */
+    internal fun drawSamplingUnderlay(canvas: Canvas, target: View): View? {
+        var current: View? = target
+        while (current != null && current !== body) current = current.parent as? View
+        drawUnderlay(canvas, includeBody = current == null)
+        return frostedBody.also { frostedBody = null }
+    }
+
+    private fun drawUnderlay(canvas: Canvas, includeBody: Boolean) {
         val viewport = body
         if (width > 0 && height > 0) {
             // 固定日历、纯文字提示和仅有按钮的弹窗也使用同一套上下遮罩。
-            val liveFrost = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
+            val canFrost = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
                 viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0
+            val liveFrost = canFrost && includeBody
             // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
-            val inset = if (liveFrost) min(transitionInset, viewport!!.height / 4) else 0
+            val inset = if (canFrost) min(transitionInset, viewport!!.height / 4) else 0
             val upperSpan = (viewport?.top ?: actions?.top ?: height) + inset
             // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 2dp 清晰间距。
             val bottomInset = if (viewport is ScrollView &&
@@ -127,8 +142,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.restoreToCount(save)
             frostedBody = if (liveFrost) viewport else null
         }
-        // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
-        try { super.dispatchDraw(canvas) } finally { frostedBody = null }
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {

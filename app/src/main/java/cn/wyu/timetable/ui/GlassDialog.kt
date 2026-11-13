@@ -309,13 +309,13 @@ object GlassDialog {
                 marginStart = Glass.dp(context, 8)
             })
             GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
-                (dialog.parent?.scene ?: Glass.scene())?.let(frame::bindBackground)
+                frame.bindDialogSurface(glass)
             }
         }
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
-        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialog.parent?.scene ?: Glass.scene()) }
+        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = glass) }
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })

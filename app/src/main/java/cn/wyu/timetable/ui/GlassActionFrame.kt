@@ -19,6 +19,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
     private var backdrop: java.lang.ref.WeakReference<ViewGroup>? = null
+    private var dialogSurface: java.lang.ref.WeakReference<ViewGroup>? = null
     private val sourceMatrix = Matrix()
     private val inverseMatrix = Matrix()
     private val syncState = ViewTreeObserver.OnPreDrawListener {
@@ -53,11 +54,22 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         invalidate()
     }
 
+    fun bindDialogSurface(surface: ViewGroup) {
+        dialogSurface = java.lang.ref.WeakReference(surface)
+        backdrop = null
+        invalidate()
+    }
+
     fun setSamplingEnabled(enabled: Boolean) {
         (material as? LiquidGlassView)?.setSamplingEnabled(enabled)
     }
 
     override fun drawGlassSource(canvas: Canvas) {
+        dialogSurface?.get()?.let { surface ->
+            if (surface.isAttachedToWindow && DialogButtonScene.drawBelow(canvas, surface, this, sourceMatrix, inverseMatrix)) return
+            canvas.drawColor(sourceColor)
+            return
+        }
         val source = backdrop?.get()
         if (source == null || !source.isAttachedToWindow) { canvas.drawColor(sourceColor); return }
         val save = canvas.save()
