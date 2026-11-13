@@ -682,13 +682,13 @@ class MoreNavigationTest {
         for ((gender, run, strength) in listOf(Triple("FEMALE", "800米跑", "仰卧起坐"), Triple("MALE", "1000米跑", "引体向上"))) {
             main {
                 AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", """{"gender":"$gender","total":1,
-                    "rows":[{"zcj":85,"djmc":"良好","cp":98,"cp_cj":"4:08","cpfs":78,"strength":12,"strengthfs":80}],
+                    "rows":[{"zcj":85,"djmc":"良好","cp":98,"cp_cj":"3:42","cpfs":78,"strength":12,"strengthfs":80}],
                     "columns":{"cpfs":"1000/800米跑评分","cp_cj":"1000/800米跑成绩","strengthfs":"引体向上/仰卧起坐评分"}}""")
                 page.invalidateData()
             }
             await { field(page, "loading") == false && texts(page).contains(run) && texts(page).contains(strength) }
             main {
-                assertTrue(texts(page).contains("4:08"))
+                assertTrue(texts(page).contains("03'42″"))
                 assertFalse(texts(page).contains(if (gender == "MALE") "800米跑" else "1000米跑"))
                 assertFalse(texts(page).contains(if (gender == "MALE") "仰卧起坐" else "引体向上"))
             }

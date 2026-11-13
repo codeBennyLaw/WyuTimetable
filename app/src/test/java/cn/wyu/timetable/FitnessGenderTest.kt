@@ -32,7 +32,7 @@ class FitnessGenderTest {
         val female = FitnessPresentation.of(FitnessRecord("样例", fields, FitnessGender.FEMALE))
         assertEquals(listOf("1000米跑", "引体向上"), male.outdoor.map { it.name })
         assertEquals(listOf("800米跑", "仰卧起坐"), female.outdoor.map { it.name })
-        assertEquals("4:08", male.outdoor.first().value)
+        assertEquals("04'08″", male.outdoor.first().value)
         assertTrue(female.outdoor.first().details.contains("良好"))
         assertFalse(male.outdoor.first().details.contains("良好"))
         assertEquals("良好", male.grade); assertEquals("85", female.total)
@@ -50,7 +50,7 @@ class FitnessGenderTest {
             "引体向上/仰卧起坐成绩" to "40", "引体向上成绩" to "12", "仰卧起坐" to "42")
         val male = FitnessPresentation.of(FitnessRecord("样例", fields, FitnessGender.MALE))
         val female = FitnessPresentation.of(FitnessRecord("样例", fields, FitnessGender.FEMALE))
-        assertEquals(listOf("3:58", "12"), male.outdoor.map { it.value })
-        assertEquals(listOf("3:40", "42"), female.outdoor.map { it.value })
+        assertEquals(listOf("03'58″", "12"), male.outdoor.map { it.value })
+        assertEquals(listOf("03'40″", "42"), female.outdoor.map { it.value })
     }
 }

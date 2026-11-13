@@ -7,7 +7,7 @@ internal data class FitnessMetric(val name: String, val value: String, val detai
 internal data class FitnessCardContent(val title: String, val total: String, val totalCaption: String,
     val grade: String, val indoor: List<FitnessMetric>, val outdoor: List<FitnessMetric>, val notes: String)
 
-/** 仅重排教务原始项目和值，不推测单位、分数换算或评级标准。 */
+/** 重排原始项目，规范明确的分秒写法，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
     fun of(record: FitnessRecord): FitnessCardContent {
         val visible = personalFields(record)
@@ -45,9 +45,10 @@ internal object FitnessPresentation {
 
     /** 已知性别时只展示适用的项目；不从姓名、证件或体测数值推断性别。 */
     internal fun personalFields(record: FitnessRecord): List<Pair<String, String>> {
-        if (record.gender == FitnessGender.UNKNOWN) return record.fields
+        val fields = record.fields.map { (name, value) -> name to FitnessDuration.format(name, value) }
+        if (record.gender == FitnessGender.UNKNOWN) return fields
         val male = record.gender == FitnessGender.MALE
-        return record.fields.mapNotNull { (original, value) ->
+        return fields.mapNotNull { (original, value) ->
             var name = original.replace("ｍ", "米").replace(Regex("(?i)(1000|800)m"), "$1米")
                 .replace(Regex("[（(](?:男|女|男生|女生)[）)]"), "")
             val longRun = name.contains("1000") && name.contains("800")

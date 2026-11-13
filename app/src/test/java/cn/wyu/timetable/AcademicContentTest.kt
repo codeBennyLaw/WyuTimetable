@@ -28,7 +28,7 @@ class AcademicContentTest {
         val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
         assertEquals("85", card.total); assertEquals("良好", card.grade)
         val running = card.outdoor.single { it.name == "1000/800米跑" }
-        assertEquals("4:08", running.value); assertTrue(running.details.contains("78"))
+        assertEquals("04'08″", running.value); assertTrue(running.details.contains("78"))
     }
 
     @Test fun combinedRunningCaptionStillKeepsTheActualTimeBesideItsScore() {
@@ -36,7 +36,7 @@ class AcademicContentTest {
             mapOf("cp_score" to "1000/800米跑")).single()
         val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
         assertEquals("优秀", card.grade)
-        assertEquals("3′58″", card.outdoor.single().value)
+        assertEquals("03'58″", card.outdoor.single().value)
         assertTrue(card.outdoor.single().details.contains("90"))
     }
 
@@ -44,7 +44,7 @@ class AcademicContentTest {
         val record = AcademicContent.fitness("""{"total":1,"rows":[{"cp":95,"cp_cj":"4:08","cpResult":"4:10","cpfs":78}]}""",
             mapOf("cpfs" to "1000/800米跑评分", "cp_cj" to "1000/800米跑成绩")).single()
         val running = cn.wyu.timetable.data.FitnessPresentation.of(record).outdoor.single()
-        assertEquals("4:08", running.value)
+        assertEquals("04'08″", running.value)
         assertEquals("评分 78", running.details)
         assertFalse(record.fields.any { it.second == "95" || it.second == "4:10" })
     }
@@ -53,7 +53,7 @@ class AcademicContentTest {
         val records = AcademicContent.fitness("""{"total":3,"rows":[
             {"cp_cj":"3′58″","cpfs":90},{"cp":"4:08","cpfs":78},{"cpfs":85}]}""",
             mapOf("cpfs" to "1000/800米跑评分"))
-        assertEquals(listOf("3′58″", "4:08", "—"), records.map {
+        assertEquals(listOf("03'58″", "04'08″", "—"), records.map {
             cn.wyu.timetable.data.FitnessPresentation.of(it).outdoor.single().value
         })
         assertTrue(records.last().fields.single().first.endsWith("评分"))
