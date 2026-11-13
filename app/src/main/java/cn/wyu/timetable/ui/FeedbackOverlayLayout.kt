@@ -9,7 +9,9 @@ import cn.wyu.timetable.R
 /** 同一窗口中的提示各自管理任务，只协调显示位置；下载在下，刷新按实际高度向上排列。 */
 internal class FeedbackOverlayLayout private constructor(private val root: View) : ViewTreeObserver.OnPreDrawListener {
     private class Entry(val view: View, val bounds: RectF = RectF(), var scaleY: Float = 1f)
-    private val downloads = linkedMapOf<View, Entry>()
+    private val downloads = linkedMapOf<UpdateProgressOverlay, Entry>()
+    private val controls = linkedMapOf<View, Entry>()
+    private val visibleControls = ArrayList<RectF>()
     private val feedbacks = linkedMapOf<RefreshFeedback, Entry>()
     private val occupied = ArrayList<RectF>()
     private val matrix = Matrix()
@@ -19,13 +21,15 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
     private var observer: ViewTreeObserver? = null
     private val gap = Glass.dp(root.context, 12).toFloat()
 
-    fun addDownload(view: View) { downloads.getOrPut(view) { Entry(view) }; watch() }
-    fun removeDownload(view: View) { downloads.remove(view); watch() }
+    fun addDownload(view: UpdateProgressOverlay) { downloads.getOrPut(view) { Entry(view) }; watch() }
+    fun removeDownload(view: UpdateProgressOverlay) { downloads.remove(view); watch() }
+    fun addControl(view: View) { controls.getOrPut(view) { Entry(view) }; root.invalidate() }
+    fun removeControl(view: View) { controls.remove(view); root.invalidate() }
     fun addFeedback(view: RefreshFeedback) { feedbacks.getOrPut(view) { Entry(view) }; watch() }
     fun removeFeedback(view: RefreshFeedback) { feedbacks.remove(view); view.setOverlayOffset(0f); watch() }
 
     private fun watch() {
-        val needed = feedbacks.size > 1 || (feedbacks.isNotEmpty() && downloads.isNotEmpty())
+        val needed = feedbacks.size > 1 || downloads.isNotEmpty()
         if (needed && observer == null) {
             observer = root.viewTreeObserver.also { it.addOnPreDrawListener(this) }
             root.invalidate()
@@ -64,6 +68,14 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
     }
 
     override fun onPreDraw(): Boolean {
+        visibleControls.clear()
+        if (downloads.isNotEmpty()) controls.values.forEach {
+            if (stableControl(it.view) && measure(it)) visibleControls.add(it.bounds)
+        }
+        var changed = false
+        downloads.keys.forEach { if (it.avoidControls(visibleControls)) changed = true }
+        // 只在尺寸确实改变时重排一次，让提示和它上方的刷新反馈使用同一份最终位置。
+        if (changed) return false
         occupied.clear()
         downloads.values.forEach { if (measure(it)) occupied.add(it.bounds) }
         feedbacks.forEach { (view, entry) ->
@@ -75,6 +87,16 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
             }
             view.setOverlayOffset(offset / entry.scaleY)
             entry.bounds.offset(0f, offset); occupied.add(entry.bounds)
+        }
+        return true
+    }
+
+    private fun stableControl(view: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current.alpha < .99f || kotlin.math.abs(current.scaleX - 1f) > .001f ||
+                kotlin.math.abs(current.scaleY - 1f) > .001f || current.clipBounds != null) return false
+            current = current.parent as? View
         }
         return true
     }

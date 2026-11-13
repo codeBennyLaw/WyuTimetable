@@ -144,7 +144,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "课程与考试倒计时"
         if (BuildConfig.DEBUG) setOnDialogLongClickListener { showCountdownDebugDialog(); true }
     }
-    private val fabHolder = FrameLayout(context).apply {
+    private val fabHolder = DockActionHost(context).apply {
         visibility = GONE
         clipChildren = false
         clipToPadding = false
@@ -161,7 +161,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(GlassMaterial.floatingLabelColor(context))
         setTypeface(typeface, Typeface.BOLD)
     }
-    private val addHolder = FrameLayout(context)
+    private val addHolder = DockActionHost(context)
     private val addButton = Glass.dockButton(context).apply {
         contentDescription = "新增日程"
     }

@@ -4,13 +4,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.ImageView
 import cn.wyu.timetable.R
 
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
 internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,
-    dialogAction: Boolean = false, action: () -> Unit) : FrameLayout(context) {
+    dialogAction: Boolean = false, action: () -> Unit) : DockActionHost(context) {
     private val button = Glass.dockButton(context)
     private val icon = ImageView(context).apply {
         setImageResource(iconResource); scaleType = ImageView.ScaleType.CENTER_INSIDE

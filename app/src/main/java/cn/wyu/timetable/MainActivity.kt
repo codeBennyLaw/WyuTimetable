@@ -648,7 +648,6 @@ class MainActivity : AppCompatActivity() {
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
         morePage?.alignWithDock(placement)
-        if (::updateProgress.isInitialized) updateProgress.alignWithDock(placement)
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {

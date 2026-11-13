@@ -1,0 +1,19 @@
+package cn.wyu.timetable.ui
+
+import android.content.Context
+import android.widget.FrameLayout
+
+/** 记录实际存在的悬浮操作入口，提示只避让当前可见的按钮。 */
+internal open class DockActionHost(context: Context) : FrameLayout(context) {
+    private var feedbackLayout: FeedbackOverlayLayout? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        feedbackLayout = FeedbackOverlayLayout.of(this).also { it.addControl(this) }
+    }
+
+    override fun onDetachedFromWindow() {
+        feedbackLayout?.removeControl(this); feedbackLayout = null
+        super.onDetachedFromWindow()
+    }
+}

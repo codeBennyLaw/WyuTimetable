@@ -255,7 +255,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
     private val pager = WeekPager(context)
-    private val fabHolder = FrameLayout(context).apply {
+    private val fabHolder = DockActionHost(context).apply {
         visibility = GONE
         clipChildren = false
         clipToPadding = false

@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.Settings
@@ -68,7 +69,11 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private var shown = false
     private var bottomInset = 0
     private var keyboardInset = 0
-    private var dockClearance = 0
+    private var obstructionLift = 0
+    private var normalLeftMargin = 0
+    private var normalRightMargin = 0
+    private val parentPosition = IntArray(2)
+    private val baseBounds = RectF()
     private var overlayLayout: FeedbackOverlayLayout? = null
     private fun syncOverlayLayout() {
         if (isAttachedToWindow && visibility == View.VISIBLE) {
@@ -227,6 +232,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        (layoutParams as? LayoutParams)?.let {
+            normalLeftMargin = it.leftMargin; normalRightMargin = it.rightMargin
+        }
         surface.overlay.add(glow)
         syncOverlayLayout()
     }
@@ -260,15 +268,57 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         applyAlignment()
     }
 
-    internal fun alignWithDock(placement: DockPlacement) {
-        // 下载期间仍能操作“本周”“今天”、刷新及排序；切页时保持同一提示基线。
-        dockClearance = placement.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 12))
-        applyAlignment()
+    private fun baselineMargin() = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12))
+
+    /** 常规高度优先；实际相交时先让出横向空间，仅在窄到无法容纳操作时上移。 */
+    internal fun avoidControls(controls: List<RectF>): Boolean {
+        val params = layoutParams as? LayoutParams ?: return false
+        val host = parent as? View ?: return false
+        if (height == 0 || host.width == 0) return false
+        host.getLocationOnScreen(parentPosition)
+        val left = parentPosition[0] + normalLeftMargin
+        val right = parentPosition[0] + host.width - normalRightMargin
+        val bottom = parentPosition[1] + host.height - baselineMargin()
+        baseBounds.set(left.toFloat(), (bottom - height).toFloat(), right.toFloat(), bottom.toFloat())
+        val gap = Glass.dp(context, 12)
+        val clearance = Glass.dp(context, 4)
+        var availableLeft = left
+        var availableRight = right
+        controls.forEach { obstacle ->
+            if (baseBounds.top < obstacle.bottom + clearance && baseBounds.bottom > obstacle.top - clearance &&
+                baseBounds.left < obstacle.right && baseBounds.right > obstacle.left) {
+                if (obstacle.centerX() >= baseBounds.centerX())
+                    availableRight = minOf(availableRight, kotlin.math.floor(obstacle.left).toInt() - gap)
+                else availableLeft = maxOf(availableLeft, kotlin.math.ceil(obstacle.right).toInt() + gap)
+            }
+        }
+        var lift = 0
+        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth +
+            (if (action.visibility == View.VISIBLE) action.measuredWidth else 0) +
+            kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + Glass.dp(context, 4))
+        if (availableRight - availableLeft < minimumWidth) {
+            availableLeft = left; availableRight = right
+            // 极窄窗口才逐个避让真实障碍，不固定为两排按钮预留空白。
+            repeat(controls.size) {
+                controls.forEach { obstacle ->
+                    if (baseBounds.top - lift < obstacle.bottom + clearance && baseBounds.bottom - lift > obstacle.top - clearance &&
+                        baseBounds.left < obstacle.right && baseBounds.right > obstacle.left)
+                        lift = maxOf(lift, kotlin.math.ceil(baseBounds.bottom - obstacle.top).toInt() + gap)
+                }
+            }
+        }
+        val targetLeft = normalLeftMargin + availableLeft - left
+        val targetRight = normalRightMargin + right - availableRight
+        val targetBottom = baselineMargin() + lift
+        obstructionLift = lift
+        if (params.leftMargin == targetLeft && params.rightMargin == targetRight && params.bottomMargin == targetBottom) return false
+        layoutParams = params.apply { leftMargin = targetLeft; rightMargin = targetRight; bottomMargin = targetBottom }
+        return true
     }
 
     private fun applyAlignment() {
         val params = layoutParams as? FrameLayout.LayoutParams ?: return
-        val margin = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12), dockClearance)
+        val margin = baselineMargin() + obstructionLift
         if (params.bottomMargin != margin) layoutParams = params.apply { bottomMargin = margin }
     }
 
