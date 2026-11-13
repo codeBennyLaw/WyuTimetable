@@ -1448,6 +1448,61 @@ class MoreNavigationTest {
         await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  —" }
     }
 
+    @Test fun readingCardsKeepTheirInformationAndSemanticColorsInBothThemes() {
+        seedReadCache()
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", """{"total":1,"gender":"MALE","rows":[
+                {"xnmc":"2024-2025学年","zcj":88,"dj":"良好","sg":172,"tz":65,"bmi":21.5,"fhl":4200,
+                 "ldty":235,"wsqq":15,"yytxs":10,"wsm":7.2,"p1000":222,"p1000Score":85}],
+                "columns":{"p1000":"1000米跑成绩","p1000Score":"1000米跑评分"}}""")
+        }
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS, MoreTab.CREDITS)) {
+            select(tab); val page = records(tab)
+            await { settled(page) && field(page, "loading") == false && list(page).childCount > 1 }
+            for (night in listOf(false, true)) {
+                main {
+                    val mode = if (night) "dark" else "light"
+                    AppCore.prefs.themeMode = mode
+                    MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+                    list(page).setSelectionFromTop(0, list(page).paddingTop)
+                }
+                await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+                main {
+                    val cards = descendants(list(page)).filter { it is AcademicCardView || it is FitnessCardView }
+                    assertTrue(cards.isNotEmpty())
+                    for (card in cards) {
+                        assertTrue("阅读卡片保留普通底色", card.background is android.graphics.drawable.GradientDrawable)
+                        for (text in descendants(card).filterIsInstance<TextView>().filter { it.isShown }) {
+                            val rect = android.graphics.Rect().also(text::getDrawingRect)
+                            (card as ViewGroup).offsetDescendantRectToMyCoords(text, rect)
+                            assertTrue("${tab.label}文字不能横向溢出：${text.text}", rect.left >= 0 && rect.right <= card.width)
+                            assertTrue("${tab.label}文字不能纵向溢出：${text.text}", rect.top >= 0 && rect.bottom <= card.height)
+                            assertEquals("信息不能省略", 0, (0 until text.lineCount).sumOf { text.layout.getEllipsisCount(it) })
+                        }
+                        val title = field(card, "title") as TextView
+                        val result = field(card, if (card is FitnessCardView) "total" else "hero") as TextView
+                        fun bounds(view: View) = android.graphics.Rect().also {
+                            view.getDrawingRect(it); (card as ViewGroup).offsetDescendantRectToMyCoords(view, it)
+                        }
+                        assertFalse("名称和结果不能相互覆盖", android.graphics.Rect.intersects(bounds(title), bounds(result)))
+                        val surface = androidx.core.graphics.ColorUtils.compositeColors(activity.getColor(R.color.surface), activity.getColor(R.color.app_bg))
+                        assertTrue("主要结果在深浅主题均清晰", androidx.core.graphics.ColorUtils.calculateContrast(result.currentTextColor, surface) >= 4.5)
+                        if (card is FitnessCardView) {
+                            assertEquals("体测评级与总分使用同一语义颜色", result.currentTextColor, (field(card, "grade") as TextView).currentTextColor)
+                            assertTrue(texts(card).contains("03'42″"))
+                            assertTrue(texts(card).contains("室内项目")); assertTrue(texts(card).contains("室外项目"))
+                        }
+                    }
+                }
+                val committed = java.util.concurrent.CountDownLatch(1)
+                main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+                assertTrue(committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.uiAutomation.waitForIdle(100, 3_000)
+                screenshot("cards-${tab.name.lowercase()}-${if (night) "dark" else "light"}-${activity.resources.configuration.screenWidthDp}dp")
+            }
+        }
+    }
+
     private fun screenshot(name: String) {
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()

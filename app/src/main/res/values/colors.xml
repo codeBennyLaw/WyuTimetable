@@ -2,6 +2,7 @@
 <resources>
     <color name="app_bg">#EAF0F5</color>
     <color name="surface">#F5FFFFFF</color>
+    <color name="academic_inset">#EDF3F7</color>
     <color name="dialog_surface">#C2F9FCFF</color>
     <color name="dialog_chrome">#95CEDCE7</color>
     <color name="on_surface">#142A3A</color>
