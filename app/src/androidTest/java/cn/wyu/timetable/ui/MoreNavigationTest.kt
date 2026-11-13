@@ -65,9 +65,10 @@ class MoreNavigationTest {
             AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf(fixtureOwner))
         }
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
-    @Test fun topDockFitsThreeAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
+    @Test fun topDockFitsFourAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
         main {
             val dock = descendants(more).filterIsInstance<MoreTabDock>().single()
             val bottom = field(activity, "pill") as BottomPillBar
@@ -115,7 +116,7 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun realTouchesSelectAllThreeTabsAndCancelledDraggingReturnsToTheSameEntry() {
+    @Test fun realTouchesSelectAllFourTabsAndCancelledDraggingReturnsToTheSameEntry() {
         lateinit var dock: MoreTabDock
         main { dock = descendants(more).filterIsInstance<MoreTabDock>().single() }
         for (tab in MoreTab.entries) {
@@ -133,7 +134,7 @@ class MoreNavigationTest {
                 kotlin.math.abs(surface.scaleX - 1f) < .002f
         }
         touchDock(dock, 0, MoreTab.entries.lastIndex)
-        await { selected() == MoreTab.FITNESS && activePage()?.let(::settled) == true }
+        await { selected() == MoreTab.CREDITS && activePage()?.let(::settled) == true }
     }
 
     private fun touchDock(dock: MoreTabDock, from: Int, to: Int, cancel: Boolean = false) {
@@ -606,9 +607,9 @@ class MoreNavigationTest {
         } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
     }
 
-    @Test fun settingsNoLongerContainsDataImportOrExportAndMoreHasOnlyThreeTabs() {
+    @Test fun settingsHasNoDataImportOrExportAndCreditsFollowFitness() {
         main {
-            assertEquals(listOf("日程", "考试", "体测"), MoreTab.entries.map { it.label })
+            assertEquals(listOf("日程", "考试", "体测", "学分"), MoreTab.entries.map { it.label })
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
         }
         await { (field(activity, "settingsPage") as View).let(::settled) }
@@ -973,7 +974,7 @@ class MoreNavigationTest {
         main {
             assertEquals("", field(page, "selectedSemester"))
             assertEquals(cn.wyu.timetable.data.GradeSort.NAME_DESC, field(page, "gradeSort"))
-            assertEquals(3, MoreTab.entries.size)
+            assertEquals(4, MoreTab.entries.size)
         }
     }
 
@@ -1112,6 +1113,136 @@ class MoreNavigationTest {
             "p50":"7.2","p1000":"4:10","jump":220,"reach":15,"pullups":10}],
             "columns":{"dj":"总评等级","sg":"身高","tz":"体重","fhlScore":"肺活量评分","fhlGrade":"肺活量等级",
             "p50":"50米跑成绩","p1000":"1000米跑成绩","jump":"立定跳远成绩","reach":"坐位体前屈成绩","pullups":"引体向上成绩"}}""")
+        cache.put(fixtureOwner, "CREDITS", """{"total":2,"rows":[
+            {"sbxfdm":"credit-fixture-a","xmmc":"","xmflmc":"科研实践","xmlxmc":"创新创业实践","xnxqmc":"2030-2031-1","sqxf":2.5,"rdxf":1.25,"shztmc":"审核通过","cjsj":"2030-09-06 12:30:00"},
+            {"sbxfdm":"credit-fixture-b","xmmc":"跨学年综合实践项目与协作成果展示","xmflmc":"社会实践","xmlxmc":"其他拓展训练","xnxqmc":"2030-2031-2","sqxf":1,"rdxf":null,"shztmc":"审核中","cjsj":"2031-03-08 10:00:00"}]}""")
+    }
+
+    @Test fun creditsShowAllTermsWithoutFiltersAndReflectCachedEdits() {
+        seedReadCache(); select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 2 }
+        main {
+            assertTrue("学分页没有学期或排序筛选入口", descendants(page).none { it is AcademicFilterChip })
+            assertTrue(texts(page).none { "学期" in it || "最近刷新" in it })
+            assertTrue(texts(page).contains("科研实践"))
+            assertTrue(texts(page).contains("1.25"))
+            assertTrue(texts(page).contains("审核通过"))
+            AppCore.prefs.selectedSemester = "203002"; page.resume()
+        }
+        await { field(page, "loading") == false }
+        main {
+            assertEquals("更改课表学期也不隐藏其他学期学分", 2, dataAdapter(page).count)
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[
+                {"sbxfdm":"credit-fixture-b","xmmc":"已更新的实践项目","sqxf":1,"rdxf":0.5,"shztmc":"审核通过"}]}""")
+            page.invalidateData()
+        }
+        await { dataAdapter(page).count == 1 && texts(page).contains("已更新的实践项目") }
+        main { assertTrue(texts(page).contains("0.5")); assertFalse(texts(page).contains("科研实践")) }
+    }
+
+    @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
+        seedReadCache()
+        main {
+            val cache = AcademicReadRepository(AppCore.db)
+            val rows = JSONObject(cache.get(fixtureOwner, "CREDITS")!!.body).getJSONArray("rows")
+            for (i in 0..9) rows.put(JSONObject().put("sbxfdm", "credit-extra-$i").put("xmmc", "完整显示的学分项目 $i")
+                .put("sqxf", 1).put("rdxf", 0).put("shztmc", "未通过").put("bz", "本项目未获认定，以教务审核结果为准"))
+            cache.put(fixtureOwner, "CREDITS", JSONObject().put("total", rows.length()).put("rows", rows).toString())
+        }
+        select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
+        await { settled(page) && dataAdapter(page).count == 12 && field(page, "loading") == false }
+        for (night in listOf(false, true)) {
+            main {
+                val mode = if (night) "dark" else "light"
+                AppCore.prefs.themeMode = mode
+                MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+            }
+            await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+            main { list(page).setSelectionFromTop(list(page).headerViewsCount, list(page).paddingTop) }
+            await { !list(page).isLayoutRequested && list(page).firstVisiblePosition <= list(page).headerViewsCount }
+            instrumentation.waitForIdleSync()
+            screenshot("credits-${if (night) "dark" else "light"}")
+            main { list(page).setSelectionFromTop(list(page).headerViewsCount + 1, list(page).paddingTop) }
+            await { texts(page).contains("待认定") }
+            main {
+                assertTrue(texts(page).contains("审核中"))
+                assertEquals("没有上方固定遮罩缩短阅读区域", 0, page.top)
+                assertTrue(list(page).paddingTop >= dp(72))
+                list(page).smoothScrollBy(dp(340), 0)
+            }
+            instrumentation.waitForIdleSync()
+            screenshot("credits-under-dock-${if (night) "dark" else "light"}")
+            main { assertTrue(list(page).firstVisiblePosition > list(page).headerViewsCount) }
+        }
+    }
+
+    @Test fun creditsEmptyStateAndLogoutClearPreviouslyDisplayedRecords() {
+        seedReadCache(); select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
+        await { settled(page) && dataAdapter(page).count == 2 }
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
+            page.invalidateData()
+        }
+        await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分记录") }
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"sbxfdm":"last-credit","xmmc":"退出前记录","rdxf":1}]}""")
+            page.invalidateData()
+        }
+        await { dataAdapter(page).count == 1 }
+        main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
+        await { dataAdapter(page).count == 0 && texts(page).any { "请先在设置中登录" in it } }
+    }
+
+    @Test fun largeFontCreditsKeepTitlesValuesAndFourDockEntriesInsideTheWindow() {
+        seedReadCache()
+        main { AppCore.prefs.appFontPercent = 150 }
+        val original = activity
+        main { original.recreate() }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+            .firstOrNull { it !== original }?.let { activity = it; true } == true }
+        main { more = field(activity, "morePage") as MorePage; (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
+        select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
+        await { settled(page) && dataAdapter(page).count == 2 && list(page).childCount > 1 }
+        for (position in 0..1) {
+            main { list(page).setSelectionFromTop(list(page).headerViewsCount + position, list(page).paddingTop) }
+            instrumentation.waitForIdleSync()
+            screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp-$position")
+            main {
+                descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
+                    val title = field(card, "title") as TextView
+                    assertEquals("标题不省略", 0, (0 until title.lineCount).sumOf { title.layout.getEllipsisCount(it) })
+                    assertTrue("卡片不超出可用页面", card.width <= page.width)
+                    for (child in descendants(card).filterIsInstance<TextView>()) {
+                        // TextView 的单行居中文字可能带内部 scrollX；使用其绘制坐标再转换。
+                        val rect = android.graphics.Rect().also(child::getDrawingRect)
+                        card.offsetDescendantRectToMyCoords(child, rect)
+                        assertTrue("文字不能溢出卡片：${child.text} $rect / ${card.width}x${card.height}", rect.left >= 0 && rect.right <= card.width && rect.bottom <= card.height)
+                    }
+                }
+                val dock = descendants(more).filterIsInstance<MoreTabDock>().single()
+                assertEquals(4, descendants(dock).filterIsInstance<TextView>().size)
+                assertTrue(dock.left >= 0 && dock.right <= more.width)
+            }
+        }
+        screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp")
+    }
+
+    @Test fun failedCreditRefreshKeepsTheLastSnapshotAndUsesGlobalFeedback() {
+        seedReadCache(); select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
+        await { settled(page) && dataAdapter(page).count == 2 && field(page, "loading") == false }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            main { (field(page, "refresh") as ViewGroup).getChildAt(0).performClick() }
+            await { field(page, "loading") == false && texts(activity.window.decorView).any { "显示上次结果" in it } }
+            main {
+                assertEquals(2, dataAdapter(page).count)
+                val feedback = descendants(activity.window.decorView).filterIsInstance<RefreshFeedback>().single { it.visibility == View.VISIBLE }
+                assertFalse("提示托管于主窗口，切换子页仍可见", generateSequence(feedback as View) { it.parent as? View }.any { it === page })
+            }
+        } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
     private fun chooseGradeSemester(page: View, code: String?) {

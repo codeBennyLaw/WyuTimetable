@@ -26,6 +26,7 @@ import cn.wyu.timetable.data.GradeSort
 import cn.wyu.timetable.data.FitnessPresentation
 import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.net.GradeRecord
+import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.data.ExamRecordProjection
@@ -50,7 +51,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private data class Row(override val title: String, val value: String, val details: String, override val semester: String = "",
         val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
         val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-        val tags: List<String> = emptyList()) : ExamResultOrdering.Item
+        val tags: List<String> = emptyList(), val credit: CreditRecord? = null) : ExamResultOrdering.Item
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -95,7 +96,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
-        clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20), dp(184))
+        clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20), dp(184))
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
     }
@@ -121,7 +122,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleRows[position].date != null
         override fun getViewTypeCount() = 3
-        override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null || visibleRows[position].grade != null -> 2; else -> 0 }
+        override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null || visibleRows[position].grade != null || visibleRows[position].credit != null -> 2; else -> 0 }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val row = visibleRows[position]
             val binding = Binding(row, fraction, fromNight, toNight)
@@ -152,7 +153,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val semesterSlot = filterSlot(filter)
         val heading = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                if (tab != MoreTab.FITNESS) {
+                if (tab == MoreTab.EXAMS) {
                     val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
                     val target = semesterSlotWidth(available)
                     if (semesterSlot.layoutParams.width != target)
@@ -168,9 +169,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 summary.includeFontPadding = false
                 addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (tab != MoreTab.FITNESS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
+            if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
-        if (tab != MoreTab.FITNESS) column.addView(heading)
+        if (tab == MoreTab.EXAMS) column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
@@ -216,13 +217,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
+        list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20),
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
 
     fun applyTopInset(inset: Int) {
         systemTopInset = inset
-        list.setPadding(list.paddingLeft, inset + dp(if (tab == MoreTab.FITNESS) 72 else 64), list.paddingRight, list.paddingBottom)
+        list.setPadding(list.paddingLeft, inset + dp(if (tab == MoreTab.EXAMS) 64 else 72), list.paddingRight, list.paddingBottom)
     }
 
     fun saveState(state: Bundle) {
@@ -296,7 +297,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false) {
         if (!sortingOnly) bindings.clear()
         val semester = effectiveSemester()
-        val filtered = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
+        val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
         val now = currentTime()
         val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
         visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
@@ -339,7 +340,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (loading) return
         status.text = when {
             !loaded -> ""
-            visibleRows.isEmpty() -> readError ?: "当前范围暂无${tab.label}记录"
+            visibleRows.isEmpty() -> readError ?: if (tab == MoreTab.EXAMS) "当前范围暂无考试记录" else "暂无${tab.label}记录"
             else -> ""
         }
         status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
@@ -465,7 +466,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val result = runCatching {
                 if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
                 val client = AcademicReadClient(AppCore.engine)
-                val body = client.fitness()
+                val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
                 val decoded = decode(body)
                 cache.put(accountOwner, kind, body)
                 decoded
@@ -488,6 +489,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             .mapValues { (_, courses) -> courses.map { it.name }.toSet() })
 
     private fun decode(body: String): List<Row> {
+        if (tab == MoreTab.CREDITS) return AcademicContent.credits(body).map { record -> Row(record.title, "", "", credit = record) }
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
         return AcademicContent.fitness(body, names).map { record -> Row(record.title, "", "", fitness = FitnessPresentation.of(record)) }
@@ -499,7 +501,29 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         else -> R.color.on_surface_muted
     }
 
-    private fun richCard(row: Row): AcademicCardContent = if (row.grade != null) gradeCard(row) else examCard(row)
+    private fun richCard(row: Row): AcademicCardContent = when {
+        row.credit != null -> creditCard(row.credit)
+        row.grade != null -> gradeCard(row)
+        else -> examCard(row)
+    }
+
+    private fun creditCard(credit: CreditRecord): AcademicCardContent {
+        val color = when {
+            listOf("不通过", "未通过", "退回", "驳回", "拒绝").any(credit.status::contains) -> R.color.countdown_next
+            listOf("通过", "已认定").any(credit.status::contains) -> R.color.countdown_live
+            else -> R.color.accent
+        }
+        val fields = buildList {
+            if (credit.requested.isNotBlank()) add("申报学分" to credit.requested)
+            if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)
+            if (credit.category.isNotBlank() && credit.category != credit.title) add("项目分类" to credit.category)
+            if (credit.award.isNotBlank()) add("奖励" to credit.award)
+        }
+        val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
+            credit.reviewedDate.takeIf(String::isNotBlank)?.let { "审核日期 $it" }, credit.notes.takeIf(String::isNotBlank)).joinToString("\n")
+        return AcademicCardContent(credit.title, credit.status.ifBlank { "审核状态未提供" },
+            credit.recognized.ifBlank { "待认定" }, "认定学分", color, fields, notes)
+    }
 
     private fun gradeCard(row: Row): AcademicCardContent {
         val grade = requireNotNull(row.grade)

@@ -6,7 +6,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 
-internal enum class MoreTab(val label: String) { AGENDA("日程"), EXAMS("考试"), FITNESS("体测") }
+internal enum class MoreTab(val label: String) { AGENDA("日程"), EXAMS("考试"), FITNESS("体测"), CREDITS("学分") }
 
 /** 直接复用主导航控件；只缩小尺寸，触摸范围仍为 48dp。 */
 internal class MoreTabDock(context: Context) : FrameLayout(context) {
