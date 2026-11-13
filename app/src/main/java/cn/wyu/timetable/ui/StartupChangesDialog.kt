@@ -13,8 +13,8 @@ import cn.wyu.timetable.sync.StartupChanges
 internal object StartupChangesDialog {
     fun show(activity: Activity, changes: StartupChanges, onUpdate: () -> Boolean, onIgnore: () -> Unit): Dialog {
         require(changes.hasChanges)
-        val combined = listOf(changes.schedule != null, changes.examSnapshots.isNotEmpty(), changes.academic.any { it.kind == "GRADES" },
-            changes.academic.any { it.kind == "FITNESS" }).count { it } > 1
+        val combined = listOf(changes.schedule != null, changes.examSnapshots.isNotEmpty()).count { it } +
+            changes.academic.map { it.kind }.distinct().size > 1
         val title = when {
             combined -> "教务信息有变化"
             changes.schedule != null -> "课表安排有变化"

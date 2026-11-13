@@ -31,6 +31,31 @@ internal object AcademicContent {
         if (!has(key) || isNull(key)) null else optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
     }.orEmpty()
 
+    fun credits(body: String): List<CreditRecord> {
+        val batch = batch(body)
+        require(batch.rows.length() == batch.total) { "学分记录未完整返回" }
+        fun amount(value: String): String {
+            if (value in setOf("", "-", "--", "—")) return ""
+            val number = value.toBigDecimalOrNull()
+            require(number != null && number.signum() >= 0) { "学分数值格式已变化，已保留上次结果" }
+            return number.stripTrailingZeros().toPlainString()
+        }
+        return (0 until batch.total).map { index ->
+            val row = batch.rows.getJSONObject(index)
+            val name = row.value("xmmc")
+            val category = row.value("xmflmc")
+            val type = row.value("xmlxmc")
+            require(name.isNotBlank() || category.isNotBlank() || type.isNotBlank()) { "学分记录缺少项目名称或分类" }
+            val title = name.ifBlank { category.ifBlank { type } }
+            val created = row.value("cjsj").take(10)
+            val award = listOf(row.value("jljbmc"), row.value("jldjmc")).filter(String::isNotBlank).distinct().joinToString(" · ")
+            CreditRecord(row.value("sbxfdm").ifBlank { "$title|$type|$category|$award|$created" },
+                title, type, category, award, amount(row.value("sqxf")), amount(row.value("rdxf")), row.value("shztmc"),
+                created, row.value("lastshsj").take(10),
+                listOf(row.value("lastshyj"), row.value("bz")).filter(String::isNotBlank).distinct().joinToString("\n"))
+        }
+    }
+
     fun grades(body: String): List<GradeRecord> {
         val batch = batch(body)
         require(batch.rows.length() == batch.total) { "成绩未完整返回" }

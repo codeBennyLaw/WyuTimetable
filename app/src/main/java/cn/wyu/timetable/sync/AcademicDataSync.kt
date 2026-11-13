@@ -11,13 +11,18 @@ import java.time.ZoneId
 
 internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
     val previous: AcademicReadRepository.Snapshot?, val body: String, val lines: List<String>, val fingerprint: String) {
-    val label get() = if (kind == "GRADES") "考试成绩" else "体测"
+    val label get() = when (kind) { "GRADES" -> "考试成绩"; "CREDITS" -> "学分"; else -> "体测" }
 }
 
 /** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
 internal object AcademicDataSync {
-    private val kinds = listOf("GRADES", "FITNESS")
-    private fun body(kind: String): String = AcademicReadClient(AppCore.engine).let { if (kind == "GRADES") it.grades() else it.fitness() }
+    private val kinds = listOf("GRADES", "FITNESS", "CREDITS")
+    private fun body(kind: String): String = AcademicReadClient(AppCore.engine).let { client -> when (kind) {
+        "GRADES" -> client.grades()
+        "FITNESS" -> client.fitness()
+        "CREDITS" -> client.credits()
+        else -> error("未知教务信息类型")
+    } }
     private fun owner(): String? = AppCore.account.get()?.username
     private fun requireOwner(expected: String) { check(owner() == expected) { "账号已变化，请重新刷新" } }
 
@@ -72,7 +77,7 @@ internal object AcademicDataSync {
                 requireOwner(expectedOwner)
                 val latest = body(kind)
                 cache.put(expectedOwner, kind, latest)
-            }.onFailure { failed += if (kind == "GRADES") "成绩" else "体测" }
+            }.onFailure { failed += when (kind) { "GRADES" -> "成绩"; "CREDITS" -> "学分"; else -> "体测" } }
         }
         requireOwner(expectedOwner)
         val gradeCodes = cache.get(expectedOwner, "GRADES")?.let { runCatching { AcademicContent.grades(it.body).map { grade -> grade.semester } }.getOrDefault(emptyList()) }.orEmpty()

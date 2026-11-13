@@ -30,6 +30,14 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
         return JSONObject(body).put("columns", JSONObject(columns)).put("gender", gender.name).toString()
     }
 
+    fun credits(): String {
+        val page = "$base/new/student/xscxxf/main.page"
+        ready(page)
+        return pages { n -> engine.request("POST", "$base/new/student/xscxxf/datas",
+            mapOf("page" to "$n", "rows" to "100", "sort" to "sbxfdm", "order" to "asc"), referer = page).checked()
+        }.also { AcademicContent.credits(it) }
+    }
+
     private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
     private fun cn.wyu.timetable.net.HttpResponse.checked(): String {
         if (status in 300..399 || body.contains("login-form") || body.contains("pwdEncryptSalt"))

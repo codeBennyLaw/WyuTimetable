@@ -25,6 +25,13 @@ internal object AcademicReadChanges {
                     Entry(record.title, "${record.title} · $detail", detail)
                 }
             }
+            "CREDITS" -> AcademicContent.credits(body).map { credit ->
+                val detail = listOf(credit.title, credit.type, credit.category, credit.award,
+                    credit.requested.takeIf(String::isNotBlank)?.let { "申报 $it 学分" },
+                    credit.recognized.takeIf(String::isNotBlank)?.let { "认定 $it 学分" }, credit.status,
+                    credit.createdDate, credit.reviewedDate, credit.notes).filterNotNull().filter(String::isNotBlank).distinct().joinToString(" · ")
+                Entry(credit.id, detail, detail)
+            }
             else -> error("未知教务信息类型")
         }
         return entries.groupBy { it.key }.flatMap { (_, group) -> group.sortedBy { it.signature }.mapIndexed { index, entry ->
