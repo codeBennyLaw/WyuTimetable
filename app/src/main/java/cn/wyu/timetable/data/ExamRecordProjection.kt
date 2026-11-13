@@ -31,6 +31,10 @@ internal object ExamRecordProjection {
         data class Match(val exam: Int, val grade: Int, val strength: Int)
         val matches = exams.flatMapIndexed { index, exam ->
             if (exam.id.startsWith("manual:")) return@flatMapIndexed emptyList()
+            // 成绩接口提供的是总评 zcj，不能把总评挂在期中考试上。
+            // 同一课程有期中、期末时，只让期末参与总评匹配，消除重复卡片而不重复显示分数。
+            if (ExamAssessment.of(exam) in setOf(ExamAssessment.MIDTERM, ExamAssessment.CONFLICTING))
+                return@flatMapIndexed emptyList()
             val semester = exam.semester.trim()
             val task = task(exam).trim()
             val code = field(exam, "kcdm").trim()
@@ -48,7 +52,10 @@ internal object ExamRecordProjection {
             }
         }
         // 只接受双方都唯一的最强匹配，不能因遍历顺序或先匹配一条就把剩余歧义强行消除。
-        fun strongest(group: List<Match>) = group.filter { it.strength == group.maxOf(Match::strength) }
+        fun strongest(group: List<Match>): List<Match> {
+            val strength = group.maxOf(Match::strength)
+            return group.filter { it.strength == strength }
+        }
         val examChoices = matches.groupBy(Match::exam).mapValues { strongest(it.value) }
         val gradeChoices = matches.groupBy(Match::grade).mapValues { strongest(it.value) }
         val paired = examChoices.mapNotNull { (index, choices) ->

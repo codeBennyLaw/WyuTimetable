@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.ExamRecordProjection
+import cn.wyu.timetable.data.ExamAssessment
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.GradeRecord
 import org.junit.Assert.*
@@ -109,5 +110,58 @@ class ExamRecordProjectionTest {
         val conflict = exam().copy(raw = """{"kcrwdm":"t","kcdm":"other"}""")
         assertEquals(2, ExamRecordProjection.merge(listOf(conflict), listOf(grade().copy(courseCode = "c")), emptyMap()).size)
         assertEquals(2, ExamRecordProjection.merge(listOf(exam()), listOf(grade(semester = "202502")), emptyMap()).size)
+    }
+
+    @Test fun calculusMidtermAndFinalAttachTheOverallGradeOnlyToTheFinal() {
+        for (part in 1..2) {
+            val name = "高等数学A($part)"
+            val midterm = exam("mid-$part", task = "calculus-$part").copy(name = name, kind = "期中考试")
+            val final = exam("final-$part", task = "calculus-$part").copy(name = name, kind = "期末考试")
+            val score = grade(task = "calculus-$part").copy(name = name, score = "86")
+            for (order in listOf(listOf(midterm, final), listOf(final, midterm))) {
+                val result = ExamRecordProjection.merge(order, listOf(score), emptyMap())
+                assertEquals("两场考试保留，但不再产生第三张成绩卡片", 2, result.size)
+                assertNull(result.single { it.exam?.id == midterm.id }.grade)
+                assertEquals(score, result.single { it.exam?.id == final.id }.grade)
+                assertTrue(result.none { it.exam == null })
+            }
+        }
+    }
+
+    @Test fun explicitPortalPhaseOverridesNeitherAnUnknownCodeNorAnotherExplicitPhase() {
+        val midterm = exam("mid").copy(kind = "正常考试", raw = """{"kcrwdm":"t","ksaplxmc":"期中考试"}""")
+        val final = exam("final").copy(kind = "正常考试", raw = """{"kcrwdm":"t","ksaplxmc":"期末考试"}""")
+        assertEquals(ExamAssessment.MIDTERM, ExamAssessment.of(midterm))
+        assertEquals(ExamAssessment.FINAL, ExamAssessment.of(final))
+        val result = ExamRecordProjection.merge(listOf(midterm, final), listOf(grade()), emptyMap())
+        assertEquals("final", result.single { it.grade != null }.exam?.id)
+        assertEquals(ExamAssessment.UNKNOWN, ExamAssessment.of(exam().copy(kind = "1", raw = """{"ksaplx":2}""")))
+        val conflict = final.copy(kind = "期中考试")
+        assertEquals(ExamAssessment.CONFLICTING, ExamAssessment.of(conflict))
+        assertTrue(ExamRecordProjection.merge(listOf(conflict), listOf(grade()), emptyMap()).none { it.exam != null && it.grade != null })
+    }
+
+    @Test fun aMidtermAloneDoesNotMislabelAnOverallGradeAsItsMidtermScore() {
+        val midterm = exam().copy(kind = "期中考试")
+        val result = ExamRecordProjection.merge(listOf(midterm), listOf(grade()), emptyMap())
+        assertEquals(2, result.size); assertTrue(result.none { it.exam != null && it.grade != null })
+    }
+
+    @Test fun twoFinalExamsOrTwoOverallGradesRemainAmbiguousAfterExcludingMidterms() {
+        val midterm = exam("mid").copy(kind = "期中考试")
+        val first = exam("final-1"); val second = exam("final-2")
+        assertEquals(4, ExamRecordProjection.merge(listOf(midterm, first, second), listOf(grade()), emptyMap()).size)
+        assertEquals(4, ExamRecordProjection.merge(listOf(midterm, first), listOf(grade("g1"), grade("g2")), emptyMap()).size)
+    }
+
+    @Test fun calculusPartsKeepTheirOwnFinalAndGradeInASharedSemester() {
+        val arrangements = (1..2).flatMap { part -> listOf(
+            exam("mid-$part", task = "").copy(name = "高等数学A($part)", kind = "期中考试"),
+            exam("final-$part", task = "").copy(name = "高等数学A($part)", kind = "期末考试")) }
+        val scores = (1..2).map { part -> grade("g$part", task = "").copy(name = "高等数学A（$part）", score = "${80 + part}") }
+        val result = ExamRecordProjection.merge(arrangements, scores, emptyMap())
+        assertEquals(4, result.size)
+        assertEquals(listOf("g1", "g2"), result.filter { it.grade != null }.map { it.grade?.id })
+        assertTrue(result.filter { it.grade != null }.all { it.exam?.id?.startsWith("final-") == true })
     }
 }
