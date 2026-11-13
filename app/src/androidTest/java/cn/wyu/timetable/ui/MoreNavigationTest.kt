@@ -67,7 +67,7 @@ class MoreNavigationTest {
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
     }
 
-    @Test fun topDockFitsFourAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
+    @Test fun topDockFitsThreeAccessibleTargetsAndIsVisuallySmallerThanTheBottomDock() {
         main {
             val dock = descendants(more).filterIsInstance<MoreTabDock>().single()
             val bottom = field(activity, "pill") as BottomPillBar
@@ -115,7 +115,7 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun realTouchesSelectAllFourTabsAndCancelledDraggingReturnsToTheSameEntry() {
+    @Test fun realTouchesSelectAllThreeTabsAndCancelledDraggingReturnsToTheSameEntry() {
         lateinit var dock: MoreTabDock
         main { dock = descendants(more).filterIsInstance<MoreTabDock>().single() }
         for (tab in MoreTab.entries) {
@@ -172,31 +172,31 @@ class MoreNavigationTest {
 
     @Test fun gradesKeepZeroAndTextScoresFilterLocallyAndRecycleLongLists() {
         seedReadCache()
-        select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
-        main { assertTrue(list(page).childCount < 20); list(page).setSelection(list(page).adapter.count - 1) }
+        await { dataAdapter(page).count == 122 }
+        main { assertTrue(list(page).childCount < 20); list(page).setSelection(dataAdapter(page).count - 1) }
         await { texts(page).contains("0") }
         main { list(page).setSelection(0) }
         await { list(page).firstVisiblePosition == 0 }
         screenshot("more400-grades")
         chooseGradeSemester(page, "202502")
-        await { list(page).adapter.count == 61 }
+        await { dataAdapter(page).count == 61 }
         select(MoreTab.AGENDA); await { settled(more.agenda) }
-        select(MoreTab.GRADES); await { activePage()?.let(::settled) == true }
-        main { assertEquals(61, list(page).adapter.count) }
+        select(MoreTab.EXAMS); await { activePage()?.let(::settled) == true }
+        main { assertEquals(61, dataAdapter(page).count) }
         chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
+        await { dataAdapter(page).count == 122 }
     }
 
     @Test fun recreationRestoresTheChildTabAndItsSemesterFilter() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 }
         chooseGradeSemester(page, "202502")
-        await { list(page).adapter.count == 61 }
+        await { dataAdapter(page).count == 61 }
         val original = activity
         main { original.recreate() }
         await {
@@ -204,14 +204,14 @@ class MoreNavigationTest {
                 .firstOrNull { it !== original }?.let { activity = it; true } == true
         }
         main { more = field(activity, "morePage") as MorePage }
-        await { selected() == MoreTab.GRADES && descendants(more).filterIsInstance<AcademicRecordPage>()
-            .firstOrNull { it.tab == MoreTab.GRADES }?.let { list(it).adapter.count == 61 } == true }
+        await { selected() == MoreTab.EXAMS && descendants(more).filterIsInstance<AcademicRecordPage>()
+            .firstOrNull { it.tab == MoreTab.EXAMS }?.let { dataAdapter(it).count == 61 } == true }
     }
 
     @Test fun fitnessUsesItsOwnCachedFieldsAndHasNoSemesterSelector() {
         seedReadCache(); select(MoreTab.FITNESS)
         val page = records(MoreTab.FITNESS)
-        await { list(page).adapter.count == 1 && settled(page) }
+        await { dataAdapter(page).count == 1 && settled(page) }
         main {
             assertTrue(texts(page).contains("肺活量")); assertTrue(texts(page).contains("4200"))
             assertTrue(texts(page).contains("室内项目")); assertTrue(texts(page).contains("室外项目"))
@@ -240,11 +240,11 @@ class MoreNavigationTest {
         seedReadCache()
         val preview = LocalDate.of(2030, 4, 18)
         main { more.openAgenda(preview) }
-        select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         chooseGradeSemester(page, "202502")
-        await { list(page).adapter.count == 61 }
+        await { dataAdapter(page).count == 61 }
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         await { (field(activity, "settingsPage") as? View)?.let(::settled) == true }
         val original = activity
@@ -256,24 +256,24 @@ class MoreNavigationTest {
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
             more = field(activity, "morePage") as MorePage
         }
-        await { selected() == MoreTab.GRADES && recordsOrNull(MoreTab.GRADES)?.let { list(it).adapter.count == 61 } == true }
+        await { selected() == MoreTab.EXAMS && recordsOrNull(MoreTab.EXAMS)?.let { dataAdapter(it).count == 61 } == true }
         select(MoreTab.AGENDA)
         await { settled(more.agenda) }
         main { assertEquals(preview, more.agenda.selectedDate()) }
     }
 
     @Test fun accountRemovalClearsPreviouslyDisplayedGrades() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 }
         main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
-        await { list(page).adapter.count == 0 && texts(page).any { it.contains("请先在设置中登录") } }
+        await { dataAdapter(page).count == 0 && texts(page).any { it.contains("请先在设置中登录") } }
     }
 
     @Test fun defaultGradeSemesterTracksTheTimetableAndManualAllScopeIsRetained() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         main {
             assertNull(field(page, "selectedSemester"))
             assertTrue(gradeRows(page).all { it.semester == "202601" })
@@ -281,24 +281,24 @@ class MoreNavigationTest {
         }
         await { gradeRows(page).all { it.semester == "202502" } }
         chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
+        await { dataAdapter(page).count == 122 }
         main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
-        await { list(page).adapter.count == 122 }
+        await { dataAdapter(page).count == 122 }
         main { assertEquals("", field(page, "selectedSemester")) }
         chooseGradeSemester(page, null)
-        await { list(page).adapter.count == 61 && gradeRows(page).all { it.semester == "202601" } }
+        await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202601" } }
         main { assertNull(field(page, "selectedSemester")) }
     }
 
     @Test fun gradeMenuAppliesAllFourSortOrdersWithoutTurningUnknownsIntoZero() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
+        await { dataAdapter(page).count == 122 }
         chooseSort(page, "成绩从低到高")
         await { gradeRows(page).first().name == "数据结构" }
-        main { assertTrue(texts(page).contains("总评成绩")); assertTrue(texts(page).contains("学分")); assertTrue(texts(page).contains("绩点")) }
+        main { assertTrue(texts(page).contains("总评成绩")); assertTrue(texts(page).any { it.startsWith("学分") }); assertTrue(texts(page).any { it.startsWith("绩点") }) }
         chooseSort(page, "名称正序")
         lateinit var names: List<String>
         main { names = gradeRows(page).map { it.name } }
@@ -310,14 +310,14 @@ class MoreNavigationTest {
         screenshot("more400-grades-rich")
     }
 
-    @Test fun allThreeReadTabsUseTheTodayStyleIconButtonOnTheBottomDockBaseline() {
+    @Test fun bothReadTabsUseTheTodayStyleIconButtonOnTheBottomDockBaseline() {
         main { assumeTrue(AppCore.account.get() == null) }
         val bottom = field(activity, "pill") as View
         for (tab in MoreTab.entries.drop(1)) {
             select(tab)
             await { selected() == tab && activePage()?.let(::settled) == true }
             main {
-                val refresh = descendants(activePage()!!).filterIsInstance<DockRefreshButton>().single()
+                val refresh = field(activePage()!!, "refresh") as DockRefreshButton
                 assertEquals(dp(60), refresh.width); assertEquals(dp(60), refresh.height)
                 val pos = IntArray(2); refresh.getLocationOnScreen(pos)
                 val dockPos = IntArray(2); bottom.getLocationOnScreen(dockPos)
@@ -367,13 +367,13 @@ class MoreNavigationTest {
     }
 
     @Test fun semesterChipLeavesItsSurroundingBlankSpaceNonClickableAndShowsOnlySemesterNames() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) && activity.hasWindowFocus() }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) && activity.hasWindowFocus() }
         lateinit var chip: View
         var blankX = 0f; var blankY = 0f
         main {
-            chip = descendants(page).single { it.contentDescription?.startsWith("成绩学期筛选") == true }
+            chip = descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }
             val holder = chip.parent as ViewGroup
             assertTrue("学期入口不再扩展到右侧空白", holder.width - chip.width >= dp(8))
             assertEquals("筛选胶囊保持紧凑高度", dp(36), chip.height)
@@ -433,103 +433,84 @@ class MoreNavigationTest {
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
     }
 
-    @Test fun scrollingExamGradeAndFitnessListsCannotPaintOverTheirHeaders() {
+    @Test fun readingContentStartsBelowDockAndScrollsUnderItsGlassWithoutAMask() {
         seedReadCache()
         val manualIds = mutableListOf<Long>()
         main {
             val fitness = JSONArray()
             for (i in 0 until 20) fitness.put(JSONObject().put("xnmc", "体测样例 $i").put("zcj", 88).put("fhl", 4200).put("bmi", 20.3))
-            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS",
-                JSONObject().put("total", fitness.length()).put("rows", fitness).put("columns", JSONObject()).toString())
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", JSONObject().put("total", fitness.length()).put("rows", fitness).put("columns", JSONObject()).toString())
             for (i in 0 until 12) manualIds += AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(
                 title = "边界检查考试 $i", date = LocalDate.of(2026, 11, 13).plusDays(i.toLong()).toString(),
                 startTime = "09:00", endTime = "11:00", tags = listOf("考试")))
         }
         try {
-            for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES, MoreTab.FITNESS)) {
-                select(tab)
-                val page = records(tab)
-                await { settled(page) && list(page).adapter.count >= 10 && field(page, "loading") == false }
-                main { list(page).setSelection(0) }
-                await { list(page).firstVisiblePosition == 0 && list(page).alpha == 1f }
-                instrumentation.waitForIdleSync()
-                val header = android.graphics.Rect()
+            for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
+                select(tab); val page = records(tab)
+                await { settled(page) && dataAdapter(page).count >= 10 && field(page, "loading") == false }
                 main {
-                    val top = IntArray(2); page.getLocationOnScreen(top)
-                    val listTop = IntArray(2); (field(page, "listViewport") as View).getLocationOnScreen(listTop)
-                    header.set(top[0] + dp(4), top[1], top[0] + page.width - dp(4), listTop[1] - 1)
+                    assertEquals("阅读页从顶部开始而非固定遮罩下方", 0, page.top)
+                    assertEquals(0, list(page).top)
+                    assertTrue("初始空位仍保留", list(page).paddingTop >= dp(64))
+                    list(page).setSelectionFromTop(0, list(page).paddingTop)
                 }
-                val baseline = instrumentation.uiAutomation.takeScreenshot()!!
-                fun assertHeaderUnchanged(phase: String) {
-                    val current = instrumentation.uiAutomation.takeScreenshot()!!
-                    try {
-                        java.io.File(activity.getExternalFilesDir(null), "more400-$tab-$phase.png").outputStream().use {
-                            current.compress(Bitmap.CompressFormat.PNG, 100, it)
-                        }
-                        var changed = 0
-                        for (y in header.top until header.bottom step 3) for (x in header.left until header.right step 3) {
-                            val a = baseline.getPixel(x, y); val b = current.getPixel(x, y)
-                            val delta = kotlin.math.abs(android.graphics.Color.red(a) - android.graphics.Color.red(b)) +
-                                kotlin.math.abs(android.graphics.Color.green(a) - android.graphics.Color.green(b)) +
-                                kotlin.math.abs(android.graphics.Color.blue(a) - android.graphics.Color.blue(b))
-                            if (delta > 8) changed++
-                        }
-                        assertTrue("$tab $phase 时列表不能盖住标题、统计或筛选文字，变化像素=$changed", changed <= 4)
-                    } finally { current.recycle() }
+                instrumentation.waitForIdleSync(); screenshot("merged-${tab.name.lowercase()}-initial")
+                main { list(page).smoothScrollBy(dp(350), 450) }
+                SystemClock.sleep(160); screenshot("merged-${tab.name.lowercase()}-under-dock")
+                await { list(page).firstVisiblePosition > 0 }
+                main {
+                    val dock = descendants(more).filterIsInstance<MoreTabDock>().single()
+                    val at = IntArray(2); dock.getLocationOnScreen(at)
+                    val rowAt = IntArray(2); list(page).getChildAt(0).getLocationOnScreen(rowAt)
+                    assertTrue("内容能到达 dock 下方", rowAt[1] <= at[1] + dock.height)
+                    if (tab == MoreTab.EXAMS) {
+                        val header = ((field(page, "summary") as View).parent.parent.parent as View)
+                        assertEquals("头部已滚离绘制子项，不与卡片重叠", -1, list(page).indexOfChild(header))
+                    }
                 }
-                try {
-                    main { list(page).smoothScrollBy(dp(650), 400) }
-                    SystemClock.sleep(120)
-                    assertHeaderUnchanged("scrolling")
-                    await { list(page).firstVisiblePosition > 0 }
-                    SystemClock.sleep(450)
-                    assertHeaderUnchanged("scrolled")
-                    select(MoreTab.AGENDA); await { settled(more.agenda) }
-                    select(tab); await { settled(page) }
-                    assertHeaderUnchanged("returned")
-                } finally { baseline.recycle() }
+                screenshot("merged-${tab.name.lowercase()}-scrolled")
             }
         } finally { main { manualIds.forEach(AppCore.agendaTasks::delete) } }
     }
 
     @Test fun changingToASemesterWithoutGradesShowsAnEmptyState() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && field(page, "loading") == false }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && field(page, "loading") == false }
         main { AppCore.prefs.selectedSemester = "202701"; page.resume() }
-        await { list(page).adapter.count == 0 && field(page, "loading") == false }
-        main { assertTrue((field(page, "status") as TextView).text.contains("暂无成绩")) }
+        await { dataAdapter(page).count == 0 && field(page, "loading") == false }
+        main { assertTrue((field(page, "status") as TextView).text.contains("暂无考试")) }
     }
 
     @Test fun failedGradeRefreshStaysVisibleAfterSortingAndReturningToThePage() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
         val previous = cooldown.getLong(AppCore.engine)
         try {
             // 独立模拟器中阻断联网，稳定覆盖失败后的本地阅读行为。
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
-            main { descendants(page).single { it.contentDescription == "刷新成绩" }.performClick() }
+            main { descendants(page).single { it.contentDescription == "刷新考试" }.performClick() }
             await { field(page, "loading") == false && (field(page, "status") as TextView).text.contains("登录") }
             chooseSort(page, "名称正序")
             main { assertTrue("排序不能擦掉刷新失败提示", (field(page, "status") as TextView).text.contains("登录")) }
             select(MoreTab.AGENDA); await { settled(more.agenda) }
-            select(MoreTab.GRADES); await { settled(page) && field(page, "loading") == false }
+            select(MoreTab.EXAMS); await { settled(page) && field(page, "loading") == false }
             main { assertTrue("缓存命中不等于在线刷新成功", (field(page, "status") as TextView).text.contains("登录")) }
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
     @Test fun semesterAndSortChipsKeepTheirWidthWhileTextAndContentCrossfade() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) && list(page).alpha == 1f }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
-        lateinit var sort: AcademicFilterChip
+        lateinit var sort: View
         val widths = mutableListOf<Int>(); val textAlpha = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
         main {
-            chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩学期筛选") == true }
-            sort = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("成绩排序") == true }
+            chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("考试学期筛选") == true }
+            sort = field(page, "sort") as View
         }
         val observer = android.view.ViewTreeObserver.OnPreDrawListener {
             widths += chip.width; textAlpha += (field(chip, "label") as View).alpha; listAlpha += list(page).alpha; true
@@ -538,7 +519,7 @@ class MoreNavigationTest {
         try {
             chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
             main {
-                assertEquals(dp(216), chip.width); assertEquals(dp(92), sort.width)
+                assertEquals(dp(216), chip.width); assertEquals(dp(60), sort.width)
                 assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == dp(216) })
                 assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
                 assertTrue("列表更换范围或排序时有过渡", listAlpha.any { it in .01f.. .99f })
@@ -546,9 +527,9 @@ class MoreNavigationTest {
         } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
     }
 
-    @Test fun settingsNoLongerContainsDataImportOrExportAndMoreHasOnlyFourTabs() {
+    @Test fun settingsNoLongerContainsDataImportOrExportAndMoreHasOnlyThreeTabs() {
         main {
-            assertEquals(listOf("日程", "考试", "成绩", "体测"), MoreTab.entries.map { it.label })
+            assertEquals(listOf("日程", "考试", "体测"), MoreTab.entries.map { it.label })
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
         }
         await { (field(activity, "settingsPage") as View).let(::settled) }
@@ -556,11 +537,11 @@ class MoreNavigationTest {
     }
 
     @Test fun filtersOfUnopenedTabsSurviveTwoConsecutiveActivityRecreations() {
-        seedReadCache(); select(MoreTab.GRADES)
-        val page = records(MoreTab.GRADES)
-        await { list(page).adapter.count == 61 && settled(page) }
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
         chooseGradeSemester(page, "")
-        await { list(page).adapter.count == 122 }
+        await { dataAdapter(page).count == 122 }
         select(MoreTab.AGENDA); await { settled(more.agenda) }
         repeat(2) {
             val original = activity
@@ -572,9 +553,9 @@ class MoreNavigationTest {
             main { more = field(activity, "morePage") as MorePage }
             await { selected() == MoreTab.AGENDA && settled(more) }
         }
-        select(MoreTab.GRADES)
-        await { recordsOrNull(MoreTab.GRADES)?.let { field(it, "loaded") == true && settled(it) } == true }
-        main { assertEquals("中途没有打开的成绩标签仍应保留全部学期", 122, list(recordsOrNull(MoreTab.GRADES)!!).adapter.count) }
+        select(MoreTab.EXAMS)
+        await { recordsOrNull(MoreTab.EXAMS)?.let { field(it, "loaded") == true && settled(it) } == true }
+        main { assertEquals("中途没有打开的成绩标签仍应保留全部学期", 122, dataAdapter(recordsOrNull(MoreTab.EXAMS)!!).count) }
     }
 
     @Test fun unchangedExamSnapshotRecomputesItsPhaseAfterTheClockMoves() {
@@ -614,9 +595,9 @@ class MoreNavigationTest {
         }
     }
 
-    private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = list(page).let { list ->
-        (0 until list.adapter.count).mapNotNull { field(list.adapter.getItem(it), "grade") as? cn.wyu.timetable.net.GradeRecord }
-    }
+    private fun dataAdapter(page: View): android.widget.ListAdapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+    private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = (field(page, "visibleRows") as List<*>).filterNotNull()
+        .mapNotNull { field(it, "grade") as? cn.wyu.timetable.net.GradeRecord }
     private fun chooseSort(page: View, label: String) {
         main { descendants(page).single { it.contentDescription?.startsWith("成绩排序") == true }.performClick() }
         await { dialogs().isNotEmpty() }
@@ -632,7 +613,7 @@ class MoreNavigationTest {
 
     @Test fun summaryAndPlainRightAlignedSemesterShareTheTopRowAndSortLivesBelow() {
         seedReadCache()
-        for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES)) {
+        for (tab in listOf(MoreTab.EXAMS)) {
             select(tab)
             val page = records(tab)
             await { settled(page) && field(page, "loading") == false }
@@ -647,10 +628,12 @@ class MoreNavigationTest {
                 val entry = filter as AcademicFilterChip
                 assertNull("学期入口没有玻璃层", field(entry, "material"))
                 assertEquals(android.view.Gravity.END, (field(entry, "label") as TextView).gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
-                if (tab == MoreTab.GRADES) {
+                if (tab == MoreTab.EXAMS) {
                     val sort = android.graphics.Rect(); (field(page, "sort") as View).getGlobalVisibleRect(sort)
-                    assertTrue("排序放在下一行右侧", sort.top >= second.bottom)
-                    assertEquals(second.right, sort.right)
+                    val refresh = android.graphics.Rect(); (field(page, "refresh") as View).getGlobalVisibleRect(refresh)
+                    assertTrue("排序位于刷新上方", sort.bottom < refresh.top)
+                    assertEquals(refresh.right, sort.right)
+                    assertEquals(dp(60), sort.width())
                 }
             }
             screenshot("more400-compact-${tab.name.lowercase()}")
@@ -690,7 +673,7 @@ class MoreNavigationTest {
 
     @Test fun academicPagesHideRefreshTimesAndFitnessHasNoHeadingOrCount() {
         seedReadCache()
-        for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES, MoreTab.FITNESS)) {
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
             select(tab)
             val page = records(tab)
             await { settled(page) && field(page, "loading") == false }
@@ -719,7 +702,7 @@ class MoreNavigationTest {
         await { settled(settings) }
         main {
             val buttons = descendants(settings).filterIsInstance<android.widget.Button>().filterNot { it is android.widget.CheckBox }
-            assertTrue(buttons.isNotEmpty()); assertTrue(buttons.all { it.parent is GlassActionFrame })
+            assertTrue(buttons.isNotEmpty()); assertTrue(buttons.filterNot { it is android.widget.CompoundButton }.all { it.parent is GlassActionFrame })
             val login = field(settings, "loginButton") as View
             val logout = field(settings, "logoutButton") as View
             assertEquals(login.visibility, (login.parent as View).visibility)
@@ -779,16 +762,16 @@ class MoreNavigationTest {
                 {"kcmc":"丙课程","xnxqdm":"202601","zcj":"缓考"}]}""")
         }
         try {
-            select(MoreTab.GRADES)
-            val page = records(MoreTab.GRADES)
-            await { settled(page) && list(page).adapter.count == 3 }
+            select(MoreTab.EXAMS)
+            val page = records(MoreTab.EXAMS)
+            await { settled(page) && gradeRows(page).size == 3 }
             main { assertTrue((field(page, "summary") as TextView).text.contains("已出成绩 2 门")) }
             for (label in listOf("已缓考", "补考", "缓考")) {
                 main {
                     val rows = field(page, "visibleRows") as List<*>
                     val index = rows.indexOfFirst { field(it!!, "examTag") == label }
                     assertTrue("可识别 $label", index >= 0)
-                    list(page).setSelection(index)
+                    list(page).setSelection(index + list(page).headerViewsCount)
                 }
                 await { texts(page).contains(label) }
             }
@@ -796,7 +779,145 @@ class MoreNavigationTest {
         } finally { main { AppCore.exams.replace("202601", previous) } }
     }
 
+    @Test fun oldGradeTabStateRestoresIntoMergedExamWithItsFilterAndSort() {
+        seedReadCache()
+        main {
+            more.restoreState(android.os.Bundle().apply {
+                putString("moreTab", "GRADES")
+                putString("moreFilter:GRADES", "")
+                putString("moreSort:GRADES", "NAME_DESC")
+                putString("moreSort:EXAMS", "SCORE_DESC")
+            })
+        }
+        val page = records(MoreTab.EXAMS)
+        await { settled(page) && gradeRows(page).size == 122 }
+        main {
+            assertEquals("", field(page, "selectedSemester"))
+            assertEquals(cn.wyu.timetable.data.GradeSort.NAME_DESC, field(page, "gradeSort"))
+            assertEquals(3, MoreTab.entries.size)
+        }
+    }
+
+    @Test fun largeFontExamCardKeepsItsTitleFieldsAndFloatingActionsInsideThePage() {
+        seedReadCache()
+        main {
+            AppCore.prefs.appFontPercent = 150
+            val cache = AcademicReadRepository(AppCore.db)
+            val snapshot = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
+            val grades = snapshot.getJSONArray("rows")
+            for (i in 0 until grades.length()) grades.getJSONObject(i).put("kcmc", "数据库系统原理与应用课程长名称布局样例 $i")
+            cache.put(fixtureOwner, "GRADES", snapshot.toString())
+        }
+        val original = activity
+        main { original.recreate() }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+            .firstOrNull { it !== original }?.let { activity = it; true } == true }
+        main { more = field(activity, "morePage") as MorePage; (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
+        select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+        await { settled(page) && gradeRows(page).size == 61 && list(page).childCount > 1 }
+        main {
+            descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
+                val title = field(card, "title") as TextView
+                assertEquals("大字标题不省略", 0, (0 until title.lineCount).sumOf { title.layout.getEllipsisCount(it) })
+                val hero = field(card, "hero") as View
+                val rect = android.graphics.Rect(0, 0, hero.width, hero.height)
+                card.offsetDescendantRectToMyCoords(hero, rect)
+                assertTrue("分数在卡片内部", rect.left >= 0 && rect.right <= card.width && rect.bottom <= card.height)
+                assertTrue(card.width <= page.width)
+            }
+            val sort = field(page, "sort") as View; val refresh = field(page, "refresh") as View
+            assertEquals(dp(60), sort.width); assertEquals(refresh.right, sort.right)
+            assertTrue(sort.bottom < refresh.top)
+        }
+        screenshot("merged-exams-font150-${activity.resources.configuration.screenWidthDp}dp")
+    }
+
+    @Test fun mergedExamCardsShowScheduleScoreAndRetakeInBothThemes() {
+        seedReadCache()
+        val semester = "202601"
+        lateinit var old: List<cn.wyu.timetable.data.Exam>
+        main {
+            old = AppCore.exams.forSemester(semester)
+            val day = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            AppCore.exams.replace(semester, listOf(
+                cn.wyu.timetable.data.Exam("merged-a", semester, "数据库系统原理与应用", "期末考试", day.plusDays(5).toString(), "09:00", "11:00", "北主楼401", "12"),
+                cn.wyu.timetable.data.Exam("merged-b", semester, "操作系统", "补考", day.minusDays(4).toString(), "14:30", "16:30", "综合实验大楼212B", "08")))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":4,"rows":[
+                {"kcmc":"操作系统","xnxqdm":"202601","zcj":86,"xf":3,"cjjd":3.6,"kcflmc":"专业必修","ksxzmc":"补考","xzfsmc":"重修报名"},
+                {"kcmc":"高等数学（下）","xnxqdm":"202601","zcj":58,"xf":4,"cjjd":0,"kcflmc":"公共必修"},
+                {"kcmc":"大学英语","xnxqdm":"202601","zcj":"优秀","xf":2,"cjjd":4.5,"kcflmc":"公共必修"},
+                {"kcmc":"软件测试技术","xnxqdm":"202601","zcj":"缓考","xf":2,"ksxzmc":"缓考"}]}""")
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 4 }
+            main {
+                val actual = (field(page, "rows") as List<*>).filterNotNull()
+                assertEquals("安排与成绩只展示一张卡", 5, actual.size)
+                val merged = actual.single { field(it, "title") == "操作系统" }
+                assertNotNull(field(merged, "exam")); assertNotNull(field(merged, "grade"))
+                assertEquals(listOf("补考", "重修"), field(merged, "tags"))
+                assertEquals("重修未传播到其他课程", 1, actual.count { (field(it, "tags") as List<*>).contains("重修") })
+            }
+            for (night in listOf(false, true)) {
+                main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night); list(page).setSelectionFromTop(0, list(page).paddingTop) }
+                await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+                instrumentation.waitForIdleSync()
+                screenshot("merged-exams-${if (night) "dark" else "light"}")
+                main { list(page).smoothScrollBy(dp(270), 0) }
+                instrumentation.waitForIdleSync()
+                screenshot("merged-results-${if (night) "dark" else "light"}")
+                main {
+                    descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
+                        assertTrue("卡片保持平面底色", card.background is android.graphics.drawable.GradientDrawable)
+                        assertTrue("标题完整展示", (field(card, "title") as TextView).maxLines > 1)
+                    }
+                }
+            }
+        } finally { main { AppCore.exams.replace(semester, old) } }
+    }
+
+    @Test fun settingsSwitchesKeepNativeInputOutsideGlassActionWrappersAndToggleOnTouch() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        await { settled(settings) }
+        main {
+            val switches = descendants(settings).filterIsInstance<GlassSwitch>()
+            assertTrue(switches.size >= 5)
+            switches.forEach { control ->
+                val native = field(control, "input") as android.widget.Switch
+                assertSame(control, native.parent)
+                assertFalse(native.parent is GlassActionFrame)
+                assertTrue("原生输入保持透明，不画出按钮底色", native.background !is android.graphics.drawable.GradientDrawable)
+            }
+        }
+        // 在真实设置容器内展开系统通知，点击原来的输入层；隔离外部提醒副作用。
+        main { descendants(settings).single { it.contentDescription == "系统通知，已收起" }.performClick() }
+        val control = field(settings, "reminderEnabled") as GlassSwitch
+        await { control.isShown && control.height > 0 }
+        main { settings.scrollTo(0, 0); control.requestRectangleOnScreen(android.graphics.Rect(0, 0, control.width, control.height), true) }
+        instrumentation.waitForIdleSync()
+        var before = false
+        main { before = control.isChecked; control.setOnCheckedChangeListener(null) }
+        val target = android.graphics.Rect()
+        main { assertTrue((field(control, "input") as View).getGlobalVisibleRect(target)) }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, target.exactCenterX(), target.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        await { control.isChecked != before }
+        screenshot("merged-settings-native-switch")
+        main { control.isChecked = before }
+    }
+
     private fun seedReadCache() = main {
+        // 崩溃后只清理本测试的虚拟账号与样例，不触碰任何其他账号。
+        if (AppCore.account.get()?.username == fixtureOwner) {
+            AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner))
+            AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf(fixtureOwner))
+            AppCore.db.writableDatabase.delete("exams", "id IN (?, ?)", arrayOf("merged-a", "merged-b"))
+        }
         assumeTrue("仅在无真实账号的独立模拟器中放入模拟记录", AppCore.account.get() == null)
         AppCore.account.save(fixtureOwner, "界面样例", null, null); ownsAccount = true
         val rows = JSONArray()
@@ -814,7 +935,7 @@ class MoreNavigationTest {
     }
 
     private fun chooseGradeSemester(page: View, code: String?) {
-        main { descendants(page).single { it.contentDescription?.startsWith("成绩学期筛选") == true }.performClick() }
+        main { descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main {
             val text = when (code) { null -> SemesterDiscovery.synthesizeLabel(AppCore.prefs.selectedSemester); "" -> "全部学期"; else -> SemesterDiscovery.synthesizeLabel(code) }

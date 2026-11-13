@@ -208,11 +208,10 @@ class SemesterExamsTest {
         val page = examPage()
         await { settled(page) && texts(page).contains("1 天") }
         main {
-            val adapter = list(page).adapter
+            val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
             val phases = (0 until adapter.count).mapNotNull { field(adapter.getItem(it), "section") as? cn.wyu.timetable.data.ExamPresentation.Phase }
             assertEquals(listOf(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED), phases)
-            assertTrue(texts(page).contains("距离考试")); assertTrue(texts(page).contains("考场")); assertTrue(texts(page).contains("座位"))
-            assertTrue(texts(page).contains("12"))
+            assertTrue(texts(page).contains("距离考试")); assertTrue(texts(page).any { it.startsWith("考场") && it.contains("12 号座") })
         }
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "more400-exams-rich.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
