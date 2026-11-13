@@ -131,7 +131,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 if (tab != MoreTab.FITNESS) {
                     val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-                    val target = minOf(dp(232), (available * .64f).toInt())
+                    val target = semesterSlotWidth(available)
                     if (semesterSlot.layoutParams.width != target)
                         semesterSlot.layoutParams = semesterSlot.layoutParams.apply { width = target }
                 }
@@ -241,6 +241,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private fun effectiveSemester(): String = selectedSemester ?: timetableSemester()
 
+    /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
+    private fun semesterSlotWidth(available: Int): Int {
+        val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
+        val reserve = minOf((dp(116) * fontScale).toInt(), (available - dp(120)).coerceAtLeast(0))
+        return minOf(dp(232), (available - reserve).coerceAtLeast(0))
+    }
+
+    private fun filterCaption(semester: String): String {
+        if (semester.isEmpty()) return "全部学期 ▾"
+        val available = (width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)) - dp(40)
+        val slot = semesterSlotWidth(available)
+        if (slot >= dp(220) || !semester.matches(Regex("20\\d{4}"))) return "${semesterLabel(semester)} ▾"
+        val year = semester.take(4).toInt()
+        val term = semester.takeLast(2).toInt()
+        val first = if (slot < dp(150)) "${year % 100}" else "$year"
+        return "$first–${(year + 1) % 100}·$term ▾"
+    }
+
     private fun render(restoreScroll: Boolean) {
         val semester = effectiveSemester()
         val filtered = rows.filter { tab == MoreTab.FITNESS || semester.isEmpty() || it.semester == semester }
@@ -273,14 +291,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             heading + ordered(results)
         } else filtered
         sort.describe("成绩排序：${gradeSort.label}")
-        filter.text = when (selectedSemester) {
-            null -> "${semesterLabel(semester)} ▾"
-            "" -> "全部学期 ▾"
-            else -> "${semesterLabel(semester)} ▾"
-        }
-        filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
+        filter.text = filterCaption(semester)
+        filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
+        val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
+        val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
         summary.text = when (tab) {
-            MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "已出成绩 ${filtered.count { it.grade?.let(GradePresentation::isPublished) == true }} 门")
+            MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             else -> ""
         }
         adapter.notifyDataSetChanged()

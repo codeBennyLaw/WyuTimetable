@@ -816,6 +816,7 @@ class MoreNavigationTest {
         select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
         await { settled(page) && gradeRows(page).size == 61 && list(page).childCount > 1 }
         main {
+            assertEquals("窄屏大字号统计保持两行", 2, (field(page, "summary") as TextView).lineCount)
             descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
                 val title = field(card, "title") as TextView
                 assertEquals("大字标题不省略", 0, (0 until title.lineCount).sumOf { title.layout.getEllipsisCount(it) })
