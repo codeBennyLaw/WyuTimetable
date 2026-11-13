@@ -77,8 +77,8 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
         val daylight = (1f - night) * drawableAlpha / 255f
         halo.color = if (compactRim) Color.argb(((48f + strain * 90f) * daylight).toInt(), 105, 130, 149)
             else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
-        contour.color = Color.argb((((if (compactRim) 245f else 184f) + strain * 160f) * daylight)
-            .toInt().coerceAtMost(255), 255, 255, 255)
+        contour.color = if (compactRim) Color.argb(((245f + strain * 160f) * daylight).toInt().coerceAtMost(255), 255, 255, 255)
+            else Color.argb(((142f + strain * 160f) * daylight).toInt().coerceAtMost(255), 162, 184, 201)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
         if (compactRim && !innerRimRect.isEmpty) {
