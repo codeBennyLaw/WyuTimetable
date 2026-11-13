@@ -10,6 +10,9 @@ enum class GradeSort(val label: String, val shortLabel: String) {
 }
 
 object GradePresentation {
+    fun isPublished(grade: GradeRecord): Boolean = !grade.pendingEvaluation && grade.score.isNotBlank() &&
+        grade.score.trim() !in setOf("缓考", "已缓考", "补考")
+
     /** 等级仅使用排序权重，界面始终显示教务原文；未评教和未公布不当作零分。 */
     fun score(grade: GradeRecord): Double? {
         if (grade.pendingEvaluation) return null

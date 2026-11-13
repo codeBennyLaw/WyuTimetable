@@ -271,7 +271,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filter.contentDescription = "${tab.label}学期筛选：${filter.text}"
         summary.text = when (tab) {
             MoreTab.EXAMS -> statistics("共 ${filtered.size} 场", "待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} · 已结束 ${groups[ExamPresentation.Phase.COMPLETED].orEmpty().size}")
-            MoreTab.GRADES -> statistics("共 ${filtered.size} 门", "已出成绩 ${filtered.count { it.grade?.let { grade -> !grade.pendingEvaluation && grade.score.isNotBlank() } == true }} 门")
+            MoreTab.GRADES -> statistics("共 ${filtered.size} 门", "已出成绩 ${filtered.count { it.grade?.let(GradePresentation::isPublished) == true }} 门")
             else -> "${filtered.size} 次体测"
         }
         adapter.notifyDataSetChanged()
@@ -443,13 +443,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun gradeCard(row: Row): AcademicCardContent {
         val grade = requireNotNull(row.grade)
         val score = GradePresentation.score(grade)
-        val pending = grade.pendingEvaluation || grade.score.isBlank()
+        val pending = !GradePresentation.isPublished(grade)
         val color = when { pending -> R.color.on_surface_muted; score != null && score < 60 -> R.color.countdown_next
             score != null -> R.color.countdown_live; else -> R.color.accent }
-        val status = when { grade.pendingEvaluation -> "未评教"; grade.score.isBlank() -> "待公布"
+        val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
             score != null && score < 60 -> "未通过"; else -> grade.category.ifBlank { "已出成绩" } }
         return AcademicCardContent(grade.name, status, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
-            "总评成绩", color, listOf("学分" to grade.credits.ifBlank { "—" },
+            if (pending) "成绩状态" else "总评成绩", color, listOf("学分" to grade.credits.ifBlank { "—" },
                 "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
             listOf(semesterLabel(grade.semester), grade.category).filter { it.isNotBlank() }.distinct().joinToString(" · "),
             tags = listOf(row.examTag).filter { it.isNotBlank() })

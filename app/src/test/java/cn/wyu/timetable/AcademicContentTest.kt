@@ -14,6 +14,7 @@ class AcademicContentTest {
             {"kcmc":"丙","ksxzmc":"补考","zcj":60},
             {"kcmc":"丁","ksxzdm":"2","zcj":0}]}""")
         assertEquals(listOf("已缓考", "缓考", "补考", ""), grades.map { it.examTag })
+        assertEquals(listOf(true, false, true, true), grades.map(cn.wyu.timetable.data.GradePresentation::isPublished))
         assertEquals("已缓考", cn.wyu.timetable.data.Exam("m", "202601", "甲", "已缓考", "", "", "").intrinsicTag)
     }
 
