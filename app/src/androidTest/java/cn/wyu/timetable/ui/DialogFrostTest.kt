@@ -500,7 +500,7 @@ class DialogFrostTest {
             main {
                 val views = descendants(dialog!!.window!!.decorView)
                 assertEquals(1, views.filterIsInstance<DialogFrostedColumn>().size)
-                val actions = views.filterIsInstance<TextView>().filter { it.isClickable && it.parent is android.widget.LinearLayout }
+                val actions = views.filterIsInstance<TextView>().filter { it.isClickable && it.parent is GlassActionFrame }
                 assertTrue(actions.isNotEmpty())
             }
             val bitmap = screenshot()

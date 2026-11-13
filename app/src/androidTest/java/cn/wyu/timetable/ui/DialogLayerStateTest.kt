@@ -29,6 +29,56 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun actionButtonsRefractLiveSceneInsteadOfSamplingAFlatColor() {
+        var offset = 0
+        main {
+            scene.background = object : android.graphics.drawable.Drawable() {
+                private val paint = android.graphics.Paint()
+                override fun draw(canvas: Canvas) {
+                    val step = Glass.dp(activity, 12)
+                    for (x in -step..bounds.width() + step step step) {
+                        paint.color = if ((x / step) % 2 == 0) Color.rgb(220, 100, 85) else Color.rgb(55, 135, 205)
+                        canvas.drawRect((x + offset).toFloat(), 0f, (x + offset + step).toFloat(), bounds.height().toFloat(), paint)
+                    }
+                }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+            }
+        }
+        val dialog = show("按钮折射")
+        val button = text(dialog, "关闭")!!
+        val frame = button.parent as GlassActionFrame
+        await { frame.width > 0 && frame.height > 0 }
+        val rect = android.graphics.Rect()
+        main {
+            val material = field(frame, "material") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            for (name in listOf("dispersion", "blurRadius")) {
+                val value = material.javaClass.getDeclaredField(name).apply { isAccessible = true }.getFloat(material)
+                assertTrue("按钮有真实光学参数 $name", value > 0f)
+            }
+            val sample = android.graphics.Bitmap.createBitmap(frame.width, frame.height, android.graphics.Bitmap.Config.ARGB_8888)
+            frame.drawGlassSource(Canvas(sample))
+            val values = (3 until frame.width - 3 step 3).map { sample.getPixel(it, frame.height / 2) }
+            assertTrue("采样包含背景色差，不是纯色", values.map(Color::red).max() - values.map(Color::red).min() > 25)
+            sample.recycle(); assertTrue(frame.getGlobalVisibleRect(rect))
+        }
+        val before = instrumentation.uiAutomation.takeScreenshot()!!
+        main { offset = Glass.dp(activity, 6); scene.invalidate() }
+        SystemClock.sleep(300)
+        val after = instrumentation.uiAutomation.takeScreenshot()!!
+        try {
+            var changed = 0
+            for (x in rect.left + rect.width() / 5 until rect.right - rect.width() / 5 step 2) {
+                val y = rect.top + rect.height() * 4 / 5
+                if (kotlin.math.abs(Color.red(before.getPixel(x, y)) - Color.red(after.getPixel(x, y))) > 5) changed++
+            }
+            assertTrue("画面改变后按钮实时更新折射", changed > 5)
+            java.io.File(activity.getExternalFilesDir(null), "next-dialog-button-optics.png").outputStream().use {
+                after.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } finally { before.recycle(); after.recycle() }
+    }
     @Test fun dialogFooterAndBodyActionsUseGlassWhileKeepingTheirColorsAndCallbacks() {
         lateinit var dialog: Dialog
         lateinit var bodyAction: android.widget.Button
@@ -78,6 +128,7 @@ class DialogLayerStateTest {
             for (key in listOf("examCheckedDate", "scheduleCheckedDate"))
                 AppCore.prefs.putString(key, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
             AppCore.prefs.themeMode = "light"
+            cn.wyu.timetable.TimetableApplication.applyTheme("light")
         }
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
@@ -97,6 +148,7 @@ class DialogLayerStateTest {
         originalScene?.let(Glass::setScene)
         activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
     @Test fun backdropRemainsWithItsWindowWhileOnlyTheTopLayerAcceptsInput() {

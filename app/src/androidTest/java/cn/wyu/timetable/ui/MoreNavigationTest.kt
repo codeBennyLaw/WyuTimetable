@@ -352,7 +352,8 @@ class MoreNavigationTest {
                 main {
                     origin = dock.originFor(tab)!!.boundsIn(host)!!
                     assertTrue("$tab 确实从小尺寸展开", opening.any { it.width() < host.width * .5f })
-                    assertTrue("$tab 从顶部实际入口进入", opening.first().centerY() < dp(100))
+                    assertTrue("$tab 从顶部实际入口进入：${opening.first()}，入口 $origin",
+                        opening.minBy { it.width() }.centerY() < origin.centerY() + dp(64))
                     returning = true
                 }
                 select(MoreTab.AGENDA)
