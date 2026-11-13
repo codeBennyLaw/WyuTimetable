@@ -66,6 +66,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
     private var active = false
     private var shown = false
+    private var bottomInset = 0
+    private var keyboardInset = 0
+    private var dockClearance = 0
     private var overlayLayout: FeedbackOverlayLayout? = null
     private fun syncOverlayLayout() {
         if (isAttachedToWindow && visibility == View.VISIBLE) {
@@ -253,9 +256,20 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
 
     fun align(bottomInset: Int, keyboardInset: Int) {
-        layoutParams = (layoutParams as FrameLayout.LayoutParams).apply {
-            bottomMargin = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12))
-        }
+        this.bottomInset = bottomInset; this.keyboardInset = keyboardInset
+        applyAlignment()
+    }
+
+    internal fun alignWithDock(placement: DockPlacement) {
+        // 下载期间仍能操作“本周”“今天”、刷新及排序；切页时保持同一提示基线。
+        dockClearance = placement.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 12))
+        applyAlignment()
+    }
+
+    private fun applyAlignment() {
+        val params = layoutParams as? FrameLayout.LayoutParams ?: return
+        val margin = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12), dockClearance)
+        if (params.bottomMargin != margin) layoutParams = params.apply { bottomMargin = margin }
     }
 
     private fun render(state: UpdateDownloads.State) {

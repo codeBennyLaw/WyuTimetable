@@ -648,6 +648,7 @@ class MainActivity : AppCompatActivity() {
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
         morePage?.alignWithDock(placement)
+        if (::updateProgress.isInitialized) updateProgress.alignWithDock(placement)
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -779,6 +780,7 @@ class MainActivity : AppCompatActivity() {
             content.setBackgroundColor(background)
             configureSystemBars(targetNight)
             updateProgress.retheme(1f, targetNight, targetNight)
+            academicFeedback?.retheme(1f, targetNight, targetNight)
             return
         }
         val startNight = displayedNight
@@ -799,6 +801,7 @@ class MainActivity : AppCompatActivity() {
                     settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                     updateProgress.retheme(fraction, startNight, targetNight)
+                    academicFeedback?.retheme(fraction, startNight, targetNight)
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -811,6 +814,7 @@ class MainActivity : AppCompatActivity() {
                     timetablePage?.retheme(1f, startNight, targetNight)
                     morePage?.retheme(1f, startNight, targetNight)
                     settingsPage?.retheme(1f, startNight, targetNight)
+                    academicFeedback?.retheme(1f, startNight, targetNight)
                     animatingToNight = null
                     themeAnimator = null
                     configureSystemBars(targetNight)
