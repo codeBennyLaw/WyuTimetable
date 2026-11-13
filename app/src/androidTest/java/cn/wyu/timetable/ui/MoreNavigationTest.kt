@@ -851,7 +851,7 @@ class MoreNavigationTest {
         } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
     }
 
-    @Test fun academicPagesHideRefreshTimesAndFitnessHasNoHeadingOrCount() {
+    @Test fun academicPagesHideRefreshTimesAndFitnessShowsGraduationInsteadOfAHeadingOrCount() {
         seedReadCache()
         for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
             select(tab)
@@ -860,7 +860,8 @@ class MoreNavigationTest {
             main {
                 assertTrue(texts(page).none { it.contains("最近刷新") || it.contains("最近更新") })
                 if (tab == MoreTab.FITNESS) {
-                    assertFalse((field(page, "summary") as View).isAttachedToWindow)
+                    assertTrue((field(page, "summary") as View).isAttachedToWindow)
+                    assertTrue((field(page, "summary") as TextView).text.startsWith("已获折算分  —"))
                     assertTrue(texts(page).none { it == "体测" || it.contains("次体测") })
                     val card = descendants(page).filterIsInstance<FitnessCardView>().single()
                     val score = field(card, "total") as View
@@ -1289,6 +1290,48 @@ class MoreNavigationTest {
         await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
+    @Test fun graduationFitnessUpdatesPartialAndCompleteScoresAndClearsOnLogout() {
+        seedReadCache()
+        fun save(scores: List<Int>) = main {
+            val rows = JSONArray()
+            scores.forEachIndexed { index, score -> rows.put(JSONObject().put("xnmc", "${2024 + index}-${2025 + index}学年")
+                .put("zcj", score).put("dj", "良好").put("fhl", 4200).put("bmi", 20.3)) }
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", JSONObject().put("total", rows.length())
+                .put("rows", rows).put("enrollmentYear", 2024).toString())
+        }
+        save(listOf(60, 90)); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false && (field(page, "summary") as TextView).text.startsWith("已获折算分  25 分") }
+        for (night in listOf(false, true)) {
+            main {
+                val mode = if (night) "dark" else "light"
+                AppCore.prefs.themeMode = mode
+                MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+                list(page).setSelectionFromTop(0, list(page).paddingTop)
+            }
+            await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+            main {
+                val summary = field(page, "summary") as TextView
+                assertEquals("已获折算分  25 分\n尚缺大三、大四成绩", summary.text.toString())
+                val bounds = android.graphics.Rect()
+                assertTrue(summary.getGlobalVisibleRect(bounds))
+                assertTrue("大字号下累计区域不横向溢出", bounds.width() <= page.width - dp(40))
+            }
+            val committed = java.util.concurrent.CountDownLatch(1)
+            main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+            assertTrue(committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            instrumentation.uiAutomation.waitForIdle(100, 3_000)
+            screenshot("fitness-graduation-${if (night) "dark" else "light"}")
+        }
+        save(listOf(60, 70, 80, 90)); main { page.resume() }
+        await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  80 分" }
+        save(emptyList()); main { page.resume() }
+        await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  —\n暂无体测成绩" }
+        save(listOf(90)); main { page.resume() }
+        await { field(page, "loading") == false && (field(page, "summary") as TextView).text.startsWith("已获折算分  15 分") }
+        main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
+        await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  —" }
+    }
+
     private fun screenshot(name: String) {
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()

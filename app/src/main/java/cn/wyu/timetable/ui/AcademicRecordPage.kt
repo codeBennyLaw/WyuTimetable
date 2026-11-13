@@ -25,6 +25,8 @@ import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
 import cn.wyu.timetable.data.FitnessPresentation
 import cn.wyu.timetable.data.FitnessCardContent
+import cn.wyu.timetable.data.FitnessGraduation
+import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.data.ExamPresentation
@@ -51,7 +53,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private data class Row(override val title: String, val value: String, val details: String, override val semester: String = "",
         val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
         val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-        val tags: List<String> = emptyList(), val credit: CreditRecord? = null) : ExamResultOrdering.Item
+        val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null) : ExamResultOrdering.Item
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -171,7 +173,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
-        if (tab == MoreTab.EXAMS || tab == MoreTab.CREDITS) column.addView(heading)
+        column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
@@ -327,6 +329,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             summary.text = when (tab) {
                 MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
                 MoreTab.CREDITS -> creditTotal()
+                MoreTab.FITNESS -> fitnessTotal()
                 else -> ""
             }
         }
@@ -359,6 +362,22 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return android.text.SpannableString(label + total).apply {
             setSpan(android.text.style.RelativeSizeSpan(1.6f), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(android.text.style.StyleSpan(Typeface.BOLD), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    private fun fitnessTotal(): CharSequence {
+        val records = rows.mapNotNull { it.fitnessRecord }
+        val result = FitnessGraduation.calculate(records)
+        val readable = loaded && owner != null && (updated > 0L || readError == null)
+        val label = if (readable && records.isNotEmpty()) result.heading else "毕业体测分"
+        val value = if (readable) result.score ?: "—" else "—"
+        val detail = if (!readable) "" else if (records.isEmpty()) "暂无体测成绩" else result.detail
+        val text = "$label  $value${if (result.score != null && readable) " 分" else ""}" +
+            if (detail.isBlank()) "" else "\n$detail"
+        return android.text.SpannableString(text).apply {
+            val start = label.length + 2
+            setSpan(android.text.style.RelativeSizeSpan(1.6f), start, start + value.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(android.text.style.StyleSpan(Typeface.BOLD), start, start + value.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -503,7 +522,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (tab == MoreTab.CREDITS) return AcademicContent.credits(body).map { record -> Row(record.title, "", "", credit = record) }
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
-        return AcademicContent.fitness(body, names).map { record -> Row(record.title, "", "", fitness = FitnessPresentation.of(record)) }
+        return AcademicContent.fitness(body, names).map { record ->
+            Row(record.title, "", "", fitness = FitnessPresentation.of(record), fitnessRecord = record)
+        }
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
