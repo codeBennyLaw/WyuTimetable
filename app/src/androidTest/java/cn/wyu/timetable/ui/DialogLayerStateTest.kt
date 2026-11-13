@@ -29,6 +29,42 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun dialogFooterAndBodyActionsUseGlassWhileKeepingTheirColorsAndCallbacks() {
+        lateinit var dialog: Dialog
+        lateinit var bodyAction: android.widget.Button
+        var confirmations = 0
+        main {
+            val body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                bodyAction = android.widget.Button(activity).apply {
+                    text = "正文按钮"; Widgets.styleButton(this)
+                }
+                addView(bodyAction)
+            }
+            dialog = GlassDialog.show(activity, "操作按钮", content = body, positive = "删除", negative = "取消",
+                positiveColor = cn.wyu.timetable.R.color.countdown_next, dismissOnPositive = false,
+                onPositive = { confirmations++ })
+        }
+        await { resting(panel(dialog)) }
+        main {
+            val positive = text(dialog, "删除")!!
+            val negative = text(dialog, "取消")!!
+            listOf(positive, negative, bodyAction).forEach { action ->
+                assertTrue(action.parent is GlassActionFrame)
+                assertEquals(action.width, (action.parent as View).width)
+            }
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), positive.currentTextColor)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.on_surface_muted), negative.currentTextColor)
+            positive.performClick(); assertEquals(1, confirmations); assertTrue(dialog.isShowing)
+        }
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "review-dialog-actions.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bitmap.recycle()
+        main { text(dialog, "取消")!!.performClick() }
+        await { !dialog.isShowing }
+    }
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
