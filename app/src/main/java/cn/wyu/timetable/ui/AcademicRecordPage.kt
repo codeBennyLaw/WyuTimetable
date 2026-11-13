@@ -72,6 +72,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var token = 0
     private var loading = false
     private var reloadAfterLoad = false
+    private var manualRefreshPending = false
+    private var manualRefreshError: String? = null
     private var loaded = false
     private var owner: String? = null
     private var updated = 0L
@@ -85,6 +87,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
+    private val refreshFeedback by lazy { RefreshFeedback(context, bodyScene) }
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         visibility = GONE
@@ -184,6 +187,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             addView(sort, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(86); rightMargin = dp(12) })
             sort.bind(bodyScene)
         }
+        addView(refreshFeedback, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(if (tab == MoreTab.EXAMS) 158 else 86)
+            marginStart = dp(20); marginEnd = dp(20)
+        })
     }
 
     private fun label(value: String, size: Int, color: Int) = TextView(context).apply {
@@ -209,6 +216,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
+        refreshFeedback.layoutParams = (refreshFeedback.layoutParams as LayoutParams).apply {
+            bottomMargin = placement.actionBottomMargin + placement.actionSize + dp(if (tab == MoreTab.EXAMS) 84 else 12)
+        }
         list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
@@ -330,9 +340,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun renderStatus() {
         if (loading) return
-        status.text = readError ?: when {
+        status.text = when {
             !loaded -> ""
-            visibleRows.isEmpty() -> "当前范围暂无${tab.label}记录"
+            visibleRows.isEmpty() -> readError ?: "当前范围暂无${tab.label}记录"
             else -> ""
         }
         status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
@@ -349,7 +359,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         loading = true
         if (force || !loaded) {
             refresh.setBusy(true)
-            status.text = if (loaded) "正在刷新…" else "正在读取${tab.label}…"
+        }
+        if (force) {
+            manualRefreshPending = true; manualRefreshError = null
+            refreshFeedback.show("正在更新${tab.label}", true)
         }
         executor.execute {
             val accountOwner = AppCore.account.get()?.username
@@ -358,20 +371,23 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
                 if (request != token || !isAttachedToWindow) return@post
                 if (AppCore.account.get()?.username != accountOwner) {
+                    if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
                     loading = false; load(false); return@post
                 }
+                if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
                 // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
                 if (reloadAfterLoad) {
                     if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
                     reloadAfterLoad = false; loading = false; load(false); return@post
                 }
                 val changedOwner = loaded && owner != accountOwner
-                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options && updated == time && error == null
+                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
                 loading = false; refresh.setBusy(false)
                 if (!loaded || changedOwner || fromNetwork || error != null) {
                     readError = error; readErrorNeedsLogin = error != null && needsLogin
                 }
-                if (unchanged) { renderStatus(); return@post }
+                if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
+                if (unchanged) { updated = time; renderStatus(); return@post }
                 if (changedOwner) { positions.clear(); selectedSemester = null }
                 rowIds.clear()
                 owner = accountOwner; rows = data; semesterOptions = options; updated = time
@@ -465,6 +481,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
+    private fun finishManualRefresh(error: String?, changed: Boolean) {
+        manualRefreshPending = false; manualRefreshError = null
+        refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null)
+    }
+
     private fun classifyExams(exams: List<Exam>): Map<String, String> = ExamClassification.tags(exams,
         AppCore.courses.displayedDatedCourses(includeConflicts = true).groupBy { it.semester }
             .mapValues { (_, courses) -> courses.map { it.name }.toSet() })
@@ -540,6 +561,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
+        refreshFeedback.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
         listOf(summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
@@ -554,5 +576,5 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    override fun onDetachedFromWindow() { pause(); token++; loading = false; filterDialog?.dismiss(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { pause(); token++; loading = false; manualRefreshPending = false; manualRefreshError = null; filterDialog?.dismiss(); super.onDetachedFromWindow() }
 }
