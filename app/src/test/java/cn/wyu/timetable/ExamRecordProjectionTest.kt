@@ -53,4 +53,9 @@ class ExamRecordProjectionTest {
         val result = AcademicContent.grades("""{"total":1,"rows":[{"kcmc":"操作系统","xnxqdm":"202601","kcrwdm":"t","zcj":85,"xzfsmc":"重修报名","ksxzmc":"补考"}]}""").single()
         assertEquals("t", result.taskId); assertTrue(result.isRetake); assertEquals("补考", result.examTag)
     }
+    @Test fun sameNameWithDifferentCourseCodesOrExamStatesDoesNotJoin() {
+        val source = exam().copy(raw = """{"kcrwdm":"t","kcdm":"c1"}""", kind = "补考")
+        assertEquals(2, ExamRecordProjection.merge(listOf(source), listOf(grade().copy(courseCode = "c2")), emptyMap()).size)
+        assertEquals(2, ExamRecordProjection.merge(listOf(source), listOf(grade().copy(examTag = "缓考")), emptyMap()).size)
+    }
 }

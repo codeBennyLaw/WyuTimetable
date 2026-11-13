@@ -151,6 +151,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
             if (getString("moreTab") == "GRADES") {
                 putString("moreTab", MoreTab.EXAMS.name)
                 if (containsKey("moreFilter:GRADES")) putString("moreFilter:EXAMS", getString("moreFilter:GRADES"))
+                if (containsKey("moreSort:GRADES")) putString("moreSort:EXAMS", getString("moreSort:GRADES"))
             }
             if (!containsKey("moreSort:EXAMS") && containsKey("moreSort:GRADES"))
                 putString("moreSort:EXAMS", getString("moreSort:GRADES"))
