@@ -1167,10 +1167,19 @@ class MoreNavigationTest {
                 MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
             }
             await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
-            main { list(page).setSelectionFromTop(0, list(page).paddingTop) }
+            main {
+                list(page).smoothScrollBy(0, 0)
+                list(page).setSelectionFromTop(0, list(page).paddingTop)
+            }
             await { !list(page).isLayoutRequested && list(page).firstVisiblePosition == 0 &&
                 list(page).getChildAt(0)?.top == list(page).paddingTop }
-            instrumentation.waitForIdleSync()
+            val committed = java.util.concurrent.CountDownLatch(1)
+            main {
+                page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+                page.invalidate()
+            }
+            assertTrue("累计学分初始布局已提交渲染", committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            instrumentation.uiAutomation.waitForIdle(100, 3_000)
             screenshot("credits-${if (night) "dark" else "light"}")
             main { list(page).setSelectionFromTop(list(page).headerViewsCount + 1, list(page).paddingTop) }
             await { texts(page).contains("待认定") }
