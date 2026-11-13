@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -249,12 +250,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         textSize = 12f
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
-        setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), 0, Glass.dp(context, 8))
+        setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
     }
     private val pager = WeekPager(context)
-    private val fabHolder = FrameLayout(context).apply {
+    private val fabHolder = DockActionHost(context).apply {
         visibility = GONE
         clipChildren = false
         clipToPadding = false
@@ -267,6 +268,39 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTypeface(typeface, Typeface.BOLD)
     }
     private var fabShown = false
+    private val refreshAction = DockRefreshButton(context, "刷新课表") { refreshFromPortal() }
+    private var refreshOffsetAnimator: ValueAnimator? = null
+    private var refreshOffsetTarget = 0f
+    private val refreshFeedback by lazy { RefreshFeedback(context, column) }
+    private var manualRefreshSemester: String? = null
+    private val syncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+        override fun onProgress(stage: String) { if (manualRefreshSemester != null) refreshFeedback.contentDescription = stage }
+        override fun onDone(semester: String, message: String) {
+            if (manualRefreshSemester == semester) {
+                manualRefreshSemester = null; refreshAction.setBusy(false)
+                refreshFeedback.show("课表已更新", false); refresh(recenter = false)
+            }
+        }
+        override fun onFailed(message: String) {
+            if (manualRefreshSemester != null) {
+                manualRefreshSemester = null; refreshAction.setBusy(false)
+                refreshFeedback.show(message, false, false)
+            }
+        }
+        override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
+    }
+
+    private fun refreshFromPortal() {
+        if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
+        if (AppCore.syncEngine.isRunning) { refreshFeedback.show("已有同步任务正在进行", false, false); return }
+        val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
+        manualRefreshSemester = code
+        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, replaceLocal = true, refreshExams = true)) {
+            refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
+        } else {
+            manualRefreshSemester = null; refreshFeedback.show("已有同步任务正在进行", false, false)
+        }
+    }
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
     init {
         addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -382,6 +416,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         // 绑定页面内容作为采样源，避免递归采样按钮。
         Glass.bind(fab, column)
+        addView(refreshAction, LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = Glass.dp(context, 14); rightMargin = Glass.dp(context, 12)
+        })
+        refreshAction.bind(column)
+        addView(refreshFeedback, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Glass.dp(context, 82); marginStart = Glass.dp(context, 20); marginEnd = Glass.dp(context, 20)
+        })
     }
 
     private fun ensureVerticalDragRange() {
@@ -389,7 +430,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val available = gridScroll.height
         val minimum = available + Glass.dp(context, 24)
         if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
-        val basePadding = dockPlacement?.contentBottomPadding(1, 0, Glass.dp(context, 4)) ?: Glass.dp(context, 74)
+        val basePadding = dockPlacement?.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4)) ?: Glass.dp(context, 146)
         val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
         val desired = basePadding + extra
         if (gridContent.paddingBottom != desired) {
@@ -416,6 +457,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        refreshAction.retheme(fraction, startNight, endNight)
         gridScroll.rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
@@ -562,7 +604,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         headerLongPress = null
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow(); AppCore.syncEngine.addObserver(syncObserver)
+        updateActionOffsets(fabShown, animate = false)
+    }
+
     override fun onDetachedFromWindow() {
+        AppCore.syncEngine.removeObserver(syncObserver)
         onHostHidden()
         super.onDetachedFromWindow()
     }
@@ -573,7 +621,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         headerTapDate = null
         removeCallbacks(scrollStop)
         pager.reset()
-        fabHolder.animate().cancel()
+        setFabVisible(fabShown, animate = false)
     }
 
     private fun chooseSwapDate(source: String) {
@@ -829,6 +877,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     internal fun alignWithDock(placement: DockPlacement) {
         if (dockPlacement == placement) return
         dockPlacement = placement
+        refreshAction.alignWithDock(placement)
         val params = fabHolder.layoutParams as LayoutParams
         val left = if (placement.rtl) placement.actionEndMargin else 0
         val right = if (placement.rtl) 0 else placement.actionEndMargin
@@ -840,7 +889,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         // 在滚动内容中预留底栏区域。
         if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
-        val bottom = placement.contentBottomPadding(1, 0, Glass.dp(context, 4))
+        val bottom = placement.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4))
         if (gridContent.paddingBottom != bottom) {
             gridContent.setPadding(0, 0, 0, bottom)
         }
@@ -870,6 +919,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val dates = snapshot.currentDates
             post {
                 if (semester != selectedSemester || viewedWeek != fromWeek) return@post
+                currentTeachingWeek = snapshot.currentWeek
                 val delta = target - fromWeek
                 pager.animateJump(delta) {
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
@@ -903,7 +953,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val isCurrentWeek = viewedWeek == currentTeachingWeek
             weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
             else "第 $viewedWeek 周 （非本周）"
-            val shown = headerDates[1][1]?.let { WeekMath.parseDate(it) }
+            val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
             setFabVisible(currentTeachingWeek != null && !isCurrentWeek)
             applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
@@ -913,12 +963,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     /** 本周按钮沿用液滴的按压、回弹手感，出现和消失不再硬切。 */
     private fun setFabVisible(visible: Boolean, animate: Boolean = true) {
+        val play = animate && isAttachedToWindow && isShown && ValueAnimator.areAnimatorsEnabled()
+        updateActionOffsets(visible, play)
         if (visible) {
-            if (fabShown && fabHolder.visibility == VISIBLE) return
+            if (play && fabShown && fabHolder.visibility == VISIBLE) return
             fabShown = true
             fabHolder.animate().cancel()
             fabHolder.visibility = VISIBLE
-            if (!animate) {
+            if (!play) {
                 resetFabTransform()
                 return
             }
@@ -950,7 +1002,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (!fabShown && fabHolder.visibility != VISIBLE) return
         fabShown = false
         fabHolder.animate().cancel()
-        if (!animate) {
+        if (!play) {
             fabHolder.visibility = GONE
             fabHolder.alpha = 1f
             fabHolder.scaleX = 1f
@@ -972,6 +1024,31 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 resetFabTransform()
             }
             .start()
+    }
+
+    /** 与日程“+”保持相同的 72dp 让位距离、时长和曲线，移动不重新计算底栏行高。 */
+    private fun updateActionOffsets(showThisWeek: Boolean, animate: Boolean = true) {
+        val target = if (showThisWeek) -Glass.dp(context, 72).toFloat() else 0f
+        if (animate && refreshOffsetAnimator != null && refreshOffsetTarget == target) return
+        refreshOffsetTarget = target
+        val previous = refreshOffsetAnimator; refreshOffsetAnimator = null; previous?.cancel()
+        fun apply(value: Float) {
+            refreshAction.translationY = value
+        }
+        if (!animate || !isAttachedToWindow || !isShown || !ValueAnimator.areAnimatorsEnabled() || refreshAction.translationY == target) {
+            apply(target); return
+        }
+        refreshOffsetAnimator = ValueAnimator.ofFloat(refreshAction.translationY, target).apply {
+            duration = 300L
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { apply(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (refreshOffsetAnimator === animation) { refreshOffsetAnimator = null; apply(target) }
+                }
+            })
+            start()
+        }
     }
 
     private fun resetFabTransform() {

@@ -9,6 +9,20 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 class StartupChangesTest {
+    @Test fun academicBatchWaitsForAllThreeSourcesAndKeepsHistoricalExams() {
+        val academic = AcademicChangeSnapshot("owner", "GRADES", null, "body", listOf("变更：成绩"), "hash")
+        val historical = exams.copy(semester = "202502")
+        val batch = StartupChangeBatch(includeAcademic = true)
+        assertNull(batch.completeExamSnapshots(listOf(exams, historical)))
+        assertNull(batch.completeSchedule(schedule))
+        val combined = batch.completeAcademic(listOf(academic))!!
+        assertEquals(listOf(exams, historical), combined.examSnapshots)
+        assertEquals(listOf(academic), combined.academic)
+        assertNull(batch.completeAcademic(emptyList()))
+        val saved = mutableListOf<String>()
+        assertTrue(combined.update({ true }, { saved += it.semester }, { saved += it.single().kind }))
+        assertEquals(listOf("202502", "GRADES"), saved)
+    }
     private val schedule = ScheduleChangeSnapshot("202601", "本学期", "schedule", listOf("变更：课程教室"))
     private val exam = Exam("exam", "202601", "数据库", "期末考试", "2027-01-04", "08:15", "09:50")
     private val exams = ExamChangeSnapshot(exam.semester, "exams", listOf(exam),

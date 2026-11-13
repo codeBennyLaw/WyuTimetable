@@ -74,9 +74,8 @@ class ControlMotionTest {
         var clicks = 0
         main {
             val restore = field(settings, "restoreLiveButton") as Button
-            val content = restore.parent as ViewGroup
-            val test = (0 until content.childCount).map { content.getChildAt(it) }.filterIsInstance<Button>()
-                .single { it.text == "测试" }
+            val content = ((restore.parent as? GlassActionFrame)?.parent ?: restore.parent) as ViewGroup
+            val test = text(content, "测试") as Button
             val login = field(settings, "loginButton") as Button
             assertTrue("常规按钮恢复紧凑高度", test.height < dp(40f))
             assertEquals(login.height, test.height)
@@ -114,13 +113,14 @@ class ControlMotionTest {
         down(button)
         move(-35f, -55f)
         Thread.sleep(300L)
-        main { assertTrue(button.translationY < 0f); assertFlat(button) }
+        main { assertTrue(motion(button).translationY < 0f); assertFlat(motion(button)) }
         up(-35f, -55f)
         Thread.sleep(1_100L)
-        main { assertTrue(dialog!!.isShowing); assertEquals(0, confirmed); assertResting(button) }
+        main { assertTrue(dialog!!.isShowing); assertEquals(0, confirmed); assertResting(motion(button)) }
         down(button)
         up()
-        Thread.sleep(400L)
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        while (dialog!!.isShowing && SystemClock.uptimeMillis() < deadline) Thread.sleep(30L)
         main { assertEquals(1, confirmed); assertFalse(dialog!!.isShowing) }
     }
 
@@ -172,7 +172,7 @@ class ControlMotionTest {
             SettingsPage::class.java.getDeclaredMethod("renderSemesters", List::class.java)
                 .apply { isAccessible = true }.invoke(settings, listOf(
                     cn.wyu.timetable.data.SemesterInfo("motion-test", "手势测试学期", true, 1, 0)))
-            button = text(field(settings, "semesterBox") as View, "查看课表")!!
+            button = text(field(settings, "semesterBox") as View, "课表")!!
             button.setBackgroundColor(Color.MAGENTA)
             val rect = android.graphics.Rect(0, 0, button.width, button.height)
             button.requestRectangleOnScreen(rect, true)
@@ -349,6 +349,7 @@ class ControlMotionTest {
         assertEquals(0f, view.translationX, 0.25f); assertEquals(0f, view.translationY, 0.25f)
         assertEquals(1f, view.scaleX, 0.002f); assertEquals(1f, view.scaleY, 0.002f)
     }
+    private fun motion(view: View): View = view.parent as? GlassActionFrame ?: view
 
     private fun assertClearOptics(view: View) {
         val renderer = field(view, "glass")!!

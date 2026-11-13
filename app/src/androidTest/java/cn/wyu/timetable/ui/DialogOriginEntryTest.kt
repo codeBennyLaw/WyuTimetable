@@ -19,9 +19,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
-import cn.wyu.timetable.backup.BackupCodec
-import cn.wyu.timetable.backup.BackupRepository
-import cn.wyu.timetable.backup.BackupSection
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
 import org.junit.Assert.*
@@ -41,12 +38,10 @@ class DialogOriginEntryTest {
     private val context get() = instrumentation.targetContext
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
-    private val monitors = mutableListOf<Instrumentation.ActivityMonitor>()
-    private val files = mutableListOf<File>()
 
     @Before fun setUp() {
         main {
-            listOf("examCheckedDate", "scheduleCheckedDate", "themeMode", "appFontPercent", "agendaTags")
+            listOf("examCheckedDate", "scheduleCheckedDate", "themeMode", "appFontPercent", "agendaTags", "selectedSemester")
                 .forEach { saved[it] = AppCore.prefs.getString(it) }
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -60,14 +55,12 @@ class DialogOriginEntryTest {
     }
 
     @After fun tearDown() {
-        monitors.forEach(instrumentation::removeMonitor)
         main {
             dialogs().reversed().forEach(Dialog::dismiss)
             activity.finish()
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             AgendaPage.discardPrewarm()
         }
-        files.forEach(File::delete)
     }
 
     @Test fun weekListAndAsyncSemesterListUseTheirRespectiveHeaders() {
@@ -82,6 +75,63 @@ class DialogOriginEntryTest {
             val semester = field(page, "semesterChip") as View
             openFrom(semester, "选择学期").also { close(it, "取消") }
         } finally { main { AppCore.courses.deleteSemesters(listOf("999303")) } }
+    }
+
+    @Test fun drawnCourseCardAndItsEditorUseTheCardAndImmediateEditButton() {
+        val code = "999304"
+        assertTrue(AppCore.courses.allRows(code).isEmpty())
+        val date = LocalDate.of(2043, 3, 2).with(java.time.DayOfWeek.MONDAY)
+        val lastWeek = AppCore.prefs.getString("lastWeek:$code")
+        try {
+            AppCore.courses.upsertSemester(cn.wyu.timetable.data.SemesterInfo(code, "转场验收学期", false, 1, 0))
+            val id = AppCore.courses.insert(cn.wyu.timetable.data.StoredCourse(semester = code, week = 1,
+                dayOfWeek = 1, periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "卡片转场验收",
+                teacher = "测试教师", location = "测试教室", date = date.toString(), identityKey = "origin-audit-card"))
+            AppCore.courses.saveWeekDates(code, 1, (1..7).map { it to date.plusDays((it - 1).toLong()).toString() })
+            val page = field(activity, "timetablePage") as TimetablePage
+            val pager = field(page, "pager") as WeekPager
+            main { page.selectSemester(code) }
+            lateinit var course: cn.wyu.timetable.Course
+            await {
+                @Suppress("UNCHECKED_CAST") val courses = field(pager.currentGrid, "courses") as List<cn.wyu.timetable.Course>
+                courses.firstOrNull { it.sourceId == id }?.let { course = it; pager.currentGrid.courseCardBounds(it) != null } == true
+            }
+            val grid = pager.currentGrid
+            val source = DialogOrigin(grid) { grid.courseCardBounds(course) }.withCornerRadius(grid.courseCardCornerRadius)
+            val detail = instrumentation.captureOpening(find = {
+                dialogs().lastOrNull { text(it.window!!.decorView, "课程") != null }?.let { traceOnMain(it, source) }
+            }, action = {
+                val bounds = grid.courseCardBounds(course)!!
+                val now = SystemClock.uptimeMillis()
+                for (event in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+                    val touch = android.view.MotionEvent.obtain(now, now + if (event == android.view.MotionEvent.ACTION_UP) 40 else 0,
+                        event, bounds.centerX(), bounds.centerY(), 0)
+                    try { assertTrue(grid.dispatchTouchEvent(touch)) } finally { touch.recycle() }
+                }
+            })
+            assertOpening(detail)
+            close(openFrom(text(detail.root, "编辑")!!, "编辑课程"), "取消")
+            close(detail, "")
+        } finally {
+            main { dialogs().asReversed().forEach(Dialog::dismiss) }
+            AppCore.courses.deleteSemesterCourses(code)
+            AppCore.courses.deleteSemesters(listOf(code))
+            AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(code))
+            AppCore.prefs.putString("lastWeek:$code", lastWeek)
+        }
+    }
+
+    @Test fun examSemesterAndSortMenusUseTheirActualSeparateControls() {
+        show(BottomPillBar.Tab.AGENDA)
+        val more = field(activity, "morePage") as ViewGroup
+        main { described(more, "更多：考试")!!.performClick() }
+        lateinit var page: AcademicRecordPage
+        await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == MoreTab.EXAMS }?.let {
+            page = it; resting(it) && it.clipBounds == null
+        } == true }
+        val sort = (field(page, "sort") as ViewGroup).getChildAt(0)
+        close(openFrom(sort, "排序"), "")
+        close(openFrom(field(page, "filter") as View, "选择学期"), "取消")
     }
 
     @Test fun agendaAddDateTimeAndTagDialogsReturnThroughEachImmediateTrigger() {
@@ -172,26 +222,6 @@ class DialogOriginEntryTest {
         close(directoryTrace, "")
     }
 
-    @Test fun encryptedImportKeepsItsPageOriginAcrossFileResultAndUnlockTransition() {
-        show(BottomPillBar.Tab.SETTINGS)
-        val trigger = text(field(activity, "settingsPage") as View, "导入数据")!!
-        reveal(trigger)
-        val repository = BackupRepository(AppCore.db, AppCore.daySwaps)
-        val payload = repository.capture(setOf(BackupSection.SETTINGS))
-        val file = File(context.cacheDir, "origin-import.wyubak").also(files::add)
-        file.writeBytes(BackupCodec.encode(payload, "origin-password"))
-        monitors += instrumentation.addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addDataType("*/*"); addCategory(Intent.CATEGORY_OPENABLE)
-        }, Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))), true)
-        val unlock = openFrom(trigger, "打开备份")
-        val preview = openFrom(trigger, "导入数据") {
-            descendants(unlock.root).filterIsInstance<EditText>().single().setText("origin-password")
-            text(unlock.root, "继续")!!.performClick()
-        }
-        main { assertFalse("解锁弹窗退场结束才进入预览", unlock.dialog.isShowing) }
-        close(preview, "取消")
-    }
-
     @Test fun internallyScrolledButtonKeepsItsVisualOriginUnderAncestorTransforms() {
         lateinit var host: android.widget.FrameLayout
         lateinit var button: android.widget.Button
@@ -229,6 +259,10 @@ class DialogOriginEntryTest {
         var closing = false
         val openFrames = mutableListOf<RectF>()
         val closeFrames = mutableListOf<RectF>()
+        val openScales = mutableListOf<Float>()
+        val closeScales = mutableListOf<Float>()
+        val openAlpha = mutableListOf<Float>()
+        val closeAlpha = mutableListOf<Float>()
         var source: RectF? = null
     }
 
@@ -256,6 +290,9 @@ class DialogOriginEntryTest {
                 if (panel.width == 0 || panel.alpha == 0f) return true
                 val rect = panel.surfaceBounds()
                 (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
+                assertEquals("整个真实窗口等比缩放", panel.scaleX, panel.scaleY, .0001f)
+                (if (trace.closing) trace.closeScales else trace.openScales).add(panel.scaleX)
+                (if (trace.closing) trace.closeAlpha else trace.openAlpha).add(panel.alpha)
                 return true
             }
         })
@@ -271,6 +308,19 @@ class DialogOriginEntryTest {
                 "${it.javaClass.simpleName}(attached=${it.isAttachedToWindow}, shown=${it.isShown}, size=${it.width}x${it.height}, localVisible=${it.getLocalVisibleRect(visible)}:$visible, scroll=${it.scrollX},${it.scrollY})"
             }
             assertNotNull("触发入口可见 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}, $debug", trace.source)
+            assertTrue("展开过程必须缩放真实窗口，不能只有裁切变化：${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
+                " source=${trace.source} target=${settled(trace.panel)} scales=${trace.openScales}", trace.openScales.any { it > 0f && kotlin.math.abs(it - 1f) > .02f })
+            assertTrue("展开过程存在实际透明度过渡", trace.openAlpha.any { it > 0f && it < .98f })
+            val dx = settled(trace.panel).centerX() - trace.source!!.centerX()
+            val dy = settled(trace.panel).centerY() - trace.source!!.centerY()
+            val distance = dx * dx + dy * dy
+            if (distance > 80f * 80f) assertTrue("靠近入口时表面已经可辨，不能透明地移动到中央才出现",
+                trace.openFrames.indices.any { i ->
+                    val frame = trace.openFrames[i]
+                    val progress = ((frame.centerX() - trace.source!!.centerX()) * dx +
+                        (frame.centerY() - trace.source!!.centerY()) * dy) / distance
+                    progress in 0f.. .45f && trace.openAlpha[i] >= .15f
+                })
             assertTrue("从触发控件放大而非居中淡入 title=${descendants(trace.root).filterIsInstance<TextView>().first().text}" +
                 " source=${trace.source} target=${settled(trace.panel)} frames=${trace.openFrames}",
                 trace.openFrames.any { it.width() < trace.panel.width * .9f || it.height() < trace.panel.height * .8f })
@@ -286,9 +336,24 @@ class DialogOriginEntryTest {
         await { !trace.dialog.isShowing }
         main {
             if (anchored) {
+                assertTrue("收回过程必须缩放真实窗口", trace.closeScales.any { it > 0f && kotlin.math.abs(it - 1f) > .02f })
+                assertTrue("收回过程存在实际透明度过渡", trace.closeAlpha.any { it > 0f && it < .98f })
                 assertTrue("退场收回触发位置", trace.closeFrames.any { it.width() < trace.panel.width * .65f || it.height() < trace.panel.height * .65f })
                 assertPath(trace.closeFrames, trace.source!!, settled(trace.panel))
             }
+            val frames = org.json.JSONObject().apply {
+                fun pose(bounds: RectF) = org.json.JSONArray(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom))
+                put("source", trace.source?.let(::pose)); put("expanded", pose(settled(trace.panel)))
+                put("opening", org.json.JSONArray(trace.openFrames.mapIndexed { i, bounds -> org.json.JSONObject().apply {
+                    put("bounds", pose(bounds)); put("scale", trace.openScales[i]); put("alpha", trace.openAlpha[i])
+                } }))
+                put("closing", org.json.JSONArray(trace.closeFrames.mapIndexed { i, bounds -> org.json.JSONObject().apply {
+                    put("bounds", pose(bounds)); put("scale", trace.closeScales[i]); put("alpha", trace.closeAlpha[i])
+                } }))
+            }
+            val title = descendants(trace.root).filterIsInstance<TextView>().firstOrNull()?.text?.toString().orEmpty()
+                .replace(Regex("[^\\p{L}\\p{N}_.-]"), "_")
+            File(activity.getExternalFilesDir(null), "origin-audit-$title.json").writeText(frames.toString(2))
         }
     }
     private fun assertPath(frames: List<RectF>, source: RectF, target: RectF) {

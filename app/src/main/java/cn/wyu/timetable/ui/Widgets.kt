@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -53,7 +54,8 @@ object Widgets {
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
     fun styleButton(button: Button) {
-        if (button is CheckBox) return
+        if (button is CompoundButton) return
+        if (button.parent is GlassActionFrame) return
         val context = button.context
         button.background = ContextCompat.getDrawable(context, R.drawable.glass_button)
         button.backgroundTintList = null
@@ -72,6 +74,21 @@ object Widgets {
             Glass.dp(context, 10), Glass.dp(context, 6)
         )
         AnchoredTouch.install(button, cornerDp = 24)
+    }
+
+    internal fun glassButtons(root: ViewGroup, source: ViewGroup? = null, dialogSurface: ViewGroup? = null) {
+        for (i in 0 until root.childCount) {
+            when (val child = root.getChildAt(i)) {
+                is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface) ?: Unit
+                // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
+                is GlassSwitch -> Unit
+                is CompoundButton -> Unit
+                is Button -> GlassActionFrame.wrap(child)?.let { frame ->
+                    if (dialogSurface != null) frame.bindDialogSurface(dialogSurface) else source?.let(frame::bindBackground)
+                }
+                is ViewGroup -> glassButtons(child, source, dialogSurface)
+            }
+        }
     }
 
     fun styleCheck(box: CheckBox) {
@@ -124,6 +141,7 @@ object Widgets {
                     child.thumbTintList = accent
                     child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
                 }
+                is GlassActionFrame -> child.retheme(fraction, startNight, endNight)
                 is Button -> {
                     val background = child.background as? GradientDrawable ?: GradientDrawable().also {
                         it.cornerRadius = root.resources.getDimension(R.dimen.glass_button_radius)

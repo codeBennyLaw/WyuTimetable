@@ -30,7 +30,6 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.AgendaTimeline
-import cn.wyu.timetable.data.SemesterExamOverview
 import cn.wyu.timetable.data.ExamClassification
 import java.time.Instant
 import java.time.LocalDate
@@ -80,9 +79,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
 
-    private var semesterExams = SemesterExamOverview.create(emptyList(), LocalDate.now(zone))
-    private var examDialog: android.app.Dialog? = null
-    private data class AgendaSnapshot(val events: List<AgendaEvent>, val exams: SemesterExamOverview)
+    private data class AgendaSnapshot(val events: List<AgendaEvent>)
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
     companion object {
@@ -135,7 +132,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
                 manual.mapNotNull(AgendaEvent::from))
                 .sortedWith(eventOrder))
-            AgendaSnapshot(events, SemesterExamOverview.create(exams, LocalDate.now(ZoneId.of("Asia/Shanghai")), tags, manual))
+            AgendaSnapshot(events)
         }.getOrNull()
     }
     private val countdown = text(12, R.color.countdown_next).apply {
@@ -147,7 +144,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "课程与考试倒计时"
         if (BuildConfig.DEBUG) setOnDialogLongClickListener { showCountdownDebugDialog(); true }
     }
-    private val fabHolder = FrameLayout(context).apply {
+    private val fabHolder = DockActionHost(context).apply {
         visibility = GONE
         clipChildren = false
         clipToPadding = false
@@ -164,14 +161,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTextColor(GlassMaterial.floatingLabelColor(context))
         setTypeface(typeface, Typeface.BOLD)
     }
-    private val examHolder = FrameLayout(context).apply { visibility = GONE; clipChildren = false; clipToPadding = false }
-    private val examButton = Glass.dockButton(context).apply { contentDescription = "本学期考试" }
-    private val examPull by lazy { GlassMaterial.AnchoredPull(examButton, maxStretch = .06f, pressSwell = .085f, damping = .58f, maxDragDp = 6f) }
-    private val examLabel = text(14, R.color.floating_control_foreground).apply {
-        text = "考试"; gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD)
-        setTextColor(GlassMaterial.floatingLabelColor(context))
-    }
-    private val addHolder = FrameLayout(context)
+    private val addHolder = DockActionHost(context)
     private val addButton = Glass.dockButton(context).apply {
         contentDescription = "新增日程"
     }
@@ -390,22 +380,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             addButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showAgendaEditor()
         }
-        addView(examHolder, LayoutParams(fabSize, fabSize).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            setMargins(0, 0, Glass.dp(context, 12), Glass.dp(context, 10))
-        })
-        examHolder.addView(examButton, LayoutParams(fabSize, fabSize))
-        examButton.addView(examLabel, LayoutParams(-1, -1))
-        AnchoredTouch.install(examButton, cornerDp = 30, pull = examPull)
-        examButton.setOnDialogClickListener {
-            if (examDialog?.isShowing != true && semesterExams.exams.isNotEmpty()) {
-                examButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                examDialog = SemesterExamsDialog.show(context as Activity, semesterExams) { date ->
-                    if (isAttachedToWindow) jumpToDate(date)
-                }
-            }
-        }
-        Glass.bind(examButton, pager)
         Glass.bind(addButton, pager)
         Glass.bind(fab, pager)
         render()
@@ -417,7 +391,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         dockPlacement = placement
         val left = if (placement.rtl) placement.actionEndMargin else 0
         val right = if (placement.rtl) 0 else placement.actionEndMargin
-        listOf(fabHolder, examHolder, addHolder).forEach { holder ->
+        listOf(fabHolder, addHolder).forEach { holder ->
             (holder.layoutParams as? LayoutParams)?.let {
                 if (it.bottomMargin != placement.actionBottomMargin || it.leftMargin != left || it.rightMargin != right) {
                     it.bottomMargin = placement.actionBottomMargin
@@ -432,7 +406,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun updateBottomPadding(showToday: Boolean) {
         val placement = dockPlacement ?: return
-        val count = 1 + (if (showToday) 1 else 0) + (if (semesterExams.exams.isNotEmpty()) 1 else 0)
+        val count = 1 + (if (showToday) 1 else 0)
         val padding = placement.contentBottomPadding(count, Glass.dp(context, 72), Glass.dp(context, 14))
         panes.forEach {
             if (it.scroll.paddingBottom != padding) it.scroll.setPadding(0, 0, 0, padding)
@@ -453,11 +427,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 if (token == generation.get()) {
                     val firstLoad = !initialDataReady
                     initialDataReady = true
-                    if (semesterExams != loaded.exams) {
-                        semesterExams = loaded.exams
-                        examHolder.visibility = if (semesterExams.exams.isEmpty()) GONE else VISIBLE
-                        updateActionOffsets(fabShown)
-                    }
                     if (firstLoad || snapshot != events || weeks != teachingWeeks) {
                         teachingWeeks = weeks
                         events = snapshot
@@ -517,6 +486,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         pager.jumpTo(date)
     }
 
+    internal fun selectedDate(): LocalDate = day
+
     /** 页面进入前准备目标日期，页面滑入时就展示正确的日程。 */
     fun prepareDate(date: LocalDate) {
         pager.stop()
@@ -567,10 +538,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun updateActionOffsets(showToday: Boolean, animate: Boolean = true) {
         updateBottomPadding(showToday)
-        val exams = semesterExams.exams.isNotEmpty()
         val step = Glass.dp(context, 72).toFloat()
-        listOf(examHolder to if (showToday) -step else 0f,
-            addHolder to -step * ((if (showToday) 1 else 0) + if (exams) 1 else 0)).forEach { (holder, target) ->
+        listOf(addHolder to if (showToday) -step else 0f).forEach { (holder, target) ->
             if (holder.translationY == target) return@forEach
             holder.animate().cancel()
             if (animate && ValueAnimator.areAnimatorsEnabled()) holder.animate().translationY(target).setDuration(300L)
@@ -580,7 +549,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun refreshFabMaterial() {
-        listOf(fab, examButton, addButton).forEach { button ->
+        listOf(fab, addButton).forEach { button ->
             (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
                 GlassMaterial.applyDockButton(it, context)
             }
@@ -828,8 +797,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val controlText = GlassMaterial.floatingLabelColor(context, controlNight)
         today.setTextColor(controlText)
         addLabel.setTextColor(controlText)
-        examLabel.setTextColor(controlText)
-        listOf(fab, examButton, addButton).forEach { button ->
+        listOf(fab, addButton).forEach { button ->
             (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
                 GlassMaterial.rethemeDockButton(it, theme.color(R.color.app_bg, fraction, fromNight, toNight),
                     fraction, fromNight, toNight)
@@ -841,13 +809,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         updateActionOffsets(fabShown, animate = false)
-        running = true; refresh(); tick.run()
+        running = isShown; refresh(); if (running) tick.run()
     }
     override fun onDetachedFromWindow() {
         running = false
         timer.removeCallbacks(tick)
         addHolder.animate().cancel()
-        examHolder.animate().cancel()
         pager.stop()
         panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
@@ -858,7 +825,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         initialReveal.finish()
         onHostPause()
         addHolder.animate().cancel()
-        examHolder.animate().cancel()
         pager.stop()
         panes.forEach { it.motion.finish() }
     }

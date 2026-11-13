@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.Settings
@@ -64,8 +65,32 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             else UpdateDownloads.dismiss(context)
         }
     }
+    private val body = object : FrameLayout(activity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // 只由操作行决定高度，玻璃背景不参与 wrap_content 的内容尺寸计算。
+            measureChildWithMargins(row, widthMeasureSpec, 0, heightMeasureSpec, 0)
+            setMeasuredDimension(resolveSize(row.measuredWidth, widthMeasureSpec),
+                resolveSize(row.measuredHeight, heightMeasureSpec))
+            surface.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+        }
+    }
     private var active = false
     private var shown = false
+    private var bottomInset = 0
+    private var keyboardInset = 0
+    private var obstructionLift = 0
+    private var normalLeftMargin = 0
+    private var normalRightMargin = 0
+    private val parentPosition = IntArray(2)
+    private val baseBounds = RectF()
+    private var overlayLayout: FeedbackOverlayLayout? = null
+    private fun syncOverlayLayout() {
+        if (isAttachedToWindow && visibility == View.VISIBLE) {
+            val layout = overlayLayout ?: FeedbackOverlayLayout.of(this).also { overlayLayout = it }
+            layout.addDownload(this)
+        } else { overlayLayout?.removeDownload(this); overlayLayout = null }
+    }
     private var pressing = false
     private var dragged = false
     private var downX = 0f
@@ -79,11 +104,10 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val glow = TouchGlow(surface, 24)
     private val opticalMotion = GlassMaterial.MotionEnergy(::applyMotion)
     private var feedback = GlassMaterial.PullFrame()
-    private val pull = GlassMaterial.dockPull(surface) { frame ->
+    private val pull = GlassMaterial.dockPull(body) { frame ->
         feedback = frame
-        // 入场、退场移动外层，跟手反馈只作用于同一平面内的玻璃和内容。
-        applyFeedback(surface, frame)
-        applyFeedback(row, frame)
+        // 玻璃、文字与阴影属于同一个运动实体，外层只负责布局及入退场。
+        applyFeedback(body, frame)
     }
     private var installUiOpen = false
     private val permission = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -101,11 +125,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val changed: (UpdateDownloads.State) -> Unit = { render(it) }
 
     init {
-        elevation = Glass.dp(context, 8).toFloat()
-        Glass.clipToRoundedSurface(this, 24)
+        // 定位层不保留静止轮廓；真实阴影跟随条体一起缩放、移动。
+        elevation = 0f
+        outlineProvider = null
         clipToOutline = false
         clipChildren = false
         clipToPadding = false
+        body.elevation = Glass.dp(context, 8).toFloat()
+        Glass.clipToRoundedSurface(body, 24)
+        body.clipToOutline = false
+        body.clipChildren = false; body.clipToPadding = false
         Glass.clipToRoundedSurface(row, 24)
         visibility = View.GONE
         val column = LinearLayout(context).apply {
@@ -120,21 +149,22 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             marginStart = Glass.dp(context, 8)
         })
         row.addView(close, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
-        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        body.addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        body.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val night = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         retheme(1f, night, night)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // 浮窗高度由操作行决定，背景玻璃不把 wrap_content 撑满整个视口。
-        measureChildWithMargins(row, widthMeasureSpec, 0, heightMeasureSpec, 0)
-        setMeasuredDimension(resolveSize(row.measuredWidth, widthMeasureSpec),
-            resolveSize(row.measuredHeight, heightMeasureSpec))
-        surface.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+        measureChildWithMargins(body, widthMeasureSpec, 0, heightMeasureSpec, 0)
+        setMeasuredDimension(resolveSize(body.measuredWidth, widthMeasureSpec),
+            resolveSize(body.measuredHeight, heightMeasureSpec))
     }
+
+    // 外层只有一个完整条体。淡出时直接合成条体，避免按静止外框创建离屏层并截断放大的边缘。
+    override fun hasOverlappingRendering(): Boolean = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -217,13 +247,18 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        (layoutParams as? LayoutParams)?.let {
+            normalLeftMargin = it.leftMargin; normalRightMargin = it.rightMargin
+        }
         surface.overlay.add(glow)
+        syncOverlayLayout()
     }
 
     override fun onDetachedFromWindow() {
         animate().cancel()
         finishInteraction(reset = true)
         surface.overlay.remove(glow)
+        overlayLayout?.removeDownload(this); overlayLayout = null
         super.onDetachedFromWindow()
     }
 
@@ -244,9 +279,71 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
 
     fun align(bottomInset: Int, keyboardInset: Int) {
-        layoutParams = (layoutParams as FrameLayout.LayoutParams).apply {
-            bottomMargin = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12))
+        this.bottomInset = bottomInset; this.keyboardInset = keyboardInset
+        applyAlignment()
+    }
+
+    private fun baselineMargin() = maxOf(bottomInset + Glass.dp(context, 82), keyboardInset + Glass.dp(context, 12))
+
+    /** 常规高度优先；实际相交时先让出横向空间，仅在窄到无法容纳操作时上移。 */
+    internal fun avoidControls(controls: List<RectF>): Boolean {
+        val params = layoutParams as? LayoutParams ?: return false
+        val host = parent as? View ?: return false
+        if (height == 0 || host.width == 0) return false
+        host.getLocationOnScreen(parentPosition)
+        val left = parentPosition[0] + normalLeftMargin
+        val right = parentPosition[0] + host.width - normalRightMargin
+        val bottom = parentPosition[1] + host.height - baselineMargin()
+        baseBounds.set(left.toFloat(), (bottom - height).toFloat(), right.toFloat(), bottom.toFloat())
+        val gap = Glass.dp(context, 12)
+        val clearance = Glass.dp(context, 4)
+        var availableLeft = left
+        var availableRight = right
+        controls.forEach { obstacle ->
+            if (baseBounds.top < obstacle.bottom + clearance && baseBounds.bottom > obstacle.top - clearance &&
+                baseBounds.left < obstacle.right && baseBounds.right > obstacle.left) {
+                if (obstacle.centerX() >= baseBounds.centerX())
+                    availableRight = minOf(availableRight, kotlin.math.floor(obstacle.left).toInt() - gap)
+                else availableLeft = maxOf(availableLeft, kotlin.math.ceil(obstacle.right).toInt() + gap)
+            }
         }
+        var lift = 0
+        val actionSpace = if (action.visibility == View.VISIBLE) {
+            val actionParams = action.layoutParams as LinearLayout.LayoutParams
+            action.measuredWidth + actionParams.leftMargin + actionParams.rightMargin
+        } else 0
+        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth + actionSpace +
+            kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + Glass.dp(context, 4))
+        if (availableRight - availableLeft < minimumWidth) {
+            availableLeft = left; availableRight = right
+            // 极窄窗口才逐个避让真实障碍，不固定为两排按钮预留空白。
+            repeat(controls.size) {
+                controls.forEach { obstacle ->
+                    if (baseBounds.top - lift < obstacle.bottom + clearance && baseBounds.bottom - lift > obstacle.top - clearance &&
+                        baseBounds.left < obstacle.right && baseBounds.right > obstacle.left)
+                        lift = maxOf(lift, kotlin.math.ceil(baseBounds.bottom - obstacle.top).toInt() + gap)
+                }
+            }
+        }
+        // 常规窗口使用紧凑宽度并居中；只有真实操作列挡住时才收窄或小幅平移。
+        val targetWidth = minOf(availableRight - availableLeft, maxOf(Glass.dp(context, 232), minimumWidth))
+        val centeredLeft = parentPosition[0] + (host.width - targetWidth) / 2
+        val targetLeft = centeredLeft.coerceIn(availableLeft, maxOf(availableLeft, availableRight - targetWidth)) - parentPosition[0]
+        val targetRight = host.width - targetLeft - targetWidth
+        val targetBottom = baselineMargin() + lift
+        val gravity = Gravity.BOTTOM or Gravity.LEFT
+        obstructionLift = lift
+        if (params.leftMargin == targetLeft && params.rightMargin == targetRight && params.bottomMargin == targetBottom &&
+            params.width == targetWidth && params.gravity == gravity) return false
+        layoutParams = params.apply { leftMargin = targetLeft; rightMargin = targetRight; bottomMargin = targetBottom
+            width = targetWidth; this.gravity = gravity }
+        return true
+    }
+
+    private fun applyAlignment() {
+        val params = layoutParams as? FrameLayout.LayoutParams ?: return
+        val margin = baselineMargin() + obstructionLift
+        if (params.bottomMargin != margin) layoutParams = params.apply { bottomMargin = margin }
     }
 
     private fun render(state: UpdateDownloads.State) {
@@ -259,6 +356,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 translationY = Glass.dp(context, 10).toFloat()
             }
             visibility = View.VISIBLE
+            syncOverlayLayout()
             animate().alpha(1f).translationY(0f).setDuration(220L).start()
         } else if (!visible && shown) {
             shown = false
@@ -267,7 +365,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             animate().cancel()
             animate().alpha(0f).translationY(Glass.dp(context, 8).toFloat()).setDuration(180L)
                 .withEndAction {
-                    if (!shown) { visibility = View.GONE; finishInteraction(reset = true) }
+                    if (!shown) { visibility = View.GONE; syncOverlayLayout(); finishInteraction(reset = true) }
                 }.start()
         }
         label.text = when (state.stage) {

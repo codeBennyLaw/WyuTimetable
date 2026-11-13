@@ -9,7 +9,8 @@ import kotlin.math.abs
 class OriginAppearanceTest {
     @Test fun fadeIsVisibleAcrossSeveralFramesAtBothRefreshRates() {
         for (rate in listOf(60, 120)) for (opening in listOf(true, false)) {
-            val spring = SpatialSpring(floatArrayOf(if (opening) 0f else 1f), stiffness = 240f)
+            val spring = SpatialSpring(floatArrayOf(if (opening) 0f else 1f), stiffness =
+                if (opening) OriginAppearance.ENTER_OPACITY_STIFFNESS else OriginAppearance.EXIT_OPACITY_STIFFNESS)
             spring.target(floatArrayOf(if (opening) 1f else 0f))
             val alphas = mutableListOf(OriginAppearance.opacity(spring.position[0]))
             repeat(rate) {
@@ -21,6 +22,20 @@ class OriginAppearanceTest {
             assertTrue("透明度与运动方向一致", alphas.zipWithNext().all { (a, b) -> if (opening) b >= a else b <= a })
             assertEquals(if (opening) 1f else 0f, alphas.last(), 0f)
             assertTrue("100毫秒时仍有明显的透明度过渡", alphas[rate / 10] in .15f.. .85f)
+        }
+    }
+
+    @Test fun theSurfaceIsVisibleWhileStillNearItsEntry() {
+        for (rate in listOf(60, 90, 120)) {
+            val geometry = SpatialSpring(floatArrayOf(0f), OriginAppearance.SPATIAL_STIFFNESS)
+            val opacity = SpatialSpring(floatArrayOf(0f), OriginAppearance.ENTER_OPACITY_STIFFNESS)
+            geometry.target(floatArrayOf(1f)); opacity.target(floatArrayOf(1f))
+            var visibleNearSource = 0f
+            repeat(rate) {
+                geometry.advance(1f / rate); opacity.advance(1f / rate)
+                if (geometry.position[0] <= .45f && opacity.position[0] >= .15f) visibleNearSource += 1f / rate
+            }
+            assertTrue("$rate Hz：入口附近至少有40毫秒清晰可辨的展开，而非透明地移到中央", visibleNearSource >= .039f)
         }
     }
 

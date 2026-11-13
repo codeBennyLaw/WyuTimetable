@@ -1,0 +1,43 @@
+package cn.wyu.timetable
+
+import cn.wyu.timetable.data.FitnessPresentation
+import cn.wyu.timetable.net.FitnessRecord
+import org.junit.Assert.*
+import org.junit.Test
+
+class FitnessPresentationTest {
+    @Test fun splitsSchoolIndoorAndOutdoorProjectsWithoutDroppingUnknownFields() {
+        val card = FitnessPresentation.of(FitnessRecord("体测样例", listOf(
+            "身高" to "172", "BMI" to "20.3", "肺活量" to "4200", "立定跳远" to "220", "坐位体前屈" to "15",
+            "50米跑" to "7.2", "1000/800米跑成绩" to "4:08", "引体向上" to "10", "仰卧起坐" to "40", "额外字段" to "原值")))
+        assertEquals(listOf("身高", "BMI", "肺活量", "立定跳远", "坐位体前屈"), card.indoor.map { it.name })
+        assertEquals(listOf("50米跑", "1000/800米跑", "引体向上", "仰卧起坐"), card.outdoor.map { it.name })
+        assertTrue(card.notes.contains("额外字段 原值"))
+    }
+    @Test fun groupsRawResultsScoresAndGradesWithoutInventingUnits() {
+        val card = FitnessPresentation.of(FitnessRecord("2025-2026-1", listOf(
+            "标准总分" to "95.3", "等级" to "优秀", "身高" to "169.2", "体重" to "60.8", "体重评分" to "100",
+            "体重等级" to "正常", "肺活量" to "4873.0", "肺活量评分" to "90", "肺活量等级" to "良好")))
+        assertEquals("2025-2026学年第一学期", card.title)
+        assertEquals("95.3", card.total); assertEquals("优秀", card.grade)
+        assertEquals("60.8", card.indoor.single { it.name == "体重" }.value)
+        assertEquals("评分 100 · 等级 正常", card.indoor.single { it.name == "体重" }.details)
+        assertEquals("4873.0", card.indoor.single { it.name == "肺活量" }.value)
+        assertEquals("评分 90 · 等级 良好", card.indoor.single { it.name == "肺活量" }.details)
+    }
+
+    @Test fun zeroAndUnknownProjectsRemainOriginalAndMissingTotalsAreNotAssumedPending() {
+        val card = FitnessPresentation.of(FitnessRecord("旧体测", listOf("新增项目成绩" to "0", "新增项目得分" to "0", "未知字段" to "原始文字")))
+        assertEquals("—", card.total); assertEquals("总成绩未提供", card.totalCaption); assertEquals("", card.grade)
+        assertTrue(card.notes.contains("新增项目 0"))
+        assertTrue(card.notes.contains("未知字段 原始文字"))
+    }
+
+    @Test fun preservesDatesAndNotesWithoutRepeatingTheSemesterLine() {
+        val card = FitnessPresentation.of(FitnessRecord("2025-2026-2", listOf("学年学期" to "2025-2026-2", "测试日期" to "2026-04-08",
+            "备注" to "补测", "50米跑成绩" to "7.0", "50米跑评分" to "90")))
+        assertEquals("2025-2026学年第二学期", card.title)
+        assertTrue(card.notes.contains("2026-04-08")); assertTrue(card.notes.contains("补测"))
+        assertFalse(card.notes.contains("学年学期")); assertEquals("50米跑", card.outdoor.single().name)
+    }
+}

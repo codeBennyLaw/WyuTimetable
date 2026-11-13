@@ -20,9 +20,9 @@ internal class DialogOriginMotion(
 ) : Choreographer.FrameCallback {
     private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
         Glass.dp(panel.context, expandedCornerDp).toFloat())
-    private val spring = SpatialSpring(FloatArray(5))
-    // 透明度独立于几何进度，避免窗口刚开始放大就已经全亮；同样保留反向时的速度。
-    private val opacitySpring = SpatialSpring(FloatArray(1), stiffness = 240f)
+    private val spring = SpatialSpring(FloatArray(5), stiffness = OriginAppearance.SPATIAL_STIFFNESS)
+    // 展开前段更早显现，让入口附近的轮廓可见；退场保留较缓的渐隐。
+    private val opacitySpring = SpatialSpring(FloatArray(1), stiffness = OriginAppearance.ENTER_OPACITY_STIFFNESS)
     private val opaque = floatArrayOf(1f)
     private val transparent = floatArrayOf(0f)
     private var backOpacity = 1f
@@ -174,6 +174,7 @@ internal class DialogOriginMotion(
 
     private fun animate(target: FloatArray) {
         spring.target(target)
+        opacitySpring.setStiffness(if (closing) OriginAppearance.EXIT_OPACITY_STIFFNESS else OriginAppearance.ENTER_OPACITY_STIFFNESS)
         opacitySpring.target(if (closing) transparent else opaque)
         scale = durationScale()
         if (scale == 0f) { finish(); return }

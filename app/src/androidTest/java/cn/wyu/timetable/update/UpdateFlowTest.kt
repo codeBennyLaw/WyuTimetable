@@ -210,6 +210,7 @@ class UpdateFlowTest {
         await { UpdateDownloads.state.progress > 0 }
         lateinit var overlay: FrameLayout
         lateinit var surface: View
+        lateinit var body: View
         lateinit var row: View
         lateinit var close: View
         lateinit var config: com.qmdeve.liquidglass.Config
@@ -218,6 +219,7 @@ class UpdateFlowTest {
         main {
             overlay = field(activity, "updateProgress") as FrameLayout
             surface = field(overlay, "surface") as View
+            body = field(overlay, "body") as View
             row = field(overlay, "row") as View
             close = field(overlay, "close") as View
             config = field(field(surface, "glass")!!, "config") as com.qmdeve.liquidglass.Config
@@ -238,18 +240,18 @@ class UpdateFlowTest {
         pointer(down, MotionEvent.ACTION_MOVE, x - 45f * density, y - 70f * density)
         Thread.sleep(320L)
         main {
-            assertTrue(surface.translationX < 0f)
-            assertTrue(surface.translationY < -2f * density)
-            assertTrue(kotlin.math.hypot(surface.translationX, surface.translationY) <= 5.5f * density)
-            assertEquals(surface.translationX, row.translationX, 0f)
-            assertEquals(surface.translationY, row.translationY, 0f)
-            assertEquals(surface.scaleX, row.scaleX, 0f)
-            assertEquals(surface.scaleY, row.scaleY, 0f)
+            assertTrue(body.translationX < 0f)
+            assertTrue(body.translationY < -2f * density)
+            assertTrue(kotlin.math.hypot(body.translationX, body.translationY) <= 5.5f * density)
+            assertSame("文字与玻璃作为同一整体运动", body, row.parent)
+            assertSame(body, surface.parent)
+            assertEquals(0f, surface.translationX, 0f); assertEquals(0f, row.translationX, 0f)
+            assertEquals(1f, surface.scaleX, 0f); assertEquals(1f, row.scaleX, 0f)
             assertEquals(0f, overlay.translationY, 0.1f)
             assertEquals(0f, surface.rotationX, 0f)
             assertEquals(0f, surface.rotationY, 0f)
             val values = FloatArray(9)
-            surface.matrix.getValues(values)
+            body.matrix.getValues(values)
             listOf(android.graphics.Matrix.MSKEW_X, android.graphics.Matrix.MSKEW_Y,
                 android.graphics.Matrix.MPERSP_0, android.graphics.Matrix.MPERSP_1).forEach {
                 assertEquals(0f, values[it], 0.0001f)
@@ -259,13 +261,14 @@ class UpdateFlowTest {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             assertTrue(UpdateDownloads.state.progress > initialProgress)
         }
+        captureOverlay("download-glass-held")
         pointer(down, MotionEvent.ACTION_UP, x - 45f * density, y - 70f * density)
         Thread.sleep(1_000L)
         main {
-            assertEquals(0f, surface.translationX, 0.25f)
-            assertEquals(0f, surface.translationY, 0.25f)
-            assertEquals(1f, surface.scaleX, 0.002f)
-            assertEquals(-60f * density, config.REFRACTION_OFFSET, 0f)
+            assertEquals(0f, body.translationX, 0.25f)
+            assertEquals(0f, body.translationY, 0.25f)
+            assertEquals(1f, body.scaleX, 0.002f)
+            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat(), config.REFRACTION_OFFSET, 0f)
             assertEquals(0.44f, config.DISPERSION, 0f)
             close.getLocationOnScreen(at)
             x = at[0] + close.width / 2f
@@ -330,6 +333,44 @@ class UpdateFlowTest {
             pointer(down, MotionEvent.ACTION_UP, x + dx * density, y + dy * density)
             Thread.sleep(900L)
         }
+    }
+
+    @Test fun overlayPressEdgesStayVisibleWhileTheNoticeIsFading() {
+        lateinit var overlay: FrameLayout
+        lateinit var row: View
+        main {
+            overlay = field(activity, "updateProgress") as FrameLayout
+            row = field(overlay, "row") as View
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.FAILED))
+            row.setBackgroundColor(android.graphics.Color.MAGENTA)
+        }
+        Thread.sleep(450L)
+        val at = IntArray(2)
+        var x = 0f; var y = 0f
+        main { overlay.getLocationOnScreen(at); x = at[0] + overlay.width / 2f; y = at[1] + overlay.height / 2f }
+        val down = android.os.SystemClock.uptimeMillis()
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        Thread.sleep(450L)
+        try {
+            for (opacity in listOf(1f, .55f)) {
+                main { overlay.alpha = opacity }
+                instrumentation.waitForIdleSync(); Thread.sleep(100L)
+                val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+                try {
+                    java.io.File(activity.getExternalFilesDir(null), "download-pressed-edge-$opacity.png").outputStream().use {
+                        screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    for (edge in listOf(at[0] - cn.wyu.timetable.ui.Glass.dp(context, 1),
+                        at[0] + overlay.width + cn.wyu.timetable.ui.Glass.dp(context, 1))) {
+                        val color = screenshot.getPixel(edge, y.toInt())
+                        assertTrue("透明度 $opacity 时按压放大的左右边缘应超出静止边界，实际 ${Integer.toHexString(color)}",
+                            android.graphics.Color.red(color) > 100 && android.graphics.Color.blue(color) > 100 && android.graphics.Color.green(color) < 100)
+                    }
+                } finally { screenshot.recycle() }
+            }
+            main { row.background = null }
+            captureOverlay("download-glass-fading-held")
+        } finally { pointer(down, MotionEvent.ACTION_CANCEL, x, y); main { overlay.alpha = 1f; row.background = null } }
     }
 
     @Test fun overlayRetryAndInstallClicksRemainAvailableAfterDraggedAndInterruptedExit() {
@@ -578,6 +619,15 @@ class UpdateFlowTest {
             }
             assertTrue(body.getSpans(0, body.length, android.text.style.ClickableSpan::class.java).isNotEmpty())
         }
+    }
+
+    private fun captureOverlay(name: String) {
+        instrumentation.waitForIdleSync(); Thread.sleep(100L)
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+        try {
+            java.io.File(activity.getExternalFilesDir(null), "$name-${activity.resources.configuration.screenWidthDp}dp.png")
+                .outputStream().use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { screenshot.recycle() }
     }
 
     private fun clickCheck() = main { text(activity.window.decorView, "检查更新")!!.performClick() }

@@ -1,0 +1,391 @@
+package cn.wyu.timetable.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.update.UpdateDownloads
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 只在独立模拟器发布下载状态，不联网、不生成安装包，也不改动用户的教务记录。 */
+@RunWith(AndroidJUnit4::class)
+class FeedbackConcurrencyTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val saved = mutableMapOf<String, String>()
+    private lateinit var activity: MainActivity
+    private lateinit var page: TimetablePage
+    private lateinit var feedback: RefreshFeedback
+    private lateinit var download: UpdateProgressOverlay
+    private val update = ReleaseUpdates.Update("9.9.9", "浮窗并行样例", 0L, 0L, "", null)
+
+    @Before fun setup() {
+        main {
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            AppCore.prefs.putString("examCheckedDate", today); AppCore.prefs.putString("scheduleCheckedDate", today)
+            UpdateDownloads.cancel(instrumentation.targetContext); UpdateDownloads.dismiss(instrumentation.targetContext)
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main {
+            page = field(activity, "timetablePage") as TimetablePage
+            feedback = refreshFeedbackOf(page)
+            download = field(activity, "updateProgress") as UpdateProgressOverlay
+        }
+        await { activity.hasWindowFocus() && field(page, "appliedSnapshot") != null && page.alpha == 1f }
+    }
+
+    @After fun cleanup() = main {
+        UpdateDownloads.cancel(activity); UpdateDownloads.dismiss(activity)
+        activity.finish()
+        saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+    }
+
+    @Test fun refreshCompletionDoesNotHideOrRestartTheConcurrentDownload() {
+        main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20)) }
+        await { separated(feedback, download) && download.alpha == 1f && download.translationY == 0f }
+        var top = 0; var task: Any? = null
+        main { top = bounds(feedback).top; task = field(UpdateDownloads, "generation") }
+        for (progress in listOf(30, 40, 50, 60, 70)) {
+            main { publish(UpdateDownloads.state.copy(progress = progress)) }
+            SystemClock.sleep(70)
+            main { assertTrue(separated(feedback, download)); assertEquals("进度变化不能累计抬高刷新提示", top, bounds(feedback).top) }
+        }
+        capture("feedback-parallel-active")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE }
+        main {
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertEquals(70, UpdateDownloads.state.progress); assertEquals(task, field(UpdateDownloads, "generation"))
+            assertTrue(download.isShown)
+        }
+    }
+
+    @Test fun standaloneRefreshStaysLowAcrossRaisedActionsAndReadingPages() {
+        val showReturn = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main { showReturn.invoke(page, false, false); feedback.show("正在更新课表", true) }
+        await { feedback.isShown && !feedback.isLayoutRequested && feedback.height > 0 }
+        assertLow(feedback)
+        assertCentered(feedback)
+        capture("refresh-low-timetable")
+        main { showReturn.invoke(page, true, false) }
+        await { !feedback.isLayoutRequested && (field(page, "refreshAction") as View).translationY < 0f }
+        assertLow(feedback)
+        main { assertTrue("只在实际遮挡时少量横移", kotlin.math.abs(feedback.translationX) <= dp(20)) }
+        main { assertFalse(Rect.intersects(bounds(feedback), bounds(field(page, "refreshAction") as View))) }
+        capture("refresh-low-timetable-return-visible")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE }
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            lateinit var target: AcademicRecordPage
+            await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let {
+                target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+            } == true }
+            val local = refreshFeedbackOf(target)
+            main { local.show("正在更新${tab.label}", true) }
+            await { local.height > 0 && !local.isLayoutRequested }
+            assertLow(local)
+            if (tab == MoreTab.FITNESS || activity.resources.configuration.screenWidthDp >= 340) assertCentered(local)
+            main { descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                assertFalse("刷新状态横向避让操作列", Rect.intersects(bounds(local), bounds(it)))
+            } }
+            capture("refresh-low-${tab.name.lowercase()}")
+            main { local.show("${tab.label}已更新", false) }
+            await { local.visibility == View.GONE }
+        }
+        main {
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            activity.javaClass.getDeclaredMethod("showAcademicFeedback", String::class.java,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, "正在更新教务信息", true, true)
+        }
+        val global = field(activity, "academicFeedback") as RefreshFeedback
+        await { !more.isShown && global.height > 0 && !global.isLayoutRequested }
+        assertLow(global)
+        assertCentered(global)
+        capture("refresh-low-global")
+    }
+
+    @Test fun refreshProgressAndItsCompletionStayVisibleAcrossAllMainAndMoreTabs() {
+        main { feedback.show("正在更新课表", true) }
+        await { feedback.isShown && feedback.height > 0 && !feedback.isLayoutRequested }
+        val host = field(activity, "rootView") as ViewGroup
+        main {
+            assertSame(host, feedback.parent)
+            assertSame("始终采样当前主窗口的页面场景", field(activity, "scene"), field(field(feedback, "material")!!, "customSource"))
+        }
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS, MoreTab.AGENDA)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            await { descendants(more).firstOrNull { it is AcademicRecordPage && it.tab == tab || tab == MoreTab.AGENDA && it === more.agenda }
+                ?.let { it.alpha == 1f && it.clipBounds == null } == true }
+            main {
+                assertSame(host, feedback.parent); assertTrue(feedback.isShown)
+                assertEquals("正在更新课表", feedback.contentDescription); assertEquals(1f, feedback.alpha, 0f)
+            }
+            capture("global-refresh-${tab.name.lowercase()}")
+        }
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        await { !more.isShown }
+        main { assertTrue(feedback.isShown); feedback.show("课表已更新", false) }
+        val completedAt = SystemClock.uptimeMillis()
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+        await { page.isShown && page.alpha == 1f }
+        main { assertTrue(feedback.isShown); assertEquals("课表已更新", feedback.contentDescription) }
+        capture("global-refresh-completed-after-switch")
+        await { feedback.visibility == View.GONE }
+        assertTrue("切页不会重置结果自动收起的时间", SystemClock.uptimeMillis() - completedAt < 3000)
+    }
+
+    @Test fun finishingOneGlobalRefreshKeepsOtherRefreshesAndTheDownloadOnTheCurrentTab() {
+        lateinit var more: MorePage
+        main {
+            feedback.show("正在更新课表", true)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            more = field(activity, "morePage") as MorePage
+        }
+        await { more.alpha == 1f && more.clipBounds == null }
+        main { descendants(more).single { it.contentDescription == "更多：体测" }.performClick() }
+        lateinit var target: AcademicRecordPage
+        await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == MoreTab.FITNESS }?.let {
+            target = it; !it.isLayoutRequested && field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+        } == true }
+        val fitness = refreshFeedbackOf(target)
+        main {
+            fitness.show("正在更新体测", true)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+        }
+        await { !more.isShown && separated(feedback, download) && separated(fitness, feedback) }
+        capture("global-refresh-two-tasks-and-download")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE && separated(fitness, download) }
+        main {
+            assertTrue(fitness.isShown); assertEquals("正在更新体测", fitness.contentDescription)
+            assertTrue((field(fitness, "progress") as View).isShown)
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertEquals(42, UpdateDownloads.state.progress)
+        }
+    }
+
+    private fun assertLow(view: RefreshFeedback) = main {
+        assertTrue("单独刷新只留底栏所需间距",
+            kotlin.math.abs(lowMargin() - (view.layoutParams as FrameLayout.LayoutParams).bottomMargin) <= 1)
+        assertEquals("没有并行提示时不额外抬高", 0f, view.translationY, .1f)
+        assertTrue("刷新状态留在窗口内", bounds(view).left >= 0 && bounds(view).right <= activity.resources.displayMetrics.widthPixels)
+    }
+
+    private fun assertCentered(view: View) = main {
+        assertTrue("没有遮挡时以整个页面为准居中", kotlin.math.abs(bounds(view).centerX() - bounds(view.parent as View).centerX()) <= 1)
+    }
+
+    @Test fun cancellingTheDownloadKeepsTheRefreshProgressAndReleasesItsReservedSpace() {
+        main { publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 35)); feedback.show("正在更新体测", true) }
+        await { separated(feedback, download) }
+        main { UpdateDownloads.cancel(activity) }
+        await { download.visibility == View.GONE && feedback.overlayOffset == 0f }
+        main {
+            assertTrue(feedback.isShown); assertTrue((field(feedback, "progress") as View).isShown)
+            assertEquals("正在更新体测", feedback.contentDescription)
+            feedback.show("体测已更新", false)
+        }
+        await { feedback.visibility == View.GONE }
+        main {
+            val layout = FeedbackOverlayLayout.of(feedback)
+            assertNull("所有提示收起后停止位置协调", field(layout, "observer"))
+        }
+    }
+
+    @Test fun wrappedErrorsAndTwoRefreshTasksStayAboveDownloadWhenKeyboardOrThemeChanges() {
+        lateinit var global: RefreshFeedback
+        main {
+            feedback.show("考试刷新失败，已保留本地记录；请到设置中重新登录教务系统后重试", false, false)
+            feedback.removeCallbacks(field(feedback, "hide") as Runnable)
+            activity.javaClass.getDeclaredMethod("showAcademicFeedback", String::class.java,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, "正在更新教务信息", true, true)
+            global = field(activity, "academicFeedback") as RefreshFeedback
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 60))
+        }
+        await { separated(feedback, download) && separated(global, feedback) }
+        main { download.align(field(activity, "bottomInset") as Int, dp(260)) }
+        await { separated(feedback, download) && separated(global, feedback) && !download.isLayoutRequested }
+        main { assertTrue("最高的提示仍在窗口内", bounds(global).top >= (field(activity, "topInset") as Int)) }
+        for (night in listOf(false, true)) {
+            main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night) }
+            await { field(activity, "themeAnimator") == null && separated(feedback, download) && separated(global, feedback) }
+            capture("feedback-parallel-keyboard-${if (night) "dark" else "light"}")
+        }
+        main { assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
+    }
+
+    @Test fun movingTheTimetableActionAndSwitchingPagesNeverClearsTheDownload() {
+        main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42)) }
+        await { separated(feedback, download) }
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        for (show in listOf(true, false)) {
+            main { method.invoke(page, show, true) }
+            await { field(page, "refreshOffsetAnimator") == null && separated(feedback, download) }
+        }
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.FITNESS, MoreTab.EXAMS)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            lateinit var target: AcademicRecordPage
+            await {
+                descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let {
+                    target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+                } == true
+            }
+            val local = refreshFeedbackOf(target)
+            main { local.show("正在更新${tab.label}", true) }
+            await { separated(local, download) }
+            main {
+                assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage); assertEquals(42, UpdateDownloads.state.progress)
+                descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertFalse("下载提示不能盖住刷新或排序按钮", Rect.intersects(bounds(download), bounds(it)))
+                }
+                assertEquals("横向空间足够时不抬高下载提示", lowMargin(), (download.layoutParams as FrameLayout.LayoutParams).bottomMargin)
+            }
+            capture("feedback-parallel-${tab.name.lowercase()}")
+        }
+    }
+
+    @Test fun downloadStartsLowAndOnlyNarrowsForAnActualVisibleControl() {
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main {
+            method.invoke(page, false, false)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+        }
+        await { download.alpha == 1f && download.translationY == 0f && !download.isLayoutRequested }
+        main {
+            val params = download.layoutParams as FrameLayout.LayoutParams
+            assertEquals("默认保持底栏上方常规高度", lowMargin(), params.bottomMargin)
+            assertEquals("下载条改为紧凑宽度", minOf(dp(232), (download.parent as View).width - dp(48)), download.width)
+        }
+        assertCentered(download)
+        capture("download-default-low")
+        for (rtl in listOf(false, true)) {
+            main {
+                (field(activity, "rootView") as View).layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                activity.javaClass.getDeclaredMethod("updateDockLayout").apply { isAccessible = true }.invoke(activity)
+                method.invoke(page, true, false)
+            }
+            await {
+                !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                    it.bottomMargin == lowMargin() && descendants(page).filterIsInstance<DockRefreshButton>().filter { control -> control.isShown }
+                        .none { control -> Rect.intersects(bounds(download), bounds(control)) }
+                }
+            }
+            main {
+                descendants(page).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertFalse("下载提示为实际按钮让出横向空间", Rect.intersects(bounds(download), bounds(it)))
+                }
+                assertTrue("保留可读的下载进度", download.width >= dp(152))
+            }
+            capture("download-compact-${if (rtl) "rtl" else "ltr"}")
+            main { method.invoke(page, false, false) }
+            await { !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                download.width == minOf(dp(232), (download.parent as View).width - dp(48)) && it.bottomMargin == lowMargin() &&
+                    kotlin.math.abs(bounds(download).centerX() - bounds(download.parent as View).centerX()) <= 1
+            } }
+        }
+    }
+
+    @Test fun compactReadyAndFailedDownloadsKeepTheirTextAndActionsUsable() {
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        main { method.invoke(page, true, false) }
+        for (stage in listOf(UpdateDownloads.Stage.READY, UpdateDownloads.Stage.FAILED)) {
+            main { publish(UpdateDownloads.State(stage, update, 100, autoInstall = false)) }
+            await { download.isShown && download.alpha == 1f && !download.isLayoutRequested }
+            main {
+                val label = field(download, "label") as TextView
+                val action = field(download, "action") as View
+                val close = field(download, "close") as View
+                assertTrue("安装／重试和关闭保持完整触摸尺寸", action.width >= dp(48) && close.width >= dp(48))
+                assertTrue("动作出现后进度文字仍能完整阅读", label.width >= kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt())
+                descendants(page).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertFalse(Rect.intersects(bounds(download), bounds(it)))
+                }
+            }
+            capture("download-${stage.name.lowercase()}")
+        }
+    }
+
+    @Test fun agendaAvoidsItsRaisedAddButtonAndSettingsReleasesTheSpace() {
+        lateinit var more: MorePage
+        main {
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            more = field(activity, "morePage") as MorePage
+            more.openAgenda(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).plusDays(1))
+        }
+        await { more.alpha == 1f && more.clipBounds == null && more.agenda.alpha == 1f &&
+            !download.isLayoutRequested && !Rect.intersects(bounds(download), bounds(field(more.agenda, "addHolder") as View)) }
+        main {
+            assertEquals(lowMargin(), (download.layoutParams as FrameLayout.LayoutParams).bottomMargin)
+            assertFalse(Rect.intersects(bounds(download), bounds(field(more.agenda, "addHolder") as View)))
+        }
+        capture("download-agenda-actual-button")
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        await {
+            !more.isShown && !download.isLayoutRequested && (download.layoutParams as FrameLayout.LayoutParams).let {
+                download.width == minOf(dp(232), (download.parent as View).width - dp(48)) && it.bottomMargin == lowMargin() &&
+                    kotlin.math.abs(bounds(download).centerX() - bounds(download.parent as View).centerX()) <= 1
+            }
+        }
+        capture("download-settings-default-low")
+    }
+
+    private fun lowMargin() = (field(activity, "bottomInset") as Int) + dp(82)
+
+    private fun separated(upper: View, lower: View): Boolean = upper.isShown && lower.isShown && upper.width > 0 && lower.height > 0 &&
+        !upper.isLayoutRequested && !lower.isLayoutRequested && bounds(upper).bottom <= bounds(lower).top - dp(11)
+    private fun bounds(view: View): Rect {
+        val point = IntArray(2); view.getLocationOnScreen(point)
+        return Rect(point[0], point[1], point[0] + view.width, point[1] + view.height)
+    }
+    private fun publish(state: UpdateDownloads.State) = UpdateDownloads.javaClass.getDeclaredMethod("publish", UpdateDownloads.State::class.java)
+        .apply { isAccessible = true }.invoke(UpdateDownloads, state)
+    private fun capture(name: String) {
+        instrumentation.waitForIdleSync(); SystemClock.sleep(100)
+        val image = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "$name-${activity.resources.configuration.screenWidthDp}dp.png")
+            .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()
+    }
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun field(target: Any, name: String) = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+    private fun dp(value: Int) = Glass.dp(activity, value)
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun await(check: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 12_000
+        while (SystemClock.uptimeMillis() < end) { var ready = false; main { ready = check() }; if (ready) return; SystemClock.sleep(25) }
+        fail("等待并行提示状态超时")
+    }
+}

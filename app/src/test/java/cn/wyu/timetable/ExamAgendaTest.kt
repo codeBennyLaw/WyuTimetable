@@ -78,6 +78,19 @@ class ExamAgendaTest {
         assertEquals(listOf("考试", "补考"), AgendaEvent.from(makeup)!!.labels)
     }
 
+    @Test fun calculusPartsDoNotShareDeferredOrMakeupStatesAcrossSemesters() {
+        val first = Exam("math-a1", "202401", "高等数学A(1)", "期末考试", "2025-01-10", "09:00", "11:00")
+        val second = first.copy(id = "math-a2", semester = "202402", name = "高等数学A（2）", kind = "缓考", date = "2025-06-20")
+        val tags = cn.wyu.timetable.data.ExamClassification.tags(listOf(first, second))
+        assertNull("A(2)缓考不应将A(1)标记已缓考", tags[first.id])
+        assertNotEquals(cn.wyu.timetable.data.ExamClassification.normalizeName(first.name),
+            cn.wyu.timetable.data.ExamClassification.normalizeName(second.name))
+        val samePart = second.copy(id = "math-a1-later", name = "高等数学A（1）")
+        assertEquals("已缓考", cn.wyu.timetable.data.ExamClassification.tags(listOf(first, samePart))[first.id])
+        assertNotEquals(cn.wyu.timetable.data.ExamClassification.normalizeName("高等数学(上)"),
+            cn.wyu.timetable.data.ExamClassification.normalizeName("高等数学（下）"))
+    }
+
     @Test fun rejectsIncompleteOrUnknownRows() {
         val incomplete = """{"total":2,"rows":[{"kcmc":"高数"}]}"""
         assertThrows(IllegalArgumentException::class.java) { ExamParser.decode(incomplete, "202502", monday) }

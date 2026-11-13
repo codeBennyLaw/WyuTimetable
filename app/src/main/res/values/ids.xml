@@ -1,3 +1,4 @@
 <resources>
     <item name="glass_dialog_dismiss" type="id" />
+    <item name="feedback_overlay_layout" type="id" />
 </resources>

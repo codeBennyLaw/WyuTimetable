@@ -29,6 +29,156 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun actionButtonsRefractTheirDialogsLiveContentInsteadOfThePage() {
+        var offset = 0
+        lateinit var stripes: android.graphics.drawable.Drawable
+        main {
+            stripes = object : android.graphics.drawable.Drawable() {
+                private val paint = android.graphics.Paint()
+                override fun draw(canvas: Canvas) {
+                    val step = Glass.dp(activity, 12)
+                    for (x in -step..bounds.width() + step step step) {
+                        paint.color = if ((x / step) % 2 == 0) Color.rgb(220, 100, 85) else Color.rgb(55, 135, 205)
+                        canvas.drawRect((x + offset).toFloat(), 0f, (x + offset + step).toFloat(), bounds.height().toFloat(), paint)
+                    }
+                }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+            }
+        }
+        val dialog = show("按钮折射")
+        main { scene.setBackgroundColor(Color.BLUE); column(dialog).background = stripes }
+        val button = text(dialog, "关闭")!!
+        val frame = button.parent as GlassActionFrame
+        await { frame.width > 0 && frame.height > 0 }
+        val rect = android.graphics.Rect()
+        main {
+            val material = field(frame, "material") as com.qmdeve.liquidglass.widget.LiquidGlassView
+            for (name in listOf("dispersion", "blurRadius")) {
+                val value = material.javaClass.getDeclaredField(name).apply { isAccessible = true }.getFloat(material)
+                assertTrue("按钮有真实光学参数 $name", value > 0f)
+            }
+            assertNull("按钮不绑定后面的页面", field(frame, "backdrop"))
+            assertSame(panel(dialog), (field(frame, "dialogSurface") as WeakReference<*>).get())
+            assertTrue(frame.getGlobalVisibleRect(rect))
+        }
+        SystemClock.sleep(250)
+        val before = instrumentation.uiAutomation.takeScreenshot()!!
+        main { offset = Glass.dp(activity, 6); column(dialog).invalidate() }
+        SystemClock.sleep(300)
+        val after = instrumentation.uiAutomation.takeScreenshot()!!
+        try {
+            var changed = 0
+            for (x in rect.left + rect.width() / 5 until rect.right - rect.width() / 5 step 2) {
+                val y = rect.top + rect.height() * 4 / 5
+                if (kotlin.math.abs(Color.red(before.getPixel(x, y)) - Color.red(after.getPixel(x, y))) > 5) changed++
+            }
+            assertTrue("弹窗内容改变后按钮实时更新折射", changed > 5)
+            java.io.File(activity.getExternalFilesDir(null), "next-dialog-button-optics.png").outputStream().use {
+                after.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        } finally { before.recycle(); after.recycle() }
+    }
+
+    @Test fun bodyAndFooterSamplingExcludeTheButtonAndUseOnlyTheirOwnDialog() {
+        lateinit var parent: Dialog
+        lateinit var bodyButton: android.widget.Button
+        main {
+            val body = FrameLayout(activity).apply {
+                setBackgroundColor(Color.BLUE)
+                bodyButton = android.widget.Button(activity).apply { text = "正文操作"; Widgets.styleButton(this) }
+                addView(bodyButton, FrameLayout.LayoutParams(-1, Glass.dp(activity, 70)))
+                // 同一位置的上层内容不能倒流进下层按钮的采样。
+                addView(View(activity).apply { setBackgroundColor(Color.RED) }, FrameLayout.LayoutParams(-1, Glass.dp(activity, 70)))
+            }
+            parent = GlassDialog.show(activity, "当前弹窗", content = body, scrollContent = false, negative = null,
+                positive = "完成", dismissOnPositive = false)
+            column(parent).setBackgroundColor(Color.GREEN)
+            scene.setBackgroundColor(Color.RED)
+        }
+        await { resting(panel(parent)) }
+        val bodyProbe = sampleProbe(parent, bodyButton.parent as GlassActionFrame)
+        val footerProbe = sampleProbe(parent, text(parent, "完成")!!.parent as GlassActionFrame, 110)
+        assertSampleColor(bodyProbe, Color.BLUE)
+        assertSampleColor(footerProbe, Color.GREEN)
+        main { scene.setBackgroundColor(Color.MAGENTA); bodyProbe.invalidate(); footerProbe.invalidate() }
+        assertSampleColor(bodyProbe, Color.BLUE)
+        assertSampleColor(footerProbe, Color.GREEN)
+        val child = show("子弹窗")
+        main { column(child).setBackgroundColor(Color.MAGENTA) }
+        val childProbe = sampleProbe(child, text(child, "关闭")!!.parent as GlassActionFrame)
+        assertSampleColor(childProbe, Color.MAGENTA)
+        main {
+            val material = field(text(parent, "完成")!!.parent as GlassActionFrame, "material") as LiquidGlassView
+            assertEquals(false, field(material, "samplingEnabled"))
+        }
+        close(child)
+        main { bodyProbe.invalidate(); footerProbe.invalidate() }
+        assertSampleColor(bodyProbe, Color.BLUE)
+        assertSampleColor(footerProbe, Color.GREEN)
+    }
+
+    private fun sampleProbe(dialog: Dialog, frame: GlassActionFrame, top: Int = 30): View {
+        lateinit var probe: View
+        main {
+            probe = object : View(activity) { override fun onDraw(canvas: Canvas) { frame.drawGlassSource(canvas) } }
+            dialog.window!!.decorView.findViewById<ViewGroup>(android.R.id.content).addView(probe,
+                FrameLayout.LayoutParams(frame.width, frame.height).apply { leftMargin = Glass.dp(activity, 8); topMargin = Glass.dp(activity, top) })
+        }
+        await { probe.width > 0 && probe.height > 0 }
+        return probe
+    }
+
+    private fun assertSampleColor(probe: View, expected: Int) {
+        main { probe.invalidate() }; instrumentation.waitForIdleSync(); SystemClock.sleep(150)
+        val at = IntArray(2); main { probe.getLocationOnScreen(at) }
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        try {
+            val actual = bitmap.getPixel(at[0] + probe.width / 2, at[1] + probe.height / 2)
+            val channels: List<(Int) -> Int> = listOf(Color::red, Color::green, Color::blue)
+            channels.forEach { channel ->
+                if (channel(expected) > 128) assertTrue("采样应来自当前弹窗：${Integer.toHexString(actual)}", channel(actual) > 160)
+                else assertTrue("不能采到页面、按钮自身或上层：${Integer.toHexString(actual)}", channel(actual) < 150)
+            }
+        } finally { bitmap.recycle() }
+    }
+    @Test fun dialogFooterAndBodyActionsUseGlassWhileKeepingTheirColorsAndCallbacks() {
+        lateinit var dialog: Dialog
+        lateinit var bodyAction: android.widget.Button
+        var confirmations = 0
+        main {
+            val body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                bodyAction = android.widget.Button(activity).apply {
+                    text = "正文按钮"; Widgets.styleButton(this)
+                }
+                addView(bodyAction)
+            }
+            dialog = GlassDialog.show(activity, "操作按钮", content = body, positive = "删除", negative = "取消",
+                positiveColor = cn.wyu.timetable.R.color.countdown_next, dismissOnPositive = false,
+                onPositive = { confirmations++ })
+        }
+        await { resting(panel(dialog)) }
+        main {
+            val positive = text(dialog, "删除")!!
+            val negative = text(dialog, "取消")!!
+            listOf(positive, negative, bodyAction).forEach { action ->
+                assertTrue(action.parent is GlassActionFrame)
+                assertEquals(action.width, (action.parent as View).width)
+            }
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), positive.currentTextColor)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.on_surface_muted), negative.currentTextColor)
+            positive.performClick(); assertEquals(1, confirmations); assertTrue(dialog.isShowing)
+        }
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "review-dialog-actions.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bitmap.recycle()
+        main { text(dialog, "取消")!!.performClick() }
+        await { !dialog.isShowing }
+    }
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
@@ -42,6 +192,7 @@ class DialogLayerStateTest {
             for (key in listOf("examCheckedDate", "scheduleCheckedDate"))
                 AppCore.prefs.putString(key, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
             AppCore.prefs.themeMode = "light"
+            cn.wyu.timetable.TimetableApplication.applyTheme("light")
         }
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
@@ -61,6 +212,7 @@ class DialogLayerStateTest {
         originalScene?.let(Glass::setScene)
         activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
     @Test fun backdropRemainsWithItsWindowWhileOnlyTheTopLayerAcceptsInput() {

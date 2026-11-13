@@ -151,6 +151,15 @@ internal class AnchoredTouch private constructor(
         /** 由真实窗口接续点击反馈，入口留在原位，不在其后再播放一次按压回弹。 */
         fun handoff(view: View) { installed[view]?.get()?.finish(reset = true) }
 
+        fun rebind(view: View, cornerDp: Int, pull: GlassMaterial.AnchoredPull) {
+            installed.remove(view)?.get()?.let {
+                it.finish(reset = true)
+                view.overlay.remove(it.glow)
+                view.removeOnAttachStateChangeListener(it)
+            }
+            install(view, cornerDp, pull)
+        }
+
         fun install(
             view: View,
             cornerDp: Int = 14,

@@ -37,7 +37,7 @@ internal object AgendaTagPicker {
             hint = "搜索标签"; contentDescription = "搜索标签"
         }
         content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 10) })
-        content.addView(text("缓考、已缓考、补考会同时勾选考试；锁定项互斥，自建标签长按删除。").apply {
+        content.addView(text("调课、重修、免听、实验关联课程，考试状态关联考试。自建标签长按删除。").apply {
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         })
         val selectionError = text("", color = R.color.countdown_next).apply {

@@ -11,10 +11,12 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
+import cn.wyu.timetable.ui.MorePage
 import cn.wyu.timetable.ui.AgendaPage
 import cn.wyu.timetable.sync.ExamChanges
 import cn.wyu.timetable.net.WeekMath
@@ -46,14 +48,12 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TimetablePage
 import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
-import cn.wyu.timetable.backup.BackupSection
-import cn.wyu.timetable.ui.DataTransferController
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** 三页外壳：课表、日程和设置。 */
+/** 三页外壳：课表、更多和设置；更多拥有独立的子导航。 */
 class MainActivity : AppCompatActivity() {
 
     private var fontResources: Resources? = null
@@ -102,6 +102,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var updateProgress: UpdateProgressOverlay
     private var timetablePage: TimetablePage? = null
     private var agendaPage: AgendaPage? = null
+    private var morePage: MorePage? = null
+    private var moreState: Bundle? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
@@ -117,14 +119,6 @@ class MainActivity : AppCompatActivity() {
     private var resumedOnce = false
     private var calendarDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
     private var notificationPermissionGranted: (() -> Unit)? = null
-    private val dataTransfer = DataTransferController(this) { restored ->
-        if (BackupSection.ACCOUNT in restored) AppCore.cookieJar.clear()
-        AgendaPage.discardPrewarm()
-        TimetablePage.prewarm()
-        scheduleDataRefresh()
-        TimetableApplication.applyTheme(AppCore.prefs.themeMode)
-        recreate()
-    }
     private val notificationPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -143,7 +137,40 @@ class MainActivity : AppCompatActivity() {
     private val widgetRequested = AtomicBoolean(false)
     private val refreshQueued = AtomicBoolean(false)
     private val refreshRequested = AtomicBoolean(false)
-    private data class StartupPrompt(val priority: Int, val order: Long, val show: () -> android.app.Dialog)
+    private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
+    private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
+    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
+    private var updatingStartupInformation = false
+    private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+        override fun onProgress(stage: String) = Unit
+        override fun onDone(semester: String, message: String) {
+            if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback("教务信息已更新", false) }
+        }
+        override fun onFailed(message: String) {
+            if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback(message, false, false) }
+        }
+        override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
+    }
+
+    private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
+        if (!::rootView.isInitialized || isFinishing || isDestroyed) return
+        val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
+            academicFeedback = it
+        }
+        feedback.show(message, busy, success)
+    }
+
+    /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
+    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback) {
+        if (!::rootView.isInitialized || isFinishing || isDestroyed) return
+        if (feedback.parent !== rootView) {
+            (feedback.parent as? ViewGroup)?.removeView(feedback)
+            rootView.addView(feedback, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            feedback.bindContent(scene)
+        }
+        if (globalRefreshFeedbacks.add(feedback)) feedback.retheme(1f, displayedNight, displayedNight)
+        feedback.alignWithDock(dockPlacement())
+    }
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
     private var startupPromptActive = false
     private var startupPromptWaiting = false
@@ -161,7 +188,7 @@ class MainActivity : AppCompatActivity() {
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized) {
                 timetablePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
-                agendaPage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
+                morePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
             }
         }
         if (!refreshQueued.compareAndSet(false, true)) return
@@ -220,6 +247,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppCore.syncEngine.addObserver(startupSyncObserver)
+        moreState = savedInstanceState?.getBundle("moreState")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // 通知、组件等非桌面入口的默认返回可能 finish 主窗口；统一保留任务交给系统收回。
@@ -229,7 +258,6 @@ class MainActivity : AppCompatActivity() {
             }
         })
         handledShortcutRequest = savedInstanceState?.getString(KEY_SHORTCUT_REQUEST)
-        dataTransfer.restoreState(savedInstanceState)
         lockPortrait()
         // 启动失败时显示原因，避免应用出现空白页。
         runCatching { buildUi() }.onFailure { showStartupError(it) }
@@ -258,6 +286,7 @@ class MainActivity : AppCompatActivity() {
             if (request == null || request != handledShortcutRequest) {
                 handledShortcutRequest = request
                 show(shortcutTab)
+                if (shortcutTab == BottomPillBar.Tab.AGENDA) morePage?.openAgenda()
             }
             return
         }
@@ -273,12 +302,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun enqueueStartupPrompt(priority: Int, show: () -> android.app.Dialog) {
         runOnUiThread {
-            startupPrompts += StartupPrompt(priority, startupPromptOrder++, show)
+            startupPrompts += StartupPrompt(priority, startupPromptOrder++, AppCore.account.get()?.username, show)
             drainStartupPrompts()
         }
     }
 
     private fun drainStartupPrompts() {
+        while (startupPrompts.peek()?.let { it.owner != null && it.owner != AppCore.account.get()?.username } == true) startupPrompts.remove()
         if (startupPromptActive || startupPrompts.isEmpty() || isFinishing || isDestroyed) return
         if (GlassDialog.hasOpenDialogs(this)) {
             if (!startupPromptWaiting) {
@@ -297,25 +327,32 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkStartupChangesInBackground() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val owner = AppCore.account.get()?.username ?: return
         if (!dailyStartupCheck.begin(today)) return
-        val batch = StartupChangeBatch()
+        val batch = StartupChangeBatch(includeAcademic = true)
         Thread({
             val result = runCatching { checkScheduleChanges(today) }
                 .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
-            batch.completeSchedule(result)?.let { finishStartupChanges(it, today) }
+            batch.completeSchedule(result)?.let { finishStartupChanges(it, today, owner) }
         }, "schedule-compare").start()
         Thread({
-            val result = runCatching { checkExamChanges(today) }
-                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrNull()
-            batch.completeExams(result)?.let { finishStartupChanges(it, today) }
-        }, "exam-compare").start()
+            val records = runCatching { cn.wyu.timetable.sync.AcademicDataSync.compare(today) }.getOrDefault(emptyList())
+            batch.completeAcademic(records)?.let { finishStartupChanges(it, today, owner) }
+            val newCodes = records.filter { it.kind == "GRADES" }.flatMap { snapshot ->
+                runCatching { cn.wyu.timetable.net.AcademicContent.grades(snapshot.body).map { it.semester } }.getOrDefault(emptyList())
+            }
+            val exams = runCatching { checkExamChanges(today, newCodes) }
+                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrDefault(emptyList())
+            batch.completeExamSnapshots(exams)?.let { finishStartupChanges(it, today, owner) }
+        }, "academic-compare").start()
     }
 
-    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String) {
+    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String) {
         runOnUiThread {
             dailyStartupCheck.complete(checkedDate)
             if (isFinishing || isDestroyed) return@runOnUiThread
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (AppCore.account.get()?.username != owner) return@runOnUiThread
             if (checkedDate == today) presentStartupChanges(changes, checkedDate)
             else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 // 比对恰好跨过午夜时，不弹旧日期的结果，接着检查今天。
@@ -324,19 +361,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkExamChanges(today: String): ExamChangeSnapshot? {
-        if (AppCore.prefs.getString("examCheckedDate") == today) return null
-        val account = AppCore.account.get() ?: return null
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return null
-        val semester = WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))
-        val remote = AppCore.apiClient().fetchExams(semester)
-        val changes = ExamChanges.between(AppCore.exams.forSemester(semester), remote)
-        val fingerprint = ExamChanges.fingerprint(remote)
-        if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) {
-            AppCore.prefs.putString("examCheckedDate", today)
-            return null
+    private fun checkExamChanges(today: String, extraCodes: List<String> = emptyList()): List<ExamChangeSnapshot> {
+        if (AppCore.prefs.getString("examCheckedDate") == today) return emptyList()
+        val account = AppCore.account.get() ?: return emptyList()
+        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        val grades = cn.wyu.timetable.data.AcademicReadRepository(AppCore.db).get(account.username, "GRADES")
+            ?.let { runCatching { cn.wyu.timetable.net.AcademicContent.grades(it.body).map { it.semester } }.getOrDefault(emptyList()) }.orEmpty()
+        val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
+            WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+        var succeeded = true
+        val result = codes.mapNotNull { semester ->
+            runCatching {
+                check(AppCore.account.get()?.username == account.username) { "账号已变化" }
+                val saved = AppCore.exams.forSemester(semester)
+                val remote = AppCore.apiClient().fetchExams(semester)
+                val changes = ExamChanges.between(saved, remote)
+                val fingerprint = ExamChanges.fingerprint(remote)
+                if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) null
+                else ExamChangeSnapshot(semester, fingerprint, remote, changes, ExamChanges.fingerprint(saved), account.username)
+            }.onFailure { succeeded = false }.getOrNull()
         }
-        return ExamChangeSnapshot(semester, fingerprint, remote, changes)
+        if (succeeded && result.isEmpty() && AppCore.account.get()?.username == account.username) AppCore.prefs.putString("examCheckedDate", today)
+        return result
     }
 
     private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
@@ -355,33 +401,21 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@runOnUiThread
             enqueueStartupPrompt(100) {
                 StartupChangesDialog.show(this, changes, onUpdate = {
-                    val accepted = changes.update(refreshSchedule = { snapshot ->
-                        AppCore.syncEngine.syncSemester(snapshot.semester, snapshot.label,
-                            replaceLocal = true, refreshExams = true).also { started ->
-                            if (started) AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
-                        }
-                    }, saveExams = { snapshot ->
-                        Thread({
-                            runCatching {
-                                AppCore.exams.replace(snapshot.semester, snapshot.exams)
-                                AppCore.prefs.putString("examCheckedDate", today)
-                                AppCore.prefs.putString("ignoredExams:${snapshot.semester}", "")
-                                dataChanged()
-                            }.onFailure { Log.e("WyuTimetable", "Exam update failed", it) }
-                        }, "exam-save").start()
-                    })
-                    if (accepted) changes.exams?.let {
-                        AppCore.prefs.putString("ignoredExams:${it.semester}", "")
-                    }
+                    val accepted = AppCore.syncEngine.syncStartupChanges(changes, today)
+                    if (accepted) { updatingStartupInformation = true; showAcademicFeedback("正在更新教务信息", true) }
                     accepted
                 }, onIgnore = {
                     changes.schedule?.let {
                         AppCore.prefs.putString("ignoredSchedule:${it.semester}", it.fingerprint)
                         AppCore.prefs.putString("scheduleCheckedDate", today)
                     }
-                    changes.exams?.let {
+                    changes.examSnapshots.forEach {
                         AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
                         AppCore.prefs.putString("examCheckedDate", today)
+                    }
+                    changes.academic.forEach {
+                        AppCore.prefs.putString("ignoredAcademic:${it.kind}:${it.owner}", it.fingerprint)
+                        AppCore.prefs.putString("academicChecked:${it.kind}:${it.owner}", today)
                     }
                 })
             }
@@ -392,7 +426,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkStartupChangesInBackground()
         lockPortrait()
-        agendaPage?.onHostResume()
+        morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
@@ -412,26 +446,27 @@ class MainActivity : AppCompatActivity() {
         checkStartupChangesInBackground()
         AgendaPage.discardPrewarm()
         timetablePage?.refresh(recenter = false)
-        agendaPage?.refresh()
+        morePage?.refresh()
         scheduleDataRefresh(refreshTimetable = false)
         return true
     }
 
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
-        agendaPage?.onHostPause()
+        morePage?.onHostPause()
         super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        dataTransfer.saveState(outState)
         outState.putString(KEY_SHORTCUT_REQUEST, handledShortcutRequest)
         outState.putString(KEY_TAB, when (tab) {
             BottomPillBar.Tab.SETTINGS -> TAB_SETTINGS
             BottomPillBar.Tab.AGENDA -> TAB_AGENDA
             else -> TAB_TIMETABLE
         })
+        val childState = morePage?.let { page -> Bundle().also(page::saveState) } ?: moreState
+        childState?.let { outState.putBundle("moreState", it) }
         settingsPage?.scrollAnchor()?.let { (index, offset) ->
             outState.putInt(KEY_SETTINGS_ANCHOR, index)
             outState.putInt(KEY_SETTINGS_OFFSET, offset)
@@ -584,7 +619,7 @@ class MainActivity : AppCompatActivity() {
         if (!::content.isInitialized) return
         for (index in 0 until content.childCount) {
             val page = content.getChildAt(index)
-            val top = if (page is SettingsPage) 0 else topInset
+            val top = if (page is SettingsPage || page is MorePage) 0 else topInset
             val params = page.layoutParams as FrameLayout.LayoutParams
             if (params.topMargin != top || params.leftMargin != leftInset || params.rightMargin != rightInset) {
                 page.updateLayoutParams<FrameLayout.LayoutParams> {
@@ -594,6 +629,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             if (page is SettingsPage) page.applyTopInset(topInset)
+            if (page is MorePage) page.applyTopInset(topInset)
         }
     }
 
@@ -621,7 +657,8 @@ class MainActivity : AppCompatActivity() {
         }
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
-        agendaPage?.alignWithDock(placement)
+        morePage?.alignWithDock(placement)
+        globalRefreshFeedbacks.forEach { it.alignWithDock(placement) }
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -632,7 +669,7 @@ class MainActivity : AppCompatActivity() {
         pill.select(target)
         val previous = when (from) {
             BottomPillBar.Tab.TIMETABLE -> timetablePage
-            BottomPillBar.Tab.AGENDA -> agendaPage
+            BottomPillBar.Tab.AGENDA -> morePage
             BottomPillBar.Tab.SETTINGS -> settingsPage
         }?.takeIf { it.parent === content } ?: if (content.childCount > 0) content.getChildAt(content.childCount - 1) else null
         val page: android.view.View = runCatching {
@@ -650,10 +687,14 @@ class MainActivity : AppCompatActivity() {
                     it.enter()
                 }
             } else if (target == BottomPillBar.Tab.AGENDA) {
-                agendaPage ?: AgendaPage(this).also {
+                morePage ?: MorePage(this).also {
                     it.onDataChanged = dataChanged
+                    it.onOpenSettings = { show(BottomPillBar.Tab.SETTINGS) }
                     it.alignWithDock(dockPlacement())
-                    agendaPage = it
+                    morePage = it
+                    agendaPage = it.agenda
+                    moreState?.let(it::restoreState)
+                    moreState = null
                 }
             } else {
                 val wasCreated = settingsPage == null
@@ -665,8 +706,6 @@ class MainActivity : AppCompatActivity() {
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
-                    it.onExportData = { dataTransfer.showExport() }
-                    it.onImportData = { dataTransfer.chooseImport() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -692,22 +731,19 @@ class MainActivity : AppCompatActivity() {
             Log.e("WyuTimetable", "page failed", error)
             errorView(error)
         }
-        if (page is AgendaPage && agendaDate != null) {
-            if (from == target && page.parent === content) page.jumpToDate(agendaDate)
-            else page.prepareDate(agendaDate)
-        }
+        if (page is MorePage && agendaDate != null) page.openAgenda(agendaDate)
         if (page.parent !== content) {
             content.addView(page, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         applyPageInsets()
         updateDockLayout()
-        if (target != BottomPillBar.Tab.AGENDA) agendaPage?.onHostHidden()
+        if (target != BottomPillBar.Tab.AGENDA) morePage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
         if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         pageTransition?.show(page, target, animate = from != target && previous != null && content.isLaidOut)
         // 恢复计时之前先显示页面，避免缓存页仍不可见而跳过恢复。
-        if (target == BottomPillBar.Tab.AGENDA) agendaPage?.onHostResume()
+        if (target == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
     }
 
     private fun applyFontSizeWithTransition() {
@@ -717,6 +753,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        AppCore.syncEngine.removeObserver(startupSyncObserver)
         pageTransition?.cancel()
         GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()
@@ -753,6 +790,7 @@ class MainActivity : AppCompatActivity() {
             content.setBackgroundColor(background)
             configureSystemBars(targetNight)
             updateProgress.retheme(1f, targetNight, targetNight)
+            globalRefreshFeedbacks.forEach { it.retheme(1f, targetNight, targetNight) }
             return
         }
         val startNight = displayedNight
@@ -769,10 +807,11 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
                     timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    agendaPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                    morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                     updateProgress.retheme(fraction, startNight, targetNight)
+                    globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -783,8 +822,9 @@ class MainActivity : AppCompatActivity() {
                     content.setBackgroundColor(background)
                     displayedNight = targetNight
                     timetablePage?.retheme(1f, startNight, targetNight)
-                    agendaPage?.retheme(1f, startNight, targetNight)
+                    morePage?.retheme(1f, startNight, targetNight)
                     settingsPage?.retheme(1f, startNight, targetNight)
+                    globalRefreshFeedbacks.forEach { it.retheme(1f, startNight, targetNight) }
                     animatingToNight = null
                     themeAnimator = null
                     configureSystemBars(targetNight)
@@ -839,7 +879,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             pill.refreshMaterials()
             (timetablePage)?.refresh()
-            agendaPage?.refresh()
+            morePage?.refresh()
         }
     }
 

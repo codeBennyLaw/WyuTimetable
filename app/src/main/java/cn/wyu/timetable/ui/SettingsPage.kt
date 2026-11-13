@@ -41,7 +41,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
-/** 设置页：登录、课表、提醒、外观和数据。 */
+/** 设置页：登录、课表、提醒和外观。 */
 class SettingsPage(context: Context) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -56,8 +56,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
-    var onExportData: (() -> Unit)? = null
-    var onImportData: (() -> Unit)? = null
     @Volatile private var syncDialogOrigin: DialogOrigin? = null
 
     internal fun takeSyncDialogOrigin(): DialogOrigin? = syncDialogOrigin.also { syncDialogOrigin = null }
@@ -157,15 +155,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val refreshAllButton = Button(context).apply { text = "全部刷新"; textSize = 13f }
     private val semesterStatus = TextView(context).apply {
         textSize = 13f
         visibility = View.GONE
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val semesterRefreshButtons = mutableListOf<Button>()
-    private var hasListedSemesters = false
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
     private val reminderLabel = TextView(context).apply { textSize = 13f }
@@ -241,45 +236,9 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 topMargin = Glass.dp(context, 6)
             })
         }
-        card("学期课表") { card ->
-            val title = card.getChildAt(0)
-            card.removeView(title)
-            val heading = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-            }
-            heading.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            heading.addView(refreshAllButton, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            card.addView(heading)
-            card.addView(semesterStatus)
-            card.addView(semesterBox)
-            refreshAllButton.setOnDialogClickListener {
-                if (AppCore.syncEngine.isRunning) return@setOnDialogClickListener
-                val origin = DialogOrigin.current
-                refreshAllButton.isEnabled = false
-                showSemesterStatus("正在扫描可用学期…")
-                io.execute {
-                    val result = runCatching {
-                        // 先重新发现学期，避免漏掉本地还没有记录的课表。
-                        AppCore.syncEngine.discoverSemesters()
-                    }
-                    post {
-                        if (isFinishingContext()) return@post
-                        val semesters = result.getOrNull()?.filter { it.hasData || it.courseCount > 0 }
-                            ?: emptyList()
-                        if (result.isFailure) {
-                            showSemesterStatus("扫描学期失败：${result.exceptionOrNull()?.message ?: "请检查登录状态"}")
-                        } else if (startSync(origin) { AppCore.syncEngine.syncAllSemesters(semesters,
-                                replaceLocal = true, refreshExams = true) }) {
-                            showSemesterStatus("已发现 ${semesters.size} 个学期，准备覆盖刷新…")
-                        } else {
-                            showSemesterStatus("没有可刷新的学期")
-                        }
-                        updateSyncControls()
-                    }
-                }
-            }
+        collapsibleCard("学期课表", expandedByDefault = true) { content ->
+            content.addView(semesterStatus)
+            content.addView(semesterBox)
         }
         collapsibleCard("系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
@@ -345,22 +304,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             card.addView(row)
         }
         updateFontSizePreview()
-        card("数据") { card ->
-            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            listOf("导入数据" to { onImportData?.invoke() }, "导出数据" to { onExportData?.invoke() })
-                .forEachIndexed { index, (label, action) ->
-                    actions.addView(Button(context).apply { text = label; setOnDialogClickListener {
-                        // 登录框即使已滚出屏幕也可能保留焦点。打开新窗口前把焦点
-                        // 交给页面，避免窗口/输入法切换重新定位到旧输入框。
-                        this@SettingsPage.requestFocus()
-                        action()
-                    } },
-                        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            if (index > 0) marginStart = Glass.dp(context, 8)
-                        })
-                }
-            card.addView(actions)
-        }
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -503,7 +446,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
             override fun onRunningChanged(running: Boolean) {
                 if (!running) syncDialogOrigin = null
-                updateSyncControls()
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
                 showSemesterStatus(summary.message())
@@ -512,6 +454,7 @@ class SettingsPage(context: Context) : AppScrollView(context) {
             }
         }
         refreshAccountState()
+        Widgets.glassButtons(column)
     }
 
     fun prefill(name: String) {
@@ -712,13 +655,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                 })
             return
         }
-        checkUpdatesButton.text = "正在检查…"
         checkUpdatesButton.isEnabled = false
         releaseIo.execute {
             val result = ReleaseUpdates.check()
             post {
                 checkingUpdate.set(false)
-                checkUpdatesButton.text = "检查更新"
                 checkUpdatesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 showUpdateResult(result, origin)
@@ -737,13 +678,11 @@ class SettingsPage(context: Context) : AppScrollView(context) {
     private fun showReleaseNotes() {
         val origin = DialogOrigin.current
         if (!loadingReleaseNotes.compareAndSet(false, true)) return
-        releaseNotesButton.text = "加载中…"
         releaseNotesButton.isEnabled = false
         releaseIo.execute {
             val result = runCatching { ReleaseUpdates.releaseNotes() }
             post {
                 loadingReleaseNotes.set(false)
-                releaseNotesButton.text = "更新日志"
                 releaseNotesButton.isEnabled = true
                 if (isFinishingContext()) return@post
                 val releases = result.getOrNull()
@@ -1065,12 +1004,12 @@ class SettingsPage(context: Context) : AppScrollView(context) {
                         password.text.clear()
                         status.text = "登录成功：${outcome.displayName}"
                         logoutButton.visibility = View.VISIBLE
-                        // 首先同步当前学期，使课表尽快可见；历史学期由“全部刷新”扫描。
+                        // 首先交付当前课表，再预取各子标签数据。
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                         ).first()
                         showSemesterStatus("正在同步当前学期…")
-                        if (!startSync(origin) { AppCore.syncEngine.syncSemester(
+                        if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
                                 current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
                             ) }) {
                             showSemesterStatus("同步任务正在进行，请稍后刷新")
@@ -1099,13 +1038,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         semesterStatus.visibility = View.VISIBLE
     }
 
-    private fun updateSyncControls() {
-        val running = AppCore.syncEngine.isRunning
-        refreshAllButton.text = if (running) "刷新中…" else "全部刷新"
-        refreshAllButton.isEnabled = hasListedSemesters && !running
-        semesterRefreshButtons.forEach { it.isEnabled = !running }
-    }
-
     /** 后台查询学期信息，主线程只负责构建界面。 */
     fun rebuildSemesters() {
         updateLiveCapability()
@@ -1126,11 +1058,8 @@ class SettingsPage(context: Context) : AppScrollView(context) {
 
     private fun renderSemesters(list: List<cn.wyu.timetable.data.SemesterInfo>) {
         semesterBox.removeAllViews()
-        semesterRefreshButtons.clear()
         // 动态行需要单独应用相同样式。
         Widgets.applyTo(semesterBox)
-        hasListedSemesters = list.isNotEmpty()
-        updateSyncControls()
         if (list.isEmpty()) {
             semesterBox.addView(TextView(context).apply {
                 text = "登录后自动列出有课表的学期"
@@ -1146,50 +1075,32 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         // 学期之间留出间距，避免挤成一块。
                 setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
             }
-            row.addView(TextView(context).apply {
-                text = info.label.ifBlank { info.code }
-                textSize = 15f
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-            })
+            row.addView(LinearLayout(context).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(TextView(context).apply {
+                    text = info.label.ifBlank { info.code }; textSize = 15f
+                    setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Button(context).apply {
+                    text = "课表"; contentDescription = "课表：${info.label.ifBlank { info.code }}"
+                    Widgets.styleButton(this)
+                    setOnClickListener {
+                        AppCore.prefs.selectedSemester = info.code
+                        onSwitchToTimetable?.invoke()
+                    }
+                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
+            }, LinearLayout.LayoutParams(-1, -2))
             row.addView(TextView(context).apply {
                 text = buildString {
-                    if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门")
-                    else append("未同步")
-                    if (info.lastSyncAt > 0) append(" · 最近刷新 ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(info.lastSyncAt))}")
+                    if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
+                    if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
                 }
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
             })
-            val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            buttons.addView(Button(context).apply {
-                text = "刷新"
-                isEnabled = !AppCore.syncEngine.isRunning
-                semesterRefreshButtons += this
-                Widgets.styleButton(this)
-                setOnDialogClickListener {
-                    if (startSync(DialogOrigin.current) { AppCore.syncEngine.syncSemester(info.code, info.label,
-                            replaceLocal = true, refreshExams = true) }) {
-                        showSemesterStatus("开始同步 ${info.label.ifBlank { info.code }}…")
-                        updateSyncControls()
-                    }
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            buttons.addView(Button(context).apply {
-                text = "查看课表"
-                Widgets.styleButton(this)
-                setOnClickListener {
-                    AppCore.prefs.selectedSemester = info.code
-                    onSwitchToTimetable?.invoke()
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = Glass.dp(context, 8)
-            })
-            row.addView(buttons, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 8)
-            })
             // 动态行完成后再设置样式，同时释放两层布局对按钮跟手位移的裁切。
             Widgets.applyTo(row)
+            Widgets.glassButtons(row)
         // 分隔学期，而不是分隔每一行。
             if (index > 0) {
                 semesterBox.addView(View(context).apply {

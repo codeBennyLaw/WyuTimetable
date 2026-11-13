@@ -61,14 +61,14 @@ class StartupChangesDialogTest {
             MainActivity::class.java.getDeclaredMethod("presentStartupChanges", StartupChanges::class.java, String::class.java)
                 .apply { isAccessible = true }.invoke(activity, changes, today)
             assertEquals(1, dialogs().size)
-            assertNull(text(form, "教务安排有变化"))
+            assertNull(text(form, "教务信息有变化"))
             GlassDialog.dismiss(form)
         }
         await { !form.isShowing && dialogs().size == 1 && resting(dialogs().single()) }
         capture("3.2.2-startup-combined")
         main {
             val dialog = dialogs().single()
-            assertNotNull(text(dialog, "教务安排有变化"))
+            assertNotNull(text(dialog, "教务信息有变化"))
             assertNotNull(text(dialog, "课表课程 · 1 项变化"))
             assertNotNull(text(dialog, "考试安排 · 1 项变化"))
             @Suppress("DEPRECATION")
@@ -149,7 +149,9 @@ class StartupChangesDialogTest {
                 val ignore = text(dialog, "忽略")!!
                 assertTrue(ignore.left >= 0)
                 assertTrue("操作按钮不能超出弹窗", update.right <= (update.parent as View).width)
-                assertTrue(ignore.right <= update.left)
+                val ignoreSurface = ignore.parent as View
+                val updateSurface = update.parent as View
+                assertTrue(ignoreSurface.right <= updateSurface.left)
             }
             capture("3.2.2-startup-$theme-$font")
             main { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().fullScroll(View.FOCUS_DOWN) }

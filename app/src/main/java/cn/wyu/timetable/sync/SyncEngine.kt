@@ -34,6 +34,14 @@ class SyncEngine {
 
     /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
     var listener: Listener? = null
+    private val observers = java.util.concurrent.CopyOnWriteArraySet<Listener>()
+    fun addObserver(observer: Listener) { observers += observer }
+    fun removeObserver(observer: Listener) { observers -= observer }
+    private fun notifyListeners(action: (Listener) -> Unit) {
+        (listOfNotNull(listener) + observers).distinct().forEach { callback ->
+            runCatching { action(callback) }.onFailure { Log.w("WyuTimetable", "同步界面回调失败", it) }
+        }
+    }
 
     /** 基础课表已写入，元数据仍在后台补全。 */
     var afterSnapshot: ((String) -> Unit)? = null
@@ -50,14 +58,63 @@ class SyncEngine {
 
     val isRunning: Boolean get() = admission.isRunning
 
+    /** 登录先交付当前课表，再串行取得考试、成绩和体测，避免页面各自首次联网。 */
+    internal fun syncLoginInformation(code: String, label: String): Boolean = enqueue {
+        val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
+        val failures = mutableListOf<String>()
+        try {
+            run(code, label, false) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
+        } catch (error: HttpEngine.SessionExpired) { throw error }
+        catch (_: Exception) { failures += "课表" }
+        main.post { notifyListeners { it.onProgress("正在获取考试、成绩与体测…") } }
+        failures += AcademicDataSync.refreshAfterLogin(expectedOwner)
+        check(AppCore.account.get()?.username == expectedOwner) { "账号已变化" }
+        notifyHook { afterSync?.invoke(code) }
+        val message = if (failures.isEmpty()) "课表、考试、成绩与体测已更新" else "部分信息已更新；${failures.joinToString("、")}获取失败，可在对应页面重试"
+        finish { notifyListeners { it.onDone(code, message) } }
+    }
+
+    /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
+    internal fun syncStartupChanges(changes: StartupChanges, today: String): Boolean = enqueue {
+        val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
+        AcademicDataSync.requireCurrent(changes.academic)
+        changes.examSnapshots.forEach { snapshot ->
+            check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
+            check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(AppCore.exams.forSemester(snapshot.semester))) {
+                "考试已在其他刷新中更新，请重新检查"
+            }
+        }
+        changes.update(refreshSchedule = { snapshot ->
+            run(snapshot.semester, snapshot.label, true) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
+            refreshSemesterExams(snapshot.semester)
+            AppCore.prefs.putString("scheduleCheckedDate", today)
+            AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
+            true
+        }, saveExams = { snapshot ->
+            AppCore.db.withTransaction {
+                check(AppCore.account.get()?.username == expectedOwner) { "账号已变化" }
+                check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(AppCore.exams.forSemester(snapshot.semester))) {
+                    "考试已在其他刷新中更新，请重新检查"
+                }
+                AppCore.exams.replace(snapshot.semester, snapshot.exams)
+            }
+        }, saveAcademic = { AcademicDataSync.apply(it, today) })
+        if (changes.examSnapshots.isNotEmpty()) {
+            AppCore.prefs.putString("examCheckedDate", today)
+            changes.examSnapshots.forEach { AppCore.prefs.putString("ignoredExams:${it.semester}", "") }
+        }
+        notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
+        finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
+    }
+
     /** 备份快照和恢复与网络刷新共用闸门，避免覆盖正在写入的学期。调用方在后台执行。 */
     fun <T> withLocalDataAccess(work: () -> T): T {
         check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
-        main.post { listener?.onRunningChanged(true) }
+        main.post { notifyListeners { it.onRunningChanged(true) } }
         return try { work() } finally {
             main.post {
                 admission.release()
-                listener?.onRunningChanged(false)
+                notifyListeners { it.onRunningChanged(false) }
             }
         }
     }
@@ -66,18 +123,18 @@ class SyncEngine {
     fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
-            val message = run(code, label, replaceLocal) { stage -> main.post { listener?.onProgress(stage) } }
+            val message = run(code, label, replaceLocal) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
             if (refreshExams) refreshSemesterExams(code)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
-                listener?.onDone(code, message)
+                notifyListeners { it.onDone(code, message) }
             }
         } catch (_: HttpEngine.SessionExpired) {
             val username = AppCore.account.get()?.username.orEmpty()
-            finish { listener?.onReLoginNeeded(username) }
+            finish { notifyListeners { it.onReLoginNeeded(username) } }
         } catch (error: Exception) {
-            finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+            finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
         }
     }
 
@@ -98,7 +155,7 @@ class SyncEngine {
             ) { target ->
                 val message = run(target.code, target.label, replaceLocal, client) { stage ->
                     val message = prefix + stage
-                    main.post { listener?.onProgress(message) }
+                    main.post { notifyListeners { it.onProgress(message) } }
                 }
                 if (refreshExams) refreshSemesterExams(target.code)
                 message
@@ -110,25 +167,25 @@ class SyncEngine {
                 else afterSync?.invoke(summary.succeeded.first())
             }
             finish {
-                if (summary.sessionExpired) listener?.onReLoginNeeded(username)
-                listener?.onBatchDone(summary)
+                if (summary.sessionExpired) notifyListeners { it.onReLoginNeeded(username) }
+                notifyListeners { it.onBatchDone(summary) }
             }
         }
     }
 
     private fun enqueue(work: () -> Unit): Boolean {
         if (!admission.acquire()) return false
-        main.post { listener?.onRunningChanged(true) }
+        main.post { notifyListeners { it.onRunningChanged(true) } }
         try {
             executor.execute {
                 try {
                     work()
                 } catch (error: Exception) {
-                    finish { listener?.onFailed(error.message ?: "同步失败，已保留本地数据") }
+                    finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
                 }
             }
         } catch (error: Exception) {
-            finish { listener?.onFailed(error.message ?: "无法启动同步") }
+            finish { notifyListeners { it.onFailed(error.message ?: "无法启动同步") } }
         }
         return true
     }
@@ -139,7 +196,7 @@ class SyncEngine {
                 deliver()
             } finally {
                 admission.release()
-                listener?.onRunningChanged(false)
+                notifyListeners { it.onRunningChanged(false) }
             }
         }
     }

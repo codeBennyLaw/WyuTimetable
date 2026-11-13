@@ -287,31 +287,35 @@ object GlassDialog {
             clipToPadding = false
         }
         fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
-            buttons.addView(TextView(context).apply {
+            val actionColor = colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted
+            val button = TextView(context).apply {
                 text = label
                 textSize = 15f
                 gravity = Gravity.CENTER
                 minHeight = Glass.dp(context, 40)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
-                setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
-                background = ContextCompat.getDrawable(context, R.drawable.glass_button)
+                setTextColor(ContextCompat.getColor(context, actionColor))
                 setOnClickListener {
                     if (dialog.closing || !dialog.isShowing || top(activity) !== dialog) return@setOnClickListener
                     if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
                     DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
                 }
-                AnchoredTouch.install(this, cornerDp = 24)
-            }, LinearLayout.LayoutParams(
+            }
+            buttons.addView(button, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = Glass.dp(context, 8)
             })
+            GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
+                frame.bindDialogSurface(glass)
+            }
         }
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
+        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = glass) }
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })
@@ -346,11 +350,20 @@ object GlassDialog {
         onDismissed?.let(dialog::afterDismiss)
         var covered = false
         val accessibility = column.importantForAccessibility
+        fun sampleActions(group: ViewGroup, enabled: Boolean) {
+            for (index in 0 until group.childCount) {
+                when (val child = group.getChildAt(index)) {
+                    is GlassActionFrame -> child.setSamplingEnabled(enabled)
+                    is ViewGroup -> sampleActions(child, enabled)
+                }
+            }
+        }
         dialog.cover = { value ->
             if (covered != value) {
                 covered = value
                 backdrop.setCovered(value)
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
+                sampleActions(column, !value)
                 column.importantForAccessibility = if (value) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else accessibility
             }
         }
@@ -487,6 +500,7 @@ object GlassDialog {
         title: String,
         items: List<String>,
         origin: DialogOrigin? = DialogOrigin.current,
+        cancelLabel: String? = "取消",
         onPick: (Int) -> Unit
     ): Dialog {
         val context = activity
@@ -514,7 +528,7 @@ object GlassDialog {
                 topMargin = Glass.dp(context, 2)
             })
         }
-        dialog = show(activity, title, content = column, negative = "取消", origin = origin)
+        dialog = show(activity, title, content = column, negative = cancelLabel, origin = origin)
         return dialog
     }
 }

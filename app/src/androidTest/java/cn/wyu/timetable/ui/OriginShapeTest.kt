@@ -82,7 +82,7 @@ class OriginShapeTest {
         val steps = listOf(0f, .01f, .03f, .08f, .15f, .25f, .5f, .8f, .95f, .99f, 1f)
         // 圆按钮、底栏液滴、课程卡片、直角入口；同时覆盖弹窗和铺满屏幕的页面。
         for ((width, height, corner) in listOf(Triple(60f, 60f, 30f), Triple(140f, 50f, 25f),
-            Triple(70f, 180f, 12f), Triple(160f, 48f, 0f))) {
+            Triple(70f, 180f, 12f), Triple(160f, 48f, 0f), Triple(480f, 48f, 24f))) {
             for (expandedCorner in listOf(28f, 0f)) {
                 val panel = View(activity).apply { layout(0, 0, 400, 600) }
                 val sourceRoundness = corner * 2f / minOf(width, height)
@@ -97,7 +97,14 @@ class OriginShapeTest {
                     val radius = outline.radius * panel.scaleX
                     val bounds = panel.surfaceBounds()
                     val side = minOf(bounds.width(), bounds.height())
-                    assertTrue("整块真实窗口必须缩放到入口内部", panel.width * panel.scaleX <= w + .1f && panel.height * panel.scaleY <= h + .1f)
+                    // clipBounds 向外取整；入口比窗口宽时，两个局部像素的舍入也会随比例放大。
+                    val rounding = maxOf(1f, 2f * panel.scaleX)
+                    assertEquals("可见轮廓宽度必须覆盖入口，而非二次收窄", w, bounds.width(), rounding)
+                    assertEquals("可见轮廓高度必须覆盖入口，而非二次收窄", h, bounds.height(), rounding)
+                    assertEquals("真实窗口仍整体等比缩放", panel.scaleX, panel.scaleY, .0001f)
+                    assertTrue("裁切始终位于实际内容内部", panel.clipBounds!!.let {
+                        it.left >= 0 && it.top >= 0 && it.right <= panel.width && it.bottom <= panel.height
+                    })
                     assertTrue(radius >= 0f && radius <= side / 2f + 1f)
                     if (progress <= .15f) assertEquals("前段保留入口形状的饱满程度", sourceRoundness,
                         radius * 2f / side, .07f)
@@ -146,12 +153,13 @@ class OriginShapeTest {
         }
         await { host.height > 0 && panel.width > 0 }
         try {
-            for (right in listOf(false, true)) for (bottom in listOf(false, true)) {
+            // 输入框入口也可能比日历窗口更宽，此时应从较大的真实比例连续收敛。
+            for (entryWidth in listOf(150, 750)) for (right in listOf(false, true)) for (bottom in listOf(false, true)) {
                 lateinit var entry: View
                 main {
                     entry = View(activity)
-                    host.addView(entry, FrameLayout.LayoutParams(150, 80).apply {
-                        leftMargin = if (right) host.width - 180 else 30
+                    host.addView(entry, FrameLayout.LayoutParams(entryWidth, 80).apply {
+                        leftMargin = if (right) host.width - entryWidth - 30 else 30
                         topMargin = if (bottom) host.height - 150 else 80
                     })
                 }
@@ -164,11 +172,12 @@ class OriginShapeTest {
                     val initial = panel.surfaceBounds()
                     assertEquals("入口横坐标来自真实控件", bounds.centerX(), initial.centerX(), 1f)
                     assertEquals("入口纵坐标来自真实控件", bounds.centerY(), initial.centerY(), 1f)
-                    assertTrue("整块窗口宽度都在缩小", panel.width * panel.scaleX <= bounds.width() + 1f)
-                    assertTrue("整块窗口高度都在缩小", panel.height * panel.scaleY <= bounds.height() + 1f)
+                    assertEquals("初始可见宽度与真实入口一致", bounds.width(), initial.width(), 2f)
+                    assertEquals("初始可见高度与真实入口一致", bounds.height(), initial.height(), 2f)
+                    assertTrue("真实窗口随入口缩放，不能只展开裁切边界", kotlin.math.abs(panel.scaleX - 1f) > .02f)
                     val scale = panel.scaleX
                     motion.doFrame(System.nanoTime() + 16_666_667L)
-                    assertTrue("宽、高、正文随真实窗口同步放大", panel.scaleX > scale && panel.scaleY > scale)
+                    assertTrue("宽、高、正文的真实比例同步趋近目标", kotlin.math.abs(panel.scaleX - 1f) < kotlin.math.abs(scale - 1f))
                     assertEquals(panel.scaleX, panel.scaleY, .0001f)
                     motion.cancel(); motion.showImmediately()
                     host.removeView(entry)

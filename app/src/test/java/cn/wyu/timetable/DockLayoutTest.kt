@@ -52,6 +52,20 @@ class DockLayoutTest {
         assertEquals(4, p.gap)
     }
 
+    @Test fun fractionalDensitiesDoNotMoveTheActionUpWhenRoundingExceedsTheCompactWidth() {
+        for (density in listOf(1f, 1.3f, 1.5f, 2f, 2.625f, 2.675f, 3f)) {
+            fun px(value: Int) = (value * density).roundToInt()
+            val placement = DockLayout.calculate(px(288), px(640), density, px(24), px(72) * 3, px(52), px(60))
+            assertTrue("288dp @ $density 的临界取整不应触发分行", placement.sharesRow)
+            assertEquals(px(72) * 3, placement.dockWidth)
+            assertEquals(px(60), placement.actionSize)
+            assertEquals(placement.dockBottomMargin + placement.dockHeight / 2f,
+                placement.actionBottomMargin + placement.actionSize / 2f, 1f)
+            assertTrue(placement.dockLeft >= 0)
+            assertTrue(placement.dockLeft + placement.dockWidth + placement.gap <= px(288) - placement.actionEndMargin - placement.actionSize)
+        }
+    }
+
     @Test fun onlyWindowsThatCannotContainBothControlsFallBackToSeparateRows() {
         val p = DockLayout.calculate(280, 620, 1f, 24, 216, 52, 60)
         assertFalse(p.sharesRow)

@@ -9,7 +9,10 @@ internal class SpatialSpring(initial: FloatArray, stiffness: Float = 720f) {
     val position = initial.copyOf()
     val velocity = FloatArray(initial.size)
     val target = initial.copyOf()
-    private val omega = sqrt(stiffness)
+    private var omega = sqrt(stiffness)
+
+    /** 改变响应速度时保留位置与动量，开合反向不重新起步。 */
+    fun setStiffness(value: Float) { omega = sqrt(value) }
 
     fun target(values: FloatArray) { values.copyInto(target) }
 

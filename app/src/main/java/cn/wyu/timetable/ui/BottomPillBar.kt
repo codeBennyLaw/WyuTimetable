@@ -17,11 +17,23 @@ import androidx.dynamicanimation.animation.SpringForce
 import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-/** 居中的三页玻璃底栏。 */
-class BottomPillBar(context: Context) : LiquidGlassView(context) {
+/** 顶部子标签和底部主导航共用的玻璃底座、液滴与手势，只配置标签和尺寸。 */
+class BottomPillBar(context: Context, private val appearance: Appearance = Appearance()) : LiquidGlassView(context) {
 
     enum class Tab { TIMETABLE, AGENDA, SETTINGS }
 
+    data class Appearance(
+        val labels: List<String> = listOf("课表", "更多", "设置"),
+        val tabWidthDp: Int = TAB_WIDTH_DP,
+        val dockHeightDp: Int = DOCK_HEIGHT_DP,
+        val capsuleHeightDp: Int = CAPSULE_HEIGHT_DP,
+        val elevationDp: Int = DOCK_ELEVATION_DP,
+        val textSp: Int = 15,
+        val fitWidth: Boolean = false,
+        val accessibilityPrefix: String? = null
+    )
+
+    internal var onIndex: ((Int) -> Unit)? = null
     var onTab: ((Tab) -> Unit)? = null
 
     /** 第三层：底栏文字。 */
@@ -32,13 +44,15 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         isClickable = false
         isFocusable = false
     }
-    private val tabs = LinkedHashMap<Tab, TextView>()
-    internal fun originFor(tab: Tab): DialogOrigin? {
+    private val tabs = LinkedHashMap<Int, TextView>()
+    internal fun originFor(tab: Tab): DialogOrigin? = originForIndex(tab.ordinal)
+
+    internal fun originForIndex(index: Int): DialogOrigin? {
         val host = capsule.parent as? View ?: return null
         // 取液滴在该标签上静止时的完整轮廓，不跟随移动弹簧及按压形变追逐。
         return DialogOrigin(host) {
             if (width <= 0 || capsule.width <= 0) null else {
-                val x = left + capsuleTargetFor(tab.ordinal)
+                val x = left + capsuleTargetFor(index)
                 android.graphics.RectF(x, capsule.top.toFloat(), x + capsule.width, capsule.bottom.toFloat())
             }
         }.withRoundness(1f)
@@ -51,6 +65,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private var contentTarget: ViewGroup? = null
     private var lastMotionAt = 0L
     private var selectedIndex = 0
+    private var contentScrolling = false
     private var pressing = false
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downRawX = 0f
@@ -86,35 +101,50 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     }
 
     /** 固定标签宽度。 */
-    private val tabWidth = Glass.dp(context, TAB_WIDTH_DP)
+    private val tabWidth: Int get() = if (appearance.fitWidth && width > 0)
+        (width - paddingLeft - paddingRight) / appearance.labels.size else Glass.dp(context, appearance.tabWidthDp)
+    private val tabSpan: Float get() = if (appearance.fitWidth && width > 0)
+        (width - paddingLeft - paddingRight).toFloat() / appearance.labels.size else tabWidth.toFloat()
 
     /** 液滴高度高于底栏并溢出。 */
-    private val capsuleHeight = Glass.dp(context, CAPSULE_HEIGHT_DP)
+    private val capsuleHeight = Glass.dp(context, appearance.capsuleHeightDp)
 
     init {
         // 底栏使用基础玻璃材质。
-        GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = DOCK_RADIUS_DP)
+        GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = appearance.dockHeightDp / 2)
         runCatching {
             setElasticEnabled(false)
             // 触摸反馈由液滴处理。
             setTouchEffectEnabled(false)
         }
         // 添加方向高光和阴影。
-        liftAsGlass(DOCK_RADIUS_DP.toFloat(), DOCK_ELEVATION_DP, resources.displayMetrics.density)
+        liftAsGlass((appearance.dockHeightDp / 2).toFloat(), appearance.elevationDp, resources.displayMetrics.density)
         initCapsule()
-        Tab.values().forEach { tab ->
+        appearance.labels.forEachIndexed { index, title ->
             val label = TextView(context).apply {
-                text = when (tab) { Tab.TIMETABLE -> "课表"; Tab.AGENDA -> "日程"; Tab.SETTINGS -> "设置" }
-                textSize = 15f
-                setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM)
+                text = title
+                textSize = appearance.textSp.toFloat()
+                setAutoSizeTextTypeUniformWithConfiguration(10, appearance.textSp, 1, TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM)
                 gravity = Gravity.CENTER
-                isClickable = false
+                isClickable = appearance.accessibilityPrefix != null
+                isFocusable = appearance.accessibilityPrefix != null
+                appearance.accessibilityPrefix?.let { prefix ->
+                    contentDescription = "$prefix：$title"
+                    setOnClickListener {
+                        if (index != selectedIndex) {
+                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                            selectIndex(index)
+                            emitSelection(index)
+                        }
+                    }
+                }
             }
-            tabs[tab] = label
-            row.addView(label, LinearLayout.LayoutParams(
-                tabWidth, LinearLayout.LayoutParams.MATCH_PARENT))
+            tabs[index] = label
+            row.addView(label, if (appearance.fitWidth) LinearLayout.LayoutParams(0, -1, 1f)
+                else LinearLayout.LayoutParams(tabWidth, LinearLayout.LayoutParams.MATCH_PARENT))
         }
-        select(Tab.TIMETABLE)
+        selectIndex(0, animate = false)
+        setScrolling(false)
     }
 
     /** 按玻璃、液滴、文字顺序添加覆盖层。 */
@@ -129,24 +159,35 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
             })
         }
         // 提高覆盖层层级，避免被底栏遮挡。
-        capsule.elevation = resources.displayMetrics.density * (DOCK_ELEVATION_DP + 2)
+        capsule.elevation = resources.displayMetrics.density * (appearance.elevationDp + 2)
         if (row.parent !== root) {
             (row.parent as? ViewGroup)?.removeView(row)
             root.addView(row, FrameLayout.LayoutParams(
-                tabWidth * Tab.values().size, Glass.dp(context, DOCK_HEIGHT_DP)).apply {
+                tabWidth * appearance.labels.size, Glass.dp(context, appearance.dockHeightDp)).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 this.bottomMargin = bottomMargin
             })
             // 文字层级高于液滴。
-            row.elevation = resources.displayMetrics.density * (DOCK_ELEVATION_DP + 4)
+            row.elevation = resources.displayMetrics.density * (appearance.elevationDp + 4)
         }
         alignOverlays(bottomMargin)
     }
 
     /** 保持液滴和文字与底栏对齐。 */
+    internal fun attachTopOverlays(root: FrameLayout, topMargin: Int, touchHeight: Int) {
+        check(capsule.parent == null && row.parent == null)
+        root.addView(capsule, FrameLayout.LayoutParams(Glass.dp(context, appearance.tabWidthDp), capsuleHeight).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            this.topMargin = topMargin - (capsuleHeight - Glass.dp(context, appearance.dockHeightDp)) / 2
+        })
+        capsule.elevation = resources.displayMetrics.density * (appearance.elevationDp + 2)
+        root.addView(row, FrameLayout.LayoutParams(-1, touchHeight, Gravity.TOP or Gravity.LEFT))
+        row.elevation = resources.displayMetrics.density * (appearance.elevationDp + 4)
+    }
+
     fun alignOverlays(bottomMargin: Int, leftMargin: Int? = null) {
         (capsule.layoutParams as? FrameLayout.LayoutParams)?.let {
-            val bottom = bottomMargin - (capsuleHeight - Glass.dp(context, DOCK_HEIGHT_DP)) / 2
+            val bottom = bottomMargin - (capsuleHeight - Glass.dp(context, appearance.dockHeightDp)) / 2
             if (it.bottomMargin != bottom) {
                 it.bottomMargin = bottom
                 capsule.layoutParams = it
@@ -183,19 +224,23 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         capsule.bind(beadSource)
     }
 
-    fun select(tab: Tab) {
-        selectedIndex = tab.ordinal
+    fun select(tab: Tab) = selectIndex(tab.ordinal)
+
+    internal fun selectIndex(index: Int, animate: Boolean = true) {
+        require(index in appearance.labels.indices)
+        selectedIndex = index
         tabs.forEach { (key, view) ->
-            val selected = key == tab
+            val selected = key == index
+            view.isSelected = selected
             view.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
             view.setTextColor(ContextCompat.getColor(context, if (selected) R.color.accent else R.color.on_surface_muted))
         }
-        moveCapsuleTo(selectedIndex, animate = true)
+        moveCapsuleTo(selectedIndex, animate = animate)
     }
 
     private fun initCapsule() {
         // 液滴使用强调玻璃材质。
-        GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = CAPSULE_HEIGHT_DP / 2)
+        GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = appearance.capsuleHeightDp / 2)
         applyCapsuleClarity()
         runCatching {
             // 变形由下方弹簧逻辑控制。
@@ -243,7 +288,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     }
 
     /** 获取标签中心位置。 */
-    private fun tabCenter(index: Int): Float = index * tabWidth + tabWidth / 2f
+    private fun tabCenter(index: Int): Float = index * tabSpan + tabSpan / 2f
 
     /** 标签切换使用独立位置弹簧。 */
     private fun startSpring() {
@@ -271,8 +316,8 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
 
     /** 主题或省电状态变化后重新应用材质。 */
     fun refreshMaterials() {
-        GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = DOCK_RADIUS_DP)
-        GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = CAPSULE_HEIGHT_DP / 2)
+        GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = appearance.dockHeightDp / 2)
+        GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = appearance.capsuleHeightDp / 2)
         applyCapsuleClarity()
         capsule.background = if (Glass.canGlass()) null else android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
@@ -280,13 +325,14 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
             setColor(ContextCompat.getColor(context, R.color.glass_indicator))
         }
         capsule.foreground = LensReflection(resources.displayMetrics.density)
+        setScrolling(contentScrolling)
     }
 
     /** 主题过渡时保持底栏和液滴位置不变。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         tabs.forEach { (tab, label) ->
             label.setTextColor(themePalette.color(
-                if (tab.ordinal == selectedIndex) R.color.accent else R.color.on_surface_muted,
+                if (tab == selectedIndex) R.color.accent else R.color.on_surface_muted,
                 fraction, startNight, endNight
             ))
         }
@@ -320,6 +366,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
 
     /** 内容滚动时降低玻璃强度。 */
     fun setScrolling(scrolling: Boolean) {
+        contentScrolling = scrolling
         if (GlassMaterial.Budget.level(context) == 2) return
         runCatching { setBlurRadius(if (scrolling || GlassMaterial.Budget.level(context) == 1) 4f else 2.5f) }
     }
@@ -336,8 +383,10 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val height = MeasureSpec.getSize(heightMeasureSpec)
             .takeIf { MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED }
-            ?: Glass.dp(context, DOCK_HEIGHT_DP)
-        val barWidth = tabWidth * Tab.values().size + paddingLeft + paddingRight
+            ?: Glass.dp(context, appearance.dockHeightDp)
+        val naturalWidth = Glass.dp(context, appearance.tabWidthDp) * appearance.labels.size + paddingLeft + paddingRight
+        val barWidth = if (appearance.fitWidth && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED)
+            MeasureSpec.getSize(widthMeasureSpec) else naturalWidth
         setMeasuredDimension(barWidth, height)
         // 测量内部渲染器，避免玻璃区域为零。
         for (i in 0 until childCount) {
@@ -383,7 +432,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun moveCapsuleTo(index: Int, animate: Boolean) {
         if (width == 0) return
         val target = capsuleTargetFor(index)
-        if (!animate) {
+        if (!animate || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             springX?.cancel()
             springX = null
             capsuleX = target
@@ -397,12 +446,12 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
 
     private fun touchTargetX(touchX: Float): Float {
         val raw = touchX - grabOffset - capsule.width / 2f
-        return raw.coerceIn(capsuleTargetFor(0), capsuleTargetFor(Tab.values().lastIndex))
+        return raw.coerceIn(capsuleTargetFor(0), capsuleTargetFor(appearance.labels.lastIndex))
     }
 
     private fun followFinger(dx: Float) {
         val min = capsuleTargetFor(0)
-        val max = capsuleTargetFor(Tab.values().lastIndex)
+        val max = capsuleTargetFor(appearance.labels.lastIndex)
         val touchX = downTouchX + dx
         val raw = touchX - grabOffset - capsule.width / 2f
         val edge = raw.coerceIn(min, max)
@@ -414,7 +463,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
     private fun settleTo(index: Int) {
         springX?.spring?.stiffness = 170f
         springX?.spring?.dampingRatio = 0.34f
-        select(Tab.values()[index])
+        selectIndex(index)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean = handleGesture(event)
@@ -467,7 +516,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 // 导航位置与整体微移分别计算，使用屏幕坐标避免跟手反馈循环。
                 if (dragged) {
                     followFinger(dx / downDockScale)
-                    val index = ((downTouchX + dx / downDockScale) / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
+                    val index = ((downTouchX + dx / downDockScale) / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
                     if (index != hapticTab) {
                         hapticTab = index
                         performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -502,12 +551,12 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                     kotlin.math.abs(dx) > kotlin.math.abs(dy)
                 val touchX = downTouchX + dx / downDockScale
                 val touchTarget = (touchX - grabOffset - capsule.width / 2f)
-                    .coerceIn(capsuleTargetFor(0), capsuleTargetFor(Tab.values().lastIndex))
+                    .coerceIn(capsuleTargetFor(0), capsuleTargetFor(appearance.labels.lastIndex))
                 if (tap || horizontalDrag) springX?.animateToFinalPosition(touchTarget)
                 val destination = when {
-                    tap -> (touchX / tabWidth).toInt().coerceIn(0, Tab.values().lastIndex)
-                    horizontalDrag -> ((touchX) / tabWidth)
-                        .toInt().coerceIn(0, Tab.values().lastIndex)
+                    tap -> (touchX / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
+                    horizontalDrag -> ((touchX) / tabSpan)
+                        .toInt().coerceIn(0, appearance.labels.lastIndex)
                     else -> selectedIndex
                 }
                 pressing = false
@@ -517,7 +566,7 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
                 if (released) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
                 val changed = destination != selectedIndex
                 settleTo(destination)
-                if (changed) onTab?.invoke(Tab.values()[destination])
+                if (changed) emitSelection(destination)
             }
         }
         return true
@@ -538,6 +587,11 @@ class BottomPillBar(context: Context) : LiquidGlassView(context) {
         opticalMotion.reset()
         anchorReady = false
         super.onDetachedFromWindow()
+    }
+
+    private fun emitSelection(index: Int) {
+        onIndex?.invoke(index)
+        Tab.entries.getOrNull(index)?.let { onTab?.invoke(it) }
     }
 
     companion object {
