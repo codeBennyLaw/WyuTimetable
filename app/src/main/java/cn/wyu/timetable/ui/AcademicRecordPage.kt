@@ -544,7 +544,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val color = when {
             listOf("不通过", "未通过", "退回", "驳回", "拒绝").any(credit.status::contains) -> R.color.countdown_next
             credit.isApproved -> R.color.countdown_live
-            else -> R.color.accent
+            else -> R.color.countdown_holiday
         }
         val fields = buildList {
             if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)

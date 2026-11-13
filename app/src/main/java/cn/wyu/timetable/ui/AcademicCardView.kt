@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -24,11 +25,15 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = TagFlowLayout(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
-    private val hero = label(28).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(116) }
+    private val hero = label(30).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
     private val heroCaption = label(12).apply { gravity = Gravity.END }
     private val footer = label(12).apply { setLineSpacing(dp(3).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val fieldLabels = List(4) { label(12) }
     private val fieldValues = List(4) { label(14).apply { setLineSpacing(dp(3).toFloat(), 1f) } }
+    private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
+    private val divider = View(context)
+    private val fields = LinearLayout(context).apply { orientation = VERTICAL }
     private var agendaDate: LocalDate? = null
     private var agendaButton: AcademicFilterChip? = null
     private var agendaSlot: FrameLayout? = null
@@ -36,19 +41,22 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     init {
         orientation = VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(14)); background = fill
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
-        addView(title, LayoutParams(-1, -2))
-        addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(9) })
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL
-                fieldValues.forEachIndexed { index, view -> addView(view, LayoutParams(-1, -2).apply { if (index > 0) topMargin = dp(7) }) }
-            }, LayoutParams(0, -2, 1f))
-            addView(LinearLayout(context).apply {
-                orientation = VERTICAL; gravity = Gravity.END
-                addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(4) })
-            }, LayoutParams(-2, -2).apply { marginStart = dp(14) })
-        }, LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        val primary = LinearLayout(context).apply {
+            orientation = VERTICAL; addView(title, LayoutParams(-1, -2))
+            addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(9) })
+        }
+        val result = LinearLayout(context).apply {
+            orientation = VERTICAL; gravity = Gravity.END
+            addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        }
+        addView(AcademicCardHeader(context, primary, title, result), LayoutParams(-1, -2))
+        addView(divider, LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
+        fieldRows.forEachIndexed { index, row ->
+            row.addView(fieldLabels[index], LayoutParams(dp(56), -2).apply { marginEnd = dp(10) })
+            row.addView(fieldValues[index], LayoutParams(0, -2, 1f))
+            fields.addView(row, LayoutParams(-1, -2).apply { topMargin = dp(if (index == 0) 12 else 9) })
+        }
+        addView(fields, LayoutParams(-1, -2))
         footerBar.addView(footer, LayoutParams(0, -2, 1f))
         addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(14) })
     }
@@ -61,8 +69,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         val accent = palette.color(content.color, t, from, to)
         val text = palette.color(R.color.on_surface, t, from, to)
         val muted = palette.color(R.color.on_surface_muted, t, from, to)
-        title.setTextColor(text); badge.setTextColor(accent); hero.setTextColor(accent)
-        badge.background = AgendaBadge.surface(context, accent)
+        val stateColor = palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to)
+        title.setTextColor(text); badge.setTextColor(stateColor); hero.setTextColor(accent)
+        badge.background = AgendaBadge.surface(context, stateColor)
         while (stateTags.size < content.tags.size) stateTags += AgendaBadge.create(context, "", accent).also { badges.addView(it) }
         stateTags.forEachIndexed { index, tag ->
             val value = content.tags.getOrNull(index)
@@ -76,13 +85,19 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
         fill.setColor(palette.color(R.color.surface, t, from, to))
         fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
+        divider.setBackgroundColor(palette.color(R.color.grid_line, t, from, to))
+        divider.visibility = if (content.fields.isEmpty()) GONE else VISIBLE
+        fields.visibility = divider.visibility
         fieldValues.forEachIndexed { index, view ->
             val item = content.fields.getOrNull(index)
-            view.visibility = if (item == null) GONE else VISIBLE
-            view.text = item?.let { android.text.SpannableString("${it.first}  ${it.second}").apply {
-                setSpan(android.text.style.ForegroundColorSpan(muted), 0, it.first.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } } ?: ""
-            view.setTextColor(if (content.muted) muted else text)
+            fieldRows[index].visibility = if (item == null) GONE else VISIBLE
+            fieldLabels[index].apply {
+                this.text = item?.first.orEmpty(); setTextColor(muted)
+                val target = dp((48 * resources.configuration.fontScale).toInt())
+                if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
+            }
+            view.text = item?.second.orEmpty()
+            view.setTextColor(text)
         }
         agendaDate = content.agendaDate
         if (agendaDate != null) {
@@ -97,6 +112,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             agendaSlot?.visibility = VISIBLE
             button.contentDescription = "查看日程：${content.title}，$agendaDate"; button.retheme(t, from, to)
         } else agendaSlot?.visibility = GONE
+        footerBar.visibility = if (content.footer.isBlank() && agendaDate == null) GONE else VISIBLE
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
     }
