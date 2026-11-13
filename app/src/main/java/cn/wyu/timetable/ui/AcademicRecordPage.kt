@@ -312,14 +312,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }.takeIf { it >= 0 } ?: Int.MAX_VALUE else Int.MAX_VALUE
         sort.describe("排序：${gradeSort.label}")
         if (!sortingOnly) {
-        filter.text = filterCaption(semester)
-        filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
-        val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
-        val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
-        summary.text = when (tab) {
-            MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
-            else -> ""
-        }
+            filter.text = filterCaption(semester)
+            filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
+            val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
+            val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
+            summary.text = when (tab) {
+                MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
+                else -> ""
+            }
         }
         adapter.notifyDataSetChanged()
         scheduleExamTick()

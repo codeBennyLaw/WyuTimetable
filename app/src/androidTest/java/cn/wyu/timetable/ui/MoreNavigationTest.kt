@@ -597,6 +597,105 @@ class MoreNavigationTest {
     }
 
     private fun dataAdapter(page: View): android.widget.ListAdapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+
+    @Test fun sortingTransitionsOnlyCompletedRowsAndLeavesUpcomingRowsAndViewportUntouched() {
+        seedReadCache()
+        lateinit var previous: List<cn.wyu.timetable.data.Exam>
+        main {
+            previous = AppCore.exams.forSemester("202601")
+            val day = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            AppCore.exams.replace("202601", listOf(
+                cn.wyu.timetable.data.Exam("sort-future", "202601", "待考样例", "", day.plusDays(2).toString(), "09:00", "11:00"),
+                cn.wyu.timetable.data.Exam("sort-ended", "202601", "已结束样例", "", day.minusDays(2).toString(), "09:00", "11:00"),
+                cn.wyu.timetable.data.Exam("sort-unscheduled", "202601", "时间待定样例", "", "", "", "")))
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loading") == false && dataAdapter(page).count > 60 }
+            var prefix = emptyList<Any>()
+            var first = 0; var top = 0; var frames = 0; var faded = false
+            main {
+                prefix = (field(page, "visibleRows") as List<*>).take(field(page, "endedStartPosition") as Int).filterNotNull()
+                // 保持时间待定卡片尾部与已结束分区同时在可见区内。
+                list(page).setSelectionFromTop((field(page, "endedStartPosition") as Int) - 1 + list(page).headerViewsCount, 0)
+            }
+            instrumentation.waitForIdleSync()
+            main { first = list(page).firstVisiblePosition; top = list(page).getChildAt(0).top }
+            val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                if (field(requireNotNull(field(page, "endedTransition")), "animator") != null) {
+                    frames++
+                    assertEquals("整个列表不参与排序淡出", 1f, list(page).alpha, 0f)
+                    assertEquals("顶部统计不参与排序淡出", 1f, (field(page, "summary") as View).alpha, 0f)
+                    for (index in 0 until list(page).childCount) {
+                        val position = list(page).firstVisiblePosition + index - list(page).headerViewsCount
+                        val child = list(page).getChildAt(index)
+                        if (position < (field(page, "endedStartPosition") as Int)) assertEquals("非已结束内容保持不透明", 1f, child.alpha, 0f)
+                        else if (child.alpha in .01f.. .99f) faded = true
+                    }
+                }
+                true
+            }
+            main { page.viewTreeObserver.addOnPreDrawListener(observer) }
+            try {
+                chooseSort(page, "时间从早到晚")
+                main {
+                    assertEquals(prefix, (field(page, "visibleRows") as List<*>).take(prefix.size))
+                    assertEquals(first, list(page).firstVisiblePosition)
+                    assertEquals(top, list(page).getChildAt(0).top)
+                    assertTrue("捕获实际局部分区动画", frames >= 2 && faded)
+                    assertTrue("排序沿用稳定标识", dataAdapter(page).hasStableIds())
+                }
+                screenshot("more400-sort-ended-only")
+            } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
+        } finally { main { AppCore.exams.replace("202601", previous) } }
+    }
+
+    @Test fun sortMenuHasSixChoicesNoCancelAndCanCloseWithOutsideTouchOrBack() {
+        seedReadCache(); select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        fun open() {
+            main { descendants(page).single { it.contentDescription?.startsWith("排序：") == true }.performClick() }
+            await { dialogs().isNotEmpty() }
+            instrumentation.waitForIdleSync()
+        }
+        open()
+        main {
+            val labels = texts(dialogs().last().window!!.decorView)
+            assertTrue(labels.contains("排序")); assertFalse(labels.contains("成绩排序")); assertFalse(labels.contains("取消"))
+            assertEquals(listOf("时间从早到晚", "时间从晚到早", "成绩从高到低", "成绩从低到高", "名称正序", "名称倒序"),
+                labels.filter { it in cn.wyu.timetable.data.GradeSort.entries.map { entry -> entry.label } })
+        }
+        screenshot("more400-sort-six-choices")
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 8f, dp(100).toFloat(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        await { dialogs().isEmpty() }
+        open(); instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { dialogs().isEmpty() }
+    }
+
+    @Test fun fitnessUsesCachedPersonalGenderForBothRunningAndStrengthProjects() {
+        seedReadCache(); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false }
+        for ((gender, run, strength) in listOf(Triple("FEMALE", "800米跑", "仰卧起坐"), Triple("MALE", "1000米跑", "引体向上"))) {
+            main {
+                AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", """{"gender":"$gender","total":1,
+                    "rows":[{"zcj":85,"djmc":"良好","cp":98,"cp_cj":"4:08","cpfs":78,"strength":12,"strengthfs":80}],
+                    "columns":{"cpfs":"1000/800米跑评分","cp_cj":"1000/800米跑成绩","strengthfs":"引体向上/仰卧起坐评分"}}""")
+                page.invalidateData()
+            }
+            await { field(page, "loading") == false && texts(page).contains(run) && texts(page).contains(strength) }
+            main {
+                assertTrue(texts(page).contains("4:08"))
+                assertFalse(texts(page).contains(if (gender == "MALE") "800米跑" else "1000米跑"))
+                assertFalse(texts(page).contains(if (gender == "MALE") "仰卧起坐" else "引体向上"))
+            }
+            screenshot("more400-fitness-${gender.lowercase()}")
+        }
+    }
+
     private fun gradeRows(page: View): List<cn.wyu.timetable.net.GradeRecord> = (field(page, "visibleRows") as List<*>).filterNotNull()
         .mapNotNull { field(it, "grade") as? cn.wyu.timetable.net.GradeRecord }
     private fun chooseSort(page: View, label: String) {
