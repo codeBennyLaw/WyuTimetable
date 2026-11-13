@@ -66,6 +66,13 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
     private var active = false
     private var shown = false
+    private var overlayLayout: FeedbackOverlayLayout? = null
+    private fun syncOverlayLayout() {
+        if (isAttachedToWindow && visibility == View.VISIBLE) {
+            val layout = overlayLayout ?: FeedbackOverlayLayout.of(this).also { overlayLayout = it }
+            layout.addDownload(this)
+        } else { overlayLayout?.removeDownload(this); overlayLayout = null }
+    }
     private var pressing = false
     private var dragged = false
     private var downX = 0f
@@ -218,12 +225,14 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         surface.overlay.add(glow)
+        syncOverlayLayout()
     }
 
     override fun onDetachedFromWindow() {
         animate().cancel()
         finishInteraction(reset = true)
         surface.overlay.remove(glow)
+        overlayLayout?.removeDownload(this); overlayLayout = null
         super.onDetachedFromWindow()
     }
 
@@ -259,6 +268,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 translationY = Glass.dp(context, 10).toFloat()
             }
             visibility = View.VISIBLE
+            syncOverlayLayout()
             animate().alpha(1f).translationY(0f).setDuration(220L).start()
         } else if (!visible && shown) {
             shown = false
@@ -267,7 +277,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             animate().cancel()
             animate().alpha(0f).translationY(Glass.dp(context, 8).toFloat()).setDuration(180L)
                 .withEndAction {
-                    if (!shown) { visibility = View.GONE; finishInteraction(reset = true) }
+                    if (!shown) { visibility = View.GONE; syncOverlayLayout(); finishInteraction(reset = true) }
                 }.start()
         }
         label.text = when (state.stage) {

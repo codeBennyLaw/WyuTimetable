@@ -19,9 +19,28 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     private val palette = ThemePalette(context)
     private var tone = R.color.accent
     private var theme = Triple(1f, Glass.isNight(context), Glass.isNight(context))
+    private var overlayLayout: FeedbackOverlayLayout? = null
+    internal var overlayOffset = 0f
+        private set
+    private var pageOffset = 0f
+    override fun setTranslationY(translationY: Float) {
+        pageOffset = translationY
+        super.setTranslationY(translationY + overlayOffset)
+    }
+    internal fun setOverlayOffset(value: Float) {
+        if (kotlin.math.abs(value - overlayOffset) < .1f) return
+        overlayOffset = value
+        super.setTranslationY(pageOffset + value)
+    }
+    private fun syncOverlayLayout() {
+        if (isAttachedToWindow && visibility == VISIBLE) {
+            val layout = overlayLayout ?: FeedbackOverlayLayout.of(this).also { overlayLayout = it }
+            layout.addFeedback(this)
+        } else { overlayLayout?.removeFeedback(this); overlayLayout = null }
+    }
     private val hide = Runnable {
-        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { visibility = GONE }.start()
-        else visibility = GONE
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { visibility = GONE; syncOverlayLayout() }.start()
+        else { visibility = GONE; syncOverlayLayout() }
     }
     private val contentRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
@@ -45,6 +64,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     fun show(message: String, busy: Boolean, success: Boolean = true) {
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
+        syncOverlayLayout()
         label.text = message; contentDescription = message
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
@@ -60,6 +80,10 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), t, from, to)
         }
     }
-    override fun onDetachedFromWindow() { removeCallbacks(hide); animate().cancel(); super.onDetachedFromWindow() }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
+    override fun onDetachedFromWindow() {
+        removeCallbacks(hide); animate().cancel(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        super.onDetachedFromWindow()
+    }
     private fun dp(n: Int) = Glass.dp(context, n)
 }
