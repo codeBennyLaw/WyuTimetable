@@ -30,6 +30,7 @@ import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.data.ExamPresentation
+import cn.wyu.timetable.data.ExamAssessment
 import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.data.ExamRecordProjection
 import cn.wyu.timetable.data.ExamResultOrdering
@@ -575,7 +576,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (showCountdown) requireNotNull(arrangement).hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
             if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
             arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
-            footer, agendaDate = row.date, tags = row.tags +
+            footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
                 listOfNotNull("未通过".takeIf { !pending && score != null && score < 60 && arrangement != null }))
     }
 
@@ -601,7 +602,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             listOf(semesterLabel(exam.semester).takeIf { effectiveSemester().isEmpty() }.orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags)
+            tags = row.tags + listOfNotNull(ExamAssessment.of(exam).label.takeIf(String::isNotBlank)))
     }
 
     private fun scheduleExamTick() {

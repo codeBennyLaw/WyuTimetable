@@ -1116,6 +1116,65 @@ class MoreNavigationTest {
         } finally { main { AppCore.exams.replace(semester, old) } }
     }
 
+    @Test fun calculusOverallGradesJoinFinalsWhileMidtermsRemainSeparate() {
+        seedReadCache()
+        val semester = "202601"
+        lateinit var old: List<cn.wyu.timetable.data.Exam>
+        main {
+            old = AppCore.exams.forSemester(semester)
+            val examRows = JSONArray()
+            for (part in 1..2) for (phase in listOf("期中", "期末")) {
+                examRows.put(JSONObject().put("ksrwdm", "calculus-$part-$phase").put("kcrwdm", "calculus-$part")
+                    .put("kcmc", "高等数学A($part)").put("kslbmc", "正常考试").put("ksaplxmc", "${phase}考试")
+                    .put("ksrq", LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(if (phase == "期中") 30 else 3).toString())
+                    .put("kssj", "09:00--11:00").put("kscdmc", "示例考场"))
+            }
+            AppCore.exams.replace(semester, cn.wyu.timetable.net.ExamParser.decode(
+                JSONObject().put("total", 4).put("rows", examRows).toString(), semester))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":2,"rows":[
+                {"kcmc":"高等数学A（1）","xnxqdm":"202601","kcrwdm":"calculus-1","zcj":85,"xf":4},
+                {"kcmc":"高等数学A(2)","xnxqdm":"202601","kcrwdm":"calculus-2","zcj":89,"xf":4}]}""")
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 2 }
+            main {
+                val rows = (field(page, "rows") as List<*>).filterNotNull()
+                assertEquals("4场考试和2份总评只展示4张卡片", 4, rows.size)
+                val bind = page.javaClass.getDeclaredMethod("richCard", rows.first().javaClass).apply { isAccessible = true }
+                for (row in rows) {
+                    val exam = field(row, "exam") as cn.wyu.timetable.data.Exam
+                    val grade = field(row, "grade") as? cn.wyu.timetable.net.GradeRecord
+                    val card = bind.invoke(page, row) as AcademicCardContent
+                    if (cn.wyu.timetable.data.ExamAssessment.of(exam) == cn.wyu.timetable.data.ExamAssessment.FINAL) {
+                        assertNotNull(grade)
+                        assertEquals(if (exam.name.contains("(1)")) "85" else "89", card.hero)
+                        assertEquals("总评成绩", card.heroCaption)
+                        assertTrue(card.tags.contains("期末"))
+                    } else {
+                        assertNull(grade)
+                        assertEquals("—", card.hero)
+                        assertTrue(card.tags.contains("期中"))
+                    }
+                }
+            }
+            for (night in listOf(false, true)) {
+                main {
+                    val mode = if (night) "dark" else "light"
+                    AppCore.prefs.themeMode = mode
+                    MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+                    list(page).setSelectionFromTop(0, list(page).paddingTop)
+                }
+                await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+                val committed = java.util.concurrent.CountDownLatch(1)
+                main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+                assertTrue(committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.uiAutomation.waitForIdle(100, 3_000)
+                screenshot("calculus-midterm-final-${if (night) "dark" else "light"}")
+            }
+        } finally { main { AppCore.exams.replace(semester, old) } }
+    }
+
     @Test fun settingsSwitchesKeepNativeInputOutsideGlassActionWrappersAndToggleOnTouch() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage
