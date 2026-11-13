@@ -1059,6 +1059,63 @@ class MoreNavigationTest {
         } finally { main { AppCore.exams.replace(semester, old) } }
     }
 
+    @Test fun repeatedExamNamesAndPortalTypographyMergeWithoutDuplicateGradeCards() {
+        seedReadCache()
+        val semester = "202601"
+        lateinit var old: List<cn.wyu.timetable.data.Exam>
+        main {
+            old = AppCore.exams.forSemester(semester)
+            val date = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(4).toString()
+            fun arrangement(id: String, name: String, raw: String = "") =
+                cn.wyu.timetable.data.Exam(id, semester, name, "期末考试", date, "09:00", "11:00", "示例考场", raw = raw)
+            AppCore.exams.replace(semester, listOf(
+                arrangement("typography", "高等数学（下）"),
+                arrangement("class-a", "同名课程", """{"kcrwdm":"class-a"}"""),
+                arrangement("class-b", "同名课程", """{"kcrwdm":"class-b"}"""),
+                arrangement("no-score", "尚未返回成绩的课程"),
+                arrangement("pending-score", "待公布课程")))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":4,"rows":[
+                {"kcmc":"高等数学 (下)","xnxqdm":"202601","zcj":85,"xf":3},
+                {"kcmc":"同名课程","xnxqdm":"202601","kcrwdm":"class-a","zcj":74,"xf":3},
+                {"kcmc":"同名课程","xnxqdm":"202601","kcrwdm":"class-b","zcj":88,"xf":3},
+                {"kcmc":"待公布课程","xnxqdm":"202601","zcj":"","xf":3}]}""")
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 4 }
+            main {
+                val rows = (field(page, "rows") as List<*>).filterNotNull()
+                assertEquals("5场考试和4份成绩合并为5张卡片", 5, rows.size)
+                val paired = rows.filter { field(it, "grade") != null }
+                assertTrue("所有成绩都有对应考试，不再另外列卡片", paired.all { field(it, "exam") != null })
+                val bind = page.javaClass.getDeclaredMethod("richCard", rows.first().javaClass).apply { isAccessible = true }
+                val cards = rows.associate { (field(it, "exam") as cn.wyu.timetable.data.Exam).id to bind.invoke(page, it) as AcademicCardContent }
+                assertEquals("85", cards.getValue("typography").hero)
+                assertEquals("74", cards.getValue("class-a").hero)
+                assertEquals("88", cards.getValue("class-b").hero)
+                assertEquals("已结束", cards.getValue("no-score").badge)
+                assertEquals("—", cards.getValue("no-score").hero)
+                assertEquals("暂无成绩", cards.getValue("no-score").heroCaption)
+                assertEquals("待公布", cards.getValue("pending-score").hero)
+                assertEquals("成绩状态", cards.getValue("pending-score").heroCaption)
+            }
+            for (night in listOf(false, true)) {
+                main {
+                    val mode = if (night) "dark" else "light"
+                    AppCore.prefs.themeMode = mode
+                    MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+                    list(page).setSelectionFromTop(0, list(page).paddingTop)
+                }
+                await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+                val committed = java.util.concurrent.CountDownLatch(1)
+                main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+                assertTrue(committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.uiAutomation.waitForIdle(100, 3_000)
+                screenshot("exam-grade-pairing-${if (night) "dark" else "light"}")
+            }
+        } finally { main { AppCore.exams.replace(semester, old) } }
+    }
+
     @Test fun settingsSwitchesKeepNativeInputOutsideGlassActionWrappersAndToggleOnTouch() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage

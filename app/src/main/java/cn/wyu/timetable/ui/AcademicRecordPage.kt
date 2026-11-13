@@ -565,12 +565,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
             score != null && score < 60 -> "未通过"; else -> "已出成绩" }
         val arrangement = row.exam?.let { examCard(row) }
+        val showCountdown = pending && row.exam?.let {
+            ExamPresentation.of(it, currentTime()).phase in listOf(ExamPresentation.Phase.UPCOMING, ExamPresentation.Phase.ACTIVE)
+        } == true
         val footer = listOfNotNull(semesterLabel(grade.semester).takeIf { effectiveSemester().isEmpty() }, grade.category.takeIf { it.isNotBlank() },
             grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
             grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
         return AcademicCardContent(grade.name, arrangement?.badge ?: status,
-            if (pending && arrangement != null) arrangement.hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
-            if (pending && arrangement != null) arrangement.heroCaption else if (pending) "成绩状态" else "总评成绩", color,
+            if (showCountdown) requireNotNull(arrangement).hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
+            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
             arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
             footer, agendaDate = row.date, tags = row.tags +
                 listOfNotNull("未通过".takeIf { !pending && score != null && score < 60 && arrangement != null }))
@@ -582,13 +585,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
             ExamPresentation.Phase.ACTIVE -> "进行中"
-            ExamPresentation.Phase.COMPLETED -> "已结束"
+            ExamPresentation.Phase.COMPLETED -> "—"
             ExamPresentation.Phase.UNSCHEDULED -> "待定"
         }
         val date = row.date?.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E", java.util.Locale.CHINA)) ?: "日期待定"
         val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
         return AcademicCardContent(exam.name, state.phase.label, hero,
-            if (state.phase == ExamPresentation.Phase.UPCOMING) "距离考试" else "考试状态", phaseColor(state.phase),
+            when (state.phase) {
+                ExamPresentation.Phase.UPCOMING -> "距离考试"
+                ExamPresentation.Phase.COMPLETED -> "暂无成绩"
+                else -> "考试状态"
+            }, phaseColor(state.phase),
             listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
                 "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
             listOf(semesterLabel(exam.semester).takeIf { effectiveSemester().isEmpty() }.orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
