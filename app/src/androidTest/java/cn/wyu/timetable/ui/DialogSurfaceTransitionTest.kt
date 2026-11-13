@@ -132,6 +132,7 @@ class DialogSurfaceTransitionTest {
             for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
             for (key in listOf("examCheckedDate", "scheduleCheckedDate")) AppCore.prefs.putString(key, LocalDate.now().toString())
             AppCore.prefs.themeMode = "light"
+            cn.wyu.timetable.TimetableApplication.applyTheme("light")
         }
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
@@ -151,6 +152,7 @@ class DialogSurfaceTransitionTest {
         oldScene?.let(Glass::setScene)
         if (::activity.isInitialized) activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
     @Test fun narrowCardMorphKeepsTheMaterialAcrossBothSideEdges() {
