@@ -166,8 +166,8 @@ class AgendaTagPickerTest {
             assertTrue(option(unused, true)!!.isSelected)
             assertTrue(descendants(root()).none { it is android.widget.CheckBox || it is android.widget.ImageButton })
             val action = text(root(), "新建")!!
-            val row = action.parent as ViewGroup
-            assertEquals(listOf("新建", "取消", "完成"), (0 until row.childCount).map { (row.getChildAt(it) as TextView).text.toString() })
+            val row = (action.parent as View).parent as ViewGroup
+            assertEquals(listOf("新建", "取消", "完成"), (0 until row.childCount).map { descendants(row.getChildAt(it)).filterIsInstance<TextView>().single().text.toString() })
         }
         capture("tag-picker-improved-library")
         lateinit var originalBounds: Rect
@@ -245,9 +245,10 @@ class AgendaTagPickerTest {
             option("免听", false)!!.performClick()
             examTags.forEach {
                 assertFalse(option(it, false)!!.isEnabled)
-                assertTrue(option(it, false)!!.contentDescription?.contains("免听") == true)
+                assertTrue(option(it, false)!!.contentDescription?.contains("课程") == true)
             }
-            courseTags.drop(1).forEach { option(it, false)!!.performClick() }
+            assertNotNull(option("课程", true))
+            courseTags.filterNot { it in listOf("课程", "免听") }.forEach { option(it, false)!!.performClick() }
             courseTags.forEach { assertTrue(option(it, true)!!.isSelected) }
             option("线上", false)!!.performClick()
             option(unused, false)!!.performClick()
@@ -260,7 +261,7 @@ class AgendaTagPickerTest {
         }
         filter("")
         main {
-            courseTags.forEach { option(it, true)!!.performClick() }
+            option("课程", true)!!.performClick()
             assertTrue(option("补考", false)!!.isEnabled)
             option("补考", false)!!.performClick()
             assertNotNull(option("考试", true))
@@ -481,8 +482,8 @@ class AgendaTagPickerTest {
                 assertTrue(course.isEnabled)
             }
         } finally {
-            shell(if (scale == "null") "settings delete global animator_duration_scale"
-                else "settings put global animator_duration_scale $scale")
+            // 删除设置可能让 WindowManager 继续使用刚才的 0；空值按系统默认倍率显式恢复。
+            shell("settings put global animator_duration_scale ${if (scale == "null") "1" else scale}")
         }
     }
 
@@ -516,7 +517,8 @@ class AgendaTagPickerTest {
         main {
             assertEquals(1, confirmed)
             GlassDialog.show(activity, "主动取消", message = "保留取消入口", positive = "确定", onNegative = { cancelled++ })
-            click("取消"); click("取消")
+            val cancel = text(root(), "取消")!!
+            cancel.performClick(); cancel.performClick()
         }
         await { dialogs().isEmpty() }
         assertEquals("取消回调只执行一次", 1, cancelled)
@@ -553,6 +555,17 @@ class AgendaTagPickerTest {
         tap(title)
         Thread.sleep(250)
         main { assertTrue(dialogs().isEmpty()) }
+        // 等页面收放结束，并重新定位异步刷新后可能已复用的行，避免点击已脱离窗口的旧按钮。
+        await {
+            val currentTitle = text(activity.window.decorView, task.title) ?: return@await false
+            val row = currentTitle.parent.parent as ViewGroup
+            val current = (0 until row.childCount).map { row.getChildAt(it) }
+                .firstOrNull { it.contentDescription == "编辑日程" } ?: return@await false
+            button = current
+            generateSequence(current as View?) { it.parent as? View }.all {
+                it.isShown && it.alpha >= .999f && kotlin.math.abs(it.scaleX - 1f) < .001f && kotlin.math.abs(it.scaleY - 1f) < .001f
+            }
+        }
         tap(button)
         await { dialogs().lastOrNull()?.window?.decorView?.let { text(it, "编辑日程") } != null }
     }
