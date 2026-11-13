@@ -216,7 +216,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        refreshFeedback.alignWithDock(placement)
         list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
@@ -559,7 +558,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
-        refreshFeedback.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
         listOf(summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))

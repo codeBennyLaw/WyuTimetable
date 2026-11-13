@@ -458,7 +458,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         refreshAction.retheme(fraction, startNight, endNight)
-        refreshFeedback.retheme(fraction, startNight, endNight)
         gridScroll.rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
@@ -879,7 +878,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (dockPlacement == placement) return
         dockPlacement = placement
         refreshAction.alignWithDock(placement)
-        refreshFeedback.alignWithDock(placement)
         val params = fabHolder.layoutParams as LayoutParams
         val left = if (placement.rtl) placement.actionEndMargin else 0
         val right = if (placement.rtl) 0 else placement.actionEndMargin

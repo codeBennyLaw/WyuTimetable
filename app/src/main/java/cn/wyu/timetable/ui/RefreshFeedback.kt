@@ -10,7 +10,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
 
-/** 贴近刷新入口的短时状态胶囊；后台任务持续时保留进度，完成后自动收起。 */
+/** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     private val material = Glass.surface(context, 20)
     private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
@@ -91,7 +91,9 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         layoutParams = params.apply { leftMargin = left; rightMargin = right; bottomMargin = bottom; this.gravity = gravity
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
     }
+    internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true) {
+        (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
         syncOverlayLayout()
         label.text = message; contentDescription = message

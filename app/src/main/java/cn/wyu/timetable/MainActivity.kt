@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
@@ -138,6 +139,7 @@ class MainActivity : AppCompatActivity() {
     private val refreshRequested = AtomicBoolean(false)
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
+    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
     private var updatingStartupInformation = false
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
         override fun onProgress(stage: String) = Unit
@@ -154,12 +156,20 @@ class MainActivity : AppCompatActivity() {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
             academicFeedback = it
-            rootView.addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                marginStart = Glass.dp(this@MainActivity, 20); marginEnd = marginStart
-            })
         }
-        feedback.alignWithDock(dockPlacement())
         feedback.show(message, busy, success)
+    }
+
+    /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
+    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback) {
+        if (!::rootView.isInitialized || isFinishing || isDestroyed) return
+        if (feedback.parent !== rootView) {
+            (feedback.parent as? ViewGroup)?.removeView(feedback)
+            rootView.addView(feedback, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            feedback.bindContent(scene)
+        }
+        if (globalRefreshFeedbacks.add(feedback)) feedback.retheme(1f, displayedNight, displayedNight)
+        feedback.alignWithDock(dockPlacement())
     }
     private val startupPrompts = PriorityQueue<StartupPrompt>(compareByDescending<StartupPrompt> { it.priority }.thenBy { it.order })
     private var startupPromptActive = false
@@ -648,7 +658,7 @@ class MainActivity : AppCompatActivity() {
         pill.alignOverlays(placement.dockBottomMargin, left)
         timetablePage?.alignWithDock(placement)
         morePage?.alignWithDock(placement)
-        academicFeedback?.alignWithDock(placement)
+        globalRefreshFeedbacks.forEach { it.alignWithDock(placement) }
     }
 
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
@@ -780,7 +790,7 @@ class MainActivity : AppCompatActivity() {
             content.setBackgroundColor(background)
             configureSystemBars(targetNight)
             updateProgress.retheme(1f, targetNight, targetNight)
-            academicFeedback?.retheme(1f, targetNight, targetNight)
+            globalRefreshFeedbacks.forEach { it.retheme(1f, targetNight, targetNight) }
             return
         }
         val startNight = displayedNight
@@ -801,7 +811,7 @@ class MainActivity : AppCompatActivity() {
                     settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
                     pill.retheme(fraction, startNight, targetNight)
                     updateProgress.retheme(fraction, startNight, targetNight)
-                    academicFeedback?.retheme(fraction, startNight, targetNight)
+                    globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
                 }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -814,7 +824,7 @@ class MainActivity : AppCompatActivity() {
                     timetablePage?.retheme(1f, startNight, targetNight)
                     morePage?.retheme(1f, startNight, targetNight)
                     settingsPage?.retheme(1f, startNight, targetNight)
-                    academicFeedback?.retheme(1f, startNight, targetNight)
+                    globalRefreshFeedbacks.forEach { it.retheme(1f, startNight, targetNight) }
                     animatingToNight = null
                     themeAnimator = null
                     configureSystemBars(targetNight)
