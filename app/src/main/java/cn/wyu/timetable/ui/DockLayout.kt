@@ -13,6 +13,10 @@ internal object DockLayout {
         if (width < dockWidth + actionSize + gap + 2 * edge) {
             edge = dp(4)
             gap = dp(4)
+            // 三个标签、按钮及边距分别按像素取整，临界窄屏可能多出 1～3px。
+            // 先从两侧各让出最多 2px，避免本来能并排的控件因取整被抬到上一行。
+            val roundingOverflow = dockWidth + actionSize + gap + 2 * edge - width
+            if (roundingOverflow in 1..3) edge = (edge - (roundingOverflow + 1) / 2).coerceAtLeast(0)
         }
         val sharesRow = width >= dockWidth + actionSize + gap + 2 * edge
         val centered = ((width - dockWidth) / 2).coerceAtLeast(0)
