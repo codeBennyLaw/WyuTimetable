@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FitnessPresentationTest {
+    @Test fun splitsSchoolIndoorAndOutdoorProjectsWithoutDroppingUnknownFields() {
+        val card = FitnessPresentation.of(FitnessRecord("体测样例", listOf(
+            "身高" to "172", "BMI" to "20.3", "肺活量" to "4200", "立定跳远" to "220", "坐位体前屈" to "15",
+            "50米跑" to "7.2", "1000/800米跑成绩" to "4:08", "引体向上" to "10", "仰卧起坐" to "40", "额外字段" to "原值")))
+        assertEquals(listOf("身高", "BMI", "肺活量", "立定跳远", "坐位体前屈"), card.indoor.map { it.name })
+        assertEquals(listOf("50米跑", "1000/800米跑", "引体向上", "仰卧起坐"), card.outdoor.map { it.name })
+        assertTrue(card.notes.contains("额外字段 原值"))
+    }
     @Test fun groupsRawResultsScoresAndGradesWithoutInventingUnits() {
         val card = FitnessPresentation.of(FitnessRecord("2025-2026-1", listOf(
             "标准总分" to "95.3", "等级" to "优秀", "身高" to "169.2", "体重" to "60.8", "体重评分" to "100",
