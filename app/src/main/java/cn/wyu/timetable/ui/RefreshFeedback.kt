@@ -23,6 +23,21 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var overlayOffset = 0f
         private set
     private var pageOffset = 0f
+    internal var overlayX = 0f
+        private set
+    private var maximumWidth = Int.MAX_VALUE
+    internal fun setOverlayX(value: Float) {
+        if (kotlin.math.abs(value - overlayX) < .1f) return
+        overlayX = value; translationX = value
+    }
+    internal fun limitWidth(value: Int): Boolean {
+        val target = value.coerceAtLeast(1)
+        if (target == maximumWidth) return false
+        val needsLayout = width > target || (target > maximumWidth && width >= maximumWidth)
+        maximumWidth = target
+        if (needsLayout) requestLayout()
+        return needsLayout
+    }
     override fun setTranslationY(translationY: Float) {
         pageOffset = translationY
         super.setTranslationY(translationY + overlayOffset)
@@ -56,20 +71,22 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        contentRow.measure(widthMeasureSpec, heightMeasureSpec)
+        val limitedWidth = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+            maximumWidth < MeasureSpec.getSize(widthMeasureSpec))
+            MeasureSpec.makeMeasureSpec(maximumWidth, MeasureSpec.AT_MOST) else widthMeasureSpec
+        contentRow.measure(limitedWidth, heightMeasureSpec)
         setMeasuredDimension(resolveSize(contentRow.measuredWidth, widthMeasureSpec), resolveSize(contentRow.measuredHeight, heightMeasureSpec))
         val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
         material.measure(width, height); contentRow.measure(width, height)
     }
-    /** 状态条贴近底栏，横向给操作列留空间，不因排序或“本周”按钮增加垂直留白。 */
+    /** 状态条默认居中贴近底栏，实际遮挡由同窗口协调器最小幅度避让。 */
     internal fun alignWithDock(placement: DockPlacement) {
         val params = layoutParams as? LayoutParams ?: return
-        val side = placement.actionEndMargin + placement.actionSize + dp(12)
-        val left = if (placement.rtl) side else dp(20)
-        val right = if (placement.rtl) dp(20) else side
+        val left = dp(20)
+        val right = dp(20)
         val bottom = placement.dockBottomMargin + maxOf(placement.dockHeight, dp(BottomPillBar.CAPSULE_HEIGHT_DP)) + dp(10)
-        val gravity = Gravity.BOTTOM or Gravity.START
+        val gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         if (params.leftMargin == left && params.rightMargin == right && params.bottomMargin == bottom && params.gravity == gravity) return
         layoutParams = params.apply { leftMargin = left; rightMargin = right; bottomMargin = bottom; this.gravity = gravity
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }

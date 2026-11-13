@@ -8,7 +8,7 @@ import cn.wyu.timetable.R
 
 /** 同一窗口中的提示各自管理任务，只协调显示位置；下载在下，刷新按实际高度向上排列。 */
 internal class FeedbackOverlayLayout private constructor(private val root: View) : ViewTreeObserver.OnPreDrawListener {
-    private class Entry(val view: View, val bounds: RectF = RectF(), var scaleY: Float = 1f)
+    private class Entry(val view: View, val bounds: RectF = RectF(), var scaleY: Float = 1f, var scaleX: Float = 1f)
     private val downloads = linkedMapOf<UpdateProgressOverlay, Entry>()
     private val controls = linkedMapOf<View, Entry>()
     private val visibleControls = ArrayList<RectF>()
@@ -26,10 +26,10 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
     fun addControl(view: View) { controls.getOrPut(view) { Entry(view) }; root.invalidate() }
     fun removeControl(view: View) { controls.remove(view); root.invalidate() }
     fun addFeedback(view: RefreshFeedback) { feedbacks.getOrPut(view) { Entry(view) }; watch() }
-    fun removeFeedback(view: RefreshFeedback) { feedbacks.remove(view); view.setOverlayOffset(0f); watch() }
+    fun removeFeedback(view: RefreshFeedback) { feedbacks.remove(view); view.setOverlayOffset(0f); view.setOverlayX(0f); watch() }
 
     private fun watch() {
-        val needed = feedbacks.size > 1 || downloads.isNotEmpty()
+        val needed = feedbacks.isNotEmpty() || downloads.isNotEmpty()
         if (needed && observer == null) {
             observer = root.viewTreeObserver.also { it.addOnPreDrawListener(this) }
             root.invalidate()
@@ -39,16 +39,17 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
         }
     }
 
-    private fun measure(entry: Entry, extra: Float = 0f): Boolean {
+    private fun measure(entry: Entry, extra: Float = 0f, extraX: Float = 0f): Boolean {
         val view = entry.view
         if (!view.isShown || view.width == 0 || view.height == 0) return false
         screenMatrix(view); matrix.getValues(values)
         entry.scaleY = values[Matrix.MSCALE_Y]
-        if (entry.scaleY <= .001f) return false
+        entry.scaleX = values[Matrix.MSCALE_X]
+        if (entry.scaleY <= .001f || entry.scaleX <= .001f) return false
         entry.bounds.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
         matrix.mapRect(entry.bounds)
         // 扣除本协调器的偏移，始终从页面自己的目标位置计算，避免逐帧越抬越高。
-        entry.bounds.offset(0f, -extra * entry.scaleY)
+        entry.bounds.offset(-extraX * entry.scaleX, -extra * entry.scaleY)
         return true
     }
 
@@ -69,7 +70,7 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
 
     override fun onPreDraw(): Boolean {
         visibleControls.clear()
-        if (downloads.isNotEmpty()) controls.values.forEach {
+        controls.values.forEach {
             if (stableControl(it.view) && measure(it)) visibleControls.add(it.bounds)
         }
         var changed = false
@@ -79,16 +80,37 @@ internal class FeedbackOverlayLayout private constructor(private val root: View)
         occupied.clear()
         downloads.values.forEach { if (measure(it)) occupied.add(it.bounds) }
         feedbacks.forEach { (view, entry) ->
-            if (!measure(entry, view.overlayOffset)) { view.setOverlayOffset(0f); return@forEach }
+            if (!measure(entry, view.overlayOffset, view.overlayX)) { view.setOverlayOffset(0f); view.setOverlayX(0f); return@forEach }
             var offset = 0f
             occupied.forEach { other ->
                 if (entry.bounds.left < other.right && entry.bounds.right > other.left)
                     offset = minOf(offset, other.top - gap - entry.bounds.bottom)
             }
             view.setOverlayOffset(offset / entry.scaleY)
-            entry.bounds.offset(0f, offset); occupied.add(entry.bounds)
+            entry.bounds.offset(0f, offset)
+            if (alignHorizontal(view, entry)) changed = true
+            occupied.add(entry.bounds)
         }
-        return true
+        return !changed
+    }
+
+    private fun alignHorizontal(view: RefreshFeedback, entry: Entry): Boolean {
+        root.getLocationOnScreen(location)
+        val edge = Glass.dp(root.context, 20)
+        var left = location[0] + edge.toFloat()
+        var right = location[0] + root.width - edge.toFloat()
+        val center = location[0] + root.width / 2f
+        visibleControls.forEach { other ->
+            if (entry.bounds.top < other.bottom + Glass.dp(root.context, 4) && entry.bounds.bottom > other.top - Glass.dp(root.context, 4)) {
+                if (other.centerX() > center) right = minOf(right, other.left - gap)
+                else left = maxOf(left, other.right + gap)
+            }
+        }
+        val changed = view.limitWidth(((right - left) / entry.scaleX).toInt())
+        val offset = entry.bounds.left.coerceIn(left, maxOf(left, right - entry.bounds.width())) - entry.bounds.left
+        view.setOverlayX(offset / entry.scaleX)
+        entry.bounds.offset(offset, 0f)
+        return changed
     }
 
     private fun stableControl(view: View): Boolean {
