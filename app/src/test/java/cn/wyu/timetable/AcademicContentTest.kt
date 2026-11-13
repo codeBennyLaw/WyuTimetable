@@ -7,6 +7,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AcademicContentTest {
+    @Test fun readsExplicitExamStateWithoutGuessingFromNumericCodesOrScores() {
+        val grades = AcademicContent.grades("""{"total":4,"rows":[
+            {"kcmc":"甲","ksxzmc":"已缓考","zcj":80},
+            {"kcmc":"乙","zcj":"缓考"},
+            {"kcmc":"丙","ksxzmc":"补考","zcj":60},
+            {"kcmc":"丁","ksxzdm":"2","zcj":0}]}""")
+        assertEquals(listOf("已缓考", "缓考", "补考", ""), grades.map { it.examTag })
+        assertEquals("已缓考", cn.wyu.timetable.data.Exam("m", "202601", "甲", "已缓考", "", "", "").intrinsicTag)
+    }
+
+    @Test fun readsRunningResultPairedWithScoreColumnAndNestedFormatterTitles() {
+        val columns = AcademicContent.fitnessColumns("""<script>var columns=[
+            {field:'cpfs',title:'1000/800米跑评分',formatter:function(v,row){ if(v<60){return '待补测';} return v;}},
+            {title:'标准总分等级',field:'bzzfdj',formatter:function(v){return '<span>'+v+'</span>';}}];</script>""")
+        assertEquals("1000/800米跑评分", columns["cpfs"])
+        assertEquals("标准总分等级", columns["bzzfdj"])
+        val record = AcademicContent.fitness("""{"total":1,"rows":[{"cp":"4:08","cpfs":78,"bzzf":85,"bzzfdj":"良好"}]}""", columns).single()
+        val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
+        assertEquals("85", card.total); assertEquals("良好", card.grade)
+        val running = card.projects.single { it.name == "1000/800米跑" }
+        assertEquals("4:08", running.value); assertTrue(running.details.contains("78"))
+    }
+
+    @Test fun combinedRunningCaptionStillKeepsTheActualTimeBesideItsScore() {
+        val record = AcademicContent.fitness("""{"total":1,"rows":[{"cp_cj":"3′58″","cp_score":90,"bzzfdj":"优秀"}]}""",
+            mapOf("cp_score" to "1000/800米跑")).single()
+        val card = cn.wyu.timetable.data.FitnessPresentation.of(record)
+        assertEquals("优秀", card.grade)
+        assertEquals("3′58″", card.projects.single().value)
+        assertTrue(card.projects.single().details.contains("90"))
+    }
+
     @Test fun keepsZeroAndTextScoresAndUnknownScoresDistinct() {
         val rows = AcademicContent.grades("""{"total":3,"rows":[
             {"kcmc":"甲","xnxqdm":"202601","zcj":0,"xf":2},

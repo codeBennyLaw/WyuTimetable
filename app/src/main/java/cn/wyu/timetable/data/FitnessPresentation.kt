@@ -9,7 +9,7 @@ internal data class FitnessCardContent(val title: String, val total: String, val
 /** 仅重排教务原始项目和值，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
     fun of(record: FitnessRecord): FitnessCardContent {
-        val total = record.fields.firstOrNull { it.first in listOf("标准总分", "总成绩", "总分", "总评成绩") }
+        val total = listOf("标准总分", "总成绩", "总分", "总评成绩").firstNotNullOfOrNull { name -> record.fields.firstOrNull { it.first == name } }
         val grade = record.fields.firstOrNull { (name, _) ->
             name in listOf("等级", "总等级", "总评等级", "总评", "综合评价") ||
                 Regex("(?:总分|总评|总成绩).*(?:等级|评价|评定)").containsMatchIn(name)

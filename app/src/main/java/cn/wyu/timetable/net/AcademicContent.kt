@@ -49,7 +49,8 @@ internal object AcademicContent {
     /** 优先使用门户表头给出的中文名称，兼容各年级不同的体测项目。 */
     fun fitnessColumns(html: String): Map<String, String> {
         val columns = linkedMapOf<String, String>()
-        Jsoup.parse(html).select("th").forEach { th ->
+        val document = Jsoup.parse(html)
+        document.select("th").forEach { th ->
             val field = Regex("field\\s*:\\s*['\"]([^'\"]+)").find(th.attr("data-options"))?.groupValues?.get(1)
                 ?: th.attr("field")
             if (field.isNotBlank() && th.text().isNotBlank()) columns[field] = th.text()
@@ -57,7 +58,7 @@ internal object AcademicContent {
         val field = Regex("['\"]?field['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
         val title = Regex("['\"]?title['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]")
         // 表头的 formatter 可能带函数体和比较符，不能只匹配没有嵌套花括号的对象。
-        columnObjects(html).forEach { objectLiteral ->
+        columnObjects(document.select("script").joinToString("\n") { it.data() }).forEach { objectLiteral ->
             val key = field.find(objectLiteral)?.groupValues?.get(1)
             val caption = title.find(objectLiteral)?.groupValues?.get(1)
             if (key != null && caption != null) columns.putIfAbsent(key, Jsoup.parse(caption).text())
@@ -101,11 +102,18 @@ internal object AcademicContent {
         val scoreSuffix = Regex("(?i)(?:_?(?:score|grade)|_?(?:fs|df|dj))$")
         val titleSuffix = Regex("(?:标准分|评分|得分|等级)$")
         columns.forEach { (key, title) ->
-            if (!titleSuffix.containsMatchIn(title) || !scoreSuffix.containsMatchIn(key)) return@forEach
+            if (!scoreSuffix.containsMatchIn(key)) return@forEach
             val base = key.replace(scoreSuffix, "")
             val name = title.replace(titleSuffix, "")
             if (base.isNotBlank() && name.isNotBlank() && !Regex("总分|总评|总成绩").containsMatchIn(name)) {
-                listOf(base, "${base}cj", "${base}_cj", "${base}Cj", "${base}Result", "${base}_result").forEach { rawKey ->
+                val candidates = listOf(base, "${base}cj", "${base}_cj", "${base}Cj", "${base}Result", "${base}_result")
+                val hasPair = candidates.any { rawKey -> (0 until batch.rows.length()).any {
+                    batch.rows.getJSONObject(it).value(rawKey).isNotBlank()
+                } }
+                if (!titleSuffix.containsMatchIn(title) && !hasPair) return@forEach
+                if (!titleSuffix.containsMatchIn(title)) allColumns[key] = name +
+                    if (key.endsWith("dj", true) || key.endsWith("grade", true)) "等级" else "评分"
+                candidates.forEach { rawKey ->
                     if (rawKey !in columns) allColumns[rawKey] = "${name}成绩"
                 }
             }
