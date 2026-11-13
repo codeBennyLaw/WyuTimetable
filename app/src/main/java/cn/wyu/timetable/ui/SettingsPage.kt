@@ -495,12 +495,6 @@ class SettingsPage(context: Context) : AppScrollView(context) {
         }
         refreshAccountState()
         Widgets.glassButtons(column)
-        listOf(checkUpdatesButton, releaseNotesButton).forEach {
-            it.setPadding(Glass.dp(context, 10), 0, Glass.dp(context, 10), 0)
-            it.layoutParams = it.layoutParams.apply { height = Glass.dp(context, 36) }
-        }
-        GlassActionFrame.wrap(checkUpdatesButton, R.color.app_bg)
-        GlassActionFrame.wrap(releaseNotesButton, R.color.app_bg)
     }
 
     fun prefill(name: String) {

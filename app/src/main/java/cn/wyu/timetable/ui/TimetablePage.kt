@@ -292,7 +292,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        GlassActionFrame.wrap(semesterChip, R.color.app_bg)
         val headerShell = FrameLayout(context).apply {
             clipChildren = false
             addView(header, FrameLayout.LayoutParams(
@@ -428,7 +427,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
-        (semesterChip.parent as? GlassActionFrame)?.retheme(fraction, startNight, endNight)
         fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
             (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)))
         (fab as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {

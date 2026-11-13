@@ -13,14 +13,15 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */
 internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int = 14,
-    private val fixedWidthDp: Int? = null, action: () -> Unit) : FrameLayout(context) {
-    private val material = Glass.surface(context, 18)
+    private val fixedWidthDp: Int? = null, private val glass: Boolean = true,
+    alignEnd: Boolean = false, action: () -> Unit) : FrameLayout(context) {
+    private val material = if (glass) Glass.surface(context, 18) else null
     private val palette = ThemePalette(context)
     private val label = TextView(context).apply {
-        textSize = size.toFloat(); gravity = Gravity.CENTER_VERTICAL
+        textSize = size.toFloat(); gravity = Gravity.CENTER_VERTICAL or if (alignEnd) Gravity.END else Gravity.START
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         minHeight = Glass.dp(context, 36)
-        setPadding(Glass.dp(context, 10), 0, Glass.dp(context, 10), 0)
+        setPadding(Glass.dp(context, 10), 0, if (glass) Glass.dp(context, 10) else 0, 0)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var targetText: CharSequence = ""
@@ -62,7 +63,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     }
 
     init {
-        addView(material, LayoutParams(-1, -1))
+        material?.let { addView(it, LayoutParams(-1, -1)) }
         addView(label, LayoutParams(-1, -2))
         isFocusable = true
         accessibilityDelegate = object : View.AccessibilityDelegate() {
@@ -76,7 +77,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             it.setBlurRadius(0f)
         }
         Glass.clipToRoundedSurface(this, 18)
-        Glass.bind(material, source)
+        material?.let { Glass.bind(it, source) }
         setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()
         }
@@ -91,7 +92,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             resolveSize(label.measuredHeight, heightMeasureSpec))
         val exactWidth = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val exactHeight = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
-        material.measure(exactWidth, exactHeight); label.measure(exactWidth, exactHeight)
+        material?.measure(exactWidth, exactHeight); label.measure(exactWidth, exactHeight)
     }
 
     override fun onDetachedFromWindow() { finishText(); super.onDetachedFromWindow() }
@@ -100,6 +101,6 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         label.setTextColor(palette.color(R.color.accent, t, from, to))
         (material as? LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), t, from, to)
-        } ?: (material.background as? android.graphics.drawable.GradientDrawable)?.setColor(palette.color(R.color.surface, t, from, to))
+        } ?: (material?.background as? android.graphics.drawable.GradientDrawable)?.setColor(palette.color(R.color.surface, t, from, to))
     }
 }

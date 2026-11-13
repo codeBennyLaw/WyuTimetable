@@ -11,7 +11,8 @@ import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 保留真实按钮及其点击语义，只为页面操作补上与筛选胶囊相同的玻璃材质。 */
-internal class GlassActionFrame(val button: TextView, private val baseColor: Int) : FrameLayout(button.context), GlassSource {
+internal class GlassActionFrame(val button: TextView, private val baseColor: Int,
+    private val textColor: Int) : FrameLayout(button.context), GlassSource {
     private val palette = ThemePalette(context)
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
@@ -52,7 +53,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         sourceColor = palette.color(baseColor, t, from, to)
-        button.setTextColor(palette.color(R.color.accent, t, from, to))
+        button.setTextColor(palette.color(textColor, t, from, to))
         (material as? LiquidGlassView)?.let { GlassMaterial.rethemeDockButton(it, sourceColor, t, from, to) }
             ?: (material.background as? android.graphics.drawable.GradientDrawable)?.setColor(sourceColor)
         invalidate()
@@ -66,13 +67,13 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     }
 
     companion object {
-        fun wrap(button: TextView, baseColor: Int = R.color.surface) {
+        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent) {
             val parent = button.parent as? ViewGroup ?: return
             if (parent is GlassActionFrame) return
             val index = parent.indexOfChild(button)
             val params = button.layoutParams
             parent.removeViewAt(index)
-            val frame = GlassActionFrame(button, baseColor).apply { visibility = button.visibility }
+            val frame = GlassActionFrame(button, baseColor, textColor).apply { visibility = button.visibility }
             parent.addView(frame, index, params)
         }
     }

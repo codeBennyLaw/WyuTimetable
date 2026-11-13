@@ -73,7 +73,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val title = label(tab.label, 24, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val summary = label("", 12, R.color.on_surface_muted)
-    private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216) { chooseSemester() }.apply { text = "全部学期 ▾" }
+    private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = AcademicFilterChip(context, materialScene, 13, fixedWidthDp = 92) { chooseSort() }.apply {
         text = gradeSort.shortLabel
         contentDescription = "成绩排序"

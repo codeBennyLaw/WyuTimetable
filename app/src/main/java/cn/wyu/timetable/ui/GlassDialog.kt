@@ -287,31 +287,33 @@ object GlassDialog {
             clipToPadding = false
         }
         fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
-            buttons.addView(TextView(context).apply {
+            val actionColor = colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted
+            val button = TextView(context).apply {
                 text = label
                 textSize = 15f
                 gravity = Gravity.CENTER
                 minHeight = Glass.dp(context, 40)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
-                setTextColor(ContextCompat.getColor(context, colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted))
-                background = ContextCompat.getDrawable(context, R.drawable.glass_button)
+                setTextColor(ContextCompat.getColor(context, actionColor))
                 setOnClickListener {
                     if (dialog.closing || !dialog.isShowing || top(activity) !== dialog) return@setOnClickListener
                     if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                     if (closeOnClick) closeDialog()
                     DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
                 }
-                AnchoredTouch.install(this, cornerDp = 24)
-            }, LinearLayout.LayoutParams(
+            }
+            buttons.addView(button, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = Glass.dp(context, 8)
             })
+            GlassActionFrame.wrap(button, textColor = actionColor)
         }
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
+        (contentView as? ViewGroup)?.let(Widgets::glassButtons)
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })
