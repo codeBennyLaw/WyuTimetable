@@ -42,6 +42,14 @@ class CreditRecordTest {
         assertTrue(AcademicReadChanges.between("CREDITS", body(record(status = "审核中")), body()).single().contains("审核通过"))
     }
 
+    @Test fun hiddenRequestedCreditChangesDoNotPromptButRecognitionAndApprovalStillDo() {
+        val changedRequest = body().replace("\"sqxf\":1.5", "\"sqxf\":2.5")
+        assertTrue(AcademicReadChanges.between("CREDITS", body(), changedRequest).isEmpty())
+        assertEquals(AcademicReadChanges.fingerprint("CREDITS", body()), AcademicReadChanges.fingerprint("CREDITS", changedRequest))
+        assertTrue(AcademicContent.credits(body()).single().isApproved)
+        assertFalse(AcademicContent.credits(body(record(status = "审核不通过"))).single().isApproved)
+    }
+
     @Test fun numericFormattingPaginationOrderAndIdentityFieldsDoNotPrompt() {
         val a = record("0.7500")
         val b = record("0.75").replace("fixture-credit", "fixture-other").replace("志愿服务", "专业竞赛")

@@ -510,19 +510,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun creditCard(credit: CreditRecord): AcademicCardContent {
         val color = when {
             listOf("不通过", "未通过", "退回", "驳回", "拒绝").any(credit.status::contains) -> R.color.countdown_next
-            listOf("通过", "已认定").any(credit.status::contains) -> R.color.countdown_live
+            credit.isApproved -> R.color.countdown_live
             else -> R.color.accent
         }
         val fields = buildList {
-            if (credit.requested.isNotBlank()) add("申报学分" to credit.requested)
             if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)
             if (credit.category.isNotBlank() && credit.category != credit.title) add("项目分类" to credit.category)
             if (credit.award.isNotBlank()) add("奖励" to credit.award)
         }
         val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
             credit.reviewedDate.takeIf(String::isNotBlank)?.let { "审核日期 $it" }, credit.notes.takeIf(String::isNotBlank)).joinToString("\n")
-        return AcademicCardContent(credit.title, credit.status.ifBlank { "审核状态未提供" },
-            credit.recognized.ifBlank { "待认定" }, "认定学分", color, fields, notes)
+        return AcademicCardContent(credit.title, if (credit.isApproved) "" else credit.status.ifBlank { "审核状态未提供" },
+            credit.recognized.ifBlank { "待认定" }, "学分", color, fields, notes)
     }
 
     private fun gradeCard(row: Row): AcademicCardContent {

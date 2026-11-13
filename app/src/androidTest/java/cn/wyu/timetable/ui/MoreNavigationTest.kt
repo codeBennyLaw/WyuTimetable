@@ -1127,7 +1127,10 @@ class MoreNavigationTest {
             assertTrue(texts(page).none { "学期" in it || "最近刷新" in it })
             assertTrue(texts(page).contains("科研实践"))
             assertTrue(texts(page).contains("1.25"))
-            assertTrue(texts(page).contains("审核通过"))
+            assertFalse(texts(page).contains("审核通过"))
+            assertTrue(texts(page).none { it.startsWith("申报学分") || it == "认定学分" })
+            val approved = descendants(page).filterIsInstance<AcademicCardView>().first()
+            assertEquals(View.GONE, (field(approved, "badges") as View).visibility)
             AppCore.prefs.selectedSemester = "203002"; page.resume()
         }
         await { field(page, "loading") == false }

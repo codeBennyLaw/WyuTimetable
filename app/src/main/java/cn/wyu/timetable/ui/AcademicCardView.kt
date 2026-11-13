@@ -55,6 +55,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
 
     fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
         title.text = content.title; badge.text = content.badge; hero.text = content.hero
+        badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
+        badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.text = content.heroCaption; footer.text = content.footer
         val accent = palette.color(content.color, t, from, to)
         val text = palette.color(R.color.on_surface, t, from, to)
