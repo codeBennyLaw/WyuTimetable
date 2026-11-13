@@ -72,6 +72,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var readError: String? = null
     private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
+    private var systemTopInset = 0
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
@@ -191,8 +192,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        list.setPadding(dp(20), dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
+        list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.FITNESS) 72 else 64), dp(20),
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
+    }
+
+    fun applyTopInset(inset: Int) {
+        systemTopInset = inset
+        list.setPadding(list.paddingLeft, inset + dp(if (tab == MoreTab.FITNESS) 72 else 64), list.paddingRight, list.paddingBottom)
     }
 
     fun saveState(state: Bundle) {

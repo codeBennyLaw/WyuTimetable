@@ -579,7 +579,7 @@ class MainActivity : AppCompatActivity() {
         if (!::content.isInitialized) return
         for (index in 0 until content.childCount) {
             val page = content.getChildAt(index)
-            val top = if (page is SettingsPage) 0 else topInset
+            val top = if (page is SettingsPage || page is MorePage) 0 else topInset
             val params = page.layoutParams as FrameLayout.LayoutParams
             if (params.topMargin != top || params.leftMargin != leftInset || params.rightMargin != rightInset) {
                 page.updateLayoutParams<FrameLayout.LayoutParams> {
@@ -589,6 +589,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             if (page is SettingsPage) page.applyTopInset(topInset)
+            if (page is MorePage) page.applyTopInset(topInset)
         }
     }
 

@@ -36,6 +36,18 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     private var toNight = fromNight
     private var tone = 1f
     private var restoredState: Bundle? = null
+    private var systemTopInset = 0
+
+    fun applyTopInset(inset: Int) {
+        systemTopInset = inset
+        dock.layoutParams = (dock.layoutParams as LayoutParams).apply { topMargin = inset + Glass.dp(context, 8) }
+        (agenda.layoutParams as? LayoutParams)?.let { params ->
+            if (params.topMargin != inset + Glass.dp(context, 64)) {
+                agenda.layoutParams = params.apply { topMargin = inset + Glass.dp(context, 64) }
+            }
+        }
+        entries.values.forEach { (it.view as? AcademicRecordPage)?.applyTopInset(inset) }
+    }
 
     init {
         addView(source, LayoutParams(-1, -1))
@@ -81,11 +93,12 @@ internal class MorePage(context: Context) : FrameLayout(context) {
             }
             page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
             (page as? AcademicRecordPage)?.let {
+                it.applyTopInset(systemTopInset)
                 restoredState?.let(it::restoreState); placement?.let(it::alignWithDock); it.retheme(tone, fromNight, toNight)
             }
             host.addView(page, LayoutParams(-1, -1).apply {
                 // 日程保留日期栏；阅读页的顶端留空属于列表，允许内容滚入 dock 下方。
-                if (tab == MoreTab.AGENDA) topMargin = Glass.dp(context, 64)
+                if (tab == MoreTab.AGENDA) topMargin = systemTopInset + Glass.dp(context, 64)
             })
             Entry(page, DialogOriginMotion(page, dock.originFor(tab), expandedCornerDp = 0))
         }
