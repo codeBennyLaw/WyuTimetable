@@ -36,6 +36,8 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         Glass.bind(material, this)
         AnchoredTouch.rebind(button, 18, GlassMaterial.AnchoredPull(this,
             maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
+        val night = Glass.isNight(context)
+        retheme(1f, night, night)
     }
 
     override fun drawGlassSource(canvas: Canvas) { canvas.drawColor(sourceColor) }
