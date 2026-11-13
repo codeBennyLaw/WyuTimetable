@@ -293,8 +293,11 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             }
         }
         var lift = 0
-        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth +
-            (if (action.visibility == View.VISIBLE) action.measuredWidth else 0) +
+        val actionSpace = if (action.visibility == View.VISIBLE) {
+            val actionParams = action.layoutParams as LinearLayout.LayoutParams
+            action.measuredWidth + actionParams.leftMargin + actionParams.rightMargin
+        } else 0
+        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth + actionSpace +
             kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + Glass.dp(context, 4))
         if (availableRight - availableLeft < minimumWidth) {
             availableLeft = left; availableRight = right
