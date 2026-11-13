@@ -483,7 +483,7 @@ class MoreNavigationTest {
         main { assertTrue((field(page, "status") as TextView).text.contains("暂无考试")) }
     }
 
-    @Test fun failedGradeRefreshStaysVisibleAfterSortingAndReturningToThePage() {
+    @Test fun failedGradeRefreshUsesTransientFeedbackWithoutInsertingAStatusRow() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 61 && settled(page) }
@@ -493,13 +493,80 @@ class MoreNavigationTest {
             // 独立模拟器中阻断联网，稳定覆盖失败后的本地阅读行为。
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
             main { descendants(page).single { it.contentDescription == "刷新考试" }.performClick() }
-            await { field(page, "loading") == false && (field(page, "status") as TextView).text.contains("登录") }
+            await { field(page, "loading") == false && (field(page, "refreshFeedback\$delegate") as Lazy<*>).value.let {
+                it is RefreshFeedback && it.isShown && it.contentDescription.contains("登录")
+            } }
+            main { assertEquals(View.GONE, (field(page, "status") as View).visibility) }
             chooseSort(page, "名称正序")
-            main { assertTrue("排序不能擦掉刷新失败提示", (field(page, "status") as TextView).text.contains("登录")) }
+            main { assertTrue("排序不应擦掉已记录的刷新错误", (field(page, "readError") as String).contains("登录")) }
             select(MoreTab.AGENDA); await { settled(more.agenda) }
             select(MoreTab.EXAMS); await { settled(page) && field(page, "loading") == false }
-            main { assertTrue("缓存命中不等于在线刷新成功", (field(page, "status") as TextView).text.contains("登录")) }
+            main {
+                assertTrue("缓存命中不等于在线刷新成功", (field(page, "readError") as String).contains("登录"))
+                assertEquals(View.GONE, (field(page, "status") as View).visibility)
+            }
         } finally { cooldown.setLong(AppCore.engine, previous) }
+    }
+
+    @Test fun bothReadingPagesKeepTheirContentInPlaceWhileManualRefreshIsRunning() {
+        seedReadCache()
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS)) {
+                select(tab); val page = records(tab)
+                await { settled(page) && field(page, "loading") == false && list(page).alpha == 1f && !list(page).isLayoutRequested }
+                val gate = java.util.concurrent.CountDownLatch(1)
+                val entered = java.util.concurrent.CountDownLatch(1)
+                val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+                executor.execute { entered.countDown(); gate.await(8, java.util.concurrent.TimeUnit.SECONDS) }
+                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                var count = 0; var top = 0
+                val feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+                try {
+                    main {
+                        count = dataAdapter(page).count; top = list(page).getChildAt(0).top
+                        descendants(page).single { it.contentDescription == "刷新${tab.label}" }.performClick()
+                    }
+                    await { feedback.isShown && (field(feedback, "progress") as View).isShown && !feedback.isLayoutRequested }
+                    main {
+                        assertEquals("正在更新${tab.label}", feedback.contentDescription)
+                        assertEquals(View.GONE, (field(page, "status") as View).visibility)
+                        assertEquals(count, dataAdapter(page).count)
+                        assertEquals("刷新不能往正文顶部插入文字挤动内容", top, list(page).getChildAt(0).top)
+                        assertEquals(true, field(page, "loading"))
+                    }
+                    instrumentation.waitForIdleSync(); SystemClock.sleep(100)
+                    screenshot("more400-refresh-progress-${tab.name.lowercase()}")
+                } finally { gate.countDown() }
+                await { field(page, "loading") == false && !(field(feedback, "progress") as View).isShown }
+                main { assertEquals(count, dataAdapter(page).count); assertEquals(View.GONE, (field(page, "status") as View).visibility) }
+            }
+        } finally { cooldown.setLong(AppCore.engine, previous) }
+    }
+
+    @Test fun cacheReloadAfterARefreshRetainsTheOutcomeAndDoesNotRebindUnchangedRows() {
+        seedReadCache(); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false && !list(page).isLayoutRequested }
+        val feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+        for (error in listOf(null, "体测读取失败；已保留本地记录")) {
+            var row: View? = null
+            main {
+                row = list(page).getChildAt(list(page).childCount - 1)
+                // 网络结束后补读本地变更的阶段，不重新联网；补读不能把失败误报成成功。
+                page.javaClass.getDeclaredField("manualRefreshPending").apply { isAccessible = true }.setBoolean(page, true)
+                page.javaClass.getDeclaredField("manualRefreshError").apply { isAccessible = true }.set(page, error)
+                feedback.show("正在更新体测", true)
+                page.invalidateData()
+            }
+            await { field(page, "loading") == false && field(page, "manualRefreshPending") == false }
+            main {
+                assertEquals(error ?: "体测已是最新", feedback.contentDescription)
+                assertSame("未变化的缓存不替换列表内容", row, list(page).getChildAt(list(page).childCount - 1))
+                assertEquals(View.GONE, (field(page, "status") as View).visibility)
+            }
+        }
     }
 
     @Test fun semesterAndSortChipsKeepTheirWidthWhileTextAndContentCrossfade() {

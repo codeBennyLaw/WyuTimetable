@@ -265,7 +265,7 @@ class UpdateFlowTest {
             assertEquals(0f, surface.translationX, 0.25f)
             assertEquals(0f, surface.translationY, 0.25f)
             assertEquals(1f, surface.scaleX, 0.002f)
-            assertEquals(-60f * density, config.REFRACTION_OFFSET, 0f)
+            assertEquals(-cn.wyu.timetable.ui.Glass.dp(context, 60).toFloat(), config.REFRACTION_OFFSET, 0f)
             assertEquals(0.44f, config.DISPERSION, 0f)
             close.getLocationOnScreen(at)
             x = at[0] + close.width / 2f

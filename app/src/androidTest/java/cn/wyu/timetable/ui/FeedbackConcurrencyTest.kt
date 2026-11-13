@@ -1,0 +1,173 @@
+package cn.wyu.timetable.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.update.UpdateDownloads
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** 只在独立模拟器发布下载状态，不联网、不生成安装包，也不改动用户的教务记录。 */
+@RunWith(AndroidJUnit4::class)
+class FeedbackConcurrencyTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val saved = mutableMapOf<String, String>()
+    private lateinit var activity: MainActivity
+    private lateinit var page: TimetablePage
+    private lateinit var feedback: RefreshFeedback
+    private lateinit var download: UpdateProgressOverlay
+    private val update = ReleaseUpdates.Update("9.9.9", "浮窗并行样例", 0L, 0L, "", null)
+
+    @Before fun setup() {
+        main {
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            AppCore.prefs.putString("examCheckedDate", today); AppCore.prefs.putString("scheduleCheckedDate", today)
+            UpdateDownloads.cancel(instrumentation.targetContext); UpdateDownloads.dismiss(instrumentation.targetContext)
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main {
+            page = field(activity, "timetablePage") as TimetablePage
+            feedback = descendants(page).filterIsInstance<RefreshFeedback>().single()
+            download = field(activity, "updateProgress") as UpdateProgressOverlay
+        }
+        await { activity.hasWindowFocus() && field(page, "appliedSnapshot") != null && page.alpha == 1f }
+    }
+
+    @After fun cleanup() = main {
+        UpdateDownloads.cancel(activity); UpdateDownloads.dismiss(activity)
+        activity.finish()
+        saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+    }
+
+    @Test fun refreshCompletionDoesNotHideOrRestartTheConcurrentDownload() {
+        main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20)) }
+        await { separated(feedback, download) && download.alpha == 1f && download.translationY == 0f }
+        var top = 0; var task: Any? = null
+        main { top = bounds(feedback).top; task = field(UpdateDownloads, "generation") }
+        for (progress in listOf(30, 40, 50, 60, 70)) {
+            main { publish(UpdateDownloads.state.copy(progress = progress)) }
+            SystemClock.sleep(70)
+            main { assertTrue(separated(feedback, download)); assertEquals("进度变化不能累计抬高刷新提示", top, bounds(feedback).top) }
+        }
+        capture("feedback-parallel-active")
+        main { feedback.show("课表已更新", false) }
+        await { feedback.visibility == View.GONE }
+        main {
+            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertEquals(70, UpdateDownloads.state.progress); assertEquals(task, field(UpdateDownloads, "generation"))
+            assertTrue(download.isShown)
+        }
+    }
+
+    @Test fun cancellingTheDownloadKeepsTheRefreshProgressAndReleasesItsReservedSpace() {
+        main { publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 35)); feedback.show("正在更新体测", true) }
+        await { separated(feedback, download) }
+        main { UpdateDownloads.cancel(activity) }
+        await { download.visibility == View.GONE && feedback.overlayOffset == 0f }
+        main {
+            assertTrue(feedback.isShown); assertTrue((field(feedback, "progress") as View).isShown)
+            assertEquals("正在更新体测", feedback.contentDescription)
+            feedback.show("体测已更新", false)
+        }
+        await { feedback.visibility == View.GONE }
+        main {
+            val layout = FeedbackOverlayLayout.of(feedback)
+            assertNull("所有提示收起后停止位置协调", field(layout, "observer"))
+        }
+    }
+
+    @Test fun wrappedErrorsAndTwoRefreshTasksStayAboveDownloadWhenKeyboardOrThemeChanges() {
+        lateinit var global: RefreshFeedback
+        main {
+            feedback.show("考试刷新失败，已保留本地记录；请到设置中重新登录教务系统后重试", false, false)
+            feedback.removeCallbacks(field(feedback, "hide") as Runnable)
+            activity.javaClass.getDeclaredMethod("showAcademicFeedback", String::class.java,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                .invoke(activity, "正在更新教务信息", true, true)
+            global = field(activity, "academicFeedback") as RefreshFeedback
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 60))
+        }
+        await { separated(feedback, download) && separated(global, feedback) }
+        main { download.align(field(activity, "bottomInset") as Int, dp(260)) }
+        await { separated(feedback, download) && separated(global, feedback) && !download.isLayoutRequested }
+        main { assertTrue("最高的提示仍在窗口内", bounds(global).top >= (field(activity, "topInset") as Int)) }
+        for (night in listOf(false, true)) {
+            main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night) }
+            await { field(activity, "themeAnimator") == null && separated(feedback, download) && separated(global, feedback) }
+            capture("feedback-parallel-keyboard-${if (night) "dark" else "light"}")
+        }
+        main { assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
+    }
+
+    @Test fun movingTheTimetableActionAndSwitchingPagesNeverClearsTheDownload() {
+        main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42)) }
+        await { separated(feedback, download) }
+        val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        for (show in listOf(true, false)) {
+            main { method.invoke(page, show, true) }
+            await { field(page, "refreshOffsetAnimator") == null && separated(feedback, download) }
+        }
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        for (tab in listOf(MoreTab.FITNESS, MoreTab.EXAMS)) {
+            main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+            lateinit var target: AcademicRecordPage
+            await {
+                descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let {
+                    target = it; field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
+                } == true
+            }
+            val local = descendants(target).filterIsInstance<RefreshFeedback>().single()
+            main { local.show("正在更新${tab.label}", true) }
+            await { separated(local, download) }
+            main {
+                assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage); assertEquals(42, UpdateDownloads.state.progress)
+                descendants(target).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
+                    assertTrue("下载提示不能盖住刷新或排序按钮", bounds(download).bottom <= bounds(it).top - dp(11))
+                }
+            }
+            capture("feedback-parallel-${tab.name.lowercase()}")
+        }
+    }
+
+    private fun separated(upper: View, lower: View): Boolean = upper.isShown && lower.isShown && upper.width > 0 && lower.height > 0 &&
+        !upper.isLayoutRequested && !lower.isLayoutRequested && bounds(upper).bottom <= bounds(lower).top - dp(11)
+    private fun bounds(view: View): Rect {
+        val point = IntArray(2); view.getLocationOnScreen(point)
+        return Rect(point[0], point[1], point[0] + view.width, point[1] + view.height)
+    }
+    private fun publish(state: UpdateDownloads.State) = UpdateDownloads.javaClass.getDeclaredMethod("publish", UpdateDownloads.State::class.java)
+        .apply { isAccessible = true }.invoke(UpdateDownloads, state)
+    private fun capture(name: String) {
+        instrumentation.waitForIdleSync(); SystemClock.sleep(100)
+        val image = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "$name-${activity.resources.configuration.screenWidthDp}dp.png")
+            .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()
+    }
+    private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
+        (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun field(target: Any, name: String) = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+    private fun dp(value: Int) = Glass.dp(activity, value)
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun await(check: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 12_000
+        while (SystemClock.uptimeMillis() < end) { var ready = false; main { ready = check() }; if (ready) return; SystemClock.sleep(25) }
+        fail("等待并行提示状态超时")
+    }
+}
