@@ -145,9 +145,10 @@ class DialogFrostTest {
             main {
                 val action = descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "保存" }
                 assertTrue(action.isShown)
-                val row = action.parent as ViewGroup
-                assertEquals(Glass.dp(activity, 10), action.top)
-                assertEquals(Glass.dp(activity, 10), row.height - action.bottom)
+                val surface = action.parent as GlassActionFrame
+                val row = surface.parent as ViewGroup
+                assertEquals(Glass.dp(activity, 10), surface.top)
+                assertEquals(Glass.dp(activity, 10), row.height - surface.bottom)
                 dialogs().forEach { it.dismiss() }
             }
         }
@@ -373,7 +374,7 @@ class DialogFrostTest {
                     val buttonPosition = IntArray(2).also(button::getLocationOnScreen)
                     val before = bodyPosition[1] - titlePosition[1] - title.height
                     val after = buttonPosition[1] - bodyPosition[1] - marker.height
-                    val bar = button.parent as View
+                    val bar = (button.parent as View).parent as View
                     assertTrue("$mode/$font/$kind 正文前后留白应均衡: $before / $after, " +
                         "bar=${bar.height}/${bar.paddingTop}/${bar.paddingBottom}, button=${button.top}/${button.height}",
                         abs(before - after) <= Glass.dp(activity, 1))
@@ -651,9 +652,10 @@ class DialogFrostTest {
         assertTrue("遮罩内的内容要随正文滚动: $difference", difference > 25)
         bitmap.recycle(); moved!!.recycle()
         main {
-            val row = confirm.parent as ViewGroup
-            assertEquals(Glass.dp(context, 10), confirm.top)
-            assertEquals(Glass.dp(context, 10), row.height - confirm.bottom)
+            val surface = confirm.parent as GlassActionFrame
+            val row = surface.parent as ViewGroup
+            assertEquals(Glass.dp(context, 10), surface.top)
+            assertEquals(Glass.dp(context, 10), row.height - surface.bottom)
             assertEquals(1f, confirm.alpha, 0f)
             assertTrue(confirm.performClick())
             assertTrue(clicked)
