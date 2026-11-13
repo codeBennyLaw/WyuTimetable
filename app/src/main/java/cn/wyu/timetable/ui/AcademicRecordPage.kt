@@ -138,7 +138,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 if (tab != MoreTab.FITNESS) {
                     val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
                     val target = minOf(dp(232), (available * .64f).toInt())
-                    semesterSlot.layoutParams = semesterSlot.layoutParams.apply { width = target }
+                    if (semesterSlot.layoutParams.width != target)
+                        semesterSlot.layoutParams = semesterSlot.layoutParams.apply { width = target }
                 }
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
@@ -415,7 +416,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val exams = AppCore.exams.all()
         val classifications = classifyExams(exams)
         val tagsByCourse = exams.groupBy { it.semester to ExamClassification.normalizeName(it.name) }.mapValues { (_, sameCourse) ->
-            sameCourse.mapNotNull { classifications[it.id] ?: it.intrinsicTag }.distinct().singleOrNull().orEmpty()
+            sameCourse.map { classifications[it.id] ?: it.intrinsicTag.orEmpty() }.distinct().singleOrNull().orEmpty()
         }
         AcademicContent.grades(body).map { grade ->
         Row(grade.name, if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
