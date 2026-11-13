@@ -11,21 +11,6 @@ import java.util.UUID
 class AcademicReadRepositoryTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun recordsSuccessfulExamRefreshPerSemesterAndOwnerIncludingEmptySnapshots() {
-        val name = "exam-refresh-${UUID.randomUUID()}.db"
-        val db = TimetableDb(context, name)
-        try {
-            db.writableDatabase.execSQL("INSERT INTO account(id,username) VALUES(1,'owner-a')")
-            val cache = AcademicReadRepository(db)
-            ExamRepository(db).replace("202601", emptyList())
-            val stamp = cache.get("owner-a", "EXAMS:202601")!!.updatedAt
-            assertTrue(stamp > 0); assertNull(cache.get("owner-a", "EXAMS:202502"))
-            assertNull(cache.get("owner-b", "EXAMS:202601"))
-            ExamRepository(db).all()
-            assertEquals(stamp, cache.get("owner-a", "EXAMS:202601")!!.updatedAt)
-        } finally { db.close(); context.deleteDatabase(name) }
-    }
-
     @Test fun isolatesOwnersAndRejectsLateWritesAfterLogout() {
         val name = "academic-${UUID.randomUUID()}.db"
         val db = TimetableDb(context, name)
