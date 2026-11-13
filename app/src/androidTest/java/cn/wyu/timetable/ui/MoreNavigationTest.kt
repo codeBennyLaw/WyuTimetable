@@ -1127,6 +1127,8 @@ class MoreNavigationTest {
             assertTrue(texts(page).none { "学期" in it || "最近刷新" in it })
             assertTrue(texts(page).contains("科研实践"))
             assertTrue(texts(page).contains("1.25"))
+            assertEquals("累计学分  1.25", (field(page, "summary") as TextView).text.toString())
+            assertTrue("累计学分初始位于可见区域", (field(page, "summary") as View).getGlobalVisibleRect(android.graphics.Rect()))
             assertFalse(texts(page).contains("审核通过"))
             assertTrue(texts(page).none { it.startsWith("申报学分") || it == "认定学分" })
             val approved = descendants(page).filterIsInstance<AcademicCardView>().first()
@@ -1141,7 +1143,10 @@ class MoreNavigationTest {
             page.invalidateData()
         }
         await { dataAdapter(page).count == 1 && texts(page).contains("已更新的实践项目") }
-        main { assertTrue(texts(page).contains("0.5")); assertFalse(texts(page).contains("科研实践")) }
+        main {
+            assertTrue(texts(page).contains("0.5")); assertFalse(texts(page).contains("科研实践"))
+            assertEquals("累计学分  0.5", (field(page, "summary") as TextView).text.toString())
+        }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
@@ -1162,8 +1167,9 @@ class MoreNavigationTest {
                 MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
             }
             await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
-            main { list(page).setSelectionFromTop(list(page).headerViewsCount, list(page).paddingTop) }
-            await { !list(page).isLayoutRequested && list(page).firstVisiblePosition <= list(page).headerViewsCount }
+            main { list(page).setSelectionFromTop(0, list(page).paddingTop) }
+            await { !list(page).isLayoutRequested && list(page).firstVisiblePosition == 0 &&
+                list(page).getChildAt(0)?.top == list(page).paddingTop }
             instrumentation.waitForIdleSync()
             screenshot("credits-${if (night) "dark" else "light"}")
             main { list(page).setSelectionFromTop(list(page).headerViewsCount + 1, list(page).paddingTop) }
@@ -1188,6 +1194,7 @@ class MoreNavigationTest {
             page.invalidateData()
         }
         await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分记录") }
+        main { assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString()) }
         main {
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"sbxfdm":"last-credit","xmmc":"退出前记录","rdxf":1}]}""")
             page.invalidateData()
@@ -1195,6 +1202,7 @@ class MoreNavigationTest {
         await { dataAdapter(page).count == 1 }
         main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
         await { dataAdapter(page).count == 0 && texts(page).any { "请先在设置中登录" in it } }
+        main { assertEquals("累计学分  —", (field(page, "summary") as TextView).text.toString()) }
     }
 
     @Test fun largeFontCreditsKeepTitlesValuesAndFourDockEntriesInsideTheWindow() {
@@ -1245,6 +1253,19 @@ class MoreNavigationTest {
                 val feedback = descendants(activity.window.decorView).filterIsInstance<RefreshFeedback>().single { it.visibility == View.VISIBLE }
                 assertFalse("提示托管于主窗口，切换子页仍可见", generateSequence(feedback as View) { it.parent as? View }.any { it === page })
             }
+        } finally { cooldown.setLong(AppCore.engine, previous) }
+    }
+
+    @Test fun creditTotalIsUnknownWhenTheFirstReadFailsWithoutACache() {
+        seedReadCache()
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        try {
+            main { AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ? AND kind = ?", arrayOf(fixtureOwner, "CREDITS")) }
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
+            await { settled(page) && field(page, "loading") == false && texts(page).any { "重新登录" in it } }
+            main { assertEquals("累计学分  —", (field(page, "summary") as TextView).text.toString()) }
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 

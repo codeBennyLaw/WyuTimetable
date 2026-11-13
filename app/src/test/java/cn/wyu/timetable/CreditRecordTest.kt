@@ -3,6 +3,7 @@ package cn.wyu.timetable
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.sync.AcademicReadChanges
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,6 +49,16 @@ class CreditRecordTest {
         assertEquals(AcademicReadChanges.fingerprint("CREDITS", body()), AcademicReadChanges.fingerprint("CREDITS", changedRequest))
         assertTrue(AcademicContent.credits(body()).single().isApproved)
         assertFalse(AcademicContent.credits(body(record(status = "审核不通过"))).single().isApproved)
+    }
+
+    @Test fun totalUsesExactDecimalsAndExcludesPendingRejectedAndMissingRecognition() {
+        val rows = listOf(record("0.1"), record("0.20"), record("8.5", "审核中"),
+            record("9.9", "审核不通过"), record("null"))
+        val decoded = AcademicContent.credits("""{"total":${rows.size},"rows":[${rows.joinToString(",")}]}""")
+        assertEquals("0.3", CreditRecord.total(decoded))
+        assertEquals("0", CreditRecord.total(emptyList()))
+        assertEquals("0", CreditRecord.total(AcademicContent.credits(body(record("0")))))
+        assertEquals("0", CreditRecord.total(AcademicContent.credits(body(record("3.5", "尚未审核通过")))))
     }
 
     @Test fun numericFormattingPaginationOrderAndIdentityFieldsDoNotPrompt() {

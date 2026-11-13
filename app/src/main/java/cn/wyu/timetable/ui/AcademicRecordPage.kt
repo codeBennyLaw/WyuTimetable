@@ -171,7 +171,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
-        if (tab == MoreTab.EXAMS) column.addView(heading)
+        if (tab == MoreTab.EXAMS || tab == MoreTab.CREDITS) column.addView(heading)
         column.addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
@@ -326,6 +326,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
             summary.text = when (tab) {
                 MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
+                MoreTab.CREDITS -> creditTotal()
                 else -> ""
             }
         }
@@ -349,6 +350,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun statistics(total: String, detail: String): CharSequence = android.text.SpannableString("$total\n$detail").apply {
         setSpan(android.text.style.RelativeSizeSpan(1.45f), 0, total.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, total.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    private fun creditTotal(): CharSequence {
+        val label = "累计学分  "
+        val total = if (loaded && owner != null && (updated > 0L || readError == null))
+            CreditRecord.total(rows.mapNotNull { it.credit }) else "—"
+        return android.text.SpannableString(label + total).apply {
+            setSpan(android.text.style.RelativeSizeSpan(1.6f), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(android.text.style.StyleSpan(Typeface.BOLD), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun load(force: Boolean) {
