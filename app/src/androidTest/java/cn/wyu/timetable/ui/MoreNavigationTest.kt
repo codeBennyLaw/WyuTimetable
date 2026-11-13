@@ -214,7 +214,7 @@ class MoreNavigationTest {
         await { list(page).adapter.count == 1 && settled(page) }
         main {
             assertTrue(texts(page).contains("肺活量")); assertTrue(texts(page).contains("4200"))
-            assertTrue(texts(page).contains("身体指标")); assertTrue(texts(page).contains("体能项目"))
+            assertTrue(texts(page).contains("室内项目")); assertTrue(texts(page).contains("室外项目"))
             assertTrue(texts(page).contains("良好")); assertTrue(texts(page).contains("评分 85 · 等级 良好"))
             assertTrue(texts(page).containsAll(listOf("身高", "体重", "50米跑", "1000米跑", "立定跳远", "坐位体前屈", "引体向上")))
             assertFalse(descendants(page).any { it.contentDescription?.contains("学期筛选") == true })
@@ -630,7 +630,7 @@ class MoreNavigationTest {
         return entries[tab]?.let { field(it, "view") as View }
     }
 
-    @Test fun summaryAndSemesterShareTheTopRowAndSortLivesBesideTheRefreshTime() {
+    @Test fun summaryAndPlainRightAlignedSemesterShareTheTopRowAndSortLivesBelow() {
         seedReadCache()
         for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES)) {
             select(tab)
@@ -643,7 +643,10 @@ class MoreNavigationTest {
                 assertTrue(summary.getGlobalVisibleRect(first)); assertTrue(filter.getGlobalVisibleRect(second))
                 assertTrue("学期在统计右侧", first.right <= second.left)
                 assertTrue("学期与统计处于同一行", first.top < second.bottom && second.top < first.bottom)
-                assertFalse("顶部不再附加页面标题", (field(page, "title") as View).isAttachedToWindow)
+                assertTrue("顶部不再附加页面标题", texts(page).none { it == tab.label })
+                val entry = filter as AcademicFilterChip
+                assertNull("学期入口没有玻璃层", field(entry, "material"))
+                assertEquals(android.view.Gravity.END, (field(entry, "label") as TextView).gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
                 if (tab == MoreTab.GRADES) {
                     val sort = android.graphics.Rect(); (field(page, "sort") as View).getGlobalVisibleRect(sort)
                     assertTrue("排序放在下一行右侧", sort.top >= second.bottom)
@@ -685,35 +688,29 @@ class MoreNavigationTest {
         } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
     }
 
-    @Test fun successfulRefreshDatesSurviveFilteringReturningAndAnEmptyExamList() {
+    @Test fun academicPagesHideRefreshTimesAndFitnessHasNoHeadingOrCount() {
         seedReadCache()
-        var expected = ""
-        main {
-            val cache = AcademicReadRepository(AppCore.db)
-            cache.put(fixtureOwner, "EXAMS:202601", "{}")
-            expected = RefreshTime.text(cache.get(fixtureOwner, "EXAMS:202601")!!.updatedAt)
+        for (tab in listOf(MoreTab.EXAMS, MoreTab.GRADES, MoreTab.FITNESS)) {
+            select(tab)
+            val page = records(tab)
+            await { settled(page) && field(page, "loading") == false }
+            main {
+                assertTrue(texts(page).none { it.contains("最近刷新") || it.contains("最近更新") })
+                if (tab == MoreTab.FITNESS) {
+                    assertFalse((field(page, "summary") as View).isAttachedToWindow)
+                    assertTrue(texts(page).none { it == "体测" || it.contains("次体测") })
+                    val card = descendants(page).filterIsInstance<FitnessCardView>().single()
+                    val score = field(card, "total") as View
+                    val caption = field(card, "caption") as View
+                    val grade = field(card, "grade") as View
+                    assertSame(score.parent, grade.parent)
+                    val captionAt = IntArray(2); val gradeAt = IntArray(2)
+                    caption.getLocationOnScreen(captionAt); grade.getLocationOnScreen(gradeAt)
+                    assertTrue("总评级在总成绩说明下方", gradeAt[1] >= captionAt[1] + caption.height)
+                }
+            }
+            screenshot("more400-review-${tab.name.lowercase()}")
         }
-        select(MoreTab.EXAMS)
-        val exams = records(MoreTab.EXAMS)
-        await { settled(exams) && field(exams, "loading") == false }
-        main { assertEquals(expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
-        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
-        val oldCooldown = cooldown.getLong(AppCore.engine)
-        try {
-            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
-            main { descendants(exams).single { it.contentDescription == "刷新考试" }.performClick() }
-            await { field(exams, "loading") == false && (field(exams, "status") as TextView).text.contains("登录") }
-            main { assertEquals("失败不改写最近成功时间", expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
-        } finally { cooldown.setLong(AppCore.engine, oldCooldown) }
-        select(MoreTab.GRADES)
-        val grades = records(MoreTab.GRADES)
-        await { list(grades).adapter.count == 61 && settled(grades) }
-        val gradeTime = (field(grades, "refreshedAt") as TextView).text.toString()
-        chooseGradeSemester(grades, ""); chooseSort(grades, "名称正序")
-        main { assertEquals(gradeTime, (field(grades, "refreshedAt") as TextView).text.toString()) }
-        select(MoreTab.AGENDA); select(MoreTab.EXAMS)
-        await { settled(exams) && field(exams, "loading") == false }
-        main { assertEquals(expected, (field(exams, "refreshedAt") as TextView).text.toString()) }
     }
 
     @Test fun settingsGlassActionsRetainTheirButtonVisibilityAndStableFooterLabels() {
@@ -729,6 +726,8 @@ class MoreNavigationTest {
             assertEquals(logout.visibility, (logout.parent as View).visibility)
             assertEquals("检查更新", (field(settings, "checkUpdatesButton") as TextView).text.toString())
             assertEquals("更新日志", (field(settings, "releaseNotesButton") as TextView).text.toString())
+            assertFalse((field(settings, "checkUpdatesButton") as View).parent is GlassActionFrame)
+            assertFalse((field(settings, "releaseNotesButton") as View).parent is GlassActionFrame)
         }
         screenshot("more400-settings-glass")
     }
