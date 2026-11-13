@@ -5,7 +5,8 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 
 data class GradeRecord(val id: String, val semester: String, val name: String, val score: String,
-    val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "")
+    val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "",
+    val taskId: String = "", val courseCode: String = "", val isRetake: Boolean = false)
 
 data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>)
 
@@ -42,7 +43,9 @@ internal object AcademicContent {
                 row.value("wpj") == "1", listOf("已缓考", "缓考", "补考").firstOrNull { tag ->
                     listOf("ksxzmc", "ksfsmc", "cjxzmc", "cjlxmc", "cjztmc", "ksztmc", "zcj", "bz")
                         .any { row.value(it).contains(tag) }
-                }.orEmpty())
+                }.orEmpty(), row.value("kcrwdm"), row.value("kcdm"),
+                listOf("ksxzmc", "xzfsmc", "cxxzmc").any { row.value(it).contains("重修") } ||
+                    row.value("sfcx", "cxbj").lowercase() in setOf("1", "true", "是"))
         }
     }
 

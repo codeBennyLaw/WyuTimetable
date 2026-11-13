@@ -1,0 +1,56 @@
+package cn.wyu.timetable
+
+import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ExamRecordProjection
+import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.GradeRecord
+import org.junit.Assert.*
+import org.junit.Test
+
+class ExamRecordProjectionTest {
+    private fun exam(id: String = "e", semester: String = "202601", task: String = "t") =
+        Exam(id, semester, "操作系统", "期末考试", "2026-12-10", "09:00", "11:00", raw = """{"kcrwdm":"$task"}""")
+    private fun grade(id: String = "g", semester: String = "202601", task: String = "t") =
+        GradeRecord(id, semester, "操作系统", "85", "3", "3.5", "必修", false, taskId = task)
+
+    @Test fun oneCourseCombinesScheduleAndGradeAndRetake() {
+        val result = ExamRecordProjection.merge(listOf(exam()), listOf(grade()), mapOf("e" to "补考"),
+            listOf(ExamRecordProjection.CourseHint("202601", "操作系统", "t", true)))
+        assertEquals(1, result.size); assertNotNull(result.single().exam); assertNotNull(result.single().grade)
+        assertEquals(listOf("补考", "重修"), result.single().tags)
+    }
+    @Test fun differentSemestersAndTeachingTasksNeverJoin() {
+        for (other in listOf(grade(semester = "202502"), grade(task = "other"))) {
+            val result = ExamRecordProjection.merge(listOf(exam()), listOf(other), emptyMap())
+            assertEquals(2, result.size); assertTrue(result.none { it.exam != null && it.grade != null })
+        }
+    }
+    @Test fun multipleExamsOrGradesRemainIndependentWithoutDuplicatedScores() {
+        val multipleExams = ExamRecordProjection.merge(listOf(exam(), exam("makeup")), listOf(grade()), emptyMap())
+        assertEquals(3, multipleExams.size); assertEquals(1, multipleExams.count { it.grade != null })
+        val multipleGrades = ExamRecordProjection.merge(listOf(exam()), listOf(grade(), grade("g2")), emptyMap())
+        assertEquals(3, multipleGrades.size)
+    }
+    @Test fun manualExamsStayIndependentAndRetainTheirTags() {
+        val result = ExamRecordProjection.merge(listOf(exam("manual:1")), listOf(grade()), emptyMap(),
+            manualTags = mapOf("manual:1" to listOf("考试", "线上", "重修")))
+        assertEquals(2, result.size); assertEquals(listOf("线上", "重修"), result.first().tags)
+    }
+    @Test fun retakeDoesNotLeakAcrossSemestersOrConflictingTeachingClasses() {
+        val hints = listOf(ExamRecordProjection.CourseHint("202502", "操作系统", "old", true),
+            ExamRecordProjection.CourseHint("202601", "操作系统", "a", true),
+            ExamRecordProjection.CourseHint("202601", "操作系统", "b", false))
+        val result = ExamRecordProjection.merge(listOf(exam(task = "")), emptyList(), emptyMap(), hints)
+        assertFalse(result.single().tags.contains("重修"))
+        assertTrue(ExamRecordProjection.merge(listOf(exam(task = "a")), emptyList(), emptyMap(), hints).single().tags.contains("重修"))
+    }
+    @Test fun failingGradeAloneIsNotRetakeAndExplicitRetakeDoesNotNeedExam() {
+        val ordinary = grade().copy(score = "0")
+        assertFalse(ExamRecordProjection.merge(emptyList(), listOf(ordinary), emptyMap()).single().tags.contains("重修"))
+        assertTrue(ExamRecordProjection.merge(emptyList(), listOf(ordinary.copy(isRetake = true)), emptyMap()).single().tags.contains("重修"))
+    }
+    @Test fun gradeDecoderPreservesTaskAndExplicitRetakeAlongsideExamState() {
+        val result = AcademicContent.grades("""{"total":1,"rows":[{"kcmc":"操作系统","xnxqdm":"202601","kcrwdm":"t","zcj":85,"xzfsmc":"重修报名","ksxzmc":"补考"}]}""").single()
+        assertEquals("t", result.taskId); assertTrue(result.isRetake); assertEquals("补考", result.examTag)
+    }
+}
