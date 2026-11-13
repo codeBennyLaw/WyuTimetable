@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -53,7 +54,7 @@ object Widgets {
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
     fun styleButton(button: Button) {
-        if (button is CheckBox) return
+        if (button is CompoundButton) return
         if (button.parent is GlassActionFrame) return
         val context = button.context
         button.background = ContextCompat.getDrawable(context, R.drawable.glass_button)
@@ -79,7 +80,9 @@ object Widgets {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
                 is GlassActionFrame -> Unit
-                is CheckBox -> Unit
+                // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
+                is GlassSwitch -> Unit
+                is CompoundButton -> Unit
                 is Button -> GlassActionFrame.wrap(child)
                 is ViewGroup -> glassButtons(child)
             }
