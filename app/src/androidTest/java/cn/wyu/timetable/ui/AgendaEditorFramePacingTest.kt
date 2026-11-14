@@ -10,6 +10,8 @@ import android.view.FrameMetrics
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.ViewTreeObserver
+import android.graphics.RenderNode
 import android.widget.EditText
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,8 +31,11 @@ import java.util.Collections
 
 /** 从真实日程编辑入口反复开合，保留每一帧的 UI / GPU 数据，供同环境前后对比。 */
 @RunWith(AndroidJUnit4::class)
+@androidx.test.filters.SdkSuppress(minSdkVersion = 33)
 class AgendaEditorFramePacingTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private data class Pose(val cycle: Int, val phase: String, val time: Long, val progress: Float,
+        val alpha: Float, val screenScale: Float, val textureWidth: Int, val textureHeight: Int)
 
     @Test fun recordOpeningAndClosingTheExistingAgendaEditor() {
         val date = LocalDate.now(ZoneId.of("Asia/Shanghai"))
@@ -48,6 +53,8 @@ class AgendaEditorFramePacingTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         val worker = HandlerThread("AgendaEditorFrames").apply { start() }
         val samples = Collections.synchronizedList(mutableListOf<JSONObject>())
+        val poses = mutableListOf<Pose>()
+        val mode = InstrumentationRegistry.getArguments().getString("frameMode", "normal")
         try {
             main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
             await { (field(activity, "agendaPage") as? AgendaPage)?.width?.let { it > 0 } == true }
@@ -64,10 +71,59 @@ class AgendaEditorFramePacingTest {
                         .put("draw", frame.getMetric(FrameMetrics.DRAW_DURATION))
                         .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
                 }
-                main { descendants(activity.window.decorView).first { it.contentDescription == "编辑日程" && it.isShown }.performClick() }
+                lateinit var entry: View
+                main { entry = descendants(activity.window.decorView).first { it.contentDescription == "编辑日程" && it.isShown }; entry.performClick() }
                 await { dialogs().isNotEmpty() }
                 lateinit var dialog: Dialog
-                main { dialog = dialogs().last(); dialog.window!!.addOnFrameMetricsAvailableListener(listener, Handler(worker.looper)) }
+                lateinit var isolate: ViewTreeObserver.OnPreDrawListener
+                lateinit var observe: ViewTreeObserver.OnDrawListener
+                main {
+                    dialog = dialogs().last()
+                    val views = descendants(dialog.window!!.decorView)
+                    val column = views.filterIsInstance<DialogFrostedColumn>().single()
+                    val panel = column.parent as View
+                    if (mode == "withoutPanelBlur") (panel as com.qmdeve.liquidglass.widget.LiquidGlassView).setBlurRadius(0f)
+                    val glassHosts = views.filterIsInstance<com.qmdeve.liquidglass.widget.LiquidGlassView>()
+                    val panelGroup = panel as ViewGroup
+                    var implementation: Any? = null
+                    isolate = ViewTreeObserver.OnPreDrawListener {
+                        if (implementation == null) for (index in 0 until panelGroup.childCount) {
+                            val child = panelGroup.getChildAt(index)
+                            if (child.javaClass.name == "com.qmdeve.liquidglass.LiquidGlass") implementation = field(child, "impl")
+                        }
+                        when (mode) {
+                            "withoutBackdrop" -> activity.window.decorView.setRenderEffect(null)
+                            "opaquePanel" -> panel.alpha = 1f
+                            "withoutGlass" -> glassHosts.forEach { host ->
+                                for (index in 0 until host.childCount) {
+                                    val child = host.getChildAt(index)
+                                    if (child.javaClass.name == "com.qmdeve.liquidglass.LiquidGlass") child.visibility = View.INVISIBLE
+                                }
+                            }
+                            "withoutPanelGlass" -> for (index in 0 until panelGroup.childCount) {
+                                val child = panelGroup.getChildAt(index)
+                                if (child.javaClass.name == "com.qmdeve.liquidglass.LiquidGlass") child.visibility = View.INVISIBLE
+                            }
+                            "withoutEdges" -> {
+                                val renderer = field(column, "renderer")!!
+                                listOf("top", "bottom").forEach { (field(field(renderer, it)!!, "node") as RenderNode).setRenderEffect(null) }
+                            }
+                        }
+                        true
+                    }
+                    observe = ViewTreeObserver.OnDrawListener {
+                        val node = implementation?.let { field(it, "node") as RenderNode }
+                        if (panel.width > 0 && panel.height > 0 && implementation != null && node?.hasDisplayList() == true) {
+                            val originScale = maxOf(entry.width.toFloat() / panel.width, entry.height.toFloat() / panel.height)
+                            val progress = ((panel.scaleX - originScale) / (1f - originScale)).coerceIn(0f, 1f)
+                            poses += Pose(cycle, phase, System.nanoTime(), progress, panel.alpha, panel.scaleX,
+                                node.width, node.height)
+                        }
+                    }
+                    dialog.window!!.decorView.viewTreeObserver.addOnPreDrawListener(isolate)
+                    dialog.window!!.decorView.viewTreeObserver.addOnDrawListener(observe)
+                    dialog.window!!.addOnFrameMetricsAvailableListener(listener, Handler(worker.looper))
+                }
                 Thread.sleep(650)
                 main {
                     val edits = descendants(dialog.window!!.decorView).filterIsInstance<EditText>()
@@ -77,12 +133,24 @@ class AgendaEditorFramePacingTest {
                     descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text == "取消" }.performClick()
                 }
                 await { !dialog.isShowing }
-                main { dialog.window!!.removeOnFrameMetricsAvailableListener(listener) }
+                main {
+                    dialog.window!!.removeOnFrameMetricsAvailableListener(listener)
+                    dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(isolate)
+                    dialog.window!!.decorView.viewTreeObserver.removeOnDrawListener(observe)
+                }
                 Thread.sleep(150)
             }
             assertTrue("必须记录实际编辑窗口帧", samples.size > 20)
+            if (mode == "normal") {
+                assertTrue("窗口在靠近入口时就已可辨", poses.any { it.progress < .2f && it.alpha > .1f })
+                assertTrue("完全展开后仍实际绘制窗口", poses.any { it.progress == 1f && it.alpha == 1f })
+            }
             val file = java.io.File(instrumentation.targetContext.cacheDir, "agenda-editor-frames.json")
-            synchronized(samples) { file.writeText(JSONObject().put("frames", JSONArray(samples)).toString()) }
+            synchronized(samples) { file.writeText(JSONObject().put("mode", mode).put("frames", JSONArray(samples))
+                .put("poses", JSONArray(poses.map { pose -> JSONObject().put("cycle", pose.cycle).put("phase", pose.phase)
+                    .put("time", pose.time).put("progress", pose.progress).put("alpha", pose.alpha)
+                    .put("screenScale", pose.screenScale).put("textureWidth", pose.textureWidth)
+                    .put("textureHeight", pose.textureHeight) })).toString()) }
             instrumentation.sendStatus(2, Bundle().apply { putString("frameProbe", "${samples.size} frames; ${file.name}") })
         } finally {
             main { dialogs().asReversed().forEach(Dialog::dismiss); activity.finish(); AgendaPage.discardPrewarm() }
