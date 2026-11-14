@@ -44,6 +44,14 @@ class AgendaEditorFramePacingTest {
         val task = ManualAgenda(title = "编辑转场验收", date = date.toString(), startTime = "23:45", endTime = "23:59",
             location = "转场测试地点", tags = listOf("课程", "实验"))
         val id = AppCore.agendaTasks.save(task)
+        val rowsPerDay = InstrumentationRegistry.getArguments().getString("agendaRows", "1").toInt().coerceIn(1, 12)
+        val backgroundIds = mutableListOf<Long>()
+        if (rowsPerDay > 1) for (offset in -1L..1L) for (row in 1..rowsPerDay) {
+            if (offset == 0L && row == 1) continue
+            backgroundIds += AppCore.agendaTasks.save(task.copy(id = 0,
+                title = "验证背景日程$row：课程列表与多标签的实时取样", date = date.plusDays(offset).toString(),
+                tags = listOf("课程", "实验", "线上")))
+        }
         main {
             listOf("examCheckedDate", "scheduleCheckedDate").forEach { AppCore.prefs.putString(it, date.toString()) }
             AppCore.prefs.themeMode = "light"
@@ -53,13 +61,30 @@ class AgendaEditorFramePacingTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         val worker = HandlerThread("AgendaEditorFrames").apply { start() }
         val samples = Collections.synchronizedList(mutableListOf<JSONObject>())
+        val backgroundSamples = Collections.synchronizedList(mutableListOf<JSONObject>())
         val poses = mutableListOf<Pose>()
         val mode = InstrumentationRegistry.getArguments().getString("frameMode", "normal")
+        val underlay = InstrumentationRegistry.getArguments().getString("underlay", "agenda")
         try {
             main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
             await { (field(activity, "agendaPage") as? AgendaPage)?.width?.let { it > 0 } == true }
             main { (field(activity, "agendaPage") as AgendaPage).refresh() }
-            await { descendants(activity.window.decorView).any { it.contentDescription == "编辑日程" && it.isShown } }
+            await { taskEntry(activity.window.decorView, task.title)?.getGlobalVisibleRect(android.graphics.Rect()) == true }
+            if (underlay != "agenda") main {
+                val original = taskEntry(activity.window.decorView, task.title)!!
+                val point = IntArray(2).also(original::getLocationInWindow)
+                (field(activity, "pill") as BottomPillBar).onTab!!(when (underlay) {
+                    "settings" -> BottomPillBar.Tab.SETTINGS
+                    else -> BottomPillBar.Tab.TIMETABLE
+                })
+                // 同一尺寸、同一窗口坐标的测试入口，只更换背后的页面以隔离取样链。
+                activity.addContentView(View(activity).apply {
+                    contentDescription = "编辑日程"
+                    setOnDialogClickListener { AgendaEditDialog.show(activity, date, task.copy(id = id)) {} }
+                }, android.widget.FrameLayout.LayoutParams(original.width, original.height).apply {
+                    leftMargin = point[0]; topMargin = point[1]
+                })
+            }
             Thread.sleep(800)
             repeat(6) { cycle ->
                 var phase = "展开"
@@ -71,8 +96,18 @@ class AgendaEditorFramePacingTest {
                         .put("draw", frame.getMetric(FrameMetrics.DRAW_DURATION))
                         .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
                 }
+                val backgroundListener = Window.OnFrameMetricsAvailableListener { _, frame, _ ->
+                    backgroundSamples += JSONObject().put("cycle", cycle).put("phase", phase)
+                        .put("total", frame.getMetric(FrameMetrics.TOTAL_DURATION))
+                        .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
+                }
                 lateinit var entry: View
-                main { entry = descendants(activity.window.decorView).first { it.contentDescription == "编辑日程" && it.isShown }; entry.performClick() }
+                main {
+                    activity.window.addOnFrameMetricsAvailableListener(backgroundListener, Handler(worker.looper))
+                    entry = if (underlay == "agenda") taskEntry(activity.window.decorView, task.title)!!
+                        else descendants(activity.window.decorView).first { it.contentDescription == "编辑日程" && it.isShown }
+                    entry.performClick()
+                }
                 await { dialogs().isNotEmpty() }
                 lateinit var dialog: Dialog
                 lateinit var isolate: ViewTreeObserver.OnPreDrawListener
@@ -82,6 +117,15 @@ class AgendaEditorFramePacingTest {
                     val views = descendants(dialog.window!!.decorView)
                     val column = views.filterIsInstance<DialogFrostedColumn>().single()
                     val panel = column.parent as View
+                    if (mode == "frozenBackdrop") {
+                        @Suppress("UNCHECKED_CAST") val hosts = DialogBackdrop::class.java.getDeclaredField("hosts")
+                            .apply { isAccessible = true }.get(null) as Map<View, Any>
+                        val host = hosts[activity.window.decorView]!!
+                        activity.window.decorView.overlay.remove(field(host, "scrim") as android.graphics.drawable.Drawable)
+                        host.javaClass.getDeclaredField("scrim").apply { isAccessible = true }.set(host,
+                            object : android.graphics.drawable.ColorDrawable() { override fun setColor(color: Int) = Unit })
+                        host.javaClass.getDeclaredField("maxRadius").apply { isAccessible = true }.setInt(host, 0)
+                    }
                     if (mode == "withoutPanelBlur") (panel as com.qmdeve.liquidglass.widget.LiquidGlassView).setBlurRadius(0f)
                     val glassHosts = views.filterIsInstance<com.qmdeve.liquidglass.widget.LiquidGlassView>()
                     val panelGroup = panel as ViewGroup
@@ -135,6 +179,7 @@ class AgendaEditorFramePacingTest {
                 await { !dialog.isShowing }
                 main {
                     dialog.window!!.removeOnFrameMetricsAvailableListener(listener)
+                    activity.window.removeOnFrameMetricsAvailableListener(backgroundListener)
                     dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(isolate)
                     dialog.window!!.decorView.viewTreeObserver.removeOnDrawListener(observe)
                 }
@@ -146,7 +191,9 @@ class AgendaEditorFramePacingTest {
                 assertTrue("完全展开后仍实际绘制窗口", poses.any { it.progress == 1f && it.alpha == 1f })
             }
             val file = java.io.File(instrumentation.targetContext.cacheDir, "agenda-editor-frames.json")
-            synchronized(samples) { file.writeText(JSONObject().put("mode", mode).put("frames", JSONArray(samples))
+            synchronized(samples) { file.writeText(JSONObject().put("mode", mode).put("underlay", underlay)
+                .put("rowsPerDay", rowsPerDay).put("frames", JSONArray(samples))
+                .put("backgroundFrames", JSONArray(backgroundSamples))
                 .put("poses", JSONArray(poses.map { pose -> JSONObject().put("cycle", pose.cycle).put("phase", pose.phase)
                     .put("time", pose.time).put("progress", pose.progress).put("alpha", pose.alpha)
                     .put("screenScale", pose.screenScale).put("textureWidth", pose.textureWidth)
@@ -156,11 +203,21 @@ class AgendaEditorFramePacingTest {
             main { dialogs().asReversed().forEach(Dialog::dismiss); activity.finish(); AgendaPage.discardPrewarm() }
             worker.quitSafely(); worker.join(3000)
             AppCore.agendaTasks.delete(id)
+            backgroundIds.forEach(AppCore.agendaTasks::delete)
             main { saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) } }
         }
     }
 
     private fun field(value: Any, name: String) = value.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(value)
+    private fun taskEntry(root: View, title: String): View? {
+        val label = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == title } ?: return null
+        for (group in generateSequence(label.parent as? ViewGroup) { it.parent as? ViewGroup }) {
+            for (index in 0 until group.childCount) group.getChildAt(index).let { child ->
+                if (child.contentDescription == "编辑日程") return child
+            }
+        }
+        return null
+    }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun dialogs(): List<Dialog> {
