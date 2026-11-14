@@ -360,7 +360,7 @@ class PageOriginTransitionTest {
         }
         await { view.width > 0 }
         try { main {
-            for (duration in listOf(100, 500, 200, 400, 300)) {
+            for (duration in listOf(100, 500, 150, 450, 200, 400, 250, 350, 300)) {
                 AppCore.prefs.animationDurationMillis = duration
                 motion.hide()
                 assertTrue(motion.enter())

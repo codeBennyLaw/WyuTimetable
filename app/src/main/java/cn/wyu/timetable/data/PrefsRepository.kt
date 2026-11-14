@@ -15,7 +15,7 @@ class PrefsRepository(private val db: TimetableDb) {
         const val DEFAULT_FONT_PERCENT = 100
         const val MIN_ANIMATION_DURATION_MILLIS = 100
         const val MAX_ANIMATION_DURATION_MILLIS = 500
-        const val ANIMATION_DURATION_STEP_MILLIS = 100
+        const val ANIMATION_DURATION_STEP_MILLIS = 50
         const val DEFAULT_ANIMATION_DURATION_MILLIS = 300
 
         private fun normalizeAnimationDuration(value: Int): Int =

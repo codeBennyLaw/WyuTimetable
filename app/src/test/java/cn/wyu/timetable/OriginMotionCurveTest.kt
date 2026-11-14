@@ -32,13 +32,14 @@ class OriginMotionCurveTest {
     }
 
     @Test fun everyDistanceAndDirectionFinishesAtTheSameTime() {
-        for (duration in listOf(100L, 200L, 300L, 400L, 500L))
+        for (duration in 100L..500L step 50L)
         for (rate in listOf(60, 90, 120)) for (distance in listOf(1f, 60f, 2000f)) for (reverse in listOf(false, true)) {
             val start = if (reverse) distance else 0f
             val end = if (reverse) 0f else distance
             val motion = OriginMotionCurve(floatArrayOf(start))
             motion.target(floatArrayOf(end), duration)
-            repeat(rate * duration.toInt() / 1000 - 1) { assertFalse(motion.advance(1f / rate)) }
+            val frames = (rate * duration.toInt() + 999) / 1000
+            repeat(frames - 1) { assertFalse(motion.advance(1f / rate)) }
             assertTrue("$rate Hz / $distance：${duration}ms完成", motion.advance(1f / rate))
             assertEquals(end, motion.position[0], 0f); assertEquals(0f, motion.velocity[0], 0f)
         }

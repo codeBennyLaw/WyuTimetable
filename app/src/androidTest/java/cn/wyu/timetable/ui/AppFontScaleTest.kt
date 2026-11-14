@@ -338,37 +338,37 @@ class AppFontScaleTest {
         }
     }
 
-    @Test fun animationSpeedSliderSavesFiveTouchPositionsAndKeyboardChangesAcrossRestart() {
+    @Test fun animationSpeedSliderSavesNineTouchPositionsAndKeyboardChangesAcrossRestart() {
         var settings = openPersonalization()
         var slider = field(settings, "animationSpeedSlider") as GlassSeekBar
         var input = field(slider, "input") as SeekBar
         main {
-            assertEquals(4, input.max)
-            assertEquals(2, input.progress)
+            assertEquals(8, input.max)
+            assertEquals(4, input.progress)
             assertTrue(slider.showSteps)
             assertTrue(slider.height >= Glass.dp(activity, 48))
             val theme = IntArray(2).also { text(settings, "浅色")!!.getLocationOnScreen(it) }
             val label = IntArray(2).also { (field(settings, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
             assertTrue("动画速度位于深浅模式下方", label[1] >= theme[1] + text(settings, "浅色")!!.height)
         }
-        for (index in listOf(4, 0, 1, 2, 3, 4)) {
+        for (index in listOf(8) + (0..8)) {
             val point = IntArray(2)
             var x = 0f; var y = 0f
-            main { input.getLocationOnScreen(point); x = point[0] + 1f + (input.width - 2f) * index / 4f; y = point[1] + input.height / 2f }
+            main { input.getLocationOnScreen(point); x = point[0] + 1f + (input.width - 2f) * index / 8f; y = point[1] + input.height / 2f }
             val down = SystemClock.uptimeMillis()
             pointer(down, MotionEvent.ACTION_DOWN, x, y)
             pointer(down, MotionEvent.ACTION_UP, x, y)
             waitUntil {
-                AppCore.prefs.animationDurationMillis == (index + 1) * 100 &&
-                    text(settings, "动画速度：${(index + 1) * 100}ms") != null
+                AppCore.prefs.animationDurationMillis == 100 + index * 50 &&
+                    text(settings, "动画速度：${100 + index * 50}ms") != null
             }
         }
         main {
             input.requestFocus()
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
-            assertEquals(400, AppCore.prefs.animationDurationMillis)
-            assertEquals("动画速度：400ms", input.contentDescription.toString())
+            assertEquals(450, AppCore.prefs.animationDurationMillis)
+            assertEquals("动画速度：450ms", input.contentDescription.toString())
             activity.finish()
         }
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
@@ -376,7 +376,7 @@ class AppFontScaleTest {
         settings = openPersonalization()
         slider = field(settings, "animationSpeedSlider") as GlassSeekBar
         input = field(slider, "input") as SeekBar
-        main { assertEquals(3, input.progress); assertNotNull(text(settings, "动画速度：400ms")) }
+        main { assertEquals(7, input.progress); assertNotNull(text(settings, "动画速度：450ms")) }
     }
 
     @Test fun personalizationLayoutRemainsReadableInBothThemesAndLargeAppText() {
