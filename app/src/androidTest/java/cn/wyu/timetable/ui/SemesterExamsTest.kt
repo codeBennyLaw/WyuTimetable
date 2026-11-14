@@ -116,11 +116,21 @@ class SemesterExamsTest {
             AppCore.prefs.selectedSemester = current; openExams()
         }
         val page = examPage()
-        await { settled(page) && descendants(list(page)).any { it.contentDescription?.startsWith("查看日程：") == true } }
         lateinit var first: View
-        main { first = descendants(list(page)).first { it.contentDescription?.startsWith("查看日程：") == true } }
+        await {
+            if (!settled(page) || !activity.hasWindowFocus() || list(page).alpha != 1f || list(page).isLayoutRequested) false
+            else descendants(list(page)).firstOrNull {
+                val bounds = android.graphics.Rect()
+                it.contentDescription?.startsWith("查看日程：") == true && it.width > 0 && !it.isLayoutRequested &&
+                    it.getGlobalVisibleRect(bounds) && bounds.height() == it.height
+            }?.also { first = it } != null
+        }
         val pos = IntArray(2)
-        main { first.getLocationOnScreen(pos) }
+        var initialPosition = 0; var initialTop = 0
+        main {
+            first.getLocationOnScreen(pos)
+            initialPosition = list(page).firstVisiblePosition; initialTop = list(page).getChildAt(0).top
+        }
         val x = pos[0] + first.width / 2f
         val y = pos[1] + first.height / 2f
         val down = SystemClock.uptimeMillis()
@@ -130,7 +140,9 @@ class SemesterExamsTest {
                 x, y - Glass.dp(activity, 180) * step / 10f, 0)
             instrumentation.sendPointerSync(event); event.recycle(); SystemClock.sleep(16)
         }
-        await { list(page).firstVisiblePosition > 0 }
+        await { list(page).firstVisiblePosition > initialPosition ||
+            (list(page).firstVisiblePosition == initialPosition &&
+                (list(page).getChildAt(0)?.top ?: initialTop) < initialTop - Glass.dp(activity, 20)) }
         main {
             assertEquals("从按钮起手滚动也不能误跳转", MoreTab.EXAMS, selected())
             list(page).smoothScrollBy(0, 0)
@@ -211,7 +223,8 @@ class SemesterExamsTest {
             val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
             val phases = (0 until adapter.count).mapNotNull { field(adapter.getItem(it), "section") as? cn.wyu.timetable.data.ExamPresentation.Phase }
             assertEquals(listOf(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED), phases)
-            assertTrue(texts(page).contains("距离考试")); assertTrue(texts(page).any { it.startsWith("考场") && it.contains("12 号座") })
+            assertTrue(texts(page).containsAll(listOf("距离考试", "考场")))
+            assertTrue(texts(page).any { it.contains("北主楼401") && it.contains("12 号座") })
         }
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "more400-exams-rich.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }

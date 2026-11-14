@@ -382,11 +382,14 @@ class GlassSceneIsolationTest {
                     } }
                     var largest = 0
                     areas.forEach { area ->
-                        val x = area.centerX().toInt()
-                        val upper = frame.getPixel(x, (area.top + area.height() * .55f).toInt())
-                        val lower = frame.getPixel(x, (area.top + area.height() * .85f).toInt())
-                        largest = maxOf(largest, kotlin.math.abs(Color.red(upper) - Color.red(lower)),
-                            kotlin.math.abs(Color.green(upper) - Color.green(lower)), kotlin.math.abs(Color.blue(upper) - Color.blue(lower)))
+                        // 文字从内缩5dp处开始；沿两侧留白取样，窄屏换行字色不应被误判为横向阴影。
+                        val inset = minOf(Glass.dp(activity, 2).toFloat(), area.width() / 4f)
+                        for (x in listOf(area.left + inset, area.right - inset)) {
+                            val upper = frame.getPixel(x.toInt(), (area.top + area.height() * .55f).toInt())
+                            val lower = frame.getPixel(x.toInt(), (area.top + area.height() * .85f).toInt())
+                            largest = maxOf(largest, kotlin.math.abs(Color.red(upper) - Color.red(lower)),
+                                kotlin.math.abs(Color.green(upper) - Color.green(lower)), kotlin.math.abs(Color.blue(upper) - Color.blue(lower)))
+                        }
                     }
                     instrumentation.sendStatus(2, android.os.Bundle().apply { putString("opacity-$source-$opacity", "card color difference=$largest") })
                     assertTrue("$source/$opacity：淡入中间帧不能出现横向阴影，色差=$largest", largest <= 5)
