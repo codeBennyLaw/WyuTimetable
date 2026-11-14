@@ -640,6 +640,7 @@ class SettingsPage(context: Context,
             isClickable = true
             isFocusable = true
             contentDescription = "GitHub 仓库"
+            setPadding(Glass.dp(context, 8), 0, Glass.dp(context, 8), 0)
             setOnClickListener {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
                     Uri.parse(ReleaseUpdates.REPOSITORY))) }.onFailure { toast("无法打开仓库链接") }
@@ -652,7 +653,7 @@ class SettingsPage(context: Context,
             setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
-        box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             Glass.dp(context, 48)))
         column.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
