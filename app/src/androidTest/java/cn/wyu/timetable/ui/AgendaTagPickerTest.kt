@@ -537,6 +537,8 @@ class AgendaTagPickerTest {
     @Test fun agendaBodyTapsDoNotEditButTheEditButtonStillWorks() {
         val task = seed("仅按钮编辑", listOf("日程"))
         main {
+            // 夹具在 Activity 启动后直接写入；丢弃写入前预热的旧快照。
+            AgendaPage.discardPrewarm()
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.AGENDA, date)
             // 测试直接写入数据库后，主动刷新已预热的页面快照。
