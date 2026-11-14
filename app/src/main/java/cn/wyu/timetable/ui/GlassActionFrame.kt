@@ -66,6 +66,15 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
 
     override fun drawGlassSource(canvas: Canvas) {
         dialogSurface?.get()?.let { surface ->
+            if (surface is DialogFrostedColumn) {
+                val color = when (val background = surface.background) {
+                    is android.graphics.drawable.ColorDrawable -> background.color
+                    is android.graphics.drawable.GradientDrawable -> background.color?.getColorForState(surface.drawableState, sourceColor) ?: sourceColor
+                    else -> sourceColor
+                }
+                // 以当前弹窗自身底色托住内容，避免按钮再次折射整块窗口的背景着色器。
+                canvas.drawColor(color or android.graphics.Color.BLACK)
+            }
             if (surface.isAttachedToWindow && DialogButtonScene.drawBelow(canvas, surface, this, sourceMatrix, inverseMatrix)) return
             canvas.drawColor(sourceColor)
             return
@@ -87,6 +96,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     override fun getGlassSourceRevision(): Long {
         val surface = dialogSurface?.get() ?: return -1L
         if (!surface.isAttachedToWindow) return -1L
+        if (surface is DialogFrostedColumn) return surface.samplingRevision
         // 页面玻璃仍实时采样；只有内容失效可追踪的当前弹窗允许复用局部画面。
         for (index in 0 until surface.childCount) {
             (surface.getChildAt(index) as? DialogFrostedColumn)?.let { return it.samplingRevision }

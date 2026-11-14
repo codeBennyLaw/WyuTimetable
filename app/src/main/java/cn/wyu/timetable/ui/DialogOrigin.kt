@@ -64,6 +64,9 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
 
     internal fun windowToken(): android.os.IBinder? = source.get()?.windowToken
 
+    internal fun agendaContentSource(): android.view.ViewGroup? = generateSequence(source.get()) { it.parent as? View }
+        .filterIsInstance<AgendaPage>().firstOrNull()?.dialogContentSource()
+
     internal fun boundsIn(parent: View): RectF? = RectF().takeIf { boundsIn(parent, it) }
 
     /** 动画持有自己的输出区域，避免反复解析入口时创建临时矩阵和数组。 */

@@ -40,6 +40,7 @@ object GlassDialog {
         var cancelMotion: () -> Unit = {}
         var releaseBackdrop: () -> Unit = {}
         var scene: DialogPanelLayout? = null
+        var agendaSampling = false
         private val completions = mutableListOf<() -> Unit>()
 
         fun afterDismiss(action: () -> Unit) {
@@ -164,6 +165,8 @@ object GlassDialog {
         val sourceLayer = layers.lastOrNull { it.window?.decorView?.windowToken === origin?.windowToken() }
             ?: previous
         dialog.parent = generateSequence(sourceLayer) { it.parent }.firstOrNull { !it.closing && !it.finished }
+        val agendaSource = origin?.agendaContentSource()
+        dialog.agendaSampling = agendaSource != null || dialog.parent?.agendaSampling == true
         val backdrop = BackdropTransition(dialog,
             dialog.parent?.scene ?: activity.window.decorView, previous != null && dialog.parent == null)
         dialog.releaseBackdrop = backdrop::release
@@ -188,6 +191,7 @@ object GlassDialog {
                 cornerRadius = Glass.dp(context, 28).toFloat()
             }
         }
+        val actionSource = if (dialog.agendaSampling) column else glass
         column.addView(TextView(context).apply {
             text = title
             textSize = 17f
@@ -309,13 +313,13 @@ object GlassDialog {
                 marginStart = Glass.dp(context, 8)
             })
             GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
-                frame.bindDialogSurface(glass)
+                frame.bindDialogSurface(actionSource)
             }
         }
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
-        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = glass) }
+        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = actionSource) }
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })
@@ -408,7 +412,9 @@ object GlassDialog {
         }
         // 子层采样实际父窗口，避免收回按钮时折射成原始页面上的透明洞。
         val parentScene = dialog.parent?.scene
-        if (parentScene != null) Glass.bind(glass, parentScene) else Glass.bindToScene(glass)
+        if (parentScene != null) Glass.bind(glass, parentScene)
+        else if (agendaSource != null) Glass.bind(glass, agendaSource)
+        else Glass.bindToScene(glass)
         try { dialog.show() } catch (error: Throwable) {
             dialog.finish()
             throw error

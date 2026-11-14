@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.animation.OvershootInterpolator
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -68,7 +69,21 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var lastTimelineTick = System.currentTimeMillis()
     private var contentDirty = false
     private var initialDataReady = false
-    private val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    // 日程弹窗只折射日期和列表；导航、液滴及悬浮按钮留在场景之外，避免多层玻璃相互重算。
+    private val content = object : GlassSceneColumn(context) {
+        override fun drawGlassSource(canvas: Canvas) {
+            canvas.drawColor(theme.color(R.color.app_bg, toneFraction, toneFromNight, toneNight))
+            if (!isShown) return
+            var opacity = 1f
+            var ancestor: View? = this
+            while (ancestor != null) { opacity *= ancestor.alpha; ancestor = ancestor.parent as? View }
+            val save = if (opacity < 1f) canvas.saveLayerAlpha(null, (opacity * 255).toInt()) else -1
+            try { super.drawGlassSource(canvas) } finally { if (save >= 0) canvas.restoreToCount(save) }
+        }
+        override fun getGlassSourceRevision(): Long = super.getGlassSourceRevision() * 512L +
+            (alpha * 255).toLong() * 2 + if (isShown) 1 else 0
+    }.apply { orientation = LinearLayout.VERTICAL }
+    internal fun dialogContentSource(): ViewGroup = content
     private val initialReveal = InitialContentReveal(content)
     private var observedToday = day
     private var toneFraction = 1f
