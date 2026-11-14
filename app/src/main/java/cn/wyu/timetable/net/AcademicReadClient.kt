@@ -1,8 +1,5 @@
-package cn.wyu.timetable
+package cn.wyu.timetable.net
 
-import cn.wyu.timetable.net.AcademicContent
-import cn.wyu.timetable.net.HttpEngine
-import cn.wyu.timetable.net.FitnessGender
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,7 +36,7 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
     }
 
     private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
-    private fun cn.wyu.timetable.net.HttpResponse.checked(): String {
+    private fun HttpResponse.checked(): String {
         if (status in 300..399 || body.contains("login-form") || body.contains("pwdEncryptSalt"))
             throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
         check(status in 200..299) { "教务请求失败（$status），已保留上次结果" }

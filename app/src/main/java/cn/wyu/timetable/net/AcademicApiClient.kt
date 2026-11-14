@@ -1,24 +1,15 @@
-package cn.wyu.timetable
+package cn.wyu.timetable.net
 
-import cn.wyu.timetable.net.BulkCourse
-import cn.wyu.timetable.net.HttpEngine
-import cn.wyu.timetable.net.ExamParser
 import cn.wyu.timetable.data.Exam
-import cn.wyu.timetable.net.ParsedCourse
-import cn.wyu.timetable.net.PortalWeekCalendar
 import cn.wyu.timetable.sync.SemesterLessonResolver
 import cn.wyu.timetable.net.HttpEngine.SessionExpired
-import cn.wyu.timetable.net.TaskMetadata
-import cn.wyu.timetable.net.WeekMath
-import cn.wyu.timetable.net.TimetableParser
-import cn.wyu.timetable.net.parseBulk
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** 只读教务课表接口，认证由 SessionManager 负责。 */
 class AcademicApiClient(private val engine: HttpEngine) {
-    private val base = "https://jxgl.wyu.edu.cn"
-    private val planMetadata = cn.wyu.timetable.net.PlanMetadataSnapshot(::fetchPlanMetadataBody)
+    private val base = BASE_URL
+    private val planMetadata = PlanMetadataSnapshot(::fetchPlanMetadataBody)
 
     companion object {
         private const val BASE_URL = "https://jxgl.wyu.edu.cn"
@@ -185,7 +176,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     /** 培养方案包含已排入学期的课程大类和考核方式；不包含个人重修记录。 */
-    fun fetchPlanMetadata(semesterCode: String): Map<String, cn.wyu.timetable.net.PlanMetadata> {
+    fun fetchPlanMetadata(semesterCode: String): Map<String, PlanMetadata> {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
         return planMetadata.forSemester(semesterCode)
     }
@@ -219,7 +210,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     /** 成绩接口中的课程大类等信息；选课期以外不能依赖已选课程接口。 */
-    fun fetchGradeMetadata(semesterCode: String): Map<String, cn.wyu.timetable.net.GradeMetadata> {
+    fun fetchGradeMetadata(semesterCode: String): Map<String, GradeMetadata> {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
         val page = "$base/new/student/xskccj/main.page"
         val navigation = engine.request("GET", page, referer = PAGE_REFERER)

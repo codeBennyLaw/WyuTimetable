@@ -1,6 +1,6 @@
 package cn.wyu.timetable.sync
 
-import cn.wyu.timetable.AcademicReadClient
+import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.AcademicContent

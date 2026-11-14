@@ -15,7 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
-import cn.wyu.timetable.AcademicReadClient
+import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
