@@ -54,7 +54,7 @@ class PageFramePacingTest {
                 val view = field(entry, "view") as View
                 if (view.visibility != View.VISIBLE) null else {
                     val motion = field(entry, "motion") as DialogOriginMotion
-                    val spring = field(motion, "spring") as SpatialSpring
+                    val spring = field(motion, "spring") as OriginMotionCurve
                     val bounds = view.surfaceBounds()
                     Pose(spring.position[4], view.alpha, bounds.width(), bounds.height(), field(motion, "closing") as Boolean)
                 }

@@ -71,19 +71,3 @@ object VendorDetector {
         }
     }
 }
-
-/** 厂商扩展点。未获得官方 SDK、签名或准入前，不猜测私有 action/extra。 */
-interface LiveSurfaceAdapter {
-    val family: VendorFamily
-    val tier: IntegrationTier
-    fun isAvailable(): Boolean = false
-    fun publish(): Boolean = false
-    fun cancel() = Unit
-}
-
-object VendorLiveSurfaceRegistry {
-    private val adapters = emptyList<LiveSurfaceAdapter>()
-
-    fun adapterFor(family: VendorFamily): LiveSurfaceAdapter? =
-        adapters.firstOrNull { it.family == family && it.isAvailable() }
-}
