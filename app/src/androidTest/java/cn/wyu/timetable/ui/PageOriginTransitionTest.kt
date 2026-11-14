@@ -263,7 +263,7 @@ class PageOriginTransitionTest {
                 if (completed) { finishedFrame = frame; break }
             }
             assertTrue(completed)
-            assertTrue("120Hz下统一约400ms结算，不因透明度或入口大小改变", finishedFrame in 46..49)
+            assertTrue("120Hz下统一约300ms结算，不因透明度或入口大小改变", finishedFrame in 34..37)
             assertFalse(motion.isAnimating)
             assertEquals(0f, view.alpha, 0f)
             motion.cancel()
