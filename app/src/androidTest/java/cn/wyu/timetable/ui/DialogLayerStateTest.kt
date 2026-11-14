@@ -29,6 +29,37 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun editorGlassIsReadyBeforeItsFirstDrawInsteadOfBeingInsertedDuringEntry() {
+        var firstDraw = false
+        var failure: Throwable? = null
+        lateinit var dialog: Dialog
+        main {
+            dialog = AgendaEditDialog.show(activity, LocalDate.of(2041, 4, 15),
+                cn.wyu.timetable.data.ManualAgenda(id = 999999, title = "首帧玻璃验收", date = "2041-04-15",
+                    startTime = "09:00", endTime = "10:00", tags = listOf("课程"))) {}
+            val observer = dialog.window!!.decorView.viewTreeObserver
+            observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                    try {
+                        val materials = descendants(dialog.window!!.decorView).filterIsInstance<LiquidGlassView>()
+                        assertEquals("窗口、时间和三个操作按钮均有玻璃", 6, materials.size)
+                        materials.forEach { material ->
+                            val shader = field(material, "glass")
+                            assertNotNull("首帧就已测量和挂载玻璃层", shader)
+                            assertTrue((shader as View).width > 0 && shader.height > 0)
+                            assertNotNull("首帧已有渲染后端", field(shader, "impl"))
+                        }
+                    } catch (error: Throwable) { failure = error }
+                    finally { firstDraw = true }
+                    return true
+                }
+            })
+        }
+        await { firstDraw && resting(panel(dialog)) }
+        failure?.let { throw it }
+    }
+
     @Test fun wholeWindowTransformsReuseButtonSamplesAndContentInvalidationRefreshesThem() {
         var recordings = 0
         lateinit var dialog: Dialog

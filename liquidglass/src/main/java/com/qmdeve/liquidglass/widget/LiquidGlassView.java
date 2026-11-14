@@ -209,6 +209,9 @@ public class LiquidGlassView extends ViewGroup {
         setMeasuredDimension(
                 resolveSizeAndState(Math.max(getSuggestedMinimumWidth(), contentWidth + getPaddingLeft() + getPaddingRight()), widthMeasureSpec, state),
                 resolveSizeAndState(Math.max(getSuggestedMinimumHeight(), contentHeight + getPaddingTop() + getPaddingBottom()), heightMeasureSpec, state << MEASURED_HEIGHT_STATE_SHIFT));
+        // Build the sampling child during initial measurement. Posting it from
+        // onSizeChanged inserts a shader and requests layout after entry began.
+        if (glass == null && getMeasuredWidth() > 0 && getMeasuredHeight() > 0) ensureGlass();
         if (glass != null) glass.measure(
                 MeasureSpec.makeMeasureSpec(Math.max(0, getMeasuredWidth() - getPaddingLeft() - getPaddingRight()), MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(Math.max(0, getMeasuredHeight() - getPaddingTop() - getPaddingBottom()), MeasureSpec.EXACTLY));
@@ -461,7 +464,7 @@ public class LiquidGlassView extends ViewGroup {
     private void rebuild() { scheduleGlass(); }
 
     private void scheduleGlass() {
-        if (!ensureGlassQueued && isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
+        if (glass == null && !ensureGlassQueued && isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
             ensureGlassQueued = true;
             post(ensureGlassTask);
         }
@@ -470,8 +473,8 @@ public class LiquidGlassView extends ViewGroup {
     private void ensureGlass() {
         if (glass != null) return;
 
-        int w = getWidth();
-        int h = getHeight();
+        int w = getMeasuredWidth();
+        int h = getMeasuredHeight();
         if (w <= 0) w = Utils.getDeviceWidthPx(context);
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
