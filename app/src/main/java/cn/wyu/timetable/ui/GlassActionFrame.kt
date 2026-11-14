@@ -84,6 +84,16 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         canvas.drawColor(Color.argb(112, Color.red(sourceColor), Color.green(sourceColor), Color.blue(sourceColor)))
     }
 
+    override fun getGlassSourceRevision(): Long {
+        val surface = dialogSurface?.get() ?: return -1L
+        if (!surface.isAttachedToWindow) return -1L
+        // 页面玻璃仍实时采样；只有内容失效可追踪的当前弹窗允许复用局部画面。
+        for (index in 0 until surface.childCount) {
+            (surface.getChildAt(index) as? DialogFrostedColumn)?.let { return it.samplingRevision }
+        }
+        return -1L
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         button.measure(widthMeasureSpec, heightMeasureSpec)
         setMeasuredDimension(resolveSize(button.measuredWidth, widthMeasureSpec), resolveSize(button.measuredHeight, heightMeasureSpec))

@@ -35,6 +35,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
+    private var bodyRevision = 0L
+    internal var samplingRevision = 0L
+        private set
     private var frameSerial = 0L
     // 在后代按钮的采样监听之前注册，不增加独立的帧循环或空闲刷新。
     private val beginFrame = ViewTreeObserver.OnPreDrawListener { frameSerial++; true }
@@ -75,7 +78,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
     fun follow(content: View) {
         body = content
-        if (content is ScrollView) content.setOnScrollChangeListener { _, _, _, _, _ -> invalidate() }
+        bodyRevision++
+        if (content is ScrollView) content.setOnScrollChangeListener { _, _, _, _, _ -> bodyRevision++; invalidate() }
     }
 
     fun setActions(view: View) {
@@ -85,6 +89,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     override fun onDescendantInvalidated(child: View, target: View) {
         // 帧节点会在本次绘制中主动重录，不能因此额外启动下一轮刷新。
         if (target === liveBodyFrame) return
+        samplingRevision++
+        var ancestor: View? = target
+        while (ancestor != null && ancestor !== body && ancestor !== this) ancestor = ancestor.parent as? View
+        if (child === body || ancestor === body) bodyRevision++
         super.onDescendantInvalidated(child, target)
         // 输入、光标和展开内容也会更新延伸层，不依赖截屏或轮询位图。
         if (body != null) invalidate()
@@ -131,7 +139,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.clipPath(outline)
             if (liveFrost && Build.VERSION.SDK_INT >= 31) {
                 // 正文与多个按钮的采样共用本次 VSYNC 的真实显示列表。
-                renderer?.draw(canvas, width, height, top, bottom, frameSerial) { recording ->
+                renderer?.draw(canvas, width, height, top, bottom, frameSerial, bodyRevision) { recording ->
                     liveBodyFrame.layout(0, 0, width, height)
                     liveBodyFrame.invalidate()
                     // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
@@ -178,6 +186,29 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         viewTreeObserver.addOnPreDrawListener(beginFrame)
     }
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        bodyRevision++
+        samplingRevision++
+    }
+
+    override fun invalidate() {
+        samplingRevision++
+        super.invalidate()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun invalidate(left: Int, top: Int, right: Int, bottom: Int) {
+        samplingRevision++
+        super.invalidate(left, top, right, bottom)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun invalidate(dirty: android.graphics.Rect) {
+        samplingRevision++
+        super.invalidate(dirty)
+    }
+
     override fun onDetachedFromWindow() {
         viewTreeObserver.removeOnPreDrawListener(beginFrame)
         if (Build.VERSION.SDK_INT >= 31) renderer?.release()
@@ -194,17 +225,20 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
         private val source = RenderNode("DialogLiveScroll")
         private var recordedFrame: Long? = null
+        private var recordedRevision = -1L
         private var recordedWidth = 0
         private var recordedHeight = 0
 
         fun draw(canvas: Canvas, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int, frameTime: Long, drawBody: (Canvas) -> Unit) {
-            if (recordedFrame != frameTime || recordedWidth != width ||
+            clearTop: Int, clearBottom: Int, frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
+            // 仅移动、缩放整个弹窗不会改变正文的局部画面；输入和滚动失效才重录。
+            if ((recordedFrame != frameTime && recordedRevision != revision) || recordedWidth != width ||
                 recordedHeight != height || !source.hasDisplayList()) {
                 source.setPosition(0, 0, width, height)
                 val recording = source.beginRecording(width, height)
                 try { drawBody(recording) } finally { source.endRecording() }
                 recordedFrame = frameTime
+                recordedRevision = revision
                 recordedWidth = width
                 recordedHeight = height
             }

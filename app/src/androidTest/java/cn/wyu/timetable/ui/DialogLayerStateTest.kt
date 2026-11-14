@@ -29,6 +29,39 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun wholeWindowTransformsReuseButtonSamplesAndContentInvalidationRefreshesThem() {
+        var recordings = 0
+        lateinit var dialog: Dialog
+        main {
+            dialog = AgendaEditDialog.show(activity, LocalDate.of(2041, 4, 15),
+                cn.wyu.timetable.data.ManualAgenda(id = 999999, title = "按钮采样复用", date = "2041-04-15",
+                    startTime = "09:00", endTime = "10:00", location = "测试地点", tags = listOf("课程", "实验"))) {}
+        }
+        await { resting(panel(dialog)) }
+        main {
+            column(dialog).background = object : android.graphics.drawable.Drawable() {
+                override fun draw(canvas: Canvas) { recordings++; canvas.drawColor(Color.GREEN) }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+            }
+        }
+        Thread.sleep(1000)
+        var before = 0
+        main { before = recordings }
+        repeat(10) { step ->
+            main { panel(dialog).scaleX = .9f + step * .01f }
+            Thread.sleep(35)
+        }
+        main {
+            panel(dialog).scaleX = 1f
+            assertTrue("整体缩放不能重新采样静止的按钮内容：${recordings - before}", recordings - before <= 2)
+            before = recordings
+            column(dialog).invalidate()
+        }
+        await { recordings > before }
+    }
+
     @Test fun scrollingFormAndThreeFooterActionsShareOneLiveBodyRecordingPerFrame() {
         var bodyDraws = 0
         var drawnText = ""
@@ -72,6 +105,16 @@ class DialogLayerStateTest {
                 assertTrue("正文变化必须持续绘制", bodyDraws - before >= 6)
                 assertEquals("实时正文 11", drawnText)
                 assertTrue("多个操作按钮不能重复重录正文：${bodyDraws - before} 次 / $frames 帧", bodyDraws - before <= frames + 2)
+            }
+            Thread.sleep(150)
+            main { before = bodyDraws }
+            repeat(10) { step ->
+                main { panel(dialog).scaleX = .9f + step * .01f }
+                Thread.sleep(35)
+            }
+            main {
+                panel(dialog).scaleX = 1f
+                assertTrue("整体变换不能反复重录静止的表单：${bodyDraws - before}", bodyDraws - before <= 2)
             }
         } finally { main { dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(listener) } }
     }
