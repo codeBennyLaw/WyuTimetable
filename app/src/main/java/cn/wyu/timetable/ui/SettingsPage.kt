@@ -111,26 +111,8 @@ class SettingsPage(context: Context,
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val checkUpdatesButton = TextView(context).apply {
-        text = "检查更新"
-        textSize = 13f
-        gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
-        isClickable = true
-        isFocusable = true
-        contentDescription = "检查更新"
-        setOnDialogClickListener { checkUpdates() }
-    }
-    private val releaseNotesButton = TextView(context).apply {
-        text = "更新日志"
-        textSize = 13f
-        gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
-        isClickable = true
-        isFocusable = true
-        contentDescription = "更新日志"
-        setOnDialogClickListener { showReleaseNotes() }
-    }
+    private val checkUpdatesButton = footerAction("检查更新", ::checkUpdates)
+    private val releaseNotesButton = footerAction("更新日志", ::showReleaseNotes)
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
         imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.on_surface_muted))
@@ -400,55 +382,11 @@ class SettingsPage(context: Context,
         examLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
         examDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
         updateSliderAvailability()
-        reminderEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { reminderEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.reminderEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        examReminderEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { examReminderEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.examReminderEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        liveEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { liveEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveNotificationEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        liveEndEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { liveEndEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveEndNotificationEnabled = checked
-                onDataChanged?.invoke()
-            }
-        }
-        examEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { examEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveExamNotificationEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
+        bindNotificationToggle(reminderEnabled) { AppCore.prefs.reminderEnabled = it }
+        bindNotificationToggle(examReminderEnabled) { AppCore.prefs.examReminderEnabled = it }
+        bindNotificationToggle(liveEnabled) { AppCore.prefs.liveNotificationEnabled = it }
+        bindNotificationToggle(liveEndEnabled, refreshSliders = false) { AppCore.prefs.liveEndNotificationEnabled = it }
+        bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
         AppCore.syncEngine.listener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
                 showSemesterStatus(stage)
@@ -604,6 +542,14 @@ class SettingsPage(context: Context,
             val child = semesterBox.getChildAt(i)
             if (child !is ViewGroup) child.setBackgroundColor(color(R.color.grid_line))
         }
+    }
+
+    private fun footerAction(label: String, action: () -> Unit) = TextView(context).apply {
+        text = label; textSize = 13f; gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        isClickable = true; isFocusable = true
+        contentDescription = label
+        setOnDialogClickListener { action() }
     }
 
     private fun addFooter() {
@@ -850,6 +796,20 @@ class SettingsPage(context: Context,
         prefs.liveExamDurationMinutes = duration
         examDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
+    }
+
+    private fun bindNotificationToggle(toggle: GlassSwitch, refreshSliders: Boolean = true,
+        save: (Boolean) -> Unit) {
+        toggle.setOnCheckedChangeListener { button, checked ->
+            if (checked && !notificationsAllowed()) {
+                button.isChecked = false
+                requestNotificationPermission?.invoke { toggle.isChecked = true }
+            } else {
+                save(checked)
+                if (refreshSliders) updateSliderAvailability()
+                onDataChanged?.invoke()
+            }
+        }
     }
 
     private fun notificationsAllowed(): Boolean = android.os.Build.VERSION.SDK_INT < 33 ||
