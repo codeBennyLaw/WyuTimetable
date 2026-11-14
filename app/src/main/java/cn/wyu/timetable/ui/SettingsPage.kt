@@ -752,134 +752,19 @@ class SettingsPage(context: Context,
         }
     }
 
-    private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout {
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.glass_fallback)
-            setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
-        }
-        container.addView(TextView(context).apply {
-            text = title; textSize = 16f
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-        })
-        fill(container)
-        // 统一设置卡片内控件样式。
-        Widgets.applyTo(container)
-        spaceOut(container)
+    private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout =
+        addCard(SettingsCards.create(this, title, fill = fill))
+
+    private fun collapsibleCard(title: String, expandedByDefault: Boolean,
+        fill: (LinearLayout) -> Unit): LinearLayout =
+        addCard(SettingsCards.create(this, title, expandedByDefault, fill))
+
+    private fun addCard(container: LinearLayout): LinearLayout {
         cards += container
-        column.addView(container, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        column.addView(container, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = Glass.dp(context, 12)
         })
         return container
-    }
-
-    private fun collapsibleCard(
-        title: String,
-        expandedByDefault: Boolean,
-        fill: (LinearLayout) -> Unit
-    ): LinearLayout {
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.glass_fallback)
-            setPadding(Glass.dp(context, 16), Glass.dp(context, 8), Glass.dp(context, 16), Glass.dp(context, 12))
-        }
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        var expandedState = expandedByDefault
-        var contentAnimator: android.animation.ValueAnimator? = null
-        val chevron = ImageView(context).apply {
-            setImageResource(R.drawable.glass_chevron)
-            rotation = if (expandedByDefault) 180f else 0f
-            contentDescription = if (expandedByDefault) "收起" else "展开"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            scaleType = ImageView.ScaleType.CENTER
-        }
-        val heading = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            contentDescription = "$title，${if (expandedByDefault) "已展开" else "已收起"}"
-            setOnClickListener {
-                expandedState = !expandedState
-                contentAnimator = animateCardContent(content, chevron, expandedState, contentAnimator)
-                chevron.contentDescription = if (expandedState) "收起" else "展开"
-                contentDescription = "$title，${if (expandedState) "已展开" else "已收起"}"
-            }
-        }
-        val headingTitle = TextView(context).apply {
-            text = title
-            textSize = 16f
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-        }
-        heading.addView(headingTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        heading.addView(chevron, LinearLayout.LayoutParams(Glass.dp(context, 40), Glass.dp(context, 40)))
-        container.addView(heading)
-        fill(content)
-        // 内容区里的控件也要保留统一间距，避免“恢复本节”和“测试”贴在一起。
-        spaceOut(content)
-        container.addView(content)
-        content.visibility = if (expandedByDefault) View.VISIBLE else View.GONE
-        Widgets.applyTo(container)
-        spaceOut(container)
-        cards += container
-        column.addView(container, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = Glass.dp(context, 12)
-        })
-        return container
-    }
-
-    private fun animateCardContent(
-        content: View,
-        chevron: ImageView,
-        expanded: Boolean,
-        previous: android.animation.ValueAnimator?
-    ): android.animation.ValueAnimator? {
-        previous?.cancel()
-        chevron.animate().cancel()
-        if (expanded) content.visibility = View.VISIBLE
-        val currentHeight = if (content.layoutParams.height >= 0) content.height else {
-            if (content.visibility == View.VISIBLE) content.height else 0
-        }
-        val contentParent = content.parent as? ViewGroup
-        val contentWidth = (contentParent?.width ?: width) -
-            (contentParent?.paddingLeft ?: paddingLeft) -
-            (contentParent?.paddingRight ?: paddingRight)
-        content.measure(
-            View.MeasureSpec.makeMeasureSpec(contentWidth.coerceAtLeast(0), View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        val targetHeight = content.measuredHeight
-        val startHeight = currentHeight.takeIf { it > 0 } ?: if (expanded) 0 else targetHeight
-        val endHeight = if (expanded) targetHeight else 0
-        content.alpha = if (expanded) 0f else 1f
-        content.scaleY = if (expanded) 0.96f else 1f
-        val animator = android.animation.ValueAnimator.ofInt(startHeight, endHeight).apply {
-            duration = 240L
-            interpolator = android.view.animation.DecelerateInterpolator(1.35f)
-            addUpdateListener { valueAnimator ->
-                val height = valueAnimator.animatedValue as Int
-                content.layoutParams = content.layoutParams.apply { this.height = height }
-                val progress = if (targetHeight == 0) 1f else height.toFloat() / targetHeight
-                content.alpha = progress
-                content.scaleY = 0.96f + 0.04f * progress
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (!expanded) content.visibility = View.GONE
-                    content.layoutParams = content.layoutParams.apply {
-                        height = if (expanded) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-                    }
-                    content.alpha = 1f
-                    content.scaleY = 1f
-                }
-            })
-        }
-        animator.start()
-        chevron.animate().rotation(if (expanded) 180f else 0f).setDuration(220L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.2f)).start()
-        return animator
     }
 
     /** 统一设置卡片子项间距。 */
@@ -898,18 +783,6 @@ class SettingsPage(context: Context,
             params.topMargin = Glass.dp(context, 16)
             params.bottomMargin = Glass.dp(context, 8)
             button.layoutParams = params
-        }
-    }
-
-    private fun spaceOut(container: LinearLayout) {
-        val gap = Glass.dp(context, 10)
-        for (i in 1 until container.childCount) {
-            val child = container.getChildAt(i)
-            val params = child.layoutParams as? LinearLayout.LayoutParams ?: continue
-            if (params.topMargin < gap) {
-                params.topMargin = gap
-                child.layoutParams = params
-            }
         }
     }
 
