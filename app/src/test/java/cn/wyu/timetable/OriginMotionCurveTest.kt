@@ -5,6 +5,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OriginMotionCurveTest {
+    @Test fun visibleTravelUsesTheWholeDurationInsteadOfRushingThenWaiting() {
+        for (reverse in listOf(false, true)) {
+            val motion = OriginMotionCurve(floatArrayOf(if (reverse) 1000f else 0f))
+            motion.target(floatArrayOf(if (reverse) 0f else 1000f))
+            fun progress() = if (reverse) 1f - motion.position[0] / 1000f else motion.position[0] / 1000f
+            motion.advance(.1f)
+            assertTrue("前四分之一不能已完成大部分位移", progress() in .05f.. .2f)
+            motion.advance(.1f)
+            assertTrue("半程仍应有可辨位移", progress() in .4f.. .6f)
+            motion.advance(.1f)
+            assertTrue("后四分之一继续柔和收拢", progress() in .8f.. .95f)
+        }
+    }
+
+    @Test fun aThirtyHertzFrameDoesNotConsumeMoreThanOneSixthOfTheTravel() {
+        val motion = OriginMotionCurve(floatArrayOf(0f))
+        motion.target(floatArrayOf(1000f))
+        var previous = 0f
+        repeat(12) {
+            motion.advance(1f / 30f)
+            assertTrue("低帧率仍单调前进", motion.position[0] >= previous)
+            assertTrue("相邻帧不能突然跳过大量位移", motion.position[0] - previous <= 167f)
+            previous = motion.position[0]
+        }
+    }
+
     @Test fun everyDistanceAndDirectionFinishesAtTheSameTime() {
         for (rate in listOf(60, 90, 120)) for (distance in listOf(1f, 60f, 2000f)) for (reverse in listOf(false, true)) {
             val start = if (reverse) distance else 0f

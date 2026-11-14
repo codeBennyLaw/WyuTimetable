@@ -3,7 +3,7 @@ package cn.wyu.timetable.ui
 import kotlin.math.exp
 import kotlin.math.sqrt
 
-/** 临界阻尼轨迹乘以平滑收敛包络，保留初始速度并在统一时长准确到达目标。 */
+/** 位移分布在完整时长内，反向操作以衰减的速度项承接当前动量。 */
 internal class OriginMotionCurve(initial: FloatArray, stiffness: Float = OriginAppearance.SPATIAL_STIFFNESS) {
     val position = initial.copyOf()
     val velocity = FloatArray(initial.size)
@@ -40,12 +40,11 @@ internal class OriginMotionCurve(initial: FloatArray, stiffness: Float = OriginA
         val derivative = -30f * t * t * (1f - t) * (1f - t) / duration
         val decay = exp(-omega * elapsed)
         for (i in position.indices) {
-            val distance = start[i] - target[i]
-            val tension = incoming[i] + omega * distance
-            val displacement = (distance + tension * elapsed) * decay
-            val speed = (incoming[i] - omega * tension * elapsed) * decay
-            position[i] = target[i] + displacement * envelope
-            velocity[i] = speed * envelope + displacement * derivative
+            val distance = target[i] - start[i]
+            val momentum = incoming[i] * elapsed * decay
+            val momentumSpeed = incoming[i] * (1f - omega * elapsed) * decay
+            position[i] = start[i] + distance * smooth + momentum * envelope
+            velocity[i] = -distance * derivative + momentumSpeed * envelope + momentum * derivative
         }
         return false
     }

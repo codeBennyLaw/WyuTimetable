@@ -13,9 +13,15 @@ internal object OriginAppearance {
     }
 
     fun opacity(progress: Float): Float {
-        // 阻尼位移起步接近二次曲线，开方后透明度更早可辨，首帧仍从0连续渐入。
-        return kotlin.math.sqrt(progress.coerceIn(0f, 1f))
+        // 两端对称：入口附近较早可辨，收回时也持续淡出，而非迟迟保持不透明。
+        val p = progress.coerceIn(0f, 1f)
+        val visible = kotlin.math.sqrt(p)
+        return visible / (visible + kotlin.math.sqrt(1f - p))
     }
 
-    fun opacityProgress(alpha: Float): Float = alpha.coerceIn(0f, 1f).let { it * it }
+    fun opacityProgress(alpha: Float): Float {
+        val a = alpha.coerceIn(0f, 1f)
+        val visible = a * a
+        return visible / (visible + (1f - a) * (1f - a))
+    }
 }
