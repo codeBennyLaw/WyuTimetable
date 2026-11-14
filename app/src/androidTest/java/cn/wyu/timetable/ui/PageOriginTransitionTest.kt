@@ -38,6 +38,8 @@ class PageOriginTransitionTest {
         scale = shell("settings get global animator_duration_scale").trim()
         shell("settings put global animator_duration_scale 1")
         main {
+            saved["animationDurationMillis"] = AppCore.prefs.getString("animationDurationMillis")
+            AppCore.prefs.animationDurationMillis = 300
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
@@ -346,6 +348,41 @@ class PageOriginTransitionTest {
         } finally {
             main { motion.cancel(); view.viewTreeObserver.removeOnPreDrawListener(listener); (view.parent as? ViewGroup)?.removeView(view) }
         }
+    }
+
+    @Test fun personalizationDurationAppliesToBothDirectionsOfAnAlreadyCreatedMotion() {
+        lateinit var view: View
+        lateinit var motion: DialogOriginMotion
+        main {
+            view = View(activity).apply { setBackgroundColor(android.graphics.Color.BLUE) }
+            activity.addContentView(view, FrameLayout.LayoutParams(600, 700).apply { leftMargin = 100; topMargin = 300 })
+            motion = DialogOriginMotion(view, dock.originFor(BottomPillBar.Tab.SETTINGS))
+        }
+        await { view.width > 0 }
+        try { main {
+            for (duration in listOf(100, 500, 200, 400, 300)) {
+                AppCore.prefs.animationDurationMillis = duration
+                motion.hide()
+                assertTrue(motion.enter())
+                fun finishFrames(done: () -> Boolean): Int {
+                    val started = System.nanoTime()
+                    for (frame in 1..90) {
+                        motion.doFrame(started + frame * 8_333_333L)
+                        if (done()) return frame
+                    }
+                    return 0
+                }
+                val expected = duration * 120 / 1000
+                val opened = finishFrames { !motion.isAnimating }
+                assertTrue("${duration}ms展开遵循新设置：$opened", opened in expected - 2..expected + 1)
+                assertEquals(1f, view.alpha, 0f)
+                var closed = false
+                assertTrue(motion.exit { closed = true })
+                val finished = finishFrames { closed }
+                assertTrue("${duration}ms收起与展开共用时长：$finished", finished in expected - 2..expected + 1)
+                assertEquals(0f, view.alpha, 0f)
+            }
+        } } finally { main { motion.cancel(); (view.parent as? ViewGroup)?.removeView(view) } }
     }
 
     private fun settled(view: View) = view.width > 0 && view.alpha == 1f && view.scaleX == 1f && view.scaleY == 1f && view.clipBounds == null

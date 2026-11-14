@@ -41,7 +41,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
-/** 设置页：登录、课表、提醒和外观。 */
+/** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
     private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
@@ -89,6 +89,16 @@ class SettingsPage(context: Context,
         max = (PrefsRepository.MAX_FONT_PERCENT - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
         contentDescription = "应用字号"
         progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
+    }
+    private val animationSpeedLabel = TextView(context).apply { textSize = 13f }
+    private val animationSpeedSlider = GlassSeekBar(context).apply {
+        max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
+            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+        progress = (AppCore.prefs.animationDurationMillis - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
+            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+        showSteps = true
+        minimumHeight = Glass.dp(context, 48)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private val io = Executors.newSingleThreadExecutor()
@@ -277,7 +287,7 @@ class SettingsPage(context: Context,
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        collapsibleCard("外观", expandedByDefault = false) { card ->
+        collapsibleCard("个性化", expandedByDefault = false) { card ->
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
@@ -303,7 +313,20 @@ class SettingsPage(context: Context,
                 })
             }
             card.addView(row)
+            card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = Glass.dp(context, 16)
+            })
+            card.addView(animationSpeedSlider)
         }
+        updateAnimationSpeedLabel()
+        animationSpeedSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateAnimationSpeedLabel()
+                if (fromUser) AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
         updateFontSizePreview()
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
@@ -461,6 +484,15 @@ class SettingsPage(context: Context,
     fun prefill(name: String) {
         username.setText(name)
         status.text = "登录已失效，请重新输入密码"
+    }
+
+    private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
+        animationSpeedSlider.progress * PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+
+    private fun updateAnimationSpeedLabel() {
+        val description = "动画速度：${selectedAnimationDuration()}ms"
+        animationSpeedLabel.text = description
+        animationSpeedSlider.setValueDescription(description)
     }
 
     private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +

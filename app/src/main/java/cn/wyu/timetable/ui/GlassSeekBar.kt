@@ -59,6 +59,12 @@ class GlassSeekBar @JvmOverloads constructor(
             syncProgressVisual()
         }
 
+    var showSteps: Boolean = false
+        set(value) { field = value; trackView.invalidate() }
+
+    /** 将档位的实际含义交给原生滑条朗读，而非只报告0到4的索引。 */
+    fun setValueDescription(description: CharSequence) { input.contentDescription = description }
+
     init {
         clipChildren = false
         clipToPadding = false
@@ -113,7 +119,7 @@ class GlassSeekBar @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val measuredWidth = resolveSize(suggestedMinimumWidth, widthMeasureSpec)
-        val measuredHeight = resolveSize(dp(34), heightMeasureSpec)
+        val measuredHeight = resolveSize(minimumHeight.coerceAtLeast(dp(34)), heightMeasureSpec)
         setMeasuredDimension(measuredWidth, measuredHeight)
         val childWidthSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val childHeightSpec = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
@@ -197,6 +203,14 @@ class GlassSeekBar @JvmOverloads constructor(
                 canvas.drawRoundRect(filled, radius, radius, progressPaint)
                 edgePaint.color = withAlpha(Color.WHITE, 0.16f)
                 canvas.drawRoundRect(filled, radius, radius, edgePaint)
+            }
+            if (showSteps && input.max > 0) {
+                edgePaint.style = Paint.Style.FILL
+                for (step in 0..input.max) {
+                    val position = step.toFloat() / input.max
+                    edgePaint.color = withAlpha(if (position <= fraction) Color.WHITE else accentColor, .85f)
+                    canvas.drawCircle(bounds.left + bounds.width() * position, centerY, density * 1.5f, edgePaint)
+                }
             }
         }
     }

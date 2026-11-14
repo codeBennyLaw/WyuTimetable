@@ -165,7 +165,7 @@ class ControlMotionTest {
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             settings = field(activity, "settingsPage") as SettingsPage
             // 空白测试设备上折叠后的设置可能完全放得下，先用真实展开项形成滚动范围。
-            (text(settings, "外观")!!.parent as View).performClick()
+            (text(settings, "个性化")!!.parent as View).performClick()
         }
         Thread.sleep(600L)
         main {
