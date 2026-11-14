@@ -13,6 +13,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -34,6 +35,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private val transitionInset = Glass.dp(context, 16)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
+    private var frameSerial = 0L
+    // 在后代按钮的采样监听之前注册，不增加独立的帧循环或空闲刷新。
+    private val beginFrame = ViewTreeObserver.OnPreDrawListener { frameSerial++; true }
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
     // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
     private val liveBodyFrame = object : View(context) {
@@ -126,10 +130,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
             canvas.clipPath(outline)
             if (liveFrost && Build.VERSION.SDK_INT >= 31) {
-                // 系统滚动、惯性和边缘拉伸只绘制一次，清晰区和两端复用同一帧。
-                liveBodyFrame.layout(0, 0, width, height)
-                liveBodyFrame.invalidate()
-                renderer?.draw(canvas, width, height, top, bottom) { recording ->
+                // 正文与多个按钮的采样共用本次 VSYNC 的真实显示列表。
+                renderer?.draw(canvas, width, height, top, bottom, frameSerial) { recording ->
+                    liveBodyFrame.layout(0, 0, width, height)
+                    liveBodyFrame.invalidate()
                     // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
                     bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
                 }
@@ -169,7 +173,13 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             intArrayOf(clear, outer, outer), floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP) else null
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(beginFrame)
+    }
+
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(beginFrame)
         if (Build.VERSION.SDK_INT >= 31) renderer?.release()
         super.onDetachedFromWindow()
     }
@@ -183,12 +193,21 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private val bottom = Edge("DialogBottomFrost", radius)
 
         private val source = RenderNode("DialogLiveScroll")
+        private var recordedFrame: Long? = null
+        private var recordedWidth = 0
+        private var recordedHeight = 0
 
         fun draw(canvas: Canvas, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int, drawBody: (Canvas) -> Unit) {
-            source.setPosition(0, 0, width, height)
-            val recording = source.beginRecording(width, height)
-            try { drawBody(recording) } finally { source.endRecording() }
+            clearTop: Int, clearBottom: Int, frameTime: Long, drawBody: (Canvas) -> Unit) {
+            if (recordedFrame != frameTime || recordedWidth != width ||
+                recordedHeight != height || !source.hasDisplayList()) {
+                source.setPosition(0, 0, width, height)
+                val recording = source.beginRecording(width, height)
+                try { drawBody(recording) } finally { source.endRecording() }
+                recordedFrame = frameTime
+                recordedWidth = width
+                recordedHeight = height
+            }
             val save = canvas.save()
             canvas.clipRect(0, clearTop, width, clearBottom)
             canvas.drawRenderNode(source)
@@ -199,7 +218,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
         }
 
-        fun release() { source.discardDisplayList(); top.release(); bottom.release() }
+        fun release() { source.discardDisplayList(); recordedFrame = null; top.release(); bottom.release() }
 
         private class Edge(name: String, private val radius: Float) {
             private val node = RenderNode(name)
@@ -215,12 +234,13 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                     geometry = next
                     node.setPosition(0, sourceTop, width, sourceBottom)
                     node.setRenderEffect(effect(start - sourceTop, end - sourceTop, sourceHeight, reverse))
+                    // 节点持有实时 source 的引用，内容改变不需要重录固定的边缘结构。
+                    val recording = node.beginRecording(width, sourceHeight)
+                    try {
+                        recording.translate(0f, -sourceTop.toFloat())
+                        recording.drawRenderNode(source)
+                    } finally { node.endRecording() }
                 }
-                val recording = node.beginRecording(width, sourceHeight)
-                try {
-                    recording.translate(0f, -sourceTop.toFloat())
-                    recording.drawRenderNode(source)
-                } finally { node.endRecording() }
                 val save = canvas.save()
                 canvas.clipRect(0, start, width, end)
                 canvas.drawRenderNode(node)
@@ -249,7 +269,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 return result!!
             }
 
-            fun release() { node.discardDisplayList() }
+            fun release() { node.discardDisplayList(); geometry = emptyList() }
         }
     }
 }

@@ -29,6 +29,53 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun scrollingFormAndThreeFooterActionsShareOneLiveBodyRecordingPerFrame() {
+        var bodyDraws = 0
+        var drawnText = ""
+        lateinit var label: TextView
+        lateinit var body: LinearLayout
+        lateinit var dialog: Dialog
+        main {
+            body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                label = TextView(activity).apply { text = "初始正文" }
+                addView(label)
+                repeat(24) { addView(TextView(activity).apply { text = "可滚动内容 $it"; minHeight = Glass.dp(activity, 28) }) }
+            }
+            dialog = GlassDialog.show(activity, "表单实时帧", content = body, positive = "保存", neutral = "删除",
+                negative = "取消", scrollFromStart = true)
+        }
+        await { resting(panel(dialog)) }
+        main {
+            // 原生子项可能直接复用自己的显示列表；在实际正文帧入口观察重录次数。
+            (field(column(dialog), "liveBodyFrame") as View).background = object : android.graphics.drawable.Drawable() {
+                override fun draw(canvas: Canvas) { bodyDraws++; drawnText = label.text.toString() }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSPARENT
+            }
+        }
+        var frames = 0
+        var before = 0
+        val listener = android.view.ViewTreeObserver.OnPreDrawListener { frames++; true }
+        main { before = bodyDraws; dialog.window!!.decorView.viewTreeObserver.addOnPreDrawListener(listener) }
+        try {
+            repeat(12) { revision ->
+                main {
+                    label.text = "实时正文 $revision"
+                    descendants(dialog.window!!.decorView).filterIsInstance<android.widget.ScrollView>().single().scrollTo(0, revision * 4)
+                }
+                Thread.sleep(35)
+            }
+            instrumentation.waitForIdleSync()
+            main {
+                assertTrue("正文变化必须持续绘制", bodyDraws - before >= 6)
+                assertEquals("实时正文 11", drawnText)
+                assertTrue("多个操作按钮不能重复重录正文：${bodyDraws - before} 次 / $frames 帧", bodyDraws - before <= frames + 2)
+            }
+        } finally { main { dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(listener) } }
+    }
+
     @Test fun actionButtonsRefractTheirDialogsLiveContentInsteadOfThePage() {
         var offset = 0
         lateinit var stripes: android.graphics.drawable.Drawable
