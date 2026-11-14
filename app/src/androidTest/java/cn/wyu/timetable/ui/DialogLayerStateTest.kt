@@ -29,6 +29,127 @@ import java.time.ZoneId
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)
 class DialogLayerStateTest {
+    @Test fun editorGlassIsReadyBeforeItsFirstDrawInsteadOfBeingInsertedDuringEntry() {
+        var firstDraw = false
+        var failure: Throwable? = null
+        lateinit var dialog: Dialog
+        main {
+            dialog = AgendaEditDialog.show(activity, LocalDate.of(2041, 4, 15),
+                cn.wyu.timetable.data.ManualAgenda(id = 999999, title = "首帧玻璃验收", date = "2041-04-15",
+                    startTime = "09:00", endTime = "10:00", tags = listOf("课程"))) {}
+            val observer = dialog.window!!.decorView.viewTreeObserver
+            observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                    try {
+                        val materials = descendants(dialog.window!!.decorView).filterIsInstance<LiquidGlassView>()
+                        assertEquals("窗口、时间和三个操作按钮均有玻璃", 6, materials.size)
+                        materials.forEach { material ->
+                            val shader = field(material, "glass")
+                            assertNotNull("首帧就已测量和挂载玻璃层", shader)
+                            assertTrue((shader as View).width > 0 && shader.height > 0)
+                            assertNotNull("首帧已有渲染后端", field(shader, "impl"))
+                        }
+                    } catch (error: Throwable) { failure = error }
+                    finally { firstDraw = true }
+                    return true
+                }
+            })
+        }
+        await { firstDraw && resting(panel(dialog)) }
+        failure?.let { throw it }
+    }
+
+    @Test fun wholeWindowTransformsReuseButtonSamplesAndContentInvalidationRefreshesThem() {
+        var recordings = 0
+        lateinit var dialog: Dialog
+        main {
+            dialog = AgendaEditDialog.show(activity, LocalDate.of(2041, 4, 15),
+                cn.wyu.timetable.data.ManualAgenda(id = 999999, title = "按钮采样复用", date = "2041-04-15",
+                    startTime = "09:00", endTime = "10:00", location = "测试地点", tags = listOf("课程", "实验"))) {}
+        }
+        await { resting(panel(dialog)) }
+        main {
+            column(dialog).background = object : android.graphics.drawable.Drawable() {
+                override fun draw(canvas: Canvas) { recordings++; canvas.drawColor(Color.GREEN) }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+            }
+        }
+        Thread.sleep(1000)
+        var before = 0
+        main { before = recordings }
+        repeat(10) { step ->
+            main { panel(dialog).scaleX = .9f + step * .01f }
+            Thread.sleep(35)
+        }
+        main {
+            panel(dialog).scaleX = 1f
+            assertTrue("整体缩放不能重新采样静止的按钮内容：${recordings - before}", recordings - before <= 2)
+            before = recordings
+            column(dialog).invalidate()
+        }
+        await { recordings > before }
+    }
+
+    @Test fun scrollingFormAndThreeFooterActionsShareOneLiveBodyRecordingPerFrame() {
+        var bodyDraws = 0
+        var drawnText = ""
+        lateinit var label: TextView
+        lateinit var body: LinearLayout
+        lateinit var dialog: Dialog
+        main {
+            body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                label = TextView(activity).apply { text = "初始正文" }
+                addView(label)
+                repeat(24) { addView(TextView(activity).apply { text = "可滚动内容 $it"; minHeight = Glass.dp(activity, 28) }) }
+            }
+            dialog = GlassDialog.show(activity, "表单实时帧", content = body, positive = "保存", neutral = "删除",
+                negative = "取消", scrollFromStart = true)
+        }
+        await { resting(panel(dialog)) }
+        main {
+            // 原生子项可能直接复用自己的显示列表；在实际正文帧入口观察重录次数。
+            (field(column(dialog), "liveBodyFrame") as View).background = object : android.graphics.drawable.Drawable() {
+                override fun draw(canvas: Canvas) { bodyDraws++; drawnText = label.text.toString() }
+                override fun setAlpha(alpha: Int) = Unit
+                override fun setColorFilter(filter: android.graphics.ColorFilter?) = Unit
+                @Suppress("DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSPARENT
+            }
+        }
+        var frames = 0
+        var before = 0
+        val listener = android.view.ViewTreeObserver.OnPreDrawListener { frames++; true }
+        main { before = bodyDraws; dialog.window!!.decorView.viewTreeObserver.addOnPreDrawListener(listener) }
+        try {
+            repeat(12) { revision ->
+                main {
+                    label.text = "实时正文 $revision"
+                    descendants(dialog.window!!.decorView).filterIsInstance<android.widget.ScrollView>().single().scrollTo(0, revision * 4)
+                }
+                Thread.sleep(35)
+            }
+            instrumentation.waitForIdleSync()
+            main {
+                assertTrue("正文变化必须持续绘制", bodyDraws - before >= 6)
+                assertEquals("实时正文 11", drawnText)
+                assertTrue("多个操作按钮不能重复重录正文：${bodyDraws - before} 次 / $frames 帧", bodyDraws - before <= frames + 2)
+            }
+            Thread.sleep(150)
+            main { before = bodyDraws }
+            repeat(10) { step ->
+                main { panel(dialog).scaleX = .9f + step * .01f }
+                Thread.sleep(35)
+            }
+            main {
+                panel(dialog).scaleX = 1f
+                assertTrue("整体变换不能反复重录静止的表单：${bodyDraws - before}", bodyDraws - before <= 2)
+            }
+        } finally { main { dialog.window!!.decorView.viewTreeObserver.removeOnPreDrawListener(listener) } }
+    }
+
     @Test fun actionButtonsRefractTheirDialogsLiveContentInsteadOfThePage() {
         var offset = 0
         lateinit var stripes: android.graphics.drawable.Drawable
@@ -147,7 +268,11 @@ class DialogLayerStateTest {
         lateinit var dialog: Dialog
         lateinit var bodyAction: android.widget.Button
         var confirmations = 0
+        var initialNight = false
+        var initialColor = 0
         main {
+            initialNight = Glass.isNight(activity)
+            initialColor = activity.getColor(cn.wyu.timetable.R.color.countdown_next)
             val body = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 bodyAction = android.widget.Button(activity).apply {
@@ -167,7 +292,11 @@ class DialogLayerStateTest {
                 assertTrue(action.parent is GlassActionFrame)
                 assertEquals(action.width, (action.parent as View).width)
             }
-            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), positive.currentTextColor)
+            val expected = activity.getColor(cn.wyu.timetable.R.color.countdown_next)
+            val palette = field(positive.parent, "palette") as ThemePalette
+            assertEquals("按钮颜色 initialNight=$initialNight initial=$initialColor nowNight=${Glass.isNight(activity)} " +
+                "mode=${AppCore.prefs.themeMode} day=${palette.color(cn.wyu.timetable.R.color.countdown_next, 1f, false, false)} " +
+                "night=${palette.color(cn.wyu.timetable.R.color.countdown_next, 1f, true, true)}", expected, positive.currentTextColor)
             assertEquals(activity.getColor(cn.wyu.timetable.R.color.on_surface_muted), negative.currentTextColor)
             positive.performClick(); assertEquals(1, confirmations); assertTrue(dialog.isShowing)
         }
@@ -204,7 +333,8 @@ class DialogLayerStateTest {
             activity.addContentView(scene, ViewGroup.LayoutParams(-1, -1))
             Glass.setScene(scene)
         }
-        await { scene.width > 0 }
+        await { scene.width > 0 && !Glass.isNight(activity) &&
+            (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
     }
 
     @After fun tearDown() = main {

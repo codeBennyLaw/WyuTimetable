@@ -62,6 +62,9 @@ public final class LiquidGlassimpl implements Impl {
     private final Matrix sourceToScreen = new Matrix();
     private final Matrix screenToHost = new Matrix();
     private final Matrix sourceToHost = new Matrix();
+    private final float[] sampleMatrix = new float[9], recordedMatrix = new float[9];
+    private long recordedRevision = -1L;
+    private int recordedWidth, recordedHeight, recordedMargin, recordedBackground;
     private final RuntimeShader liquidShader;
     private static volatile String shaderSource;
     private boolean disposed;
@@ -217,6 +220,19 @@ public final class LiquidGlassimpl implements Impl {
         target.transformMatrixToGlobal(sourceToScreen);
         sourceToHost.setConcat(screenToHost, sourceToScreen);
 
+        long revision = target instanceof com.qmdeve.liquidglass.GlassSource
+                ? ((com.qmdeve.liquidglass.GlassSource) target).getGlassSourceRevision() : -1L;
+        sourceToHost.getValues(sampleMatrix);
+        boolean sameTransform = true;
+        for (int i = 0; i < sampleMatrix.length; i++) {
+            // Ancestor scale/inverse operations can introduce sub-pixel rounding noise.
+            float tolerance = (i == Matrix.MTRANS_X || i == Matrix.MTRANS_Y) ? .001f : .00001f;
+            if (Math.abs(sampleMatrix[i] - recordedMatrix[i]) > tolerance) { sameTransform = false; break; }
+        }
+        if (revision >= 0L && revision == recordedRevision && sameTransform &&
+                recordedWidth == w && recordedHeight == h && recordedMargin == margin &&
+                recordedBackground == config.SAMPLE_BACKGROUND_COLOR && node.hasDisplayList()) return;
+
         // The surface plus its sample margin: the node is drawn clipped to the
         // surface itself, the margin only exists so the rim has real pixels to
         // pull in from the surroundings.
@@ -233,6 +249,10 @@ public final class LiquidGlassimpl implements Impl {
         } finally {
             node.endRecording();
         }
+        recordedRevision = revision;
+        recordedWidth = w; recordedHeight = h; recordedMargin = margin;
+        recordedBackground = config.SAMPLE_BACKGROUND_COLOR;
+        System.arraycopy(sampleMatrix, 0, recordedMatrix, 0, sampleMatrix.length);
     }
 
     @Override

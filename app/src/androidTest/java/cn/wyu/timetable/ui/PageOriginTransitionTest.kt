@@ -238,7 +238,7 @@ class PageOriginTransitionTest {
         main { assertSame("相同课表不重建标题文字布局", layout, heading.layout) }
     }
 
-    @Test fun theFirstScheduledFrameAlreadyMovesAndTheInvisibleTailStopsScheduling() {
+    @Test fun theFirstScheduledFrameMovesAndExitStopsAtTheCommonDeadline() {
         lateinit var view: View
         lateinit var motion: DialogOriginMotion
         main {
@@ -257,12 +257,13 @@ class PageOriginTransitionTest {
             var completed = false
             assertTrue(motion.exit { completed = true })
             val started = System.nanoTime()
+            var finishedFrame = 0
             for (frame in 1..90) {
                 motion.doFrame(started + frame * 8_333_333L)
-                if (completed) break
-                assertTrue("不可见后不继续等待几何弹簧尾段", view.alpha > 1f / 255f)
+                if (completed) { finishedFrame = frame; break }
             }
             assertTrue(completed)
+            assertTrue("120Hz下统一约300ms结算，不因透明度或入口大小改变", finishedFrame in 34..37)
             assertFalse(motion.isAnimating)
             assertEquals(0f, view.alpha, 0f)
             motion.cancel()
@@ -286,7 +287,8 @@ class PageOriginTransitionTest {
             motion.doFrame(started + 700_000_000L)
             assertTrue("首帧等待很久仍从入口附近开始：$progress", progress > 0f && progress < .35f)
             motion.doFrame(started + 1_500_000_000L)
-            assertTrue("单次长卡帧不跳过全部中间形状：$progress", progress < .9f)
+            assertEquals("首帧后按真实经过时间结算，卡帧不能延长既定转场时长", 1f, progress, 0f)
+            assertFalse(motion.isAnimating)
             motion.showImmediately()
             var closed = false
             motion.exit { closed = true }

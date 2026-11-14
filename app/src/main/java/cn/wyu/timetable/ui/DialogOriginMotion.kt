@@ -20,9 +20,8 @@ internal class DialogOriginMotion(
 ) : Choreographer.FrameCallback {
     private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
         Glass.dp(panel.context, expandedCornerDp).toFloat())
-    private val spring = SpatialSpring(FloatArray(5), stiffness = OriginAppearance.SPATIAL_STIFFNESS)
-    // 展开前段更早显现，让入口附近的轮廓可见；退场保留较缓的渐隐。
-    private val opacitySpring = SpatialSpring(FloatArray(1), stiffness = OriginAppearance.ENTER_OPACITY_STIFFNESS)
+    private val spring = OriginMotionCurve(FloatArray(5))
+    private val opacitySpring = OriginMotionCurve(FloatArray(1))
     private val opaque = floatArrayOf(1f)
     private val transparent = floatArrayOf(0f)
     private var backOpacity = 1f
@@ -49,7 +48,7 @@ internal class DialogOriginMotion(
         })
         panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (ready && !closing && !tracking && geometry()) {
-                if (scheduled) spring.target(expanded) else spring.snap(expanded)
+                if (scheduled) spring.retarget(expanded) else spring.snap(expanded)
             }
         }
     }
@@ -93,7 +92,7 @@ internal class DialogOriginMotion(
         if (!ready) {
             ready = true
             spring.snap(expanded)
-            opaque[0] = panel.alpha
+            opaque[0] = OriginAppearance.opacityProgress(panel.alpha)
             opacitySpring.snap(opaque)
             opaque[0] = 1f
         }
@@ -174,7 +173,6 @@ internal class DialogOriginMotion(
 
     private fun animate(target: FloatArray) {
         spring.target(target)
-        opacitySpring.setStiffness(if (closing) OriginAppearance.EXIT_OPACITY_STIFFNESS else OriginAppearance.ENTER_OPACITY_STIFFNESS)
         opacitySpring.target(if (closing) transparent else opaque)
         scale = durationScale()
         if (scale == 0f) { finish(); return }
@@ -193,15 +191,12 @@ internal class DialogOriginMotion(
         val currentScale = if (Build.VERSION.SDK_INT >= 33) ValueAnimator.getDurationScale() else scale
         if (!ValueAnimator.areAnimatorsEnabled() || currentScale == 0f) { finish(); return }
         val elapsed = (if (lastFrame == 0L) frameInterval else
-            ((frameTimeNanos - lastFrame).coerceAtLeast(0L) / 1_000_000_000f)
-                .coerceAtMost(frameInterval * 2f)) / currentScale
+            (frameTimeNanos - lastFrame).coerceAtLeast(0L) / 1_000_000_000f) / currentScale
         lastFrame = frameTimeNanos
         val settled = spring.advance(elapsed)
         opacitySpring.advance(elapsed)
-        // 已低于一个透明度刻度时完成交接，避免不可见的弹簧尾段继续占用采样和动画帧。
-        val alpha = OriginAppearance.opacity(opacitySpring.position[0])
-        val handedOff = closing && alpha <= 1f / 255f
-        if (handedOff || settled && alpha >= 1f - 1f / 255f) finish() else {
+        // 开合由同一时间轴结束，不再因入口距离、像素误差或透明度阈值各自提前或延后。
+        if (settled) finish() else {
             frame()
             scheduled = true
             Choreographer.getInstance().postFrameCallback(this)

@@ -39,6 +39,115 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
 class GlassSceneIsolationTest {
+    @Test fun agendaEditorSamplesContentWithoutNavigationGlassAndItsChildKeepsTheImmediateParent() {
+        val row = cn.wyu.timetable.data.ManualAgenda(title = "日程内容层验收", date = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),
+            startTime = "09:00", endTime = "10:00", location = "测试地点", tags = listOf("课程", "实验"))
+        val id = AppCore.agendaTasks.save(row)
+        try {
+            main { AgendaPage.discardPrewarm(); (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
+            await { descendants(activity.window.decorView).filterIsInstance<TextView>().any { it.text.toString() == row.title } &&
+                !(field(activity, "pageTransition") as PageTransitions).isTransitioning }
+            main {
+                val title = descendants(activity.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == row.title }
+                val entry = title.parent.parent as ViewGroup
+                (0 until entry.childCount).map(entry::getChildAt).single { it.contentDescription == "编辑日程" }.performClick()
+            }
+            await { dialogs().size == 1 && panel(dialogs().single()).alpha == 1f }
+            val root = dialogs().single()
+            main {
+                val page = field(activity, "agendaPage") as AgendaPage
+                val source = page.dialogContentSource()
+                assertTrue("日程内容取样不能再包含导航或悬浮玻璃", descendants(source).none { it is com.qmdeve.liquidglass.widget.LiquidGlassView })
+                assertSame(source, field(panel(root), "customSource"))
+                val column = descendants(root.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+                descendants(root.window!!.decorView).filterIsInstance<GlassActionFrame>().forEach { frame ->
+                    assertSame("表单按钮只取样当前弹窗内容", column, (field(frame, "dialogSurface") as java.lang.ref.WeakReference<*>).get())
+                }
+            }
+            instrumentation.uiAutomation.takeScreenshot()!!.let { image ->
+                try { java.io.File(activity.getExternalFilesDir(null), "agenda-own-content.png").outputStream().use {
+                    image.compress(Bitmap.CompressFormat.PNG, 100, it)
+                } } finally { image.recycle() }
+            }
+            main { descendants(root.window!!.decorView).filterIsInstance<android.widget.Button>().single { it.text.toString() == "09:00" }.performClick() }
+            await { dialogs().size == 2 && panel(dialogs().last()).alpha == 1f }
+            main {
+                assertSame("第二层仍取样直接父弹窗", field(root, "scene"), field(panel(dialogs().last()), "customSource"))
+                GlassDialog.dismiss(dialogs().last())
+            }
+            await { dialogs().size == 1 && GlassDialog.canInteract(panel(root)) }
+            main {
+                descendants(root.window!!.decorView).filterIsInstance<android.widget.EditText>().single { it.text.toString() == row.title }
+                    .setText("日程内容层保存验收")
+                descendants(root.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == "保存" }.performClick()
+            }
+            await { !root.isShowing && AppCore.agendaTasks.find(id)?.title == "日程内容层保存验收" }
+        } finally { main { dialogs().asReversed().forEach { it.dismiss() } }; AppCore.agendaTasks.delete(id) }
+    }
+
+    @Test fun unchangedSceneSamplesAreReusedWhileContentAndHostMovementRemainLive() {
+        var samples = 0
+        lateinit var source: GlassSceneLayout
+        lateinit var host: View
+        lateinit var paint: View
+        var backend: LiquidGlassimpl? = null
+        var dialog: android.app.Dialog? = null
+        main {
+            source = object : GlassSceneLayout(activity) {
+                override fun drawGlassSource(canvas: Canvas) { samples++; super.drawGlassSource(canvas) }
+            }.apply { setBackgroundColor(Color.RED) }
+            paint = View(activity).apply { setBackgroundColor(Color.RED) }
+            source.addView(paint, FrameLayout.LayoutParams(-1, -1))
+            activity.addContentView(source, FrameLayout.LayoutParams(-1, -1))
+            host = object : View(activity) {
+                override fun onDraw(canvas: Canvas) { backend?.draw(canvas) }
+            }
+            activity.addContentView(host, FrameLayout.LayoutParams(120, 100).apply { leftMargin = 150; topMargin = 300 })
+        }
+        try {
+            await { source.getGlassSourceRevision() > 0 && host.width > 0 }
+            main { dialog = GlassDialog.show(activity, "场景合成检查", message = "保持真实背景更新", negative = null, positive = "关闭") }
+            await { panel(dialog!!).alpha == 1f }
+            main {
+                source.getGlassSourceRevision()
+                backend = LiquidGlassimpl(host, source, Config().apply {
+                    configure(Config.Overrides().noFilter())
+                    SURFACE_ALPHA = 1f; TINT_ALPHA = 0f; REFRACTION_OFFSET = 0f; BLUR_RADIUS = .01f
+                })
+                repeat(12) { backend!!.onPreDraw() }
+                assertEquals("同一静止场景不能因其他窗口逐帧动画而重复采样", 1, samples)
+                host.invalidate()
+            }
+            Thread.sleep(150)
+            val before = pixel(host)
+            var revision = 0L
+            main { revision = source.getGlassSourceRevision(); paint.setBackgroundColor(Color.BLUE) }
+            await { source.getGlassSourceRevision() > revision }
+            main { backend!!.onPreDraw(); host.invalidate() }
+            Thread.sleep(150)
+            val after = pixel(host)
+            assertTrue("场景更新后真实像素必须及时传播", Color.red(before) > Color.red(after) + 80 && Color.blue(after) > Color.blue(before) + 80)
+            main {
+                backend!!.onPreDraw()
+                val previous = samples
+                repeat(12) { backend!!.onPreDraw() }
+                assertEquals("新的静止画面也只需取样一次", previous, samples)
+                host.translationX = 24f
+                backend!!.onPreDraw()
+                assertEquals("控件移动后重新计算取样坐标", previous + 1, samples)
+                dialog!!.dismiss()
+                source.getGlassSourceRevision()
+            }
+        } finally { main { dialog?.dismiss(); backend?.dispose(); (host.parent as? ViewGroup)?.removeView(host); (source.parent as? ViewGroup)?.removeView(source) } }
+    }
+
+    private fun pixel(view: View): Int {
+        val point = IntArray(2)
+        main { view.getLocationInWindow(point) }
+        val frame = windowFrame()
+        return try { frame.getPixel(point[0] + view.width / 2, point[1] + view.height / 2) } finally { frame.recycle() }
+    }
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private lateinit var activity: MainActivity
     private val saved = mutableMapOf<String, String>()
