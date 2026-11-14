@@ -10,23 +10,23 @@ class OriginMotionCurveTest {
             val motion = OriginMotionCurve(floatArrayOf(if (reverse) 1000f else 0f))
             motion.target(floatArrayOf(if (reverse) 0f else 1000f))
             fun progress() = if (reverse) 1f - motion.position[0] / 1000f else motion.position[0] / 1000f
-            motion.advance(.05f)
+            motion.advance(.0625f)
             assertTrue("前四分之一不能已完成大部分位移", progress() in .05f.. .2f)
-            motion.advance(.05f)
+            motion.advance(.0625f)
             assertTrue("半程仍应有可辨位移", progress() in .4f.. .6f)
-            motion.advance(.05f)
+            motion.advance(.0625f)
             assertTrue("后四分之一继续柔和收拢", progress() in .8f.. .95f)
         }
     }
 
-    @Test fun aThirtyHertzFrameDoesNotConsumeMoreThanAThirdOfTheTravel() {
+    @Test fun aThirtyHertzFrameDoesNotConsumeMoreThanAQuarterOfTheTravel() {
         val motion = OriginMotionCurve(floatArrayOf(0f))
         motion.target(floatArrayOf(1000f))
         var previous = 0f
-        repeat(6) {
+        repeat(8) {
             motion.advance(1f / 30f)
             assertTrue("低帧率仍单调前进", motion.position[0] >= previous)
-            assertTrue("相邻帧不能突然跳过三分之一路程", motion.position[0] - previous <= 1000f / 3f)
+            assertTrue("相邻帧不能突然跳过四分之一路程", motion.position[0] - previous <= 250f)
             previous = motion.position[0]
         }
     }
@@ -37,8 +37,9 @@ class OriginMotionCurveTest {
             val end = if (reverse) 0f else distance
             val motion = OriginMotionCurve(floatArrayOf(start))
             motion.target(floatArrayOf(end))
-            repeat(rate / 5 - 1) { assertFalse(motion.advance(1f / rate)) }
-            assertTrue("$rate Hz / $distance：200ms完成", motion.advance(1f / rate))
+            val frames = (rate + 3) / 4 // 90Hz 的250毫秒位于两帧之间，取到期后的首帧。
+            repeat(frames - 1) { assertFalse(motion.advance(1f / rate)) }
+            assertTrue("$rate Hz / $distance：250ms到期后的首帧完成", motion.advance(1f / rate))
             assertEquals(end, motion.position[0], 0f); assertEquals(0f, motion.velocity[0], 0f)
         }
     }
@@ -51,16 +52,16 @@ class OriginMotionCurveTest {
         assertArrayEquals(pose, motion.position, 0f); assertArrayEquals(speed, motion.velocity, 0f)
         motion.advance(.0001f)
         assertTrue(motion.position[0] > pose[0])
-        assertTrue(motion.advance(.2f)); assertEquals(0f, motion.position[0], 0f)
+        assertTrue(motion.advance(.25f)); assertEquals(0f, motion.position[0], 0f)
     }
 
     @Test fun movingTheDestinationKeepsTheOriginalDeadline() {
         val motion = OriginMotionCurve(floatArrayOf(0f))
-        motion.target(floatArrayOf(1000f)); motion.advance(.1f)
+        motion.target(floatArrayOf(1000f)); motion.advance(.125f)
         val pose = motion.position.copyOf(); val speed = motion.velocity.copyOf()
         motion.retarget(floatArrayOf(1200f))
         assertArrayEquals(pose, motion.position, 0f); assertArrayEquals(speed, motion.velocity, 0f)
-        assertFalse(motion.advance(.09f)); assertTrue(motion.advance(.01f))
+        assertFalse(motion.advance(.115f)); assertTrue(motion.advance(.01f))
         assertEquals(1200f, motion.position[0], 0f)
     }
 
