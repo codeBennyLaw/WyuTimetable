@@ -271,24 +271,48 @@ class MoreNavigationTest {
         await { dataAdapter(page).count == 0 && texts(page).any { it.contains("请先在设置中登录") } }
     }
 
-    @Test fun defaultGradeSemesterTracksTheTimetableAndManualAllScopeIsRetained() {
-        seedReadCache(); select(MoreTab.EXAMS)
+    @Test fun latestExamSemesterIsIndependentAndManualSemesterOrAllScopeIsRetained() {
+        seedReadCache()
+        main { AppCore.prefs.selectedSemester = "202502" }
+        select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 61 && settled(page) }
         main {
             assertNull(field(page, "selectedSemester"))
             assertTrue(gradeRows(page).all { it.semester == "202601" })
-            AppCore.prefs.selectedSemester = "202502"; page.resume()
+            AppCore.prefs.selectedSemester = "202402"; page.resume()
         }
-        await { gradeRows(page).all { it.semester == "202502" } }
+        await { field(page, "loading") == false }
+        main { assertTrue(gradeRows(page).all { it.semester == "202601" }) }
+        chooseGradeSemester(page, "202502")
+        await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202502" } }
+        main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
+        await { field(page, "loading") == false }
+        main { assertEquals("202502", field(page, "selectedSemester")); assertTrue(gradeRows(page).all { it.semester == "202502" }) }
         chooseGradeSemester(page, "")
         await { dataAdapter(page).count == 122 }
         main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
         await { dataAdapter(page).count == 122 }
         main { assertEquals("", field(page, "selectedSemester")) }
-        chooseGradeSemester(page, null)
+        chooseGradeSemester(page, "202601")
         await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202601" } }
-        main { assertNull(field(page, "selectedSemester")) }
+        main { assertEquals("202601", field(page, "selectedSemester")) }
+    }
+
+    @Test fun defaultExamScopeMovesToANewerSemesterWhenItsDataArrives() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
+        main {
+            val cache = AcademicReadRepository(AppCore.db)
+            val payload = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
+            payload.getJSONArray("rows").put(JSONObject().put("kcmc", "最新学期课程").put("xnxqdm", "203001").put("zcj", 90))
+            payload.put("total", payload.getJSONArray("rows").length())
+            cache.put(fixtureOwner, "GRADES", payload.toString())
+            page.invalidateData()
+        }
+        await { dataAdapter(page).count == 1 && gradeRows(page).single().semester == "203001" }
+        main { assertNull(field(page, "selectedSemester")); assertTrue(texts(page).contains("最新学期课程")) }
     }
 
     @Test fun gradeMenuAppliesAllFourSortOrdersWithoutTurningUnknownsIntoZero() {
@@ -1395,11 +1419,11 @@ class MoreNavigationTest {
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
-    private fun chooseGradeSemester(page: View, code: String?) {
+    private fun chooseGradeSemester(page: View, code: String) {
         main { descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main {
-            val text = when (code) { null -> SemesterDiscovery.synthesizeLabel(AppCore.prefs.selectedSemester); "" -> "全部学期"; else -> SemesterDiscovery.synthesizeLabel(code) }
+            val text = if (code.isEmpty()) "全部学期" else SemesterDiscovery.synthesizeLabel(code)
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == text }.performClick()
         }
         await { dialogs().isEmpty() }

@@ -199,15 +199,20 @@ class SemesterExamsTest {
         }
     }
 
-    @Test fun defaultExamScopeFollowsTheViewedSemesterAndAgendaHasNoExamButton() {
+    @Test fun defaultExamScopeUsesTheLatestSemesterIndependentlyOfTheTimetable() {
         main {
             assertTrue(descendants(agenda).none { it.contentDescription == "本学期考试" })
             openExams()
         }
         val page = examPage()
-        await { texts(page).contains("历史学期考试样例") && !texts(page).contains("本学期考试样例") }
-        main { AppCore.prefs.selectedSemester = current; page.resume() }
         await { texts(page).contains("本学期考试样例") && !texts(page).contains("历史学期考试样例") }
+        main { assertEquals(older, AppCore.prefs.selectedSemester) }
+        main { AppCore.prefs.selectedSemester = "199901"; page.resume() }
+        await { field(page, "loading") == false }
+        main {
+            assertTrue(texts(page).contains("本学期考试样例"))
+            assertFalse(texts(page).contains("历史学期考试样例"))
+        }
     }
 
     @Test fun examCardsSeparateCompletedAndUpcomingAndShowRemainingDaysAndSeat() {
