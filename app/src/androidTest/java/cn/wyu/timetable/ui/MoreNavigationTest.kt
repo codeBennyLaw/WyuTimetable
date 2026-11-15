@@ -431,8 +431,8 @@ class MoreNavigationTest {
             main {
                 assertEquals("普通学期入口不使用玻璃拉伸", 1f, chip.scaleY, .001f)
                 val reference = field(field(activity, "timetablePage")!!, "semesterChip") as View
-                assertEquals("沿用课表学期入口的原生按压效果", reference.background.javaClass, chip.background.javaClass)
-                assertTrue(chip.background is android.graphics.drawable.RippleDrawable)
+                assertEquals("统一入口的背景与焦点样式", reference.background.javaClass, chip.background.javaClass)
+                assertFalse("白光入口不叠加系统水波纹", chip.background is android.graphics.drawable.RippleDrawable)
             }
             SystemClock.sleep(140)
             val pressed = instrumentation.uiAutomation.takeScreenshot()!!
@@ -442,21 +442,14 @@ class MoreNavigationTest {
                 java.io.File(activity.getExternalFilesDir(null), "filter-bounds.txt").writeText(bounds.toString())
                 val y = bounds.top - 1
                 val samples = (bounds.left + bounds.width() / 3)..(bounds.right - bounds.width() / 3)
-                assertTrue("普通蓝色按压不会向按钮外扩散光圈", samples.all { x ->
+                assertTrue("白色光感不会溢出按钮边界", samples.all { x ->
                     val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
                     kotlin.math.abs(android.graphics.Color.red(after) - android.graphics.Color.red(before)) +
                         kotlin.math.abs(android.graphics.Color.green(after) - android.graphics.Color.green(before)) +
                         kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) <= 5
                 })
-                var bluePixels = 0
-                for (y in bounds.top + dp(4) until bounds.bottom - dp(4) step 3)
-                    for (x in bounds.left + dp(4) until bounds.right - dp(4) step 3) {
-                        val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
-                        val red = android.graphics.Color.red(after) - android.graphics.Color.red(before)
-                        val blue = android.graphics.Color.blue(after) - android.graphics.Color.blue(before)
-                        if (blue - red > 2) bluePixels++
-                    }
-                assertTrue("按钮内应真实绘制蓝色按压反馈：$bluePixels", bluePixels > 20)
+                val whitePixels = whiteGlowPixels(idle, pressed, bounds)
+                assertTrue("按钮内应真实绘制白色按压光感：$whitePixels", whitePixels > 20)
             } finally { pressed.recycle() }
             for (dy in listOf(-dp(120).toFloat(), dp(120).toFloat())) {
                 pointer(MotionEvent.ACTION_MOVE, dy)
@@ -473,6 +466,60 @@ class MoreNavigationTest {
         main { chip.performClick() }
         await { dialogs().isNotEmpty() }
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
+    }
+
+    @Test fun timetableSemesterAndWeekEntriesUseWhiteGlowWithoutChangingTheirBounds() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+        lateinit var page: TimetablePage
+        await { (field(activity, "timetablePage") as? TimetablePage)?.let { page = it; settled(it) } == true }
+        main { activity.applyThemeInPlace(true) }
+        await { field(activity, "themeAnimator") == null && activity.hasWindowFocus() }
+        val targets = mutableListOf<Pair<String, View>>()
+        main {
+            targets += "semester" to (field(page, "semesterChip") as View)
+            targets += "week" to ((field(page, "weekLine") as View).parent as View)
+        }
+        for ((name, target) in targets) {
+            instrumentation.uiAutomation.waitForIdle(100, 3_000)
+            val idle = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            val bounds = android.graphics.Rect()
+            main { assertTrue(target.getGlobalVisibleRect(bounds)) }
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                instrumentation.sendPointerSync(event); event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            try {
+                await { target.isPressed }
+                SystemClock.sleep(140)
+                val pressed = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                try {
+                    main {
+                        val after = android.graphics.Rect().also { target.getGlobalVisibleRect(it) }
+                        assertEquals("$name 按压不改变入口位置", bounds, after)
+                        assertEquals(1f, target.scaleX, .001f); assertEquals(1f, target.scaleY, .001f)
+                    }
+                    assertTrue("$name 使用白色光感", whiteGlowPixels(idle, pressed, bounds) > 20)
+                    java.io.File(activity.getExternalFilesDir(null), "white-selector-$name.png").outputStream()
+                        .use { pressed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                } finally { pressed.recycle() }
+            } finally { send(MotionEvent.ACTION_CANCEL); idle.recycle() }
+            SystemClock.sleep(240)
+        }
+    }
+
+    private fun whiteGlowPixels(idle: Bitmap, pressed: Bitmap, bounds: android.graphics.Rect): Int {
+        var count = 0
+        for (y in bounds.top + dp(4) until bounds.bottom - dp(4) step 3)
+            for (x in bounds.left + dp(4) until bounds.right - dp(4) step 3) {
+                val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
+                val red = android.graphics.Color.red(after) - android.graphics.Color.red(before)
+                val green = android.graphics.Color.green(after) - android.graphics.Color.green(before)
+                val blue = android.graphics.Color.blue(after) - android.graphics.Color.blue(before)
+                if (minOf(red, green, blue) > 6 && maxOf(red, green, blue) - minOf(red, green, blue) < 6) count++
+            }
+        return count
     }
 
     @Test fun semesterLabelKeepsReadableInsetsAndFitsAtNormalAndLargeFontSizes() {
