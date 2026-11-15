@@ -86,6 +86,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         }
         if (glass) AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
             maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
+        else AnchoredTouch.installGlow(this)
     }
 
     fun fitsLabel(value: String, availableWidth: Int): Boolean {

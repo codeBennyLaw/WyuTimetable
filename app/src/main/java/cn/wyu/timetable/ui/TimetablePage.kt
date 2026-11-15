@@ -291,6 +291,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
         background = ContextCompat.getDrawable(context, R.drawable.glass_row)
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
+        AnchoredTouch.installGlow(this)
     }
     private val pager = WeekPager(context)
     private val fabHolder = DockActionHost(context).apply {
@@ -356,6 +357,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             background = ContextCompat.getDrawable(context, R.drawable.glass_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
             setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
+            AnchoredTouch.installGlow(this)
         }
         titles.addView(weekLine)
         titles.addView(TagFlowLayout(context).apply {
