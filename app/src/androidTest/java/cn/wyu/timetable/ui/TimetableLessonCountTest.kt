@@ -5,6 +5,8 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -84,14 +86,40 @@ class TimetableLessonCountTest {
         main {
             assertEquals("包含连堂、稀疏节次和手动课程，排除删除与冲突候选", 8, pager.currentGrid.lessonCount)
             val date = field(page, "dateLine") as TextView
-            assertEquals("统计在日期同一行右侧", date.top, count.top)
-            assertTrue(count.left > date.right)
+            val dateBounds = Rect().also { date.getGlobalVisibleRect(it) }
+            val countBounds = Rect().also { count.getGlobalVisibleRect(it) }
+            assertEquals("统计在日期同一行右侧", dateBounds.top, countBounds.top)
+            assertTrue(countBounds.left > dateBounds.right)
         }
         swipeNext()
         awaitCount(6, week = 2)
         swipeNext()
         awaitCount(0, week = 3)
         main { (field(page, "fab") as View).performClick() }
+        awaitCount(8, week = 1)
+    }
+
+    @Test fun changingWeeksAndReturningNeverLeaveTheStatisticTransparent() = traceCountVisibility {
+        swipeNext()
+        awaitCount(6, week = 2)
+        main { (field(page, "fab") as View).performClick() }
+        awaitCount(8, week = 1)
+    }
+
+    @Test fun rapidWeekChoicesKeepTheCurrentFadeAndEndAtTheLatestCount() = traceCountVisibility {
+        fun choose(week: Int) = main {
+            TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(page, week, true, true)
+        }
+        choose(2)
+        await { count.alpha > .05f && count.alpha < .9f }
+        choose(3)
+        awaitCount(0, week = 3)
+        choose(1)
+        awaitCount(8, week = 1)
+        main { page.refresh(recenter = false) }
+        SystemClock.sleep(240)
         awaitCount(8, week = 1)
     }
 
@@ -134,7 +162,7 @@ class TimetableLessonCountTest {
                     assertEquals("整段统计保持单行", 1, count.lineCount)
                     assertFalse("不盖住日期", Rect.intersects(bounds(date), rect))
                     assertFalse("不盖住学期", Rect.intersects(bounds(chip), rect))
-                    if (font == 100) assertEquals(date.top, count.top)
+                    if (font == 100) assertEquals(bounds(date).top, rect.top)
                 }
                 val committed = java.util.concurrent.CountDownLatch(1)
                 main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
@@ -146,6 +174,28 @@ class TimetableLessonCountTest {
                 image.recycle()
             }
         }
+    }
+
+    /** 在真实预绘制帧上检查可见文字层，旧版单层淡出会在中途接近全透明。 */
+    private fun traceCountVisibility(action: () -> Unit) {
+        val samples = mutableListOf<Float>()
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            val parent = count.parent as ViewGroup
+            var coverage = 0f
+            for (index in 0 until parent.childCount) {
+                val label = parent.getChildAt(index) as? TextView ?: continue
+                if (label.visibility == View.VISIBLE && label.text.startsWith("· 共 "))
+                    coverage += label.alpha * (1f - coverage)
+            }
+            samples += coverage
+            true
+        }
+        main { page.viewTreeObserver.addOnPreDrawListener(listener) }
+        try { action() } finally { main { page.viewTreeObserver.removeOnPreDrawListener(listener) } }
+        assertTrue("必须观察到实际过渡帧：${samples.size}", samples.size >= 6)
+        val minimum = samples.min()
+        println("周课时统计 ${samples.size} 帧，最低文字覆盖率 $minimum")
+        assertTrue("切周过程统计不能短暂消失：$minimum", minimum >= .65f)
     }
 
     private fun insert(week: Int, day: Int, periods: Set<Int>, name: String, manual: Boolean = false, deleted: Boolean = false): Long =
