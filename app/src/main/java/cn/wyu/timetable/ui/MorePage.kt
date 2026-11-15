@@ -105,13 +105,18 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         entry.view.visibility = VISIBLE; entry.view.invalidate()
         entry.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
         host.bringChildToFront(entry.view)
-        fun reveal() {
-            if (selected != tab) return
-            if (previous === entry) entry.motion.cancelBack()
-            else if (animate && previous != null && isShown) entry.motion.enter() else entry.motion.showImmediately()
+        if (previous === entry) {
+            // 更新已选日程的日期也会请求布局；它仍由当前转场显示，不能再次置透明。
+            // 首次布局若尚未完成，原来的预绘制回调会继续负责展开。
+            entry.motion.cancelBack()
+        } else {
+            fun reveal() {
+                if (selected != tab) return
+                if (animate && previous != null && isShown) entry.motion.enter() else entry.motion.showImmediately()
+            }
+            if (entry.view.isLaidOut && !entry.view.isLayoutRequested) reveal()
+            else { entry.view.alpha = 0f; entry.view.doOnPreDraw { reveal() } }
         }
-        if (entry.view.isLaidOut && !entry.view.isLayoutRequested) reveal()
-        else { entry.view.alpha = 0f; entry.view.doOnPreDraw { reveal() } }
         entries.filterKeys { it != tab }.values.filter { it.view.visibility == VISIBLE }.forEach { outgoing ->
             outgoing.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             fun hide() { if (entries[selected] !== outgoing) { outgoing.motion.hide(); outgoing.view.visibility = INVISIBLE } }
