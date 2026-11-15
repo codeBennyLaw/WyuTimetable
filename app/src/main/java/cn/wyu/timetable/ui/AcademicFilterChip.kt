@@ -79,7 +79,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             it.setBlurRadius(0f)
         }
         if (glass) Glass.clipToRoundedSurface(this, 18)
-        else background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        else background = ContextCompat.getDrawable(context, R.drawable.glow_row)
         material?.let { Glass.bind(it, source) }
         setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()

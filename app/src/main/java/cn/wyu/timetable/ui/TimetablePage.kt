@@ -289,7 +289,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
-        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        background = ContextCompat.getDrawable(context, R.drawable.glow_row)
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
         AnchoredTouch.installGlow(this)
     }
@@ -354,7 +354,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         val titles = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+            background = ContextCompat.getDrawable(context, R.drawable.glow_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
             setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
             AnchoredTouch.installGlow(this)
