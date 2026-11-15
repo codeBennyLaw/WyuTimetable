@@ -8,6 +8,9 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
@@ -250,13 +253,31 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         textSize = 12f
         setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        // 为两位节次数预留宽度，避免新旧层收尾时挤动日期行。
+        minWidth = kotlin.math.ceil((paint.measureText("· 共  节") +
+            (0..9).maxOf { paint.measureText(it.toString()) } * 2).toDouble()).toInt()
         visibility = GONE
     }
     private val lessonCount = lessonCountLabel()
     private val previousLessonCount = lessonCountLabel().apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val lessonCountHost = FrameLayout(context).apply {
+    private val countBlend = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val lessonCountHost = object : FrameLayout(context) {
+        // 普通 SRC_OVER 叠加在中点只有 75% 覆盖率。仅在这块文字区域内相加，
+        // 让不变的字形保持原亮度；静止时直接绘制，不保留额外合成层。
+        override fun dispatchDraw(canvas: Canvas) {
+            if (previousLessonCount.visibility != VISIBLE) { super.dispatchDraw(canvas); return }
+            val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+            try { super.dispatchDraw(canvas) } finally { canvas.restoreToCount(layer) }
+        }
+        override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+            if (child !== lessonCount || previousLessonCount.visibility != VISIBLE)
+                return super.drawChild(canvas, child, drawingTime)
+            val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), countBlend)
+            return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(layer) }
+        }
+    }.apply {
         visibility = GONE
         addView(previousLessonCount, LayoutParams(-2, -2))
         addView(lessonCount, LayoutParams(-2, -2))
