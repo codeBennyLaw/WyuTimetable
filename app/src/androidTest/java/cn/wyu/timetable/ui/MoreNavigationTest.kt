@@ -416,6 +416,10 @@ class MoreNavigationTest {
         main { assertTrue("空白处不会打开学期选择", dialogs().isEmpty()) }
         main { AppCore.prefs.themeMode = "dark"; activity.applyThemeInPlace(true) }
         await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
+        val committed = java.util.concurrent.CountDownLatch(1)
+        main { chip.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; chip.invalidate() }
+        assertTrue("按压对照前主题显示帧已提交", committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        instrumentation.uiAutomation.waitForIdle(100, 3_000)
         val idle = instrumentation.uiAutomation.takeScreenshot()!!
         val bounds = android.graphics.Rect()
         main { chip.getGlobalVisibleRect(bounds) }
@@ -479,34 +483,59 @@ class MoreNavigationTest {
             targets += "semester" to (field(page, "semesterChip") as View)
             targets += "week" to ((field(page, "weekLine") as View).parent as View)
         }
-        for ((name, target) in targets) {
-            instrumentation.uiAutomation.waitForIdle(100, 3_000)
-            val idle = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-            val bounds = android.graphics.Rect()
-            main { assertTrue(target.getGlobalVisibleRect(bounds)) }
-            val down = SystemClock.uptimeMillis()
-            fun send(action: Int) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
-                instrumentation.sendPointerSync(event); event.recycle()
-            }
-            send(MotionEvent.ACTION_DOWN)
-            try {
-                await { target.isPressed }
-                SystemClock.sleep(140)
-                val pressed = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-                try {
-                    main {
-                        val after = android.graphics.Rect().also { target.getGlobalVisibleRect(it) }
-                        assertEquals("$name 按压不改变入口位置", bounds, after)
-                        assertEquals(1f, target.scaleX, .001f); assertEquals(1f, target.scaleY, .001f)
-                    }
-                    assertTrue("$name 使用白色光感", whiteGlowPixels(idle, pressed, bounds) > 20)
-                    java.io.File(activity.getExternalFilesDir(null), "white-selector-$name.png").outputStream()
-                        .use { pressed.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                } finally { pressed.recycle() }
-            } finally { send(MotionEvent.ACTION_CANCEL); idle.recycle() }
-            SystemClock.sleep(240)
+        targets.forEach { (name, target) -> assertWhiteSelectorGlow(name, target) }
+    }
+
+    @Test fun agendaDateEntryUsesWhiteGlowAndOpensTheCalendarOnTap() {
+        main { activity.applyThemeInPlace(true) }
+        await { field(activity, "themeAnimator") == null && field(more.agenda, "initialDataReady") == true }
+        lateinit var target: View
+        main { target = field(more.agenda, "title") as View }
+        assertWhiteSelectorGlow("agenda-date", target)
+        val bounds = android.graphics.Rect()
+        main { assertTrue(target.getGlobalVisibleRect(bounds)) }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
         }
+        await { dialogs().isNotEmpty() }
+        main {
+            val window = dialogs().last().window!!.decorView
+            assertTrue(texts(window).contains("选择日期"))
+            assertTrue(descendants(window).any { it is CalendarDatePicker })
+            dialogs().last().dismiss()
+        }
+        await { dialogs().isEmpty() }
+    }
+
+    private fun assertWhiteSelectorGlow(name: String, target: View) {
+        instrumentation.uiAutomation.waitForIdle(100, 3_000)
+        val idle = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val bounds = android.graphics.Rect()
+        main { assertTrue(target.getGlobalVisibleRect(bounds)) }
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            await { target.isPressed }
+            SystemClock.sleep(140)
+            val pressed = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                main {
+                    val after = android.graphics.Rect().also { target.getGlobalVisibleRect(it) }
+                    assertEquals("$name 按压不改变入口位置", bounds, after)
+                    assertEquals(1f, target.scaleX, .001f); assertEquals(1f, target.scaleY, .001f)
+                }
+                assertTrue("$name 使用白色光感", whiteGlowPixels(idle, pressed, bounds) > 20)
+                java.io.File(activity.getExternalFilesDir(null), "white-selector-$name.png").outputStream()
+                    .use { pressed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } finally { pressed.recycle() }
+        } finally { send(MotionEvent.ACTION_CANCEL); idle.recycle() }
+        SystemClock.sleep(240)
     }
 
     private fun whiteGlowPixels(idle: Bitmap, pressed: Bitmap, bounds: android.graphics.Rect): Int {
