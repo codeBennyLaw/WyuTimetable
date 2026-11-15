@@ -245,8 +245,18 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
-    private val dateLine = TextView(context).apply {
+    private val dateLine = object : TextView(context) {
+        private val dateSamples = (0..9).map { "%04d/%02d/%02d".format(it * 1111, it * 11, it * 11) }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // 四位年份、两位月日的列宽随实际字号计算，短日期也不挤动后面的统计。
+            val reserved = kotlin.math.ceil(dateSamples.maxOf { paint.measureText(it) }.toDouble()).toInt() +
+                compoundPaddingLeft + compoundPaddingRight
+            super.onMeasure(MeasureSpec.makeMeasureSpec(resolveSize(reserved, widthMeasureSpec), MeasureSpec.EXACTLY),
+                heightMeasureSpec)
+        }
+    }.apply {
         textSize = 13f
+        setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private fun lessonCountLabel() = TextView(context).apply {
