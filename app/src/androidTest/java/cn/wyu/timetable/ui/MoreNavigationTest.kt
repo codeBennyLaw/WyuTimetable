@@ -427,7 +427,14 @@ class MoreNavigationTest {
         }
         pointer(MotionEvent.ACTION_DOWN)
         try {
-            await { chip.scaleY > 1.015f }
+            await { chip.isPressed }
+            main {
+                assertEquals("普通学期入口不使用玻璃拉伸", 1f, chip.scaleY, .001f)
+                val reference = field(field(activity, "timetablePage")!!, "semesterChip") as View
+                assertEquals("沿用课表学期入口的原生按压效果", reference.background.javaClass, chip.background.javaClass)
+                assertTrue(chip.background is android.graphics.drawable.RippleDrawable)
+            }
+            SystemClock.sleep(140)
             val pressed = instrumentation.uiAutomation.takeScreenshot()!!
             try {
                 java.io.File(activity.getExternalFilesDir(null), "filter-idle.png").outputStream().use { idle.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -435,12 +442,21 @@ class MoreNavigationTest {
                 java.io.File(activity.getExternalFilesDir(null), "filter-bounds.txt").writeText(bounds.toString())
                 val y = bounds.top - 1
                 val samples = (bounds.left + bounds.width() / 3)..(bounds.right - bounds.width() / 3)
-                assertTrue("按压放大的上缘应真实画出，不能被行高平切", samples.any { x ->
+                assertTrue("普通蓝色按压不会向按钮外扩散光圈", samples.all { x ->
                     val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
                     kotlin.math.abs(android.graphics.Color.red(after) - android.graphics.Color.red(before)) +
                         kotlin.math.abs(android.graphics.Color.green(after) - android.graphics.Color.green(before)) +
-                        kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) > 5
+                        kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) <= 5
                 })
+                var bluePixels = 0
+                for (y in bounds.top + dp(4) until bounds.bottom - dp(4) step 3)
+                    for (x in bounds.left + dp(4) until bounds.right - dp(4) step 3) {
+                        val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
+                        val red = android.graphics.Color.red(after) - android.graphics.Color.red(before)
+                        val blue = android.graphics.Color.blue(after) - android.graphics.Color.blue(before)
+                        if (blue - red > 2) bluePixels++
+                    }
+                assertTrue("按钮内应真实绘制蓝色按压反馈：$bluePixels", bluePixels > 20)
             } finally { pressed.recycle() }
             for (dy in listOf(-dp(120).toFloat(), dp(120).toFloat())) {
                 pointer(MotionEvent.ACTION_MOVE, dy)
@@ -457,6 +473,49 @@ class MoreNavigationTest {
         main { chip.performClick() }
         await { dialogs().isNotEmpty() }
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
+    }
+
+    @Test fun semesterLabelKeepsReadableInsetsAndFitsAtNormalAndLargeFontSizes() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        var page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
+        for (font in listOf(100, 150)) {
+            if (font != 100) {
+                main { AppCore.prefs.appFontPercent = font }
+                val previous = activity
+                main { previous.recreate() }
+                await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let { activity = it; true } == true }
+                main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+                await { (field(activity, "timetablePage") as? View)?.let(::settled) == true }
+                main {
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+                    more = field(activity, "morePage") as MorePage
+                }
+                page = records(MoreTab.EXAMS)
+                await { dataAdapter(page).count == 61 && settled(page) }
+            }
+            for (night in listOf(false, true)) {
+                main { activity.applyThemeInPlace(night) }
+                await { field(activity, "themeAnimator") == null &&
+                    descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+                main {
+                    val chip = field(page, "filter") as AcademicFilterChip
+                    val label = field(chip, "label") as TextView
+                    val reference = field(field(activity, "timetablePage")!!, "semesterChip") as TextView
+                    assertEquals("学期入口字号统一", reference.textSize, label.textSize, .01f)
+                    assertEquals(reference.paddingStart, label.paddingStart)
+                    assertEquals(reference.paddingEnd, label.paddingEnd)
+                    assertTrue("文字右侧有明确留白", label.paddingEnd >= dp(10))
+                    assertEquals("学期文字不被省略", 0, label.layout.getEllipsisCount(0))
+                    assertTrue("文字及箭头完整放入内边距", label.paint.measureText(label.text.toString()) <=
+                        label.width - label.compoundPaddingLeft - label.compoundPaddingRight)
+                    assertEquals("文字继续靠右", android.view.Gravity.END,
+                        label.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+                }
+                screenshot("exam-semester-insets-$font-${if (night) "dark" else "light"}")
+            }
+        }
     }
 
     @Test fun readingContentStartsBelowDockAndScrollsUnderItsGlassWithoutAMask() {
