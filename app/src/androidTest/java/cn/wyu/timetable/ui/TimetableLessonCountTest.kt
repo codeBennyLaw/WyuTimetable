@@ -1,6 +1,8 @@
 package cn.wyu.timetable.ui
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -29,6 +31,7 @@ import java.util.UUID
 class TimetableLessonCountTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val semester = "lesson-count-${UUID.randomUUID()}"
+    private val otherSemester = "$semester-next"
     private val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
     private val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
     private val saved = mutableMapOf<String, String>()
@@ -53,6 +56,11 @@ class TimetableLessonCountTest {
             AppCore.prefs.setLastWeek(semester, 1)
             swaps = AppCore.daySwaps.load()
             AppCore.courses.upsertSemester(SemesterInfo(semester, "每周课时统计", true, 3, 0))
+            AppCore.courses.upsertSemester(SemesterInfo(otherSemester, "另一学期课表", true, 1, 0))
+            AppCore.courses.saveWeekDates(otherSemester, 1,
+                (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() })
+            AppCore.courses.insert(StoredCourse(semester = otherSemester, week = 1, dayOfWeek = 1,
+                periodStart = 1, periodEnd = 6, periods = (1..6).toSet(), name = "其他学期六节", date = monday.toString()))
             for (week in 1..3) AppCore.courses.saveWeekDates(semester, week,
                 (1..7).map { it to monday.plusWeeks((week - 1).toLong()).plusDays((it - 1).toLong()).toString() })
             insert(1, 1, setOf(1, 2), "连续两节")
@@ -72,10 +80,12 @@ class TimetableLessonCountTest {
         if (::scenario.isInitialized) scenario.close()
         main {
             if (::swaps.isInitialized) AppCore.daySwaps.save(swaps)
-            AppCore.courses.deleteSemesterCourses(semester)
-            AppCore.courses.deleteSemesters(listOf(semester))
-            AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(semester))
-            AppCore.db.writableDatabase.delete("app_prefs", "key = ?", arrayOf("lastWeek:$semester"))
+            listOf(semester, otherSemester).forEach {
+                AppCore.courses.deleteSemesterCourses(it)
+                AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(it))
+                AppCore.db.writableDatabase.delete("app_prefs", "key = ?", arrayOf("lastWeek:$it"))
+            }
+            AppCore.courses.deleteSemesters(listOf(semester, otherSemester))
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
             AgendaPage.discardPrewarm()
@@ -107,28 +117,96 @@ class TimetableLessonCountTest {
     }
 
     @Test fun rapidWeekChoicesKeepTheCurrentFadeAndEndAtTheLatestCount() = traceCountVisibility {
-        fun choose(week: Int) = main {
-            TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
-                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }.invoke(page, week, true, true)
-        }
-        choose(2)
+        chooseWeek(2)
         await { count.alpha > .05f && count.alpha < .9f }
-        choose(3)
+        chooseWeek(3)
         awaitCount(0, week = 3)
-        choose(1)
+        chooseWeek(1)
         awaitCount(8, week = 1)
         main { page.refresh(recenter = false) }
         SystemClock.sleep(240)
         awaitCount(8, week = 1)
     }
 
+    @Test fun actualPixelsKeepUnchangedWordsAtTheSameBrightnessDuringTheFade() {
+        val trace = InstrumentationRegistry.getArguments().getString("countTracePrefix", "count")
+        for (path in listOf("swipe", "week", "semester")) for (night in listOf(false, true)) {
+            main { activity.applyThemeInPlace(night) }
+            awaitCount(8, week = 1)
+            fun capture(stage: String): Pair<Bitmap, Rect> {
+                await { field(activity, "themeAnimator") == null && field(page, "switchAnimator") == null && !count.isLayoutRequested }
+                val committed = java.util.concurrent.CountDownLatch(1)
+                main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+                assertTrue("实际截图前显示帧已提交", committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.uiAutomation.waitForIdle(100, 3_000)
+                val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                val bounds = Rect()
+                main { assertTrue(count.getGlobalVisibleRect(bounds)) }
+                java.io.File(activity.getExternalFilesDir(null), "$trace-pulse-$path-$night-$stage.png")
+                    .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                return image to bounds
+            }
+            val (before, beforeBounds) = capture("before")
+            val frozen = java.util.concurrent.CountDownLatch(1)
+            var animation: ValueAnimator? = null
+            val listener = object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    val current = field(page, "lessonCountAnimator") as? ValueAnimator ?: return true
+                    animation = current
+                    current.pause()
+                    current.setCurrentFraction(.5f)
+                    page.viewTreeObserver.removeOnPreDrawListener(this)
+                    frozen.countDown()
+                    return true
+                }
+            }
+            var middle: Bitmap? = null
+            main { page.viewTreeObserver.addOnPreDrawListener(listener) }
+            try {
+                when (path) {
+                    "swipe" -> swipeNext()
+                    "week" -> chooseWeek(2)
+                    else -> main { page.selectSemester(otherSemester) }
+                }
+                assertTrue("必须截到真实的动画中间帧", frozen.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                val (image, bounds) = capture("middle")
+                middle = image
+                var prefixWidth = 0
+                main { prefixWidth = count.paint.measureText("· 共 ").toInt() }
+                val background = before.getPixel(beforeBounds.left, beforeBounds.top)
+                fun difference(a: Int, b: Int) = kotlin.math.abs(Color.red(a) - Color.red(b)) +
+                    kotlin.math.abs(Color.green(a) - Color.green(b)) + kotlin.math.abs(Color.blue(a) - Color.blue(b))
+                var sum = 0L; var samples = 0
+                for (y in 0 until minOf(beforeBounds.height(), bounds.height())) for (x in 0 until prefixWidth) {
+                    val expected = before.getPixel(beforeBounds.left + x, beforeBounds.top + y)
+                    if (difference(expected, background) > 60) {
+                        sum += difference(expected, image.getPixel(bounds.left + x, bounds.top + y))
+                        samples++
+                    }
+                }
+                assertTrue("必须包含共字的真实笔画像素", samples > 20)
+                val delta = sum.toDouble() / samples / 3
+                println("统计实际像素 path=$path night=$night 样本=$samples 平均色差=$delta")
+                assertTrue("不变文字的亮度不能在过渡中下降：$delta", delta <= 4.0)
+            } finally {
+                main { page.viewTreeObserver.removeOnPreDrawListener(listener); animation?.end() }
+                before.recycle(); middle?.recycle()
+            }
+            awaitCount(6, week = if (path == "semester") 1 else 2)
+            if (path == "semester") main { page.selectSemester(semester) } else chooseWeek(1)
+            awaitCount(8, week = 1)
+        }
+    }
+
     @Test fun localEditsAndCrossWeekDateSwapsUpdateTheVisibleWeekWithoutChangingSourceRows() {
+        var originalWidth = 0
+        main { originalWidth = count.width }
         main {
             AppCore.daySwaps.save(requireNotNull(swaps.add(monday.toString(), monday.plusWeeks(1).toString())))
             page.refresh(recenter = false)
         }
         awaitCount(10)
+        main { assertEquals("一位与两位节次数切换时槽位宽度保持稳定", originalWidth, count.width) }
         main { assertEquals("日期调换不写回原始课程", 1, AppCore.courses.find(manualId)!!.week) }
         swipeNext()
         awaitCount(4, week = 2)
@@ -221,6 +299,12 @@ class TimetableLessonCountTest {
         send(MotionEvent.ACTION_DOWN, 0f)
         for (step in 1..8) { SystemClock.sleep(16); send(MotionEvent.ACTION_MOVE, -width * .7f * step / 8) }
         send(MotionEvent.ACTION_UP, -width * .7f)
+    }
+
+    private fun chooseWeek(week: Int) = main {
+        TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(page, week, true, true)
     }
 
     private fun awaitCount(value: Int, week: Int? = null) = await {
