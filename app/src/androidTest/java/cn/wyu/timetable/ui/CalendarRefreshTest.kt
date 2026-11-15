@@ -68,6 +68,9 @@ class CalendarRefreshTest {
 
     private fun makeYesterdayStale() {
         set(activity, "calendarDate", today.minusDays(1))
+        // 留存到次日的页面，其已应用快照也必须属于昨天，不能只改高亮。
+        set(field(page, "appliedSnapshot"), "firstDate", today.minusDays(1))
+        (field(page, "dateLine") as TextView).text = today.minusDays(1).let { "${it.year}/${it.monthValue}/${it.dayOfMonth}" }
         pager.currentGrid.setTodayHighlight(today.minusDays(1).dayOfWeek.value)
         (headers()[1] as TimetableGridView).setTodayHighlight(today.minusDays(1).dayOfWeek.value)
     }

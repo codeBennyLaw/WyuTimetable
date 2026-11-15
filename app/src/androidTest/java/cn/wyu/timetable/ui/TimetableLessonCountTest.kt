@@ -1,0 +1,190 @@
+package cn.wyu.timetable.ui
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.data.DaySwapPlan
+import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.data.StoredCourse
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class TimetableLessonCountTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val semester = "lesson-count-${UUID.randomUUID()}"
+    private val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    private val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    private val saved = mutableMapOf<String, String>()
+    private lateinit var swaps: DaySwapPlan
+    private lateinit var scenario: ActivityScenario<MainActivity>
+    private lateinit var activity: MainActivity
+    private lateinit var page: TimetablePage
+    private var manualId = 0L
+    private val pager get() = field(page, "pager") as WeekPager
+    private val count get() = field(page, "lessonCount") as TextView
+
+    @Before fun setUp() {
+        main {
+            // 清理此前中断的本组测试留下的专用学期，不触及真实学期。
+            AppCore.db.writableDatabase.delete("courses", "semester LIKE ?", arrayOf("lesson-count-%"))
+            listOf("selectedSemester", "examCheckedDate", "scheduleCheckedDate", "themeMode", "appFontPercent").forEach {
+                saved[it] = AppCore.prefs.getString(it)
+            }
+            listOf("examCheckedDate", "scheduleCheckedDate").forEach { AppCore.prefs.putString(it, today.toString()) }
+            AppCore.prefs.selectedSemester = semester
+            AppCore.prefs.appFontPercent = 100
+            AppCore.prefs.setLastWeek(semester, 1)
+            swaps = AppCore.daySwaps.load()
+            AppCore.courses.upsertSemester(SemesterInfo(semester, "每周课时统计", true, 3, 0))
+            for (week in 1..3) AppCore.courses.saveWeekDates(semester, week,
+                (1..7).map { it to monday.plusWeeks((week - 1).toLong()).plusDays((it - 1).toLong()).toString() })
+            insert(1, 1, setOf(1, 2), "连续两节")
+            insert(1, 1, setOf(1, 2), "冲突候选不重复计数")
+            insert(1, 2, setOf(1, 3, 5), "稀疏三节")
+            insert(1, 3, setOf(7, 8), "已删除课程", deleted = true)
+            manualId = insert(1, 5, setOf(2, 3, 4), "手动三节", manual = true)
+            insert(2, 1, setOf(1, 2, 3, 4), "下周四节")
+            insert(2, 3, setOf(7, 8), "下周两节")
+        }
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity { activity = it; page = field(it, "timetablePage") as TimetablePage }
+        awaitCount(8)
+    }
+
+    @After fun tearDown() {
+        if (::scenario.isInitialized) scenario.close()
+        main {
+            if (::swaps.isInitialized) AppCore.daySwaps.save(swaps)
+            AppCore.courses.deleteSemesterCourses(semester)
+            AppCore.courses.deleteSemesters(listOf(semester))
+            AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(semester))
+            AppCore.db.writableDatabase.delete("app_prefs", "key = ?", arrayOf("lastWeek:$semester"))
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+            cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+            AgendaPage.discardPrewarm()
+        }
+    }
+
+    @Test fun swipingCountsActualSectionsAndReturningToThisWeekRestoresItsCount() {
+        main {
+            assertEquals("包含连堂、稀疏节次和手动课程，排除删除与冲突候选", 8, pager.currentGrid.lessonCount)
+            val date = field(page, "dateLine") as TextView
+            assertEquals("统计在日期同一行右侧", date.top, count.top)
+            assertTrue(count.left > date.right)
+        }
+        swipeNext()
+        awaitCount(6, week = 2)
+        swipeNext()
+        awaitCount(0, week = 3)
+        main { (field(page, "fab") as View).performClick() }
+        awaitCount(8, week = 1)
+    }
+
+    @Test fun localEditsAndCrossWeekDateSwapsUpdateTheVisibleWeekWithoutChangingSourceRows() {
+        main {
+            AppCore.daySwaps.save(requireNotNull(swaps.add(monday.toString(), monday.plusWeeks(1).toString())))
+            page.refresh(recenter = false)
+        }
+        awaitCount(10)
+        main { assertEquals("日期调换不写回原始课程", 1, AppCore.courses.find(manualId)!!.week) }
+        swipeNext()
+        awaitCount(4, week = 2)
+        main { AppCore.daySwaps.save(swaps); page.refresh(recenter = false) }
+        awaitCount(6, week = 2)
+        main { (field(page, "fab") as View).performClick() }
+        awaitCount(8, week = 1)
+        main { AppCore.courses.deleteCourse(manualId); page.refresh(recenter = false) }
+        awaitCount(5)
+        main { insert(1, 6, setOf(9, 10), "新增两节", manual = true); page.refresh(recenter = false) }
+        awaitCount(7)
+    }
+
+    @Test fun countFitsBothThemesAndLargeFontsWithoutCoveringTheSemesterEntry() {
+        for (font in listOf(100, 150)) {
+            if (font != 100) {
+                main { AppCore.prefs.appFontPercent = font }
+                scenario.recreate()
+                scenario.onActivity { activity = it; page = field(it, "timetablePage") as TimetablePage }
+                awaitCount(8)
+            }
+            for (night in listOf(false, true)) {
+                main { activity.applyThemeInPlace(night) }
+                await { field(activity, "themeAnimator") == null && !count.isLayoutRequested }
+                main {
+                    val date = field(page, "dateLine") as TextView
+                    val chip = field(page, "semesterChip") as TextView
+                    fun bounds(view: View) = Rect().also { assertTrue(view.getGlobalVisibleRect(it)) }
+                    val rect = bounds(count)
+                    assertEquals("统计不能被裁切", count.width, rect.width())
+                    assertEquals("整段统计保持单行", 1, count.lineCount)
+                    assertFalse("不盖住日期", Rect.intersects(bounds(date), rect))
+                    assertFalse("不盖住学期", Rect.intersects(bounds(chip), rect))
+                    if (font == 100) assertEquals(date.top, count.top)
+                }
+                val committed = java.util.concurrent.CountDownLatch(1)
+                main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
+                assertTrue("截图前课表布局已提交", committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.uiAutomation.waitForIdle(100, 3_000)
+                val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                java.io.File(activity.getExternalFilesDir(null), "lesson-count-$font-${if (night) "dark" else "light"}.png")
+                    .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                image.recycle()
+            }
+        }
+    }
+
+    private fun insert(week: Int, day: Int, periods: Set<Int>, name: String, manual: Boolean = false, deleted: Boolean = false): Long =
+        AppCore.courses.insert(StoredCourse(semester = semester, week = week, dayOfWeek = day,
+            periodStart = periods.min(), periodEnd = periods.max(), periods = periods, name = name,
+            date = monday.plusWeeks((week - 1).toLong()).plusDays((day - 1).toLong()).toString(),
+            origin = if (manual) StoredCourse.ORIGIN_MANUAL else StoredCourse.ORIGIN_API,
+            userState = if (deleted) StoredCourse.STATE_DELETED else StoredCourse.STATE_UNTOUCHED))
+
+    private fun swipeNext() {
+        await { !pager.isMoving && activity.hasWindowFocus() }
+        var x = 0f; var y = 0f; var width = 0f
+        main {
+            val location = IntArray(2).also(pager::getLocationOnScreen)
+            width = pager.width.toFloat(); x = location[0] + width * .85f
+            y = (location[1] + Glass.dp(activity, 70)).toFloat()
+        }
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, offset: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x + offset, y, 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        for (step in 1..8) { SystemClock.sleep(16); send(MotionEvent.ACTION_MOVE, -width * .7f * step / 8) }
+        send(MotionEvent.ACTION_UP, -width * .7f)
+    }
+
+    private fun awaitCount(value: Int, week: Int? = null) = await {
+        count.text == "· 共 $value 节" && count.alpha == 1f && count.isShown &&
+            count.width > 0 && !count.isLayoutRequested && page.alpha == 1f && (field(page, "column") as View).alpha == 1f &&
+            (week == null || field(page, "viewedWeek") == week) && field(page, "lessonCountAnimator") == null
+    }
+    private fun field(value: Any, name: String): Any? = value.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(value)
+    private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
+    private fun await(check: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < end) {
+            var done = false; main { done = check() }; if (done) return; Thread.sleep(25)
+        }
+        fail("周课时统计或布局未更新")
+    }
+}
