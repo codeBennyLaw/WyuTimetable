@@ -32,6 +32,7 @@ class TimetableLessonCountTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val semester = "lesson-count-${UUID.randomUUID()}"
     private val otherSemester = "$semester-next"
+    private val dateSemester = "$semester-date-column"
     private val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
     private val monday = today.minusDays((today.dayOfWeek.value - 1).toLong())
     private val saved = mutableMapOf<String, String>()
@@ -80,12 +81,12 @@ class TimetableLessonCountTest {
         if (::scenario.isInitialized) scenario.close()
         main {
             if (::swaps.isInitialized) AppCore.daySwaps.save(swaps)
-            listOf(semester, otherSemester).forEach {
+            listOf(semester, otherSemester, dateSemester).forEach {
                 AppCore.courses.deleteSemesterCourses(it)
                 AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(it))
                 AppCore.db.writableDatabase.delete("app_prefs", "key = ?", arrayOf("lastWeek:$it"))
             }
-            AppCore.courses.deleteSemesters(listOf(semester, otherSemester))
+            AppCore.courses.deleteSemesters(listOf(semester, otherSemester, dateSemester))
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
             AgendaPage.discardPrewarm()
@@ -251,6 +252,54 @@ class TimetableLessonCountTest {
                     .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 image.recycle()
             }
+        }
+    }
+
+    @Test fun shortAndLongDatesKeepTheCountColumnStableAcrossWeekSwitchesAndFontSizes() {
+        val short = LocalDate.of(today.year - 1, 1, 1).with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY))
+        val dates = mapOf(1 to short.minusWeeks(6), 7 to short, 9 to short.plusWeeks(2))
+        main {
+            AppCore.courses.upsertSemester(SemesterInfo(dateSemester, "日期列宽验收", false, 0, 0))
+            dates.forEach { (week, monday) -> AppCore.courses.saveWeekDates(dateSemester, week,
+                (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() }) }
+            page.selectSemester(dateSemester)
+        }
+        for (font in listOf(100, 150)) {
+            if (font != 100) {
+                main {
+                    AppCore.prefs.appFontPercent = font
+                    MainActivity::class.java.getDeclaredMethod("applyFontSizeWithTransition")
+                        .apply { isAccessible = true }.invoke(activity)
+                }
+                val transition = field(activity, "fontTransition")!!
+                await { (field(transition, "animator") as? ValueAnimator)?.isRunning != true }
+            }
+            val columns = mutableListOf<Triple<Int, Int, Int>>()
+            for (week in listOf(1, 7, 9, 1, 7)) {
+                chooseWeek(week)
+                val date = dates.getValue(week)
+                val label = "%d/%d/%d".format(date.year, date.monthValue, date.dayOfMonth)
+                await {
+                    val dateLine = field(page, "dateLine") as TextView
+                    field(page, "displayedSemester") == dateSemester && field(page, "displayedWeek") == week &&
+                        dateLine.text == label && !dateLine.isLayoutRequested && !count.isLayoutRequested &&
+                        field(page, "switchAnimator") == null && count.alpha == 1f
+                }
+                main {
+                    val dateLine = field(page, "dateLine") as TextView
+                    val first = Rect().also { assertTrue(dateLine.getGlobalVisibleRect(it)) }
+                    val second = Rect().also { assertTrue(count.getGlobalVisibleRect(it)) }
+                    columns += Triple(first.width(), second.left, second.top - first.top)
+                    assertEquals("日期完整显示", 1, dateLine.lineCount)
+                    assertTrue("日期不能裁切：font=$font week=$week text=$label textWidth=${dateLine.paint.measureText(label)} visible=$first width=${dateLine.width} textSize=${dateLine.textSize}",
+                        dateLine.paint.measureText(label) <= first.width())
+                    assertFalse("日期与统计不能重叠", Rect.intersects(first, second))
+                }
+            }
+            println("日期列字号=$font 位置=$columns")
+            assertEquals("长短日期的列宽保持一致", 1, columns.map { it.first }.distinct().size)
+            assertEquals("统计不随日期长度横移", 1, columns.map { it.second }.distinct().size)
+            assertEquals("统计不随日期长度反复换行", 1, columns.map { it.third }.distinct().size)
         }
     }
 
