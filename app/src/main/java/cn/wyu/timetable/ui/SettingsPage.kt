@@ -237,6 +237,12 @@ class SettingsPage(context: Context,
             content.addView(semesterStatus)
             content.addView(semesterBox)
         }
+        // 状态行隐藏时，不额外保留它与学期列表之间的间距。
+        val semesterContent = semesterBox.parent as LinearLayout
+        semesterContent.layoutParams = (semesterContent.layoutParams as LinearLayout.LayoutParams).apply {
+            topMargin = Glass.dp(context, 4)
+        }
+        (semesterBox.layoutParams as LinearLayout.LayoutParams).topMargin = 0
         collapsibleCard("系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
             content.addView(reminderLabel)
@@ -904,6 +910,9 @@ class SettingsPage(context: Context,
     private fun showSemesterStatus(message: String) {
         semesterStatus.text = message
         semesterStatus.visibility = View.VISIBLE
+        semesterBox.layoutParams = (semesterBox.layoutParams as LinearLayout.LayoutParams).apply {
+            topMargin = Glass.dp(context, 6)
+        }
     }
 
     /** 后台查询学期信息，主线程只负责构建界面。 */
@@ -941,7 +950,7 @@ class SettingsPage(context: Context,
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
         // 学期之间留出间距，避免挤成一块。
-                setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
+                setPadding(0, Glass.dp(context, if (index == 0) 0 else 10), 0, Glass.dp(context, 10))
             }
             row.addView(LinearLayout(context).apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
