@@ -129,7 +129,11 @@ class SettingsPage(context: Context,
     }
     private val initialReveal = InitialContentReveal(column)
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
+    private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val status = TextView(context).apply {
+        text = "未登录"
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -152,12 +156,6 @@ class SettingsPage(context: Context,
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val semesterStatus = TextView(context).apply {
-        textSize = 13f
-        visibility = View.GONE
-        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
     private val reminderLabel = TextView(context).apply { textSize = 13f }
@@ -234,15 +232,13 @@ class SettingsPage(context: Context,
             })
         }
         collapsibleCard("学期课表", expandedByDefault = true) { content ->
-            content.addView(semesterStatus)
             content.addView(semesterBox)
         }
-        // 状态行隐藏时，不额外保留它与学期列表之间的间距。
+        // 状态提示独立浮在底部，标题与学期列表保持固定间距。
         val semesterContent = semesterBox.parent as LinearLayout
         semesterContent.layoutParams = (semesterContent.layoutParams as LinearLayout.LayoutParams).apply {
             topMargin = Glass.dp(context, 4)
         }
-        (semesterBox.layoutParams as LinearLayout.LayoutParams).topMargin = 0
         collapsibleCard("系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
             content.addView(reminderLabel)
@@ -340,7 +336,8 @@ class SettingsPage(context: Context,
             pendingCaptcha = null
             captchaRow.visibility = View.GONE
             logoutButton.visibility = View.GONE
-            status.text = "已退出登录"
+            status.text = "未登录"
+            loginFeedback.show("已退出登录", false)
             rebuildSemesters()
             onDataChanged?.invoke()
         }
@@ -399,20 +396,20 @@ class SettingsPage(context: Context,
         bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
         AppCore.syncEngine.listener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
-                showSemesterStatus(stage)
+                showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
             override fun onDone(semester: String, message: String) {
-                showSemesterStatus(message)
+                showSyncFeedback(message, false, shortMessage = "同步完成")
                 rebuildSemesters()
                 onDataChanged?.invoke()
             }
             override fun onFailed(message: String) {
-                showSemesterStatus(message)
+                showSyncFailure(message)
                 rebuildSemesters()
             }
             override fun onReLoginNeeded(username: String) {
-                status.text = "登录已失效，请重新输入密码（账号：$username）"
-                showSemesterStatus("登录已失效，请重新登录后刷新")
+                status.text = "需要重新登录"
+                showSyncFeedback("请重新登录", false, false)
                 this@SettingsPage.username.setText(username)
                 captchaRow.visibility = View.GONE
             }
@@ -420,7 +417,12 @@ class SettingsPage(context: Context,
                 if (!running) syncDialogOrigin = null
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
-                showSemesterStatus(summary.message())
+                when {
+                    summary.sessionExpired -> showSyncFeedback(summary.message(), false, false, shortMessage = "请重新登录")
+                    summary.failures.isEmpty() -> showSyncFeedback(summary.message(), false, shortMessage = "同步完成")
+                    summary.succeeded.isNotEmpty() -> showSyncFeedback(summary.message(), false, false, shortMessage = "部分同步失败")
+                    else -> showSyncFailure(summary.message())
+                }
                 rebuildSemesters()
                 if (summary.succeeded.isNotEmpty()) onDataChanged?.invoke()
             }
@@ -431,7 +433,8 @@ class SettingsPage(context: Context,
 
     fun prefill(name: String) {
         username.setText(name)
-        status.text = "登录已失效，请重新输入密码"
+        status.text = "需要重新登录"
+        showSyncFeedback("请重新登录", false, false)
     }
 
     private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
@@ -538,7 +541,7 @@ class SettingsPage(context: Context,
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
-                view.setTextColor(color(if (view === loginHint || view === status || view === semesterStatus ||
+                view.setTextColor(color(if (view === loginHint || view === status ||
                     view === liveCapability || view.textSize <= 13.5f) R.color.on_surface_muted
                 else R.color.on_surface))
             }
@@ -882,11 +885,11 @@ class SettingsPage(context: Context,
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                         ).first()
-                        showSemesterStatus("正在同步当前学期…")
+                        showSyncFeedback("正在同步教务", true)
                         if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
                                 current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
                             ) }) {
-                            showSemesterStatus("同步任务正在进行，请稍后刷新")
+                            showSyncFeedback("同步进行中", true)
                         }
                         onDataChanged?.invoke()
                     }
@@ -907,12 +910,13 @@ class SettingsPage(context: Context,
         }
     }
 
-    private fun showSemesterStatus(message: String) {
-        semesterStatus.text = message
-        semesterStatus.visibility = View.VISIBLE
-        semesterBox.layoutParams = (semesterBox.layoutParams as LinearLayout.LayoutParams).apply {
-            topMargin = Glass.dp(context, 6)
-        }
+    private fun showSyncFeedback(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
+        if ((context as? cn.wyu.timetable.MainActivity)?.hasStartupInformationFeedback != true)
+            syncFeedback.show(message, busy, success, shortMessage)
+    }
+
+    private fun showSyncFailure(message: String) {
+        showSyncFeedback(message, false, false, shortMessage = shortFailureMessage(message, "同步失败"))
     }
 
     /** 后台查询学期信息，主线程只负责构建界面。 */

@@ -141,6 +141,7 @@ class MainActivity : AppCompatActivity() {
     private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
     private var updatingStartupInformation = false
+    internal val hasStartupInformationFeedback: Boolean get() = updatingStartupInformation
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
         override fun onProgress(stage: String) = Unit
         override fun onDone(semester: String, message: String) {
@@ -157,7 +158,8 @@ class MainActivity : AppCompatActivity() {
         val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
             academicFeedback = it
         }
-        feedback.show(message, busy, success)
+        feedback.show(message, busy, success, shortMessage = if (!busy && !success)
+            cn.wyu.timetable.ui.shortFailureMessage(message, "更新失败") else null)
     }
 
     /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */

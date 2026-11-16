@@ -10,6 +10,15 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
 
+internal fun shortFailureMessage(message: String, fallback: String): String = when {
+    message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
+    message.contains("请先") && message.contains("登录") -> "请先登录"
+    message.contains("登录") -> "请重新登录"
+    message.contains("账号已变化") -> "账号已变化"
+    message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
+    else -> fallback
+}
+
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     private val material = Glass.surface(context, 20)
@@ -92,12 +101,12 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
-    fun show(message: String, busy: Boolean, success: Boolean = true) {
+    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
         (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
         syncOverlayLayout()
         val connectionMessage = cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
-        label.text = if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
+        label.text = shortMessage ?: if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
         contentDescription = message
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
