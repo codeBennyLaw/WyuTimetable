@@ -74,7 +74,7 @@ class TimetableLessonCountTest {
         }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity = it; page = field(it, "timetablePage") as TimetablePage }
-        awaitCount(8)
+        awaitCount(5)
     }
 
     @After fun tearDown() {
@@ -93,9 +93,9 @@ class TimetableLessonCountTest {
         }
     }
 
-    @Test fun swipingCountsActualSectionsAndReturningToThisWeekRestoresItsCount() {
+    @Test fun swipingCountsContiguousLessonsAndReturningToThisWeekRestoresItsCount() {
         main {
-            assertEquals("包含连堂、稀疏节次和手动课程，排除删除与冲突候选", 8, pager.currentGrid.lessonCount)
+            assertEquals("连堂计一节、稀疏节次分别计数，排除删除与冲突候选", 5, pager.currentGrid.lessonCount)
             val date = field(page, "dateLine") as TextView
             val dateBounds = Rect().also { date.getGlobalVisibleRect(it) }
             val countBounds = Rect().also { count.getGlobalVisibleRect(it) }
@@ -103,18 +103,39 @@ class TimetableLessonCountTest {
             assertTrue(countBounds.left > dateBounds.right)
         }
         swipeNext()
-        awaitCount(6, week = 2)
+        awaitCount(2, week = 2)
         swipeNext()
         awaitCount(0, week = 3)
         main { (field(page, "fab") as View).performClick() }
-        awaitCount(8, week = 1)
+        awaitCount(5, week = 1)
+    }
+
+    @Test fun continuousBlocksAndSingleSectionsEachCountOnce() {
+        main {
+            insert(3, 1, setOf(1, 2, 3, 4), "四小节连堂")
+            insert(3, 2, setOf(3), "单独一小节")
+            insert(3, 3, setOf(1, 3, 4, 6), "三段不连续课次")
+            insert(3, 4, setOf(1), "相邻的第一门")
+            insert(3, 4, setOf(2), "相邻的另一门")
+        }
+        chooseWeek(3)
+        awaitCount(7, week = 3)
+        var originalWidth = 0
+        main {
+            assertEquals("连堂一节、独立一节、稀疏三节、相邻不同课程两节", 7, pager.currentGrid.lessonCount)
+            originalWidth = count.width
+            insert(3, 6, setOf(1, 3, 5), "另外三段课程", manual = true)
+            page.refresh(recenter = false)
+        }
+        awaitCount(10, week = 3)
+        main { assertEquals("一位与两位课次切换不挤动统计", originalWidth, count.width) }
     }
 
     @Test fun changingWeeksAndReturningNeverLeaveTheStatisticTransparent() = traceCountVisibility {
         swipeNext()
-        awaitCount(6, week = 2)
+        awaitCount(2, week = 2)
         main { (field(page, "fab") as View).performClick() }
-        awaitCount(8, week = 1)
+        awaitCount(5, week = 1)
     }
 
     @Test fun rapidWeekChoicesKeepTheCurrentFadeAndEndAtTheLatestCount() = traceCountVisibility {
@@ -123,17 +144,17 @@ class TimetableLessonCountTest {
         chooseWeek(3)
         awaitCount(0, week = 3)
         chooseWeek(1)
-        awaitCount(8, week = 1)
+        awaitCount(5, week = 1)
         main { page.refresh(recenter = false) }
         SystemClock.sleep(240)
-        awaitCount(8, week = 1)
+        awaitCount(5, week = 1)
     }
 
     @Test fun actualPixelsKeepUnchangedWordsAtTheSameBrightnessDuringTheFade() {
         val trace = InstrumentationRegistry.getArguments().getString("countTracePrefix", "count")
         for (path in listOf("swipe", "week", "semester")) for (night in listOf(false, true)) {
             main { activity.applyThemeInPlace(night) }
-            awaitCount(8, week = 1)
+            awaitCount(5, week = 1)
             fun capture(stage: String): Pair<Bitmap, Rect> {
                 await { field(activity, "themeAnimator") == null && field(page, "switchAnimator") == null && !count.isLayoutRequested }
                 val committed = java.util.concurrent.CountDownLatch(1)
@@ -193,9 +214,9 @@ class TimetableLessonCountTest {
                 main { page.viewTreeObserver.removeOnPreDrawListener(listener); animation?.end() }
                 before.recycle(); middle?.recycle()
             }
-            awaitCount(6, week = if (path == "semester") 1 else 2)
+            awaitCount(if (path == "semester") 1 else 2, week = if (path == "semester") 1 else 2)
             if (path == "semester") main { page.selectSemester(semester) } else chooseWeek(1)
-            awaitCount(8, week = 1)
+            awaitCount(5, week = 1)
         }
     }
 
@@ -203,22 +224,22 @@ class TimetableLessonCountTest {
         var originalWidth = 0
         main { originalWidth = count.width }
         main {
-            AppCore.daySwaps.save(requireNotNull(swaps.add(monday.toString(), monday.plusWeeks(1).toString())))
+            AppCore.daySwaps.save(requireNotNull(swaps.add(monday.plusDays(1).toString(), monday.plusWeeks(1).toString())))
             page.refresh(recenter = false)
         }
-        awaitCount(10)
-        main { assertEquals("一位与两位节次数切换时槽位宽度保持稳定", originalWidth, count.width) }
+        awaitCount(3)
+        main { assertEquals("日期调换后统计槽位宽度保持稳定", originalWidth, count.width) }
         main { assertEquals("日期调换不写回原始课程", 1, AppCore.courses.find(manualId)!!.week) }
         swipeNext()
         awaitCount(4, week = 2)
         main { AppCore.daySwaps.save(swaps); page.refresh(recenter = false) }
-        awaitCount(6, week = 2)
+        awaitCount(2, week = 2)
         main { (field(page, "fab") as View).performClick() }
-        awaitCount(8, week = 1)
+        awaitCount(5, week = 1)
         main { AppCore.courses.deleteCourse(manualId); page.refresh(recenter = false) }
+        awaitCount(4)
+        main { insert(1, 6, setOf(9, 10), "新增连堂", manual = true); page.refresh(recenter = false) }
         awaitCount(5)
-        main { insert(1, 6, setOf(9, 10), "新增两节", manual = true); page.refresh(recenter = false) }
-        awaitCount(7)
     }
 
     @Test fun countFitsBothThemesAndLargeFontsWithoutCoveringTheSemesterEntry() {
@@ -227,7 +248,7 @@ class TimetableLessonCountTest {
                 main { AppCore.prefs.appFontPercent = font }
                 scenario.recreate()
                 scenario.onActivity { activity = it; page = field(it, "timetablePage") as TimetablePage }
-                awaitCount(8)
+                awaitCount(5)
             }
             for (night in listOf(false, true)) {
                 main { activity.applyThemeInPlace(night) }
