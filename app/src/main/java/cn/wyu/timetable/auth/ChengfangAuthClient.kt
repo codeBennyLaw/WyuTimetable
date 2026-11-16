@@ -12,11 +12,11 @@ class ChengfangAuthClient(private val engine: HttpEngine) {
 
     fun login(username: String, password: String, captcha: String? = null): LoginOutcome {
         runCatching { engine.request("GET", "$BASE/", contentType = null) }
-            .onFailure { return LoginOutcome.Failed(networkMessage(it)) }
+            .onFailure { return LoginOutcome.failure(it) }
         if (captcha == null) {
             val image = runCatching {
                 engine.bytes("$BASE/yzm?d=" + System.currentTimeMillis(), referer = "$BASE/new/login")
-            }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
+            }.getOrElse { return LoginOutcome.failure(it) }
             return LoginOutcome.NeedCaptcha(image.bytes, CaptchaState(false))
         }
         val encrypted = CasCrypto.cfEncrypt(password, captcha)
@@ -27,26 +27,14 @@ class ChengfangAuthClient(private val engine: HttpEngine) {
                 mapOf("account" to username, "pwd" to encrypted, "verifycode" to captcha),
                 referer = "$BASE/new/login"
             )
-        }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
+        }.getOrElse { return LoginOutcome.failure(it) }
         val json = runCatching { JSONObject(posted.body) }.getOrElse {
-            return LoginOutcome.Failed("教务系统登录响应异常")
+            return LoginOutcome.Failed("教务系统登录响应异常", HttpEngine.UnexpectedResponse())
         }
         val code = json.optInt("code", -1)
         if (code < 0) return LoginOutcome.Failed(json.optString("message", "教务系统登录失败"))
-        val menu = runCatching {
-            engine.request("POST", "$BASE/new/desktop/getMenu", referer = "$BASE/new/welcome.page?ui=new")
-        }.getOrElse { return LoginOutcome.Failed(networkMessage(it)) }
-        val menuCode = runCatching { JSONObject(menu.body).optInt("code", -401) }.getOrDefault(-401)
-        if (menuCode == -401) return LoginOutcome.Failed("登录会话未建立，请重试")
-        val name = runCatching {
-            val welcome = engine.request("GET", "$BASE/new/welcome.page?ui=new")
-            Regex("userName\\s*:\\s*'([^']+)'").find(welcome.body)?.groupValues?.get(1).orEmpty()
-        }.getOrDefault("")
-        return LoginOutcome.Success(name)
+        return runCatching {
+            SessionProbe.check(engine) ?: LoginOutcome.Failed("登录会话未建立，请重试", HttpEngine.SessionExpired("登录会话未建立，请重试"))
+        }.getOrElse { LoginOutcome.failure(it) }
     }
-
-    private fun networkMessage(error: Throwable): String =
-        (error as? HttpEngine.WafBlocked)?.message
-            ?: (error as? HttpEngine.SessionExpired)?.message
-            ?: "网络请求失败：${error.message ?: "未知错误"}"
 }

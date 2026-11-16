@@ -19,6 +19,16 @@ data class HttpResponse(
         it.key.equals("Location", ignoreCase = true)
     }?.value?.firstOrNull()
 
+    internal fun requiresLogin(): Boolean = when {
+        status == 401 -> true
+        status in 300..399 -> LOGIN_LOCATION.containsMatchIn(location().orEmpty())
+        else -> status == 200 && (body.contains("pwdEncryptSalt") || body.contains("login-form"))
+    }
+
+    companion object {
+        private val LOGIN_LOCATION = Regex("(?:/authserver/login|/new/login)(?:[?/#]|$)")
+    }
+
     override fun equals(other: Any?): Boolean =
         other is HttpResponse && other.status == status && other.url == url && other.body == body
 
