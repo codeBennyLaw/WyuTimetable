@@ -95,6 +95,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val refreshFeedback by lazy { RefreshFeedback(context, bodyScene) }
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        gravity = Gravity.CENTER
+        minimumHeight = dp(48)
         visibility = GONE
         doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
@@ -108,6 +110,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         // 只裁切整个阅读页；顶端空位和标题随列表滚动，dock 独立叠在其上。
         clipChildren = true; clipToPadding = true
         addView(list, LayoutParams(-1, -1))
+        addView(status, LayoutParams(-1, -2, Gravity.CENTER).apply {
+            marginStart = dp(28); marginEnd = dp(28)
+        })
         addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             view.clipBounds = android.graphics.Rect(0, 0, view.width, view.height)
         }
@@ -176,10 +181,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
         column.addView(heading)
-        column.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
-        })
         // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
         list.addHeaderView(column, null, false)
         list.adapter = adapter
@@ -515,7 +516,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun finishManualRefresh(error: String?, changed: Boolean) {
         manualRefreshPending = false; manualRefreshError = null
-        refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null)
+        refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
+            shortMessage = error?.let { shortFailureMessage(it, "刷新失败") })
     }
 
     private fun classifyExams(exams: List<Exam>): Map<String, String> = ExamClassification.tags(exams,
