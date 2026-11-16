@@ -43,6 +43,8 @@ import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
+    private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
+        { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
     private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -102,6 +104,7 @@ class SettingsPage(context: Context,
     }
 
     private val io = Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
     private val checkingUpdate = AtomicBoolean(false)
     private val loadingReleaseNotes = AtomicBoolean(false)
@@ -125,6 +128,7 @@ class SettingsPage(context: Context,
         setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 96))
     }
     private val initialReveal = InitialContentReveal(column)
+    private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val status = TextView(context).apply {
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
@@ -840,20 +844,24 @@ class SettingsPage(context: Context,
     }
 
     private fun startLogin() {
+        if (!loginButton.isEnabled) return
         val origin = DialogOrigin.current
         val user = username.text.toString().trim()
         val pass = password.text.toString()
+        androidx.core.view.ViewCompat.getWindowInsetsController(this)?.hide(
+            androidx.core.view.WindowInsetsCompat.Type.ime())
         if (user.isEmpty() || pass.isEmpty()) {
-            status.text = "请输入学号和密码"
+            loginFeedback.show("请填写学号密码", false, false)
             return
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
         val state = pendingCaptcha
         loginButton.isEnabled = false
-        status.text = "登录中…"
+        loginFeedback.show("登录中…", true)
         io.execute {
-            val outcome = AppCore.session.login(user, pass, captcha, state)
-            post {
+            val outcome = runCatching { login(user, pass, captcha, state) }.getOrElse { LoginOutcome.failure(it) }
+            main.post {
+                if (isFinishingContext()) return@post
                 loginButton.isEnabled = true
                 when (outcome) {
                     is LoginOutcome.Success -> {
@@ -861,7 +869,8 @@ class SettingsPage(context: Context,
                         captchaRow.visibility = View.GONE
                         captchaInput.text.clear()
                         password.text.clear()
-                        status.text = "登录成功：${outcome.displayName}"
+                        status.text = "已登录：${outcome.displayName.ifBlank { user }}"
+                        loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
                         // 首先交付当前课表，再预取各子标签数据。
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
@@ -880,12 +889,12 @@ class SettingsPage(context: Context,
                         captchaImage.setImageBitmap(BitmapFactory.decodeByteArray(
                             outcome.image, 0, outcome.image.size))
                         captchaRow.visibility = View.VISIBLE
-                        status.text = "请输入验证码后再次点击登录"
+                        loginFeedback.show("请输入验证码", false, false)
                     }
                     is LoginOutcome.Failed -> {
                         pendingCaptcha = null
                         captchaRow.visibility = View.GONE
-                        status.text = outcome.message
+                        loginFeedback.show(outcome.message, false, false)
                     }
                 }
             }
