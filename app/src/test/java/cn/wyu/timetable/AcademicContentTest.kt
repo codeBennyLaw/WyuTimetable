@@ -1,5 +1,7 @@
 package cn.wyu.timetable
 
+import cn.wyu.timetable.net.AcademicReadClient
+
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine

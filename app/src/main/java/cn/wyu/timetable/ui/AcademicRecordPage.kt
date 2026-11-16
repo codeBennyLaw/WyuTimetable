@@ -15,7 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
-import cn.wyu.timetable.AcademicReadClient
+import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
@@ -62,6 +62,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var rows = emptyList<Row>()
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
+    // null 为默认的最新学期，空串为全部学期，其余值为手动选择。
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
     private var endedStartPosition = Int.MAX_VALUE
@@ -87,7 +88,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var systemTopInset = 0
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = label("", 12, R.color.on_surface_muted)
-    private val filter = AcademicFilterChip(context, materialScene, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
+    private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
     private val bodyScene = GlassSceneLayout(context)
@@ -204,7 +205,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun dp(value: Int) = Glass.dp(context, value)
 
     private fun filterSlot(chip: View) = FrameLayout(context).apply {
-        // 紧凑按钮的物理反馈在自己的槽位内完成，不向正文或标题借用空间。
+        // 入口保留独立留白，不把周边空位扩成点击区域。
         setPadding(dp(8), dp(6), dp(8), dp(6))
         clipChildren = false; clipToPadding = false
         addView(chip, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END))
@@ -254,13 +255,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf("") + (semesterOptions + effectiveSemester() + timetableSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
+        val options = listOf("") + (semesterOptions + effectiveSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
-            val choice = options[index].takeUnless { it == timetableSemester() }
+            val choice = options[index]
             if (choice != selectedSemester) changeReading {
-                positions[selectedSemester ?: "follow"] = list.onSaveInstanceState()
+                positions[selectedSemester ?: "latest"] = list.onSaveInstanceState()
                 selectedSemester = choice; render(true)
             }
         }
@@ -274,10 +275,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
         SemesterDiscovery.synthesizeLabel(code) else code.ifBlank { "学期待定" }
 
-    private fun timetableSemester(): String = AppCore.prefs.selectedSemester.ifBlank {
+    private fun latestSemester(): String = semesterOptions.maxOrNull() ?: run {
         WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
     }
-    private fun effectiveSemester(): String = selectedSemester ?: timetableSemester()
+    private fun effectiveSemester(): String = selectedSemester ?: latestSemester()
 
     /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
     private fun semesterSlotWidth(available: Int): Int {
@@ -290,11 +291,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (semester.isEmpty()) return "全部学期 ▾"
         val available = (width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)) - dp(40)
         val slot = semesterSlotWidth(available)
-        if (slot >= dp(220) || !semester.matches(Regex("20\\d{4}"))) return "${semesterLabel(semester)} ▾"
+        val full = "${semesterLabel(semester)} ▾"
+        if (!semester.matches(Regex("20\\d{4}"))) return full
         val year = semester.take(4).toInt()
         val term = semester.takeLast(2).toInt()
-        val first = if (slot < dp(150)) "${year % 100}" else "$year"
-        return "$first–${(year + 1) % 100}·$term ▾"
+        val compact = "$year–${(year + 1) % 100}·$term ▾"
+        val shortest = "${year % 100}–${(year + 1) % 100}·$term ▾"
+        return listOf(full, compact, shortest).firstOrNull { filter.fitsLabel(it, slot - dp(16)) } ?: shortest
     }
 
     private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false) {
@@ -337,7 +340,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         adapter.notifyDataSetChanged()
         scheduleExamTick()
         if (loaded) initialReveal.reveal()
-        if (restoreScroll) positions[selectedSemester ?: "follow"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
+        if (restoreScroll) positions[selectedSemester ?: "latest"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
         renderStatus()
     }
 

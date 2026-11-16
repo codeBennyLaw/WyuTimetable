@@ -13,6 +13,14 @@ class PrefsRepository(private val db: TimetableDb) {
         const val MAX_FONT_PERCENT = 150
         const val FONT_PERCENT_STEP = 5
         const val DEFAULT_FONT_PERCENT = 100
+        const val MIN_ANIMATION_DURATION_MILLIS = 100
+        const val MAX_ANIMATION_DURATION_MILLIS = 500
+        const val ANIMATION_DURATION_STEP_MILLIS = 50
+        const val DEFAULT_ANIMATION_DURATION_MILLIS = 300
+
+        private fun normalizeAnimationDuration(value: Int): Int =
+            ((value.coerceIn(MIN_ANIMATION_DURATION_MILLIS, MAX_ANIMATION_DURATION_MILLIS) +
+                ANIMATION_DURATION_STEP_MILLIS / 2) / ANIMATION_DURATION_STEP_MILLIS) * ANIMATION_DURATION_STEP_MILLIS
 
 /** 两种提醒共用提前分钟数。 */
         const val MIN_LEAD = 10
@@ -35,6 +43,10 @@ class PrefsRepository(private val db: TimetableDb) {
     var appFontPercent: Int
         get() = getInt("appFontPercent", DEFAULT_FONT_PERCENT).coerceIn(MIN_FONT_PERCENT, MAX_FONT_PERCENT)
         set(value) = putInt("appFontPercent", value.coerceIn(MIN_FONT_PERCENT, MAX_FONT_PERCENT))
+
+    var animationDurationMillis: Int
+        get() = normalizeAnimationDuration(getInt("animationDurationMillis", DEFAULT_ANIMATION_DURATION_MILLIS))
+        set(value) = putInt("animationDurationMillis", normalizeAnimationDuration(value))
 
     var reminderEnabled: Boolean
         get() = getBool("reminderEnabled", false)

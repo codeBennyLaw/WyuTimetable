@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
+import cn.wyu.timetable.AppCore
 import kotlin.math.abs
 
 /** 页面、菜单与弹窗共用的实时视图收放；所有维度各自保留速度，入口移动也能连续转向。 */
@@ -172,8 +173,11 @@ internal class DialogOriginMotion(
     }
 
     private fun animate(target: FloatArray) {
-        spring.target(target)
-        opacitySpring.target(if (closing) transparent else opaque)
+        // 每次开合读取缓存中的新设置；同一次位移与透明度共用时长，布局更新仍沿用剩余时间。
+        val durationMillis = if (AppCore.initialized) AppCore.prefs.animationDurationMillis.toLong()
+            else OriginAppearance.DEFAULT_DURATION_MILLIS
+        spring.target(target, durationMillis)
+        opacitySpring.target(if (closing) transparent else opaque, durationMillis)
         scale = durationScale()
         if (scale == 0f) { finish(); return }
         if (!scheduled) {

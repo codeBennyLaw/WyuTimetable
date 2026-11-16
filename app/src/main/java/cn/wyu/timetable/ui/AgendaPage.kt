@@ -197,7 +197,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val title = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         minimumHeight = Glass.dp(context, 48)
-        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+        background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glow_row)
         setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
         addView(weekTitle)
         addView(dateTitle)
@@ -205,6 +205,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             showDatePicker()
         }
+        AnchoredTouch.installGlow(this)
     }
     private val header = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL

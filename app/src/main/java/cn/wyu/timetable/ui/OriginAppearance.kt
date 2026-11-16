@@ -1,9 +1,11 @@
 package cn.wyu.timetable.ui
 
+import cn.wyu.timetable.data.PrefsRepository
+
 /** 轮廓使用几何进度，表面使用独立的透明度进度，二者都承接反向时的当前状态。 */
 internal object OriginAppearance {
-    // 正常开合统一300毫秒，系统动画倍率由共用转场调度器处理。
-    const val DURATION_MILLIS = 300L
+    // 个性化未设置时使用300毫秒，系统动画倍率由共用转场调度器处理。
+    const val DEFAULT_DURATION_MILLIS = PrefsRepository.DEFAULT_ANIMATION_DURATION_MILLIS * 1L
     const val SPATIAL_STIFFNESS = 420f
 
     fun shapeBlend(progress: Float): Float {

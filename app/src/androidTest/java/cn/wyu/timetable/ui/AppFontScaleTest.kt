@@ -46,10 +46,11 @@ class AppFontScaleTest {
         animationScale = shell("settings get global animator_duration_scale").trim()
         shell("settings put global animator_duration_scale 1.0")
         main {
-            listOf("appFontPercent", "themeMode", "examCheckedDate", "scheduleCheckedDate").forEach {
+            listOf("appFontPercent", "themeMode", "animationDurationMillis", "examCheckedDate", "scheduleCheckedDate").forEach {
                 saved[it] = AppCore.prefs.getString(it)
             }
             AppCore.prefs.appFontPercent = 100
+            AppCore.prefs.animationDurationMillis = 300
             listOf("examCheckedDate", "scheduleCheckedDate").forEach {
                 AppCore.prefs.putString(it, LocalDate.now(ZoneId.of("Asia/Shanghai")).toString())
             }
@@ -120,7 +121,7 @@ class AppFontScaleTest {
             preview.viewTreeObserver.addOnPreDrawListener(previewObserver)
         }
         Thread.sleep(250L)
-        main { (text(settings, "外观")!!.parent as View).performClick() }
+        main { (text(settings, "个性化")!!.parent as View).performClick() }
         Thread.sleep(300L)
         main {
             val slider = field(settings, "fontSizeSlider") as View
@@ -243,7 +244,7 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             val page = field(activity, "settingsPage") as SettingsPage
-            (text(page, "外观")!!.parent as View).performClick()
+            (text(page, "个性化")!!.parent as View).performClick()
             val input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
             input.requestFocus()
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
@@ -273,7 +274,7 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             page = field(activity, "settingsPage") as SettingsPage
-            (text(page, "外观")!!.parent as View).performClick()
+            (text(page, "个性化")!!.parent as View).performClick()
             input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
             label = field(page, "fontSizeLabel") as TextView
             username = field(page, "username") as android.widget.EditText
@@ -335,6 +336,105 @@ class AppFontScaleTest {
                 assertEquals(courses[index].name, clicked?.name)
             }
         }
+    }
+
+    @Test fun animationSpeedSliderSavesNineTouchPositionsAndKeyboardChangesAcrossRestart() {
+        var settings = openPersonalization()
+        var slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+        var input = field(slider, "input") as SeekBar
+        main {
+            assertEquals(8, input.max)
+            assertEquals(4, input.progress)
+            assertTrue(slider.showSteps)
+            assertTrue(slider.height >= Glass.dp(activity, 48))
+            val theme = IntArray(2).also { text(settings, "浅色")!!.getLocationOnScreen(it) }
+            val label = IntArray(2).also { (field(settings, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
+            assertTrue("动画速度位于深浅模式下方", label[1] >= theme[1] + text(settings, "浅色")!!.height)
+        }
+        for (index in listOf(8) + (0..8)) {
+            val point = IntArray(2)
+            var x = 0f; var y = 0f
+            main { input.getLocationOnScreen(point); x = point[0] + 1f + (input.width - 2f) * index / 8f; y = point[1] + input.height / 2f }
+            val down = SystemClock.uptimeMillis()
+            pointer(down, MotionEvent.ACTION_DOWN, x, y)
+            pointer(down, MotionEvent.ACTION_UP, x, y)
+            waitUntil {
+                AppCore.prefs.animationDurationMillis == 100 + index * 50 &&
+                    text(settings, "动画速度：${100 + index * 50}ms") != null
+            }
+        }
+        main {
+            input.requestFocus()
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT))
+            assertEquals(450, AppCore.prefs.animationDurationMillis)
+            assertEquals("动画速度：450ms", input.contentDescription.toString())
+            activity.finish()
+        }
+        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        settings = openPersonalization()
+        slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+        input = field(slider, "input") as SeekBar
+        main { assertEquals(7, input.progress); assertNotNull(text(settings, "动画速度：450ms")) }
+    }
+
+    @Test fun personalizationLayoutRemainsReadableInBothThemesAndLargeAppText() {
+        for (mode in listOf("light", "dark")) for (font in listOf(100, 150)) {
+            main {
+                activity.finish()
+                AppCore.prefs.themeMode = mode
+                AppCore.prefs.appFontPercent = font
+                TimetableApplication.applyTheme(mode)
+            }
+            activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+            val settings = openPersonalization()
+            main {
+                val label = field(settings, "animationSpeedLabel") as TextView
+                val slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+                assertTrue(label.width > 0 && label.layout.getLineBottom(label.lineCount - 1) <= label.height)
+                val bounds = android.graphics.Rect()
+                assertTrue(slider.getGlobalVisibleRect(bounds))
+                assertEquals("新滑条完整留在清晰可操作区", slider.height, bounds.height())
+                assertTrue("滑条不超出个性化容器", slider.right <= (slider.parent as View).width)
+            }
+            instrumentation.uiAutomation.takeScreenshot()!!.let { bitmap ->
+                try { java.io.File(activity.getExternalFilesDir(null), "410-personalization-$mode-$font.png").outputStream().use {
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                } } finally { bitmap.recycle() }
+            }
+        }
+    }
+
+    private fun openPersonalization(): SettingsPage {
+        lateinit var settings: SettingsPage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        waitUntil { field(activity, "settingsPage")?.let { (it as View).width > 0 && it.alpha == 1f } == true }
+        main {
+            settings = field(activity, "settingsPage") as SettingsPage
+            (text(settings, "个性化")!!.parent as View).performClick()
+        }
+        waitUntil {
+            val slider = field(settings, "animationSpeedSlider") as View
+            slider.isShown && slider.height > 0 && (slider.parent as View).alpha == 1f
+        }
+        main {
+            val card = text(settings, "个性化")!!.parent.parent as View
+            settings.scrollTo(0, (card.top - Glass.dp(activity, 80)).coerceAtLeast(0))
+        }
+        Thread.sleep(150)
+        return settings
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < until) {
+            var done = false; main { done = condition() }
+            if (done) return
+            Thread.sleep(16)
+        }
+        fail("等待个性化设置超时")
     }
 
     private fun pointer(down: Long, action: Int, x: Float, y: Float) {

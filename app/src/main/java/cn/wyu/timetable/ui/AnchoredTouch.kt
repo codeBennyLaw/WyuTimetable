@@ -26,7 +26,7 @@ import kotlin.math.min
 /** 固定锚点触摸效果，普通滑动交给父容器。 */
 internal class AnchoredTouch private constructor(
     private val view: View,
-    private val pull: GlassMaterial.AnchoredPull,
+    private val pull: GlassMaterial.AnchoredPull?,
     cornerDp: Int,
     private val onMotion: ((Float) -> Unit)?
 ) : View.OnTouchListener, View.OnAttachStateChangeListener {
@@ -86,9 +86,9 @@ internal class AnchoredTouch private constructor(
                 lastAt = event.eventTime
                 motionAt = 0L
                 view.isPressed = true
-                pull.press()
+                pull?.press()
                 glow.show(event.x, event.y)
-                view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                if (pull != null) view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
                 val dx = event.rawX - downX
@@ -97,7 +97,7 @@ internal class AnchoredTouch private constructor(
                     dragged = true
                     view.removeCallbacks(hold)
                 }
-                pull.pullFromAnchor(dx, dy, grabX, view.width)
+                pull?.pullFromAnchor(dx, dy, grabX, view.width)
                 glow.move(event.x, event.y)
                 val dt = (event.eventTime - lastAt).coerceAtLeast(1L)
                 val speed = hypot(event.rawX - lastX, event.rawY - lastY) *
@@ -130,10 +130,10 @@ internal class AnchoredTouch private constructor(
         if (ownsParent) view.parent?.requestDisallowInterceptTouchEvent(false)
         ownsParent = false
         if (reset) {
-            pull.reset()
+            pull?.reset()
             glow.reset()
         } else {
-            pull.release()
+            pull?.release()
             glow.hide()
         }
         if (reset) motion?.reset() else motion?.release()
@@ -158,6 +158,12 @@ internal class AnchoredTouch private constructor(
                 view.removeOnAttachStateChangeListener(it)
             }
             install(view, cornerDp, pull)
+        }
+
+        /** 普通文字入口只显示跟手白光，不启动形变或位移弹簧。 */
+        fun installGlow(view: View, cornerDp: Int = 16) {
+            if (installed[view]?.get() != null) return
+            installed[view] = WeakReference(AnchoredTouch(view, null, cornerDp, null))
         }
 
         fun install(

@@ -1,5 +1,7 @@
 package cn.wyu.timetable
 
+import cn.wyu.timetable.net.AcademicApiClient
+
 import android.content.Context
 import cn.wyu.timetable.data.ManualAgendaRepository
 import cn.wyu.timetable.data.AccountRepository

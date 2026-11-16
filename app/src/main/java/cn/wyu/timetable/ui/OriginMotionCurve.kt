@@ -12,9 +12,10 @@ internal class OriginMotionCurve(initial: FloatArray, stiffness: Float = OriginA
     private val incoming = FloatArray(initial.size)
     private val omega = sqrt(stiffness)
     private var elapsed = 0f
-    private var duration = OriginAppearance.DURATION_MILLIS / 1000f
+    private var duration = OriginAppearance.DEFAULT_DURATION_MILLIS / 1000f
 
-    fun target(values: FloatArray) = begin(values, OriginAppearance.DURATION_MILLIS / 1000f)
+    fun target(values: FloatArray, durationMillis: Long = OriginAppearance.DEFAULT_DURATION_MILLIS) =
+        begin(values, durationMillis.coerceAtLeast(0L) / 1000f)
 
     /** 布局更新目标时继续使用剩余时间，不能不断推迟同一次开合的截止时间。 */
     fun retarget(values: FloatArray) {

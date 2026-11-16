@@ -61,6 +61,49 @@ class ControlMotionTest {
         activity.finish()
     }
 
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 33)
+    fun notificationTogglesKeepDeniedGrantedAndDisabledCallbacks() {
+        main {
+            val bindings = listOf("reminderEnabled" to "reminderEnabled", "examReminderEnabled" to "examReminderEnabled",
+                "liveEnabled" to "liveNotifEnabled", "liveEndEnabled" to "liveEndNotifEnabled", "examEnabled" to "liveExamNotifEnabled")
+            bindings.forEach { (_, key) -> saved[key] = AppCore.prefs.getString(key); AppCore.prefs.putBool(key, false) }
+            var allowed = false
+            val permissionContext = object : android.content.ContextWrapper(activity) {
+                override fun checkPermission(permission: String, pid: Int, uid: Int): Int =
+                    if (permission == android.Manifest.permission.POST_NOTIFICATIONS) {
+                        if (allowed) android.content.pm.PackageManager.PERMISSION_GRANTED else android.content.pm.PackageManager.PERMISSION_DENIED
+                    } else super.checkPermission(permission, pid, uid)
+            }
+            val previousListener = AppCore.syncEngine.listener
+            val page = SettingsPage(permissionContext)
+            try {
+                for ((name, key) in bindings) {
+                    val toggle = field(page, name) as GlassSwitch
+                    var requests = 0; var changes = 0; var granted: (() -> Unit)? = null
+                    allowed = false
+                    page.onDataChanged = { changes++ }
+                    page.requestNotificationPermission = { requests++; granted = it }
+                    toggle.isChecked = true
+                    assertFalse("$name 拒绝授权时复位", toggle.isChecked)
+                    assertFalse(AppCore.prefs.getBool(key, true))
+                    assertEquals("$name 只请求一次授权", 1, requests)
+                    assertEquals("原生开关复位期间不重复广播回调", 0, changes)
+                    allowed = true
+                    requireNotNull(granted).invoke()
+                    assertTrue("$name 授权后打开原开关", toggle.isChecked)
+                    assertTrue(AppCore.prefs.getBool(key, false))
+                    assertEquals(1, changes)
+                    toggle.isChecked = false
+                    assertFalse(AppCore.prefs.getBool(key, true))
+                    assertEquals(2, changes)
+                }
+            } finally {
+                AppCore.syncEngine.listener = previousListener
+                listOf("io", "releaseIo").forEach { (field(page, it) as java.util.concurrent.ExecutorService).shutdownNow() }
+            }
+        }
+    }
+
     @Test fun settingsActionHeightsMatchAndButtonDragDoesNotClick() {
         lateinit var settings: SettingsPage
         main {
@@ -165,7 +208,7 @@ class ControlMotionTest {
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             settings = field(activity, "settingsPage") as SettingsPage
             // 空白测试设备上折叠后的设置可能完全放得下，先用真实展开项形成滚动范围。
-            (text(settings, "外观")!!.parent as View).performClick()
+            (text(settings, "个性化")!!.parent as View).performClick()
         }
         Thread.sleep(600L)
         main {

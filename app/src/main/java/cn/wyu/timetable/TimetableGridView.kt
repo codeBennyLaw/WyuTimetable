@@ -87,6 +87,8 @@ class TimetableGridView(context: Context) : View(context) {
     private val endLabels = (1..SECTION_COUNT).map(::sectionEndTime)
     private val cardHits = mutableListOf<CardHit>()
     private var courses: List<Course> = emptyList()
+    /** 每张连续课次卡片计一节，单独小节也计一节；稀疏节次由 merge 拆开。 */
+    internal val lessonCount: Int get() = cardHits.size
     private var outgoingCards: List<Course> = emptyList()
     private var fadingGroups: Set<String> = emptySet()
     private var cardProgress = 1f

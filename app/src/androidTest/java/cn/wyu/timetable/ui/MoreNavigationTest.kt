@@ -271,24 +271,48 @@ class MoreNavigationTest {
         await { dataAdapter(page).count == 0 && texts(page).any { it.contains("请先在设置中登录") } }
     }
 
-    @Test fun defaultGradeSemesterTracksTheTimetableAndManualAllScopeIsRetained() {
-        seedReadCache(); select(MoreTab.EXAMS)
+    @Test fun latestExamSemesterIsIndependentAndManualSemesterOrAllScopeIsRetained() {
+        seedReadCache()
+        main { AppCore.prefs.selectedSemester = "202502" }
+        select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 61 && settled(page) }
         main {
             assertNull(field(page, "selectedSemester"))
             assertTrue(gradeRows(page).all { it.semester == "202601" })
-            AppCore.prefs.selectedSemester = "202502"; page.resume()
+            AppCore.prefs.selectedSemester = "202402"; page.resume()
         }
-        await { gradeRows(page).all { it.semester == "202502" } }
+        await { field(page, "loading") == false }
+        main { assertTrue(gradeRows(page).all { it.semester == "202601" }) }
+        chooseGradeSemester(page, "202502")
+        await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202502" } }
+        main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
+        await { field(page, "loading") == false }
+        main { assertEquals("202502", field(page, "selectedSemester")); assertTrue(gradeRows(page).all { it.semester == "202502" }) }
         chooseGradeSemester(page, "")
         await { dataAdapter(page).count == 122 }
         main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
         await { dataAdapter(page).count == 122 }
         main { assertEquals("", field(page, "selectedSemester")) }
-        chooseGradeSemester(page, null)
+        chooseGradeSemester(page, "202601")
         await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202601" } }
-        main { assertNull(field(page, "selectedSemester")) }
+        main { assertEquals("202601", field(page, "selectedSemester")) }
+    }
+
+    @Test fun defaultExamScopeMovesToANewerSemesterWhenItsDataArrives() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
+        main {
+            val cache = AcademicReadRepository(AppCore.db)
+            val payload = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
+            payload.getJSONArray("rows").put(JSONObject().put("kcmc", "最新学期课程").put("xnxqdm", "203001").put("zcj", 90))
+            payload.put("total", payload.getJSONArray("rows").length())
+            cache.put(fixtureOwner, "GRADES", payload.toString())
+            page.invalidateData()
+        }
+        await { dataAdapter(page).count == 1 && gradeRows(page).single().semester == "203001" }
+        main { assertNull(field(page, "selectedSemester")); assertTrue(texts(page).contains("最新学期课程")) }
     }
 
     @Test fun gradeMenuAppliesAllFourSortOrdersWithoutTurningUnknownsIntoZero() {
@@ -392,6 +416,10 @@ class MoreNavigationTest {
         main { assertTrue("空白处不会打开学期选择", dialogs().isEmpty()) }
         main { AppCore.prefs.themeMode = "dark"; activity.applyThemeInPlace(true) }
         await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true }
+        val committed = java.util.concurrent.CountDownLatch(1)
+        main { chip.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; chip.invalidate() }
+        assertTrue("按压对照前主题显示帧已提交", committed.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        instrumentation.uiAutomation.waitForIdle(100, 3_000)
         val idle = instrumentation.uiAutomation.takeScreenshot()!!
         val bounds = android.graphics.Rect()
         main { chip.getGlobalVisibleRect(bounds) }
@@ -403,7 +431,14 @@ class MoreNavigationTest {
         }
         pointer(MotionEvent.ACTION_DOWN)
         try {
-            await { chip.scaleY > 1.015f }
+            await { chip.isPressed }
+            main {
+                assertEquals("普通学期入口不使用玻璃拉伸", 1f, chip.scaleY, .001f)
+                val reference = field(field(activity, "timetablePage")!!, "semesterChip") as View
+                assertEquals("统一入口的背景与焦点样式", reference.background.javaClass, chip.background.javaClass)
+                assertFalse("白光入口不叠加系统水波纹", chip.background is android.graphics.drawable.RippleDrawable)
+            }
+            SystemClock.sleep(140)
             val pressed = instrumentation.uiAutomation.takeScreenshot()!!
             try {
                 java.io.File(activity.getExternalFilesDir(null), "filter-idle.png").outputStream().use { idle.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -411,12 +446,14 @@ class MoreNavigationTest {
                 java.io.File(activity.getExternalFilesDir(null), "filter-bounds.txt").writeText(bounds.toString())
                 val y = bounds.top - 1
                 val samples = (bounds.left + bounds.width() / 3)..(bounds.right - bounds.width() / 3)
-                assertTrue("按压放大的上缘应真实画出，不能被行高平切", samples.any { x ->
+                assertTrue("白色光感不会溢出按钮边界", samples.all { x ->
                     val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
                     kotlin.math.abs(android.graphics.Color.red(after) - android.graphics.Color.red(before)) +
                         kotlin.math.abs(android.graphics.Color.green(after) - android.graphics.Color.green(before)) +
-                        kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) > 5
+                        kotlin.math.abs(android.graphics.Color.blue(after) - android.graphics.Color.blue(before)) <= 5
                 })
+                val whitePixels = whiteGlowPixels(idle, pressed, bounds)
+                assertTrue("按钮内应真实绘制白色按压光感：$whitePixels", whitePixels > 20)
             } finally { pressed.recycle() }
             for (dy in listOf(-dp(120).toFloat(), dp(120).toFloat())) {
                 pointer(MotionEvent.ACTION_MOVE, dy)
@@ -433,6 +470,128 @@ class MoreNavigationTest {
         main { chip.performClick() }
         await { dialogs().isNotEmpty() }
         main { assertFalse(texts(dialogs().last().window!!.decorView).any { "跟随" in it }) }
+    }
+
+    @Test fun timetableSemesterAndWeekEntriesUseWhiteGlowWithoutChangingTheirBounds() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+        lateinit var page: TimetablePage
+        await { (field(activity, "timetablePage") as? TimetablePage)?.let { page = it; settled(it) } == true }
+        main { activity.applyThemeInPlace(true) }
+        await { field(activity, "themeAnimator") == null && activity.hasWindowFocus() }
+        val targets = mutableListOf<Pair<String, View>>()
+        main {
+            targets += "semester" to (field(page, "semesterChip") as View)
+            targets += "week" to ((field(page, "weekLine") as View).parent as View)
+        }
+        targets.forEach { (name, target) -> assertWhiteSelectorGlow(name, target) }
+    }
+
+    @Test fun agendaDateEntryUsesWhiteGlowAndOpensTheCalendarOnTap() {
+        main { activity.applyThemeInPlace(true) }
+        await { field(activity, "themeAnimator") == null && field(more.agenda, "initialDataReady") == true }
+        lateinit var target: View
+        main { target = field(more.agenda, "title") as View }
+        assertWhiteSelectorGlow("agenda-date", target)
+        val bounds = android.graphics.Rect()
+        main { assertTrue(target.getGlobalVisibleRect(bounds)) }
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        await { dialogs().isNotEmpty() }
+        main {
+            val window = dialogs().last().window!!.decorView
+            assertTrue(texts(window).contains("选择日期"))
+            assertTrue(descendants(window).any { it is CalendarDatePicker })
+            dialogs().last().dismiss()
+        }
+        await { dialogs().isEmpty() }
+    }
+
+    private fun assertWhiteSelectorGlow(name: String, target: View) {
+        instrumentation.uiAutomation.waitForIdle(100, 3_000)
+        val idle = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val bounds = android.graphics.Rect()
+        main { assertTrue(target.getGlobalVisibleRect(bounds)) }
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            await { target.isPressed }
+            SystemClock.sleep(140)
+            val pressed = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                main {
+                    val after = android.graphics.Rect().also { target.getGlobalVisibleRect(it) }
+                    assertEquals("$name 按压不改变入口位置", bounds, after)
+                    assertEquals(1f, target.scaleX, .001f); assertEquals(1f, target.scaleY, .001f)
+                }
+                assertTrue("$name 使用白色光感", whiteGlowPixels(idle, pressed, bounds) > 20)
+                java.io.File(activity.getExternalFilesDir(null), "white-selector-$name.png").outputStream()
+                    .use { pressed.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } finally { pressed.recycle() }
+        } finally { send(MotionEvent.ACTION_CANCEL); idle.recycle() }
+        SystemClock.sleep(240)
+    }
+
+    private fun whiteGlowPixels(idle: Bitmap, pressed: Bitmap, bounds: android.graphics.Rect): Int {
+        var count = 0
+        for (y in bounds.top + dp(4) until bounds.bottom - dp(4) step 3)
+            for (x in bounds.left + dp(4) until bounds.right - dp(4) step 3) {
+                val before = idle.getPixel(x, y); val after = pressed.getPixel(x, y)
+                val red = android.graphics.Color.red(after) - android.graphics.Color.red(before)
+                val green = android.graphics.Color.green(after) - android.graphics.Color.green(before)
+                val blue = android.graphics.Color.blue(after) - android.graphics.Color.blue(before)
+                if (minOf(red, green, blue) > 6 && maxOf(red, green, blue) - minOf(red, green, blue) < 6) count++
+            }
+        return count
+    }
+
+    @Test fun semesterLabelKeepsReadableInsetsAndFitsAtNormalAndLargeFontSizes() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        var page = records(MoreTab.EXAMS)
+        await { dataAdapter(page).count == 61 && settled(page) }
+        for (font in listOf(100, 150)) {
+            if (font != 100) {
+                main { AppCore.prefs.appFontPercent = font }
+                val previous = activity
+                main { previous.recreate() }
+                await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<MainActivity>().firstOrNull { it !== previous }?.let { activity = it; true } == true }
+                main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+                await { (field(activity, "timetablePage") as? View)?.let(::settled) == true }
+                main {
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+                    more = field(activity, "morePage") as MorePage
+                }
+                page = records(MoreTab.EXAMS)
+                await { dataAdapter(page).count == 61 && settled(page) }
+            }
+            for (night in listOf(false, true)) {
+                main { activity.applyThemeInPlace(night) }
+                await { field(activity, "themeAnimator") == null &&
+                    descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+                main {
+                    val chip = field(page, "filter") as AcademicFilterChip
+                    val label = field(chip, "label") as TextView
+                    val reference = field(field(activity, "timetablePage")!!, "semesterChip") as TextView
+                    assertEquals("学期入口字号统一", reference.textSize, label.textSize, .01f)
+                    assertEquals(reference.paddingStart, label.paddingStart)
+                    assertEquals(reference.paddingEnd, label.paddingEnd)
+                    assertTrue("文字右侧有明确留白", label.paddingEnd >= dp(10))
+                    assertEquals("学期文字不被省略", 0, label.layout.getEllipsisCount(0))
+                    assertTrue("文字及箭头完整放入内边距", label.paint.measureText(label.text.toString()) <=
+                        label.width - label.compoundPaddingLeft - label.compoundPaddingRight)
+                    assertEquals("文字继续靠右", android.view.Gravity.END,
+                        label.gravity and android.view.Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+                }
+                screenshot("exam-semester-insets-$font-${if (night) "dark" else "light"}")
+            }
+        }
     }
 
     @Test fun readingContentStartsBelowDockAndScrollsUnderItsGlassWithoutAMask() {
@@ -1395,11 +1554,11 @@ class MoreNavigationTest {
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
-    private fun chooseGradeSemester(page: View, code: String?) {
+    private fun chooseGradeSemester(page: View, code: String) {
         main { descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }.performClick() }
         await { dialogs().isNotEmpty() }
         main {
-            val text = when (code) { null -> SemesterDiscovery.synthesizeLabel(AppCore.prefs.selectedSemester); "" -> "全部学期"; else -> SemesterDiscovery.synthesizeLabel(code) }
+            val text = if (code.isEmpty()) "全部学期" else SemesterDiscovery.synthesizeLabel(code)
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == text }.performClick()
         }
         await { dialogs().isEmpty() }

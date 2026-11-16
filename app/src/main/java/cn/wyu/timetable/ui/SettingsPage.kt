@@ -41,7 +41,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 
-/** 设置页：登录、课表、提醒和外观。 */
+/** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
     private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
@@ -90,6 +90,16 @@ class SettingsPage(context: Context,
         contentDescription = "应用字号"
         progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
     }
+    private val animationSpeedLabel = TextView(context).apply { textSize = 13f }
+    private val animationSpeedSlider = GlassSeekBar(context).apply {
+        max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
+            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+        progress = (AppCore.prefs.animationDurationMillis - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
+            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+        showSteps = true
+        minimumHeight = Glass.dp(context, 48)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
 
     private val io = Executors.newSingleThreadExecutor()
     private val releaseIo = Executors.newFixedThreadPool(2)
@@ -101,26 +111,8 @@ class SettingsPage(context: Context,
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val checkUpdatesButton = TextView(context).apply {
-        text = "检查更新"
-        textSize = 13f
-        gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
-        isClickable = true
-        isFocusable = true
-        contentDescription = "检查更新"
-        setOnDialogClickListener { checkUpdates() }
-    }
-    private val releaseNotesButton = TextView(context).apply {
-        text = "更新日志"
-        textSize = 13f
-        gravity = Gravity.CENTER
-        setTextColor(ContextCompat.getColor(context, R.color.accent))
-        isClickable = true
-        isFocusable = true
-        contentDescription = "更新日志"
-        setOnDialogClickListener { showReleaseNotes() }
-    }
+    private val checkUpdatesButton = footerAction("检查更新", ::checkUpdates)
+    private val releaseNotesButton = footerAction("更新日志", ::showReleaseNotes)
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
         imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.on_surface_muted))
@@ -277,7 +269,7 @@ class SettingsPage(context: Context,
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        collapsibleCard("外观", expandedByDefault = false) { card ->
+        collapsibleCard("个性化", expandedByDefault = false) { card ->
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
@@ -303,7 +295,20 @@ class SettingsPage(context: Context,
                 })
             }
             card.addView(row)
+            card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = Glass.dp(context, 16)
+            })
+            card.addView(animationSpeedSlider)
         }
+        updateAnimationSpeedLabel()
+        animationSpeedSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                updateAnimationSpeedLabel()
+                if (fromUser) AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
         updateFontSizePreview()
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
@@ -377,55 +382,11 @@ class SettingsPage(context: Context,
         examLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
         examDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
         updateSliderAvailability()
-        reminderEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { reminderEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.reminderEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        examReminderEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { examReminderEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.examReminderEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        liveEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { liveEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveNotificationEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
-        liveEndEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { liveEndEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveEndNotificationEnabled = checked
-                onDataChanged?.invoke()
-            }
-        }
-        examEnabled.setOnCheckedChangeListener { button, checked ->
-            if (checked && !notificationsAllowed()) {
-                button.isChecked = false
-                requestNotificationPermission?.invoke { examEnabled.isChecked = true }
-            } else {
-                AppCore.prefs.liveExamNotificationEnabled = checked
-                updateSliderAvailability()
-                onDataChanged?.invoke()
-            }
-        }
+        bindNotificationToggle(reminderEnabled) { AppCore.prefs.reminderEnabled = it }
+        bindNotificationToggle(examReminderEnabled) { AppCore.prefs.examReminderEnabled = it }
+        bindNotificationToggle(liveEnabled) { AppCore.prefs.liveNotificationEnabled = it }
+        bindNotificationToggle(liveEndEnabled, refreshSliders = false) { AppCore.prefs.liveEndNotificationEnabled = it }
+        bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
         AppCore.syncEngine.listener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
                 showSemesterStatus(stage)
@@ -461,6 +422,15 @@ class SettingsPage(context: Context,
     fun prefill(name: String) {
         username.setText(name)
         status.text = "登录已失效，请重新输入密码"
+    }
+
+    private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
+        animationSpeedSlider.progress * PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
+
+    private fun updateAnimationSpeedLabel() {
+        val description = "动画速度：${selectedAnimationDuration()}ms"
+        animationSpeedLabel.text = description
+        animationSpeedSlider.setValueDescription(description)
     }
 
     private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +
@@ -574,6 +544,14 @@ class SettingsPage(context: Context,
         }
     }
 
+    private fun footerAction(label: String, action: () -> Unit) = TextView(context).apply {
+        text = label; textSize = 13f; gravity = Gravity.CENTER
+        setTextColor(ContextCompat.getColor(context, R.color.accent))
+        isClickable = true; isFocusable = true
+        contentDescription = label
+        setOnDialogClickListener { action() }
+    }
+
     private fun addFooter() {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -608,6 +586,7 @@ class SettingsPage(context: Context,
             isClickable = true
             isFocusable = true
             contentDescription = "GitHub 仓库"
+            setPadding(Glass.dp(context, 8), 0, Glass.dp(context, 8), 0)
             setOnClickListener {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
                     Uri.parse(ReleaseUpdates.REPOSITORY))) }.onFailure { toast("无法打开仓库链接") }
@@ -620,7 +599,7 @@ class SettingsPage(context: Context,
             setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
-        box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             Glass.dp(context, 48)))
         column.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
@@ -719,134 +698,19 @@ class SettingsPage(context: Context,
         }
     }
 
-    private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout {
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.glass_fallback)
-            setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
-        }
-        container.addView(TextView(context).apply {
-            text = title; textSize = 16f
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-        })
-        fill(container)
-        // 统一设置卡片内控件样式。
-        Widgets.applyTo(container)
-        spaceOut(container)
+    private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout =
+        addCard(SettingsCards.create(this, title, fill = fill))
+
+    private fun collapsibleCard(title: String, expandedByDefault: Boolean,
+        fill: (LinearLayout) -> Unit): LinearLayout =
+        addCard(SettingsCards.create(this, title, expandedByDefault, fill))
+
+    private fun addCard(container: LinearLayout): LinearLayout {
         cards += container
-        column.addView(container, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+        column.addView(container, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = Glass.dp(context, 12)
         })
         return container
-    }
-
-    private fun collapsibleCard(
-        title: String,
-        expandedByDefault: Boolean,
-        fill: (LinearLayout) -> Unit
-    ): LinearLayout {
-        val container = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.glass_fallback)
-            setPadding(Glass.dp(context, 16), Glass.dp(context, 8), Glass.dp(context, 16), Glass.dp(context, 12))
-        }
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        var expandedState = expandedByDefault
-        var contentAnimator: android.animation.ValueAnimator? = null
-        val chevron = ImageView(context).apply {
-            setImageResource(R.drawable.glass_chevron)
-            rotation = if (expandedByDefault) 180f else 0f
-            contentDescription = if (expandedByDefault) "收起" else "展开"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            scaleType = ImageView.ScaleType.CENTER
-        }
-        val heading = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            isClickable = true
-            isFocusable = true
-            contentDescription = "$title，${if (expandedByDefault) "已展开" else "已收起"}"
-            setOnClickListener {
-                expandedState = !expandedState
-                contentAnimator = animateCardContent(content, chevron, expandedState, contentAnimator)
-                chevron.contentDescription = if (expandedState) "收起" else "展开"
-                contentDescription = "$title，${if (expandedState) "已展开" else "已收起"}"
-            }
-        }
-        val headingTitle = TextView(context).apply {
-            text = title
-            textSize = 16f
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-        }
-        heading.addView(headingTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        heading.addView(chevron, LinearLayout.LayoutParams(Glass.dp(context, 40), Glass.dp(context, 40)))
-        container.addView(heading)
-        fill(content)
-        // 内容区里的控件也要保留统一间距，避免“恢复本节”和“测试”贴在一起。
-        spaceOut(content)
-        container.addView(content)
-        content.visibility = if (expandedByDefault) View.VISIBLE else View.GONE
-        Widgets.applyTo(container)
-        spaceOut(container)
-        cards += container
-        column.addView(container, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = Glass.dp(context, 12)
-        })
-        return container
-    }
-
-    private fun animateCardContent(
-        content: View,
-        chevron: ImageView,
-        expanded: Boolean,
-        previous: android.animation.ValueAnimator?
-    ): android.animation.ValueAnimator? {
-        previous?.cancel()
-        chevron.animate().cancel()
-        if (expanded) content.visibility = View.VISIBLE
-        val currentHeight = if (content.layoutParams.height >= 0) content.height else {
-            if (content.visibility == View.VISIBLE) content.height else 0
-        }
-        val contentParent = content.parent as? ViewGroup
-        val contentWidth = (contentParent?.width ?: width) -
-            (contentParent?.paddingLeft ?: paddingLeft) -
-            (contentParent?.paddingRight ?: paddingRight)
-        content.measure(
-            View.MeasureSpec.makeMeasureSpec(contentWidth.coerceAtLeast(0), View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        val targetHeight = content.measuredHeight
-        val startHeight = currentHeight.takeIf { it > 0 } ?: if (expanded) 0 else targetHeight
-        val endHeight = if (expanded) targetHeight else 0
-        content.alpha = if (expanded) 0f else 1f
-        content.scaleY = if (expanded) 0.96f else 1f
-        val animator = android.animation.ValueAnimator.ofInt(startHeight, endHeight).apply {
-            duration = 240L
-            interpolator = android.view.animation.DecelerateInterpolator(1.35f)
-            addUpdateListener { valueAnimator ->
-                val height = valueAnimator.animatedValue as Int
-                content.layoutParams = content.layoutParams.apply { this.height = height }
-                val progress = if (targetHeight == 0) 1f else height.toFloat() / targetHeight
-                content.alpha = progress
-                content.scaleY = 0.96f + 0.04f * progress
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (!expanded) content.visibility = View.GONE
-                    content.layoutParams = content.layoutParams.apply {
-                        height = if (expanded) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-                    }
-                    content.alpha = 1f
-                    content.scaleY = 1f
-                }
-            })
-        }
-        animator.start()
-        chevron.animate().rotation(if (expanded) 180f else 0f).setDuration(220L)
-            .setInterpolator(android.view.animation.DecelerateInterpolator(1.2f)).start()
-        return animator
     }
 
     /** 统一设置卡片子项间距。 */
@@ -865,18 +729,6 @@ class SettingsPage(context: Context,
             params.topMargin = Glass.dp(context, 16)
             params.bottomMargin = Glass.dp(context, 8)
             button.layoutParams = params
-        }
-    }
-
-    private fun spaceOut(container: LinearLayout) {
-        val gap = Glass.dp(context, 10)
-        for (i in 1 until container.childCount) {
-            val child = container.getChildAt(i)
-            val params = child.layoutParams as? LinearLayout.LayoutParams ?: continue
-            if (params.topMargin < gap) {
-                params.topMargin = gap
-                child.layoutParams = params
-            }
         }
     }
 
@@ -944,6 +796,20 @@ class SettingsPage(context: Context,
         prefs.liveExamDurationMinutes = duration
         examDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
+    }
+
+    private fun bindNotificationToggle(toggle: GlassSwitch, refreshSliders: Boolean = true,
+        save: (Boolean) -> Unit) {
+        toggle.setOnCheckedChangeListener { button, checked ->
+            if (checked && !notificationsAllowed()) {
+                button.isChecked = false
+                requestNotificationPermission?.invoke { toggle.isChecked = true }
+            } else {
+                save(checked)
+                if (refreshSliders) updateSliderAvailability()
+                onDataChanged?.invoke()
+            }
+        }
     }
 
     private fun notificationsAllowed(): Boolean = android.os.Build.VERSION.SDK_INT < 33 ||

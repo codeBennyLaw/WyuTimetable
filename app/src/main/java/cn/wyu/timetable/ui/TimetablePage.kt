@@ -8,6 +8,9 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
@@ -242,17 +245,63 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
-    private val dateLine = TextView(context).apply {
+    private val dateLine = object : TextView(context) {
+        private val dateSamples = (0..9).map { "%04d/%02d/%02d".format(it * 1111, it * 11, it * 11) }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            // 四位年份、两位月日的列宽随实际字号计算，短日期也不挤动后面的统计。
+            val reserved = kotlin.math.ceil(dateSamples.maxOf { paint.measureText(it) }.toDouble()).toInt() +
+                compoundPaddingLeft + compoundPaddingRight
+            super.onMeasure(MeasureSpec.makeMeasureSpec(resolveSize(reserved, widthMeasureSpec), MeasureSpec.EXACTLY),
+                heightMeasureSpec)
+        }
+    }.apply {
         textSize = 13f
+        setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
+    private fun lessonCountLabel() = TextView(context).apply {
+        textSize = 12f
+        setSingleLine(true)
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        // 为两位节次数预留宽度，避免新旧层收尾时挤动日期行。
+        minWidth = kotlin.math.ceil((paint.measureText("· 共  节") +
+            (0..9).maxOf { paint.measureText(it.toString()) } * 2).toDouble()).toInt()
+        visibility = GONE
+    }
+    private val lessonCount = lessonCountLabel()
+    private val previousLessonCount = lessonCountLabel().apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val countBlend = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val lessonCountHost = object : FrameLayout(context) {
+        // 普通 SRC_OVER 叠加在中点只有 75% 覆盖率。仅在这块文字区域内相加，
+        // 让不变的字形保持原亮度；静止时直接绘制，不保留额外合成层。
+        override fun dispatchDraw(canvas: Canvas) {
+            if (previousLessonCount.visibility != VISIBLE) { super.dispatchDraw(canvas); return }
+            val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+            try { super.dispatchDraw(canvas) } finally { canvas.restoreToCount(layer) }
+        }
+        override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+            if (child !== lessonCount || previousLessonCount.visibility != VISIBLE)
+                return super.drawChild(canvas, child, drawingTime)
+            val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), countBlend)
+            return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(layer) }
+        }
+    }.apply {
+        visibility = GONE
+        addView(previousLessonCount, LayoutParams(-2, -2))
+        addView(lessonCount, LayoutParams(-2, -2))
+    }
+    private var lessonCountValue: Int? = null
+    private var lessonCountAnimator: ValueAnimator? = null
     private val semesterChip = TextView(context).apply {
         textSize = 12f
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
-        background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+        background = ContextCompat.getDrawable(context, R.drawable.glow_row)
         setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseSemester() }
+        AnchoredTouch.installGlow(this)
     }
     private val pager = WeekPager(context)
     private val fabHolder = DockActionHost(context).apply {
@@ -315,12 +364,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         val titles = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+            background = ContextCompat.getDrawable(context, R.drawable.glow_row)
             setPadding(Glass.dp(context, 10), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
             setOnDialogClickListener { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); chooseWeek() }
+            AnchoredTouch.installGlow(this)
         }
         titles.addView(weekLine)
-        titles.addView(dateLine)
+        titles.addView(TagFlowLayout(context).apply {
+            addView(dateLine)
+            addView(lessonCountHost)
+        })
         // 两侧分别约束宽度，大字体下换行展示，避免学期标题被周次挤出。
         header.addView(titles, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -468,6 +521,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
+        lessonCount.setTextColor(color(R.color.on_surface_muted))
+        previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
         fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
             (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)))
@@ -617,6 +672,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     fun onHostHidden() {
         finishContentTransition()
+        finishLessonCount()
         clearHeaderLongPress()
         headerTapDate = null
         removeCallbacks(scrollStop)
@@ -727,6 +783,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         else "第 $viewedWeek 周 （非本周）"
         val shown = snapshot.firstDate
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+        updateLessonCount()
         displayedSemester = semester
         displayedWeek = snapshot.week
         appliedSnapshot = snapshot
@@ -955,6 +1012,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             else "第 $viewedWeek 周 （非本周）"
             val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+            updateLessonCount()
             setFabVisible(currentTeachingWeek != null && !isCurrentWeek)
             applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
         }
@@ -1057,6 +1115,47 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         fabHolder.scaleY = 1f
         fabHolder.translationY = 0f
         fabPull.reset()
+    }
+
+    private fun updateLessonCount() {
+        val count = pager.currentGrid.lessonCount
+        if (lessonCountValue == count) return
+        val animate = lessonCountValue != null && lessonCount.isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
+        lessonCountValue = count
+        // 连续切周沿用正在进行的交叠，只更新目标文字，避免透明度反复归零。
+        if (lessonCountAnimator != null) { lessonCount.text = "· 共 $count 节"; return }
+        lessonCountHost.visibility = VISIBLE
+        lessonCount.visibility = VISIBLE
+        if (!animate) { finishLessonCount(); return }
+        previousLessonCount.text = lessonCount.text
+        previousLessonCount.alpha = 1f
+        previousLessonCount.visibility = VISIBLE
+        lessonCount.text = "· 共 $count 节"
+        lessonCount.alpha = 0f
+        val transition = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180L
+            addUpdateListener {
+                val fraction = it.animatedValue as Float
+                previousLessonCount.alpha = 1f - fraction
+                lessonCount.alpha = fraction
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (lessonCountAnimator === animation) finishLessonCount()
+                }
+            })
+        }
+        lessonCountAnimator = transition
+        transition.start()
+    }
+
+    private fun finishLessonCount() {
+        val previous = lessonCountAnimator
+        lessonCountAnimator = null
+        previous?.cancel()
+        lessonCountValue?.let { lessonCount.text = "· 共 $it 节" }
+        lessonCount.alpha = 1f
+        previousLessonCount.visibility = GONE
     }
 
     private fun applyTodayHighlight(currentWeek: Int?, day: Int) {

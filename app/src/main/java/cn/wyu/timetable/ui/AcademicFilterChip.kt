@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -21,7 +22,8 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         textSize = size.toFloat(); gravity = Gravity.CENTER_VERTICAL or if (alignEnd) Gravity.END else Gravity.START
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         minHeight = Glass.dp(context, 36)
-        setPadding(Glass.dp(context, 10), 0, if (glass) Glass.dp(context, 10) else 0, 0)
+        setPaddingRelative(Glass.dp(context, if (glass) 10 else 12), Glass.dp(context, if (glass) 0 else 8),
+            Glass.dp(context, 10), Glass.dp(context, if (glass) 0 else 8))
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var targetText: CharSequence = ""
@@ -76,13 +78,20 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 18)
             it.setBlurRadius(0f)
         }
-        Glass.clipToRoundedSurface(this, 18)
+        if (glass) Glass.clipToRoundedSurface(this, 18)
+        else background = ContextCompat.getDrawable(context, R.drawable.glow_row)
         material?.let { Glass.bind(it, source) }
         setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()
         }
-        AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
+        if (glass) AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
             maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
+        else AnchoredTouch.installGlow(this)
+    }
+
+    fun fitsLabel(value: String, availableWidth: Int): Boolean {
+        val width = minOf(fixedWidthDp?.let { Glass.dp(context, it) } ?: availableWidth, availableWidth)
+        return label.paint.measureText(value) <= (width - label.compoundPaddingLeft - label.compoundPaddingRight).coerceAtLeast(0)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

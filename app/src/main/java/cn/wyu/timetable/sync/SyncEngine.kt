@@ -3,7 +3,7 @@ package cn.wyu.timetable.sync
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import cn.wyu.timetable.AcademicApiClient
+import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
