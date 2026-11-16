@@ -96,7 +96,9 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
         removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
         syncOverlayLayout()
-        label.text = message; contentDescription = message
+        val connectionMessage = cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
+        label.text = if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
+        contentDescription = message
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next

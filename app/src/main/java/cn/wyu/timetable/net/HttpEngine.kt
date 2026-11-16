@@ -48,7 +48,7 @@ class HttpEngine(private val jar: CookieJar,
         val allowedHosts = setOf("jxgl.wyu.edu.cn", "authserver.wyu.edu.cn")
         private const val cooldownMillis = 300_000L
         private val wafKeywords = listOf("禁止访问", "防火墙", "blocked", "access denied", "请求被拦截")
-        const val CONNECTION_MESSAGE = "无法连接教务系统，请检查网络或稍后重试"
+        const val CONNECTION_MESSAGE = "无法连接教务系统"
         private val maintenanceTitle = Regex(
             "<title[^>]*>[^<]*(?:维护|maintenance|服务暂停|service unavailable)[^<]*</title>", RegexOption.IGNORE_CASE)
         private val maintenanceMessages = listOf("系统维护中", "系统正在维护", "系统升级维护", "暂停对外访问", "系统暂停服务")

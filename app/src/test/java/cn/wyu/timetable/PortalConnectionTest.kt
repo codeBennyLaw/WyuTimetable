@@ -24,7 +24,7 @@ class PortalConnectionTest {
             val error = runCatching { engine.request("GET", url) }.exceptionOrNull()
             assertTrue(error is HttpEngine.ConnectionUnavailable)
             assertSame(cause, error!!.cause)
-            assertEquals("无法连接教务系统，请检查网络或稍后重试", error.message)
+            assertEquals("无法连接教务系统", error.message)
             assertFalse(error is HttpEngine.SessionExpired)
         }
     }

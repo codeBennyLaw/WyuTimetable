@@ -93,7 +93,7 @@ class SessionConnectivityTest {
         outcomes.forEach {
             assertTrue(it is LoginOutcome.Failed)
             val failed = it as LoginOutcome.Failed
-            assertEquals("无法连接教务系统，请检查网络或稍后重试", failed.message)
+            assertEquals("无法连接教务系统", failed.message)
             assertTrue(failed.cause is HttpEngine.ConnectionUnavailable)
         }
     }
