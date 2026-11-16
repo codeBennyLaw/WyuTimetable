@@ -654,15 +654,19 @@ class MoreNavigationTest {
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
             main { descendants(page).single { it.contentDescription == "刷新考试" }.performClick() }
             await { field(page, "loading") == false && (field(page, "refreshFeedback\$delegate") as Lazy<*>).value.let {
-                it is RefreshFeedback && it.isShown && it.contentDescription.contains("登录")
+                it is RefreshFeedback && it.isShown && it.contentDescription.contains("拒绝请求")
             } }
             main { assertEquals(View.GONE, (field(page, "status") as View).visibility) }
             chooseSort(page, "名称正序")
-            main { assertTrue("排序不应擦掉已记录的刷新错误", (field(page, "readError") as String).contains("登录")) }
+            main {
+                val error = field(page, "readError") as String
+                assertTrue("排序不应擦掉已记录的刷新错误", error.contains("拒绝请求"))
+                assertFalse("访问受限不能误报登录失效", error.contains("登录"))
+            }
             select(MoreTab.AGENDA); await { settled(more.agenda) }
             select(MoreTab.EXAMS); await { settled(page) && field(page, "loading") == false }
             main {
-                assertTrue("缓存命中不等于在线刷新成功", (field(page, "readError") as String).contains("登录"))
+                assertTrue("缓存命中不等于在线刷新成功", (field(page, "readError") as String).contains("拒绝请求"))
                 assertEquals(View.GONE, (field(page, "status") as View).visibility)
             }
         } finally { cooldown.setLong(AppCore.engine, previous) }
