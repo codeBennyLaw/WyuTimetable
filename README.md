@@ -156,5 +156,5 @@ APK 输出到 `app/build/outputs/apk/`。签名及文件命名配置见 [`app/bu
 ## 参考与依赖
 
 - 液态玻璃：[QmDeve/AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)，项目内保留 MIT 许可证。
-- 教务接口：[xyj19/chengfang-edu-api-docs](https://github.com/xyj19/chengfang-edu-api-docs)（[文档副本](https://github.com/zjh2799479254-dev/x-chengfang-edu-api-docs)），社区整理的非官方文档。
+- 教务接口：[项目内接口参考文档](docs/api/chengfang-edu-api-docs/README.md)，非官方文档，附 [MIT 许可证](docs/api/chengfang-edu-api-docs/LICENSE)；[原项目](https://github.com/xyj19/chengfang-edu-api-docs)。
 - Markdown：[Markwon](https://github.com/noties/Markwon)。
