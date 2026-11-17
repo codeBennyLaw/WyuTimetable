@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -126,6 +127,70 @@ class RefreshAdmissionTest {
         await { !AppCore.syncEngine.isRunning }
     }
 
+    @Test fun refreshAndImmediateTabSwitchDisableOtherButtonsBeforeTheMainLoopContinues() {
+        val executor = field(more, "executor") as ExecutorService
+        for ((source, page) in pages) {
+            main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
+            select(source)
+            await { pages.values.none { loading(it) } && page.alpha == 1f && page.clipBounds == null }
+            val gate = CountDownLatch(1).also { gates += it }
+            val started = CountDownLatch(1)
+            executor.execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            try {
+                main {
+                    button(refresh(page)).performClick()
+                    assertTrue(AppCore.syncEngine.isRunning)
+                    // 整段操作不让出主线程，覆盖旧实现 post 状态通知留下的空档。
+                    buttons().forEach { assertFalse("刷新开始这一轮立即禁用其他入口", button(it).isEnabled) }
+                    for ((tab, target) in pages) {
+                        descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick()
+                        assertFalse("切到 $tab 的当下已禁用", button(refresh(target)).isEnabled)
+                        val token = field(target, "token")
+                        tapHost(refresh(target))
+                        button(refresh(target)).performClick()
+                        assertFalse("禁用入口不播放按压反馈", button(refresh(target)).isPressed)
+                        assertEquals("禁用点击不提交新请求", token, field(target, "token"))
+                        if (target !== page) assertFalse(field(target, "manualRefreshPending") as Boolean)
+                    }
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE)
+                    val timetableRefresh = field(timetable, "refreshAction") as DockRefreshButton
+                    assertFalse(button(timetableRefresh).isEnabled)
+                    tapHost(timetableRefresh)
+                    assertNull("课表不重复接入当前任务", field(timetable, "manualRefreshSemester"))
+                }
+            } finally { gate.countDown() }
+            await { !AppCore.syncEngine.isRunning && pages.values.none { loading(it) } && buttons().all { button(it).isEnabled } }
+        }
+    }
+
+    @Test fun touchAndNewControlsCheckTheLockBeforeABackgroundNotificationIsDelivered() {
+        val worker = Executors.newSingleThreadExecutor()
+        val acquired = CountDownLatch(1)
+        val gate = CountDownLatch(1).also { gates += it }
+        try {
+            main {
+                worker.execute {
+                    val permit = requireNotNull(AppCore.syncEngine.acquireReadRefresh())
+                    try { acquired.countDown(); gate.await(10, TimeUnit.SECONDS) } finally { permit.close() }
+                }
+                assertTrue(acquired.await(3, TimeUnit.SECONDS))
+                // 后台状态通知仍在主线程队列中，构造和触摸入口必须直接读到已占用的锁。
+                var clicks = 0
+                val fresh = DockRefreshButton(activity, "刷新样例", refreshControl = true) { clicks++ }
+                assertFalse("新控件在第一次绘制前已禁用", button(fresh).isEnabled)
+                button(fresh).performClick()
+                val existing = refresh(pages.getValue(MoreTab.CREDITS))
+                tapHost(existing)
+                assertFalse("现有控件在 DOWN 时立刻禁用", button(existing).isEnabled)
+                assertFalse(button(existing).isPressed)
+                assertEquals(0, clicks)
+                assertTrue("排序入口保持可用", button(field(pages.getValue(MoreTab.EXAMS), "sort") as DockRefreshButton).isEnabled)
+            }
+        } finally { gate.countDown(); worker.shutdown(); assertTrue(worker.awaitTermination(3, TimeUnit.SECONDS)) }
+        await { !AppCore.syncEngine.isRunning && buttons().all { button(it).isEnabled } }
+    }
+
     @Test fun rejectedWorkerReleasesTheSharedLock() {
         val executor = Executors.newSingleThreadExecutor().apply { shutdownNow() }
         lateinit var page: AcademicRecordPage
@@ -143,6 +208,13 @@ class RefreshAdmissionTest {
     private fun buttons() = listOf(field(timetable, "refreshAction") as DockRefreshButton) + pages.values.map(::refresh)
     private fun button(host: DockRefreshButton) = field(host, "button") as View
     private fun loading(page: AcademicRecordPage) = field(page, "loading") as Boolean
+    private fun tapHost(host: DockRefreshButton) {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, now, action, host.width / 2f, host.height / 2f, 0)
+            try { host.dispatchTouchEvent(event) } finally { event.recycle() }
+        }
+    }
     private fun capture(name: String) {
         val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
