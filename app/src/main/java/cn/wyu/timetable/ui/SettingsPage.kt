@@ -234,11 +234,6 @@ class SettingsPage(context: Context,
         collapsibleCard("学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
         }
-        // 状态提示独立浮在底部，标题与学期列表保持固定间距。
-        val semesterContent = semesterBox.parent as LinearLayout
-        semesterContent.layoutParams = (semesterContent.layoutParams as LinearLayout.LayoutParams).apply {
-            topMargin = Glass.dp(context, 4)
-        }
         collapsibleCard("系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
             content.addView(reminderLabel)

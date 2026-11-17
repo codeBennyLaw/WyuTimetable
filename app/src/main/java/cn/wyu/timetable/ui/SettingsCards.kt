@@ -63,7 +63,8 @@ internal object SettingsCards {
             content.visibility = if (expanded) View.VISIBLE else View.GONE
         }
         Widgets.applyTo(container)
-        spaceOut(container)
+        // 折叠标题本身有触摸高度，正文只留紧凑间距；内容项仍沿用原有间隔。
+        spaceOut(container, if (expanded == null) 10 else 4)
         return container
     }
 
@@ -110,8 +111,8 @@ internal object SettingsCards {
         return animator
     }
 
-    private fun spaceOut(container: LinearLayout) {
-        val gap = Glass.dp(container.context, 10)
+    private fun spaceOut(container: LinearLayout, gapDp: Int = 10) {
+        val gap = Glass.dp(container.context, gapDp)
         for (index in 1 until container.childCount) {
             val child = container.getChildAt(index)
             val params = child.layoutParams as? LinearLayout.LayoutParams ?: continue
