@@ -51,7 +51,7 @@ class RefreshFeedbackMotionTest {
             } ?: feedback
             feedback.show("正在同步教务", true)
         }
-        await { activity.hasWindowFocus() && feedback.isShown && feedback.height > 0 && !feedback.isLayoutRequested }
+        await { activity.hasWindowFocus() && feedback.isShown && feedback.height > 0 && !feedback.isLayoutRequested && appearanceSettled() }
     }
 
     @After fun cleanup() {
@@ -134,15 +134,19 @@ class RefreshFeedbackMotionTest {
         main { assertEquals(0f, body.translationX, .01f); assertEquals(1f, body.scaleX, .01f) }
     }
 
-    @Test fun feedbackFadesInAndOutWithoutOriginMotionAndContinuesWhenReopened() {
+    @Test fun feedbackLiftsAndUnfoldsAtItsOwnPositionAndContinuesWhenReopened() {
+        val preview = InstrumentationRegistry.getArguments().getString("preview") == "true"
         main { (field(feedback, "hide") as Runnable).run() }
         await { feedback.visibility == View.GONE }
         val frames = mutableListOf<Float>()
+        val poses = mutableListOf<Pair<Float, Float>>()
+        val envelope = field(feedback, "appearance") as View
         val observer = android.view.ViewTreeObserver.OnPreDrawListener {
             if (feedback.visibility == View.VISIBLE) {
                 frames += feedback.alpha
-                assertEquals("通知不播放窗口缩放", 1f, feedback.scaleX, 0f)
-                assertEquals("通知不播放窗口缩放", 1f, feedback.scaleY, 0f)
+                poses += envelope.translationY to envelope.scaleY
+                assertEquals("布局锚点不参与收放", 1f, feedback.scaleX, 0f)
+                assertEquals("布局锚点不参与收放", 1f, feedback.scaleY, 0f)
             }
             true
         }
@@ -152,25 +156,69 @@ class RefreshFeedbackMotionTest {
             assertEquals(0f, feedback.alpha, 0f)
         }
         try {
-            await { feedback.alpha == 1f }
+            await { appearanceSettled() }
+            if (preview) SystemClock.sleep(700)
             main {
                 assertTrue("入场存在中间透明度", frames.any { it > .05f && it < .95f })
+                assertTrue("提示从自身位置上浮舒展", poses.any { (y, scale) -> y > dp(1) && scale in .87f.. .98f })
                 feedback.show("正在更新考试", true)
                 assertEquals("进度更新不重新入场", 1f, feedback.alpha, 0f)
+                assertTrue(appearanceSettled())
                 frames.clear()
                 (field(feedback, "hide") as Runnable).run()
             }
             await { feedback.alpha in .1f.. .9f }
             main {
                 val alpha = feedback.alpha
+                val y = envelope.translationY
+                val scale = envelope.scaleY
                 feedback.show("正在更新课表", true)
                 assertEquals("退场反向承接当前透明度", alpha, feedback.alpha, .001f)
+                assertEquals("反向不重置位移", y, envelope.translationY, .001f)
+                assertEquals("反向不重置形状", scale, envelope.scaleY, .001f)
             }
-            await { feedback.alpha == 1f }
-            main { frames.clear(); (field(feedback, "hide") as Runnable).run() }
+            await { appearanceSettled() }
+            if (preview) SystemClock.sleep(700)
+            main { frames.clear(); poses.clear(); (field(feedback, "hide") as Runnable).run() }
             await { feedback.visibility == View.GONE }
-            main { assertTrue("退场存在中间透明度", frames.any { it > .05f && it < .95f }) }
+            main {
+                assertTrue("退场存在中间透明度", frames.any { it > .05f && it < .95f })
+                assertTrue("退出时下沉收拢", poses.any { (y, scale) -> y > dp(1) && scale < .97f })
+            }
         } finally { main { feedback.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun disabledSystemAnimationsShowAndHideTheFeedbackImmediately() {
+        val resolver = activity.contentResolver
+        val key = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+        val previous = android.provider.Settings.Global.getString(resolver, key)
+        fun setScale(value: String?) {
+            instrumentation.uiAutomation.adoptShellPermissionIdentity("android.permission.WRITE_SECURE_SETTINGS")
+            try { android.provider.Settings.Global.putString(resolver, key, value) }
+            finally { instrumentation.uiAutomation.dropShellPermissionIdentity() }
+        }
+        try {
+            setScale("0")
+            await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            main {
+                (field(feedback, "hide") as Runnable).run()
+                assertEquals(View.GONE, feedback.visibility)
+                feedback.show("正在更新课表", true)
+                assertEquals(1f, feedback.alpha, 0f)
+                assertTrue(appearanceSettled())
+                (field(feedback, "hide") as Runnable).run()
+                assertEquals(View.GONE, feedback.visibility)
+            }
+        } finally {
+            setScale(previous)
+            await { android.animation.ValueAnimator.areAnimatorsEnabled() == ((previous?.toFloatOrNull() ?: 1f) != 0f) }
+        }
+    }
+
+    private fun appearanceSettled(): Boolean {
+        val envelope = field(feedback, "appearance") as View
+        val motion = field(field(feedback, "appearanceMotion")!!, "spring") as? androidx.dynamicanimation.animation.SpringAnimation
+        return motion?.isRunning != true && kotlin.math.abs(envelope.translationY) < .1f && kotlin.math.abs(envelope.scaleY - 1f) < .001f
     }
 
     private fun press(bounds: Rect) {
