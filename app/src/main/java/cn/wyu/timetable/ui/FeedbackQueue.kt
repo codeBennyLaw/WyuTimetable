@@ -1,0 +1,60 @@
+package cn.wyu.timetable.ui
+
+/** 普通提示按到达顺序展示；只合并同一来源尚未展示的进度，下载浮窗独立。 */
+internal class FeedbackQueue {
+    private data class Entry(val view: RefreshFeedback, val message: RefreshFeedback.Message)
+    private var active: Entry? = null
+    private val pending = mutableListOf<Entry>()
+    private var leaving = false
+
+    fun show(view: RefreshFeedback, message: RefreshFeedback.Message) {
+        val current = active
+        if (current == null) { present(Entry(view, message)); return }
+        val progress = pending.indexOfFirst { it.view === view && it.message.busy }
+        if (!leaving && !current.view.isHiding && current.message.sameDisplay(message)) {
+            if (progress >= 0) pending.removeAt(progress)
+            current.view.contentDescription = message.text
+            return
+        }
+        val duplicate = pending.indexOfFirst { it.message.sameDisplay(message) }
+        when {
+            duplicate >= 0 -> {
+                pending[duplicate] = pending[duplicate].copy(message = message)
+                if (progress >= 0 && progress != duplicate) pending.removeAt(progress)
+            }
+            progress >= 0 -> pending[progress] = Entry(view, message)
+            else -> pending.add(Entry(view, message))
+        }
+        advanceWhenReady()
+    }
+
+    private fun advanceWhenReady() {
+        val current = active ?: return
+        if (leaving || pending.isEmpty()) return
+        if (current.message.busy && pending.any { it.view === current.view }) {
+            leaving = true
+            current.view.dismissForReplacement()
+        } else {
+            current.view.yieldToNext()
+        }
+    }
+
+    private fun present(entry: Entry) {
+        active = entry
+        entry.view.onHidden = {
+            entry.view.onHidden = null
+            active = null; leaving = false
+            val next = if (pending.isEmpty()) null else pending.removeAt(0)
+            if (next != null) present(next)
+        }
+        entry.view.present(entry.message)
+        advanceWhenReady()
+    }
+
+    fun clear() {
+        val current = active
+        active = null; pending.clear(); leaving = false
+        current?.view?.onHidden = null
+        current?.view?.hideImmediately()
+    }
+}

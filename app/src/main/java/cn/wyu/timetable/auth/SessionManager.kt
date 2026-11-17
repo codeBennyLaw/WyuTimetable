@@ -1,7 +1,6 @@
 package cn.wyu.timetable.auth
 
 import cn.wyu.timetable.AppCore
-import org.json.JSONObject
 
 /** 管理 CAS、正方登录和会话续期。 */
 class SessionManager {
@@ -34,20 +33,7 @@ class SessionManager {
         return outcome
     }
 
-    fun probe(): Boolean = runCatching {
-        // 先建立门户导航上下文。
-        val welcome = engine.request(
-            "GET", "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new", contentType = null
-        )
-        if (Regex("userName\\s*:\\s*'([^']+)'").containsMatchIn(welcome.body)) return@runCatching true
-        val menu = engine.request(
-            "POST", "https://jxgl.wyu.edu.cn/new/desktop/getMenu",
-            referer = "https://jxgl.wyu.edu.cn/new/welcome.page?ui=new"
-        )
-        val body = menu.body.trim()
-        menu.status == 200 && (body.startsWith("[") ||
-            runCatching { JSONObject(body).optInt("code", -401) != -401 }.getOrDefault(false))
-    }.getOrDefault(false)
+    fun probe(): Boolean = SessionProbe.check(engine) != null
 
     fun loggedIn(): Boolean = account.get() != null && probe()
 
@@ -62,16 +48,8 @@ class SessionManager {
             if (!silent) onReLoginNeeded?.invoke(row.username)
             return false
         }
-        return when (login(row.username, password)) {
-            is LoginOutcome.Success -> true
-            is LoginOutcome.NeedCaptcha -> {
-                if (!silent) onReLoginNeeded?.invoke(row.username)
-                false
-            }
-            is LoginOutcome.Failed -> {
-                if (!silent) onReLoginNeeded?.invoke(row.username)
-                false
-            }
+        return login(row.username, password).sessionReady {
+            if (!silent) onReLoginNeeded?.invoke(row.username)
         }
     }
 

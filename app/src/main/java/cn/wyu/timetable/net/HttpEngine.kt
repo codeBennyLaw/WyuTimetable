@@ -1,6 +1,6 @@
 package cn.wyu.timetable.net
 
-import java.io.BufferedReader
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -19,6 +19,16 @@ data class HttpResponse(
         it.key.equals("Location", ignoreCase = true)
     }?.value?.firstOrNull()
 
+    internal fun requiresLogin(): Boolean = when {
+        status == 401 -> true
+        status in 300..399 -> LOGIN_LOCATION.containsMatchIn(location().orEmpty())
+        else -> status == 200 && (body.contains("pwdEncryptSalt") || body.contains("login-form"))
+    }
+
+    companion object {
+        private val LOGIN_LOCATION = Regex("(?:/authserver/login|/new/login)(?:[?/#]|$)")
+    }
+
     override fun equals(other: Any?): Boolean =
         other is HttpResponse && other.status == status && other.url == url && other.body == body
 
@@ -26,15 +36,28 @@ data class HttpResponse(
 }
 
 /** 统一处理 HTTPS、限速、重定向、Cookie 和风控拦截。 */
-class HttpEngine(private val jar: CookieJar) {
+class HttpEngine(private val jar: CookieJar,
+    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     class SessionExpired(message: String) : Exception(message)
     class WafBlocked(message: String) : Exception(message)
     class UntrustedUrl(message: String) : Exception(message)
+    class ConnectionUnavailable(cause: Throwable? = null) : Exception(CONNECTION_MESSAGE, cause)
+    class UnexpectedResponse : Exception("教务系统响应异常，请稍后重试")
 
     companion object {
         val allowedHosts = setOf("jxgl.wyu.edu.cn", "authserver.wyu.edu.cn")
         private const val cooldownMillis = 300_000L
         private val wafKeywords = listOf("禁止访问", "防火墙", "blocked", "access denied", "请求被拦截")
+        const val CONNECTION_MESSAGE = "无法连接教务系统"
+        private val maintenanceTitle = Regex(
+            "<title[^>]*>[^<]*(?:维护|maintenance|服务暂停|service unavailable)[^<]*</title>", RegexOption.IGNORE_CASE)
+        private val maintenanceMessages = listOf("系统维护中", "系统正在维护", "系统升级维护", "暂停对外访问", "系统暂停服务")
+
+        fun failureMessage(error: Throwable): String = when (error) {
+            is IOException, is ConnectionUnavailable -> CONNECTION_MESSAGE
+            is WafBlocked, is SessionExpired, is UnexpectedResponse -> error.message.orEmpty()
+            else -> "教务系统响应异常，请稍后重试"
+        }
     }
 
     private val lock = Any()
@@ -62,42 +85,49 @@ class HttpEngine(private val jar: CookieJar) {
             if (wait > 0) Thread.sleep(wait)
             lastRequestAt = System.currentTimeMillis()
         }
-        val connection = URL(url).openConnection() as HttpURLConnection
+        var connection: HttpURLConnection? = null
         try {
-            connection.requestMethod = method
-            connection.doOutput = method == "POST"
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty(
+            val active = openConnection(URL(url)).also { connection = it }
+            active.requestMethod = method
+            active.doOutput = method == "POST"
+            active.connectTimeout = 15_000
+            active.readTimeout = 30_000
+            active.instanceFollowRedirects = false
+            active.setRequestProperty(
                 "User-Agent",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
             )
-            connection.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
-            connection.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            connection.setRequestProperty("X-Requested-With", "XMLHttpRequest")
-            connection.setRequestProperty("Origin", "https://${parsed.host}")
-            if (referer != null) connection.setRequestProperty("Referer", referer)
-            jar.headerFor(parsed.host)?.let { connection.setRequestProperty("Cookie", it) }
-            if (method == "POST" && contentType != null) connection.setRequestProperty("Content-Type", contentType)
-            if (method == "POST") connection.outputStream.use { output ->
+            active.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01")
+            active.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            active.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+            active.setRequestProperty("Origin", "https://${parsed.host}")
+            if (referer != null) active.setRequestProperty("Referer", referer)
+            jar.headerFor(parsed.host)?.let { active.setRequestProperty("Cookie", it) }
+            if (method == "POST" && contentType != null) active.setRequestProperty("Content-Type", contentType)
+            if (method == "POST") active.outputStream.use { output ->
                 val form = params.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
                 output.write(form.toByteArray(Charsets.UTF_8))
             }
-            val status = connection.responseCode
-            val headers = connection.headerFields.filterKeys { it != null }
-            connection.headerFields?.get("Set-Cookie")?.let { jar.absorb(URL(url), it) }
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val status = active.responseCode
+            val headers = active.headerFields.filterKeys { it != null }
+            active.headerFields?.get("Set-Cookie")?.let { jar.absorb(URL(url), it) }
+            val stream = if (status in 200..299) active.inputStream else active.errorStream
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
             val body = bytes.toString(Charsets.UTF_8)
+            if (maintenanceTitle.containsMatchIn(body) ||
+                (body.trimStart().startsWith("<") && maintenanceMessages.any { body.contains(it) }))
+                throw ConnectionUnavailable()
             if (isWaf(status, body)) {
                 cooldownUntil = System.currentTimeMillis() + cooldownMillis
                 throw WafBlocked("教务系统防火墙拦截了请求，已暂停 5 分钟")
             }
+            if (status in 500..599 || status == 408) throw ConnectionUnavailable()
             if (status == 401) throw SessionExpired("登录会话已失效，请重新登录")
             return HttpResponse(status, body, bytes, headers, url)
+        } catch (error: IOException) {
+            throw ConnectionUnavailable(error)
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
@@ -123,7 +153,8 @@ class HttpEngine(private val jar: CookieJar) {
         val smallBody = body.length in 0 until 200
         val keyword = wafKeywords.any { body.contains(it) }
         val titleBlocked = Regex("<title>[^<]*(禁止|拦截|blocked)", RegexOption.IGNORE_CASE).containsMatchIn(body)
-        return (status == 403 || status == 429 || status == 502 || status == 503) && (smallBody || keyword || titleBlocked)
+        return ((status == 403 || status == 429) && (smallBody || keyword || titleBlocked)) ||
+            ((status == 502 || status == 503) && (keyword || titleBlocked))
     }
 
     private fun enc(value: String) = URLEncoder.encode(value, Charsets.UTF_8.name())

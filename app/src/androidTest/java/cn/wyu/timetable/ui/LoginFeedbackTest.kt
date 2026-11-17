@@ -1,0 +1,248 @@
+package cn.wyu.timetable.ui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
+import android.widget.ListView
+import android.widget.TextView
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.sync.SemesterSyncSummary
+import cn.wyu.timetable.sync.SemesterSyncFailure
+import cn.wyu.timetable.sync.SemesterSyncTarget
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
+@RunWith(AndroidJUnit4::class)
+class LoginFeedbackTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private lateinit var settings: SettingsPage
+    private val requests = AtomicInteger()
+    private val saved = mutableMapOf<String, String>()
+    private val gates = mutableListOf<CountDownLatch>()
+    private var layoutSemester: String? = null
+    private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
+    private val button get() = field(settings, "loginButton") as Button
+    private val status get() = field(settings, "status") as TextView
+    private val feedback get() = (field(settings, "loginFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
+
+    @Before fun setup() {
+        main {
+            assertTrue("仅在无真实账号的独立模拟器运行", AppCore.account.get() == null)
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate")) {
+                saved[key] = AppCore.prefs.getString(key)
+                AppCore.prefs.putString(key, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString())
+            }
+        }
+        activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        main {
+            settings = SettingsPage(activity, login = { _, _, _, _ -> requests.incrementAndGet(); outcome() })
+            activity.javaClass.getDeclaredField("settingsPage").apply { isAccessible = true }.set(activity, settings)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            settings.rebuildSemesters()
+        }
+        await { activity.hasWindowFocus() && settings.alpha == 1f && (field(settings, "column") as View).alpha == 1f }
+    }
+
+    @After fun cleanup() {
+        gates.forEach { it.countDown() }
+        main {
+            if (::activity.isInitialized) activity.finish()
+            layoutSemester?.let { AppCore.courses.deleteSemesters(listOf(it)) }
+            saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
+        }
+    }
+
+    @Test fun emptyInputUsesBottomFeedbackWithoutChangingTheCard() {
+        var original = ""
+        main { original = status.text.toString(); button.performClick() }
+        await { feedback.isShown && !feedback.isLayoutRequested && feedback.height > 0 }
+        main {
+            assertEquals("请填写学号密码", feedback.contentDescription)
+            assertEquals(original, status.text.toString())
+            assertEquals(0, requests.get())
+            assertBottomFeedback()
+        }
+    }
+
+    @Test fun progressAndFailureStayGlobalWhenLeavingSettings() {
+        val gate = CountDownLatch(1).also { gates += it }
+        outcome = { check(gate.await(10, TimeUnit.SECONDS)); LoginOutcome.failure(HttpEngine.ConnectionUnavailable()) }
+        var original = ""
+        main { fill(); original = status.text.toString(); button.performClick(); button.performClick() }
+        try {
+            await { feedback.isShown && requests.get() == 1 && !feedback.isLayoutRequested }
+            main {
+                assertEquals("登录中…", feedback.contentDescription)
+                assertEquals(original, status.text.toString())
+                assertFalse(button.isEnabled)
+                assertEquals(View.VISIBLE, (field(feedback, "progress") as ProgressBar).visibility)
+                assertBottomFeedback()
+            }
+            capture("login-progress")
+            main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
+            await { !settings.isShown && feedback.isShown }
+            gate.countDown()
+            await { feedback.contentDescription == "无法连接教务系统" && button.isEnabled }
+            main {
+                assertEquals(original, status.text.toString())
+                assertEquals(View.GONE, (field(feedback, "progress") as ProgressBar).visibility)
+                assertEquals(1, requests.get())
+                assertBottomFeedback()
+            }
+            capture("login-failure-outside-settings")
+        } finally { gate.countDown() }
+    }
+
+    @Test fun unexpectedRequestFailureEndsTheSpinnerAndAllowsRetry() {
+        outcome = { throw java.net.SocketTimeoutException("fixture") }
+        main { fill(); button.performClick() }
+        await { feedback.contentDescription == "无法连接教务系统" && button.isEnabled }
+        outcome = { LoginOutcome.Failed("密码错误") }
+        main { button.performClick() }
+        await { requests.get() == 2 && feedback.contentDescription == "密码错误" && button.isEnabled }
+        main { assertFalse(status.text.contains("密码错误")); assertEquals(View.GONE, (field(feedback, "progress") as View).visibility) }
+    }
+
+    @Test fun successUsesShortFeedbackAndKeepsOnlyAccountStateInTheCard() {
+        outcome = { LoginOutcome.Success("测试用户") }
+        main { fill(); button.performClick() }
+        await { feedback.contentDescription == "登录成功" && button.isEnabled }
+        main {
+            assertEquals("已登录：测试用户", status.text.toString())
+            assertEquals("", (field(settings, "password") as EditText).text.toString())
+            assertEquals(View.GONE, (field(feedback, "progress") as View).visibility)
+            assertBottomFeedback()
+        }
+        capture("login-success")
+        await { !AppCore.syncEngine.isRunning }
+        await { feedback.visibility == View.GONE }
+    }
+
+    @Test fun syncProgressCompletionAndErrorsNeverMoveTheSettingsCards() {
+        val code = "feedback-layout-${java.util.UUID.randomUUID()}"
+        main {
+            layoutSemester = code
+            AppCore.courses.upsertSemester(SemesterInfo(code, "布局验收学期", true, 0, 0))
+            settings.rebuildSemesters()
+        }
+        await { descendants(settings).filterIsInstance<TextView>().any { it.text == "布局验收学期" && it.width > 0 } }
+        val box = field(settings, "semesterBox") as View
+        val card = box.parent.parent as View
+        val before = Rect(); var cardHeight = 0; var scroll = 0
+        main { box.getGlobalVisibleRect(before); cardHeight = card.height; scroll = settings.scrollY }
+        val sync = (field(settings, "syncFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
+        val listener = AppCore.syncEngine.listener!!
+        val events = listOf<Pair<String, () -> Unit>>(
+            "正在同步教务" to { listener.onProgress("正在刷新 1/20 · 测试学期：正在核对教师、教室与分周安排…") },
+            "无法连接教务系统" to { listener.onFailed("无法连接教务系统；已保留本地数据，请稍后重试") },
+            "同步完成" to { listener.onDone(code, "课表、考试、成绩与体测已更新") },
+            "部分同步失败" to { listener.onBatchDone(SemesterSyncSummary(2, listOf(code),
+                listOf(SemesterSyncFailure(SemesterSyncTarget("fixture", "另一学期"), "读取失败")), false)) },
+            "请重新登录" to { listener.onReLoginNeeded("fixture") }
+        )
+        for ((label, action) in events) {
+            main(action)
+            await { !box.isLayoutRequested && !card.isLayoutRequested && sync.height > 0 &&
+                (field(sync, "label") as TextView).text == label }
+            main {
+                val after = Rect().also { assertTrue(box.getGlobalVisibleRect(it)) }
+                println("提示布局 $label before=$before after=$after statusHeight=${status.height} cardHeight=${card.height} scroll=${settings.scrollY} pageY=${settings.translationY} contentY=${(field(settings, "column") as View).translationY}")
+                assertEquals("$label 不能抬高或压低学期列表", before, after)
+                assertEquals("卡片高度不随临时状态改变", cardHeight, card.height)
+                assertEquals("同步提示不引起页面滚动", scroll, settings.scrollY)
+                assertFalse("状态不插回学期内容", descendants(box).filterIsInstance<TextView>().any { label in it.text })
+            }
+        }
+        capture("settings-stable-feedback")
+    }
+
+    @Test fun emptyAndErrorMessagesDoNotChangeTheReadingHeaderGeometry() {
+        lateinit var more: MorePage
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA); more = field(activity, "morePage") as MorePage }
+        await { more.alpha == 1f && more.clipBounds == null }
+        main { descendants(more).single { it.contentDescription == "更多：体测" }.performClick() }
+        lateinit var page: AcademicRecordPage
+        await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == MoreTab.FITNESS }?.let {
+            page = it; field(it, "loading") == false && field(it, "loaded") == true
+        } == true }
+        val list = field(page, "list") as ListView
+        val hint = field(page, "status") as TextView
+        val heading = (field(page, "summary") as View).parent.parent as View
+        await { page.alpha == 1f && page.clipBounds == null && list.alpha == 1f && !list.isLayoutRequested }
+        val before = Rect(); var height = 0
+        main { heading.getGlobalVisibleRect(before); height = list.height }
+        for (message in listOf("无法连接教务系统", "体测读取失败；本地没有缓存，请稍后重试。\n较长的错误说明也不能改变列表标题的位置。", null)) {
+            main {
+                page.javaClass.getDeclaredField("readError").apply { isAccessible = true }.set(page, message)
+                page.javaClass.getDeclaredMethod("renderStatus").apply { isAccessible = true }.invoke(page)
+            }
+            await { !hint.isLayoutRequested && !heading.isLayoutRequested }
+            main {
+                val after = Rect().also { heading.getGlobalVisibleRect(it) }
+                assertEquals("空态提示长度变化不改变标题位置", before, after)
+                assertEquals("空态提示不挤占列表高度", height, list.height)
+                assertTrue("空态完整显示在标题下方的固定区域", hint.top > heading.bottom)
+            }
+        }
+        capture("fixed-reading-empty-state")
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+    }
+
+    private fun fill() {
+        (field(settings, "username") as EditText).setText("fixture")
+        (field(settings, "password") as EditText).setText("unused")
+    }
+
+    private fun assertBottomFeedback() {
+        val area = Rect().also { assertTrue(feedback.getGlobalVisibleRect(it)) }
+        val root = Rect().also { activity.window.decorView.getGlobalVisibleRect(it) }
+        assertTrue("提示挂在页面之外", feedback.parent !== settings && feedback.parent !== field(settings, "column"))
+        assertTrue("提示位于下方", area.centerY() > root.top + root.height() * .65f)
+        assertTrue("提示完整显示", root.contains(area))
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, feedback.accessibilityLiveRegion)
+    }
+
+    private fun capture(name: String) {
+        instrumentation.uiAutomation.waitForIdle(100, 3_000)
+        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        java.io.File(activity.getExternalFilesDir(null), "411-$name.png").outputStream().use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bitmap.recycle()
+    }
+
+    private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+    private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+    private fun await(check: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            var done = false; main { done = check() }; if (done) return; Thread.sleep(25)
+        }
+        fail("登录提示未进入预期状态")
+    }
+}

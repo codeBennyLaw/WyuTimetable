@@ -3,15 +3,34 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+internal fun shortFailureMessage(message: String, fallback: String): String = when {
+    message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
+    message.contains("请先") && message.contains("登录") -> "请先登录"
+    message.contains("登录") -> "请重新登录"
+    message.contains("账号已变化") -> "账号已变化"
+    message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
+    else -> fallback
+}
 
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
+    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null) {
+        val label: String get() = shortText ?: if (!busy && !success && text.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE))
+            cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE else text
+        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success
+    }
+    internal var onHidden: (() -> Unit)? = null
+    internal val isHiding: Boolean get() = appearanceMotion.isHiding
+    private var replacing = false
     private val material = Glass.surface(context, 20)
     private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
     private val progress = ProgressBar(context).apply { isIndeterminate = true }
@@ -26,6 +45,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var overlayX = 0f
         private set
     private var maximumWidth = Int.MAX_VALUE
+    private var interacting = false
+    private var dismissDelay = 0L
     internal fun setOverlayX(value: Float) {
         if (kotlin.math.abs(value - overlayX) < .1f) return
         overlayX = value; translationX = value
@@ -53,9 +74,32 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             layout.addFeedback(this)
         } else { overlayLayout?.removeFeedback(this); overlayLayout = null }
     }
-    private val hide = Runnable {
-        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { visibility = GONE; syncOverlayLayout() }.start()
-        else { visibility = GONE; syncOverlayLayout() }
+    private val hide = Runnable { appearanceMotion.hide() }
+    private fun finishHiding() {
+        visibility = GONE; interacting = false; replacing = false
+        AnchoredTouch.handoff(body)
+        syncOverlayLayout()
+        onHidden?.invoke()
+    }
+    internal fun dismissForReplacement() {
+        replacing = true
+        removeCallbacks(hide)
+        AnchoredTouch.handoff(body)
+        appearanceMotion.hide()
+    }
+    /** 有后续提示时，无限期的进度提示展示一段时间后让位；结果沿用原来的停留时长。 */
+    internal fun yieldToNext() {
+        if (dismissDelay != 0L) return
+        dismissDelay = 1800L
+        scheduleHide()
+    }
+    internal fun hideImmediately() {
+        removeCallbacks(hide); appearanceMotion.reset()
+        finishHiding()
+    }
+    private fun scheduleHide() {
+        removeCallbacks(hide)
+        if (!interacting && dismissDelay > 0L && visibility == VISIBLE) postDelayed(hide, dismissDelay)
     }
     private val contentRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
@@ -63,13 +107,44 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         addView(symbol, LinearLayout.LayoutParams(dp(22), dp(24)))
         addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
     }
+    private val body = object : FrameLayout(context) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (replacing) return true
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    interacting = true
+                    this@RefreshFeedback.removeCallbacks(hide)
+                    appearanceMotion.show()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    interacting = false
+                    scheduleHide()
+                }
+            }
+            return super.dispatchTouchEvent(event)
+        }
+    }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
+    private val appearance = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
+    private val appearanceMotion = FeedbackAppearance(appearance, this, ::finishHiding)
     init {
         visibility = GONE
-        addView(material, LayoutParams(-1, -1))
-        addView(contentRow, LayoutParams(-2, -2))
-        Glass.bind(material, source); Glass.clipToRoundedSurface(this, 20)
+        clipChildren = false; clipToPadding = false; clipToOutline = false
+        outlineProvider = null
+        body.addView(material, LayoutParams(-1, -1))
+        body.addView(contentRow, LayoutParams(-1, -1))
+        appearance.addView(body, LayoutParams(-1, -1))
+        addView(appearance, LayoutParams(-1, -1))
+        (material as? LiquidGlassView)?.apply {
+            setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
+        }
+        AnchoredTouch.install(body, cornerDp = 20, onMotion = { speed ->
+            (material as? LiquidGlassView)?.let { GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed) }
+        })
+        Glass.bind(material, source)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
+    // 外层定位，内部两层分别处理进出场和触摸，避免相互覆盖运动或按静止尺寸裁切。
+    override fun hasOverlappingRendering() = false
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val limitedWidth = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
             maximumWidth < MeasureSpec.getSize(widthMeasureSpec))
@@ -78,7 +153,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         setMeasuredDimension(resolveSize(contentRow.measuredWidth, widthMeasureSpec), resolveSize(contentRow.measuredHeight, heightMeasureSpec))
         val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
-        material.measure(width, height); contentRow.measure(width, height)
+        appearance.measure(width, height)
     }
     /** 状态条默认居中贴近底栏，实际遮挡由同窗口协调器最小幅度避让。 */
     internal fun alignWithDock(placement: DockPlacement) {
@@ -92,16 +167,26 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
-    fun show(message: String, busy: Boolean, success: Boolean = true) {
-        (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
-        removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
+    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null) {
+        val notice = Message(message, busy, success, shortMessage, autoDismissMillis)
+        val activity = context as? cn.wyu.timetable.MainActivity
+        if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
+    }
+    internal fun present(notice: Message) {
+        val busy = notice.busy
+        val success = notice.success
+        replacing = false
+        removeCallbacks(hide); visibility = VISIBLE
+        appearanceMotion.show()
         syncOverlayLayout()
-        label.text = message; contentDescription = message
+        label.text = notice.label
+        contentDescription = notice.text
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
         retheme(theme.first, theme.second, theme.third)
-        if (!busy) postDelayed(hide, if (success) 1800 else 4200)
+        dismissDelay = notice.autoDismissMillis ?: if (busy) 0L else if (success) 1800L else 4200L
+        scheduleHide()
     }
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         theme = Triple(t, from, to)
@@ -113,7 +198,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
-        removeCallbacks(hide); animate().cancel(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        removeCallbacks(hide); appearanceMotion.reset(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        interacting = false; AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }
     private fun dp(n: Int) = Glass.dp(context, n)

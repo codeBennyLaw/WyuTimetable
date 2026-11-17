@@ -654,18 +654,51 @@ class MoreNavigationTest {
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
             main { descendants(page).single { it.contentDescription == "刷新考试" }.performClick() }
             await { field(page, "loading") == false && (field(page, "refreshFeedback\$delegate") as Lazy<*>).value.let {
-                it is RefreshFeedback && it.isShown && it.contentDescription.contains("登录")
+                it is RefreshFeedback && it.isShown && it.contentDescription.contains("拒绝请求")
             } }
             main { assertEquals(View.GONE, (field(page, "status") as View).visibility) }
             chooseSort(page, "名称正序")
-            main { assertTrue("排序不应擦掉已记录的刷新错误", (field(page, "readError") as String).contains("登录")) }
+            main {
+                val error = field(page, "readError") as String
+                assertTrue("排序不应擦掉已记录的刷新错误", error.contains("拒绝请求"))
+                assertFalse("访问受限不能误报登录失效", error.contains("登录"))
+            }
             select(MoreTab.AGENDA); await { settled(more.agenda) }
             select(MoreTab.EXAMS); await { settled(page) && field(page, "loading") == false }
             main {
-                assertTrue("缓存命中不等于在线刷新成功", (field(page, "readError") as String).contains("登录"))
+                assertTrue("缓存命中不等于在线刷新成功", (field(page, "readError") as String).contains("拒绝请求"))
                 assertEquals(View.GONE, (field(page, "status") as View).visibility)
             }
         } finally { cooldown.setLong(AppCore.engine, previous) }
+    }
+
+    @Test fun uncachedReadingWaitsForTheSharedRefreshAndResumesWithoutABusyPrompt() {
+        seedReadCache()
+        main { AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ? AND kind = ?", arrayOf(fixtureOwner, "FITNESS")) }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        var permit: AutoCloseable? = null
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            main { permit = requireNotNull(AppCore.syncEngine.acquireReadRefresh()) }
+            select(MoreTab.FITNESS)
+            val page = records(MoreTab.FITNESS)
+            await { settled(page) && field(page, "loading") == false }
+            main {
+                assertTrue("无缓存的初次请求等候已有刷新", field(page, "networkDeferred") as Boolean)
+                assertNull("等候不产生联网失败提示", field(page, "readError"))
+                assertFalse(refreshFeedbackOf(page).isShown)
+                val host = field(page, "refresh") as DockRefreshButton
+                assertFalse((field(host, "button") as View).isEnabled)
+                permit!!.close(); permit = null
+            }
+            await { field(page, "networkDeferred") == false && field(page, "loading") == false && !AppCore.syncEngine.isRunning }
+            main {
+                assertTrue("闸门释放后确实恢复网络读取", (field(page, "readError") as String).contains("拒绝请求"))
+                assertFalse("自动补读不弹额外提示", refreshFeedbackOf(page).isShown)
+                assertTrue((field(field(page, "refresh")!!, "button") as View).isEnabled)
+            }
+        } finally { permit?.close(); cooldown.setLong(AppCore.engine, previous) }
     }
 
     @Test fun bothReadingPagesKeepTheirContentInPlaceWhileManualRefreshIsRunning() {

@@ -43,6 +43,8 @@ import java.util.concurrent.Executors
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
+    private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
+        { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
     private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -102,6 +104,7 @@ class SettingsPage(context: Context,
     }
 
     private val io = Executors.newSingleThreadExecutor()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
     private val checkingUpdate = AtomicBoolean(false)
     private val loadingReleaseNotes = AtomicBoolean(false)
@@ -125,7 +128,13 @@ class SettingsPage(context: Context,
         setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 96))
     }
     private val initialReveal = InitialContentReveal(column)
+    private val loginFeedback by lazy { RefreshFeedback(context, column) }
+    private val syncFeedback by lazy { RefreshFeedback(context, column) }
+    private val updateFeedback by lazy { RefreshFeedback(context, column) }
     private val status = TextView(context).apply {
+        text = "未登录"
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
         textSize = 13f
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -148,12 +157,6 @@ class SettingsPage(context: Context,
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val semesterStatus = TextView(context).apply {
-        textSize = 13f
-        visibility = View.GONE
-        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-    }
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
     private val reminderLabel = TextView(context).apply { textSize = 13f }
@@ -230,7 +233,6 @@ class SettingsPage(context: Context,
             })
         }
         collapsibleCard("学期课表", expandedByDefault = true) { content ->
-            content.addView(semesterStatus)
             content.addView(semesterBox)
         }
         collapsibleCard("系统通知", expandedByDefault = false) { content ->
@@ -330,7 +332,8 @@ class SettingsPage(context: Context,
             pendingCaptcha = null
             captchaRow.visibility = View.GONE
             logoutButton.visibility = View.GONE
-            status.text = "已退出登录"
+            status.text = "未登录"
+            loginFeedback.show("已退出登录", false)
             rebuildSemesters()
             onDataChanged?.invoke()
         }
@@ -389,20 +392,20 @@ class SettingsPage(context: Context,
         bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
         AppCore.syncEngine.listener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
-                showSemesterStatus(stage)
+                showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
             override fun onDone(semester: String, message: String) {
-                showSemesterStatus(message)
+                showSyncFeedback(message, false, shortMessage = "同步完成")
                 rebuildSemesters()
                 onDataChanged?.invoke()
             }
             override fun onFailed(message: String) {
-                showSemesterStatus(message)
+                showSyncFailure(message)
                 rebuildSemesters()
             }
             override fun onReLoginNeeded(username: String) {
-                status.text = "登录已失效，请重新输入密码（账号：$username）"
-                showSemesterStatus("登录已失效，请重新登录后刷新")
+                status.text = "需要重新登录"
+                showSyncFeedback("请重新登录", false, false)
                 this@SettingsPage.username.setText(username)
                 captchaRow.visibility = View.GONE
             }
@@ -410,7 +413,12 @@ class SettingsPage(context: Context,
                 if (!running) syncDialogOrigin = null
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
-                showSemesterStatus(summary.message())
+                when {
+                    summary.sessionExpired -> showSyncFeedback(summary.message(), false, false, shortMessage = "请重新登录")
+                    summary.failures.isEmpty() -> showSyncFeedback(summary.message(), false, shortMessage = "同步完成")
+                    summary.succeeded.isNotEmpty() -> showSyncFeedback(summary.message(), false, false, shortMessage = "部分同步失败")
+                    else -> showSyncFailure(summary.message())
+                }
                 rebuildSemesters()
                 if (summary.succeeded.isNotEmpty()) onDataChanged?.invoke()
             }
@@ -421,7 +429,8 @@ class SettingsPage(context: Context,
 
     fun prefill(name: String) {
         username.setText(name)
-        status.text = "登录已失效，请重新输入密码"
+        status.text = "需要重新登录"
+        showSyncFeedback("请重新登录", false, false)
     }
 
     private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
@@ -528,7 +537,7 @@ class SettingsPage(context: Context,
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
-                view.setTextColor(color(if (view === loginHint || view === status || view === semesterStatus ||
+                view.setTextColor(color(if (view === loginHint || view === status ||
                     view === liveCapability || view.textSize <= 13.5f) R.color.on_surface_muted
                 else R.color.on_surface))
             }
@@ -650,8 +659,8 @@ class SettingsPage(context: Context,
     private fun showUpdateResult(result: ReleaseUpdates.Check, origin: DialogOrigin?) {
         when (result) {
             is ReleaseUpdates.Check.Available -> showUpdate(result.update, origin)
-            ReleaseUpdates.Check.Current -> toast("当前已是最新版本")
-            ReleaseUpdates.Check.Failed -> toast("暂时无法检查更新，请稍后重试")
+            ReleaseUpdates.Check.Current -> updateFeedback.show("当前已是最新版本", false)
+            ReleaseUpdates.Check.Failed -> updateFeedback.show("暂时无法检查更新，请稍后重试", false, false, "暂时无法检查更新")
         }
     }
 
@@ -840,20 +849,24 @@ class SettingsPage(context: Context,
     }
 
     private fun startLogin() {
+        if (!loginButton.isEnabled) return
         val origin = DialogOrigin.current
         val user = username.text.toString().trim()
         val pass = password.text.toString()
+        androidx.core.view.ViewCompat.getWindowInsetsController(this)?.hide(
+            androidx.core.view.WindowInsetsCompat.Type.ime())
         if (user.isEmpty() || pass.isEmpty()) {
-            status.text = "请输入学号和密码"
+            loginFeedback.show("请填写学号密码", false, false)
             return
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
         val state = pendingCaptcha
         loginButton.isEnabled = false
-        status.text = "登录中…"
+        loginFeedback.show("登录中…", true)
         io.execute {
-            val outcome = AppCore.session.login(user, pass, captcha, state)
-            post {
+            val outcome = runCatching { login(user, pass, captcha, state) }.getOrElse { LoginOutcome.failure(it) }
+            main.post {
+                if (isFinishingContext()) return@post
                 loginButton.isEnabled = true
                 when (outcome) {
                     is LoginOutcome.Success -> {
@@ -861,17 +874,18 @@ class SettingsPage(context: Context,
                         captchaRow.visibility = View.GONE
                         captchaInput.text.clear()
                         password.text.clear()
-                        status.text = "登录成功：${outcome.displayName}"
+                        status.text = "已登录：${outcome.displayName.ifBlank { user }}"
+                        loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
                         // 首先交付当前课表，再预取各子标签数据。
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
                         ).first()
-                        showSemesterStatus("正在同步当前学期…")
+                        showSyncFeedback("正在同步教务", true)
                         if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
                                 current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
                             ) }) {
-                            showSemesterStatus("同步任务正在进行，请稍后刷新")
+                            showSyncFeedback("同步进行中", true)
                         }
                         onDataChanged?.invoke()
                     }
@@ -880,21 +894,25 @@ class SettingsPage(context: Context,
                         captchaImage.setImageBitmap(BitmapFactory.decodeByteArray(
                             outcome.image, 0, outcome.image.size))
                         captchaRow.visibility = View.VISIBLE
-                        status.text = "请输入验证码后再次点击登录"
+                        loginFeedback.show("请输入验证码", false, false)
                     }
                     is LoginOutcome.Failed -> {
                         pendingCaptcha = null
                         captchaRow.visibility = View.GONE
-                        status.text = outcome.message
+                        loginFeedback.show(outcome.message, false, false)
                     }
                 }
             }
         }
     }
 
-    private fun showSemesterStatus(message: String) {
-        semesterStatus.text = message
-        semesterStatus.visibility = View.VISIBLE
+    private fun showSyncFeedback(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
+        if (!isFinishingContext() && (context as? cn.wyu.timetable.MainActivity)?.hasOwnedSyncFeedback != true)
+            syncFeedback.show(message, busy, success, shortMessage)
+    }
+
+    private fun showSyncFailure(message: String) {
+        showSyncFeedback(message, false, false, shortMessage = shortFailureMessage(message, "同步失败"))
     }
 
     /** 后台查询学期信息，主线程只负责构建界面。 */
@@ -932,7 +950,7 @@ class SettingsPage(context: Context,
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
         // 学期之间留出间距，避免挤成一块。
-                setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
+                setPadding(0, Glass.dp(context, if (index == 0) 0 else 10), 0, Glass.dp(context, 10))
             }
             row.addView(LinearLayout(context).apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL

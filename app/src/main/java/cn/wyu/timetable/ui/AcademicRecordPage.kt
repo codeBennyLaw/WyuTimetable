@@ -76,6 +76,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val examTick = Runnable { if (hostActive && isShown) render(false) }
     private var token = 0
     private var loading = false
+    private var networkDeferred = false
+    private val refreshObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+        override fun onProgress(stage: String) = Unit
+        override fun onDone(semester: String, message: String) = Unit
+        override fun onFailed(message: String) = Unit
+        override fun onReLoginNeeded(username: String) = Unit
+        override fun onRunningChanged(running: Boolean) {
+            updateRefreshAvailability()
+            retryDeferredRead()
+        }
+    }
     private var reloadAfterLoad = false
     private var manualRefreshPending = false
     private var manualRefreshError: String? = null
@@ -90,11 +101,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
-    private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
+    private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
     private val bodyScene = GlassSceneLayout(context)
     private val refreshFeedback by lazy { RefreshFeedback(context, bodyScene) }
     private val status = label("", 13, R.color.on_surface_muted).apply {
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        gravity = Gravity.CENTER
+        minimumHeight = dp(48)
         visibility = GONE
         doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
@@ -108,6 +121,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         // 只裁切整个阅读页；顶端空位和标题随列表滚动，dock 独立叠在其上。
         clipChildren = true; clipToPadding = true
         addView(list, LayoutParams(-1, -1))
+        addView(status, LayoutParams(-1, -2, Gravity.CENTER).apply {
+            marginStart = dp(28); marginEnd = dp(28)
+        })
         addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             view.clipBounds = android.graphics.Rect(0, 0, view.width, view.height)
         }
@@ -176,10 +192,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
         column.addView(heading)
-        column.addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(status, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8); marginEnd = dp(8) })
-        })
         // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
         list.addHeaderView(column, null, false)
         list.adapter = adapter
@@ -387,135 +399,165 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun load(force: Boolean) {
         if (loading) return
+        val manualPermit = if (force) AppCore.syncEngine.acquireReadRefresh() ?: return else null
         val request = ++token
         loading = true
-        if (force || !loaded) {
-            refresh.setBusy(true)
-        }
+        updateRefreshAvailability()
         if (force) {
             manualRefreshPending = true; manualRefreshError = null
             refreshFeedback.show("正在更新${tab.label}", true)
         }
-        executor.execute {
-            val accountOwner = AppCore.account.get()?.username
-            val cache = AcademicReadRepository(AppCore.db)
-            fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
-                fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
-                if (request != token || !isAttachedToWindow) return@post
-                if (AppCore.account.get()?.username != accountOwner) {
-                    if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
-                    loading = false; load(false); return@post
-                }
-                if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
-                // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
-                if (reloadAfterLoad) {
-                    if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
-                    reloadAfterLoad = false; loading = false; load(false); return@post
-                }
-                val changedOwner = loaded && owner != accountOwner
-                val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
-                loading = false; refresh.setBusy(false)
-                if (!loaded || changedOwner || fromNetwork || error != null) {
-                    readError = error; readErrorNeedsLogin = error != null && needsLogin
-                }
-                if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
-                if (unchanged) { updated = time; renderStatus(); return@post }
-                if (changedOwner) { positions.clear(); selectedSemester = null }
-                rowIds.clear()
-                owner = accountOwner; rows = data; semesterOptions = options; updated = time
-                loaded = true; loading = false; refresh.setBusy(false)
-                render(false)
+        try { executor.execute {
+            var permit = manualPermit
+            var waiting = false
+            fun <T> network(fallback: T, work: () -> T): T {
+                if (permit == null) permit = AppCore.syncEngine.acquireReadRefresh()
+                if (permit == null) { waiting = true; return fallback }
+                return work()
             }
-            if (tab == MoreTab.EXAMS) {
-                val result = runCatching {
-                    if (force && accountOwner != null) {
-                        if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                        val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
-                            (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
-                                WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
-                                .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-                        val snapshots = codes.associateWith { AppCore.apiClient().fetchExams(it) }
-                        AppCore.db.withTransaction { db ->
-                            val activeOwner = db.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
-                                if (it.moveToFirst()) it.getString(0) else null
+            try {
+                val accountOwner = AppCore.account.get()?.username
+                val cache = AcademicReadRepository(AppCore.db)
+                fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
+                    fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
+                    if (request != token || !isAttachedToWindow) return@post
+                    networkDeferred = waiting
+                    if (AppCore.account.get()?.username != accountOwner) {
+                        if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
+                        loading = false; load(false); return@post
+                    }
+                    if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
+                    // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
+                    if (reloadAfterLoad) {
+                        if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
+                        reloadAfterLoad = false; loading = false; load(false); return@post
+                    }
+                    val changedOwner = loaded && owner != accountOwner
+                    val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
+                    loading = false; updateRefreshAvailability()
+                    if (!loaded || changedOwner || fromNetwork || error != null) {
+                        readError = error; readErrorNeedsLogin = error != null && needsLogin
+                    }
+                    if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
+                    if (unchanged) { updated = time; renderStatus(); retryDeferredRead(); return@post }
+                    if (changedOwner) { positions.clear(); selectedSemester = null }
+                    rowIds.clear()
+                    owner = accountOwner; rows = data; semesterOptions = options; updated = time
+                    loaded = true; loading = false; updateRefreshAvailability()
+                    render(false)
+                    retryDeferredRead()
+                }
+                if (tab == MoreTab.EXAMS) {
+                    val result = runCatching {
+                        if (force && accountOwner != null) {
+                            if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+                            val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
+                                (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
+                                    WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
+                                    .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+                            val snapshots = codes.associateWith { AppCore.apiClient().fetchExams(it) }
+                            AppCore.db.withTransaction { db ->
+                                val activeOwner = db.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
+                                    if (it.moveToFirst()) it.getString(0) else null
+                                }
+                                check(activeOwner == accountOwner) { "账号已变化，请重新刷新" }
+                                snapshots.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) }
                             }
-                            check(activeOwner == accountOwner) { "账号已变化，请重新刷新" }
-                            snapshots.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) }
+                            post { onChanged() }
                         }
-                        post { onChanged() }
+                    }
+                    val exams = AppCore.exams.all()
+                    val manualTasks = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
+                    val manual = manualTasks.map {
+                        Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
+                            it.tags.firstOrNull { t -> t in listOf("缓考", "已缓考", "补考") }.orEmpty(),
+                            it.date, it.startTime, it.endTime, it.location)
+                    }
+                    val all = exams + manual
+                    val classifications = classifyExams(exams)
+                    val savedGrades = accountOwner?.let { cache.get(it, "GRADES") }
+                    val previousGrades = savedGrades?.let { runCatching { AcademicContent.grades(it.body) }.getOrNull() }
+                    // 两个来源各自刷新与保留缓存；考试接口失败不能清空成绩，反之亦然。
+                    val gradeResult = if (accountOwner != null && (force || previousGrades == null)) runCatching { network(previousGrades.orEmpty()) {
+                        if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+                        val body = AcademicReadClient(AppCore.engine).grades()
+                        val data = AcademicContent.grades(body)
+                        cache.put(accountOwner, "GRADES", body)
+                        data
+                    } } else Result.success(previousGrades.orEmpty())
+                    val grades = gradeResult.getOrNull() ?: previousGrades.orEmpty()
+                    val hints = AppCore.courses.semesters().flatMap { AppCore.courses.allRows(it.code) }
+                        .filter { it.userState != cn.wyu.timetable.data.StoredCourse.STATE_DELETED }.map { course ->
+                        val task = runCatching { JSONObject(course.raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }.getOrDefault("")
+                        ExamRecordProjection.CourseHint(course.semester, course.name, task, course.isRetake)
+                    }
+                    val mapped = ExamRecordProjection.merge(all, grades, classifications, hints,
+                        manualTasks.associate { "manual:${it.id}" to it.tags }).map { record ->
+                        Row(record.name, "", "", record.semester,
+                            record.exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                            exam = record.exam, grade = record.grade,
+                            examTag = record.tags.firstOrNull { it in listOf("缓考", "已缓考", "补考") }.orEmpty(), tags = record.tags)
+                    }
+                    val options = (mapped.map { it.semester } + AppCore.courses.semesters().map { it.code }).filter { it.isNotBlank() }.distinct().sortedDescending()
+                    val failures = listOfNotNull(result.exceptionOrNull()?.let { "考试：${it.message}" },
+                        gradeResult.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
+                    deliver(mapped, options, accountOwner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L,
+                        failures.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: if (accountOwner == null && mapped.isEmpty()) "请先在设置中登录教务系统，点击前往" else null,
+                        fromNetwork = force && accountOwner != null,
+                        needsLogin = accountOwner == null || listOf(result.exceptionOrNull(), gradeResult.exceptionOrNull()).any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
+                    return@execute
+                }
+                if (accountOwner == null) {
+                    deliver(emptyList(), emptyList(), 0L, "请先在设置中登录教务系统，点击前往", needsLogin = true)
+                    return@execute
+                }
+                val kind = tab.name
+                val saved = cache.get(accountOwner, kind)
+                val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
+                if (!force && previous != null) {
+                    deliver(previous, previous.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(), saved.updatedAt)
+                    return@execute
+                }
+                val result = runCatching { network(previous.orEmpty()) {
+                    if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+                    val client = AcademicReadClient(AppCore.engine)
+                    val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
+                    val decoded = decode(body)
+                    cache.put(accountOwner, kind, body)
+                    decoded
+                } }
+                val data = result.getOrNull() ?: previous.orEmpty()
+                deliver(data, data.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(),
+                    cache.get(accountOwner, kind)?.updatedAt ?: saved?.updatedAt ?: 0L,
+                    result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
+                    fromNetwork = !waiting, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+            } catch (error: Exception) {
+                post {
+                    if (request == token && isAttachedToWindow) {
+                        loading = false; updateRefreshAvailability()
+                        if (manualRefreshPending) finishManualRefresh(error.message ?: "刷新失败", false)
                     }
                 }
-                val exams = AppCore.exams.all()
-                val manualTasks = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
-                val manual = manualTasks.map {
-                    Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
-                        it.tags.firstOrNull { t -> t in listOf("缓考", "已缓考", "补考") }.orEmpty(),
-                        it.date, it.startTime, it.endTime, it.location)
-                }
-                val all = exams + manual
-                val classifications = classifyExams(exams)
-                val savedGrades = accountOwner?.let { cache.get(it, "GRADES") }
-                val previousGrades = savedGrades?.let { runCatching { AcademicContent.grades(it.body) }.getOrNull() }
-                // 两个来源各自刷新与保留缓存；考试接口失败不能清空成绩，反之亦然。
-                val gradeResult = if (accountOwner != null && (force || previousGrades == null)) runCatching {
-                    if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                    val body = AcademicReadClient(AppCore.engine).grades()
-                    val data = AcademicContent.grades(body)
-                    cache.put(accountOwner, "GRADES", body)
-                    data
-                } else Result.success(previousGrades.orEmpty())
-                val grades = gradeResult.getOrNull() ?: previousGrades.orEmpty()
-                val hints = AppCore.courses.semesters().flatMap { AppCore.courses.allRows(it.code) }
-                    .filter { it.userState != cn.wyu.timetable.data.StoredCourse.STATE_DELETED }.map { course ->
-                    val task = runCatching { JSONObject(course.raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }.getOrDefault("")
-                    ExamRecordProjection.CourseHint(course.semester, course.name, task, course.isRetake)
-                }
-                val mapped = ExamRecordProjection.merge(all, grades, classifications, hints,
-                    manualTasks.associate { "manual:${it.id}" to it.tags }).map { record ->
-                    Row(record.name, "", "", record.semester,
-                        record.exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-                        exam = record.exam, grade = record.grade,
-                        examTag = record.tags.firstOrNull { it in listOf("缓考", "已缓考", "补考") }.orEmpty(), tags = record.tags)
-                }
-                val options = (mapped.map { it.semester } + AppCore.courses.semesters().map { it.code }).filter { it.isNotBlank() }.distinct().sortedDescending()
-                val failures = listOfNotNull(result.exceptionOrNull()?.let { "考试：${it.message}" },
-                    gradeResult.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
-                deliver(mapped, options, accountOwner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L,
-                    failures.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: if (accountOwner == null && mapped.isEmpty()) "请先在设置中登录教务系统，点击前往" else null,
-                    fromNetwork = force && accountOwner != null,
-                    needsLogin = accountOwner == null || listOf(result.exceptionOrNull(), gradeResult.exceptionOrNull()).any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
-                return@execute
-            }
-            if (accountOwner == null) {
-                deliver(emptyList(), emptyList(), 0L, "请先在设置中登录教务系统，点击前往", needsLogin = true)
-                return@execute
-            }
-            val kind = tab.name
-            val saved = cache.get(accountOwner, kind)
-            val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
-            if (!force && previous != null) {
-                deliver(previous, previous.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(), saved.updatedAt)
-                return@execute
-            }
-            val result = runCatching {
-                if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                val client = AcademicReadClient(AppCore.engine)
-                val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
-                val decoded = decode(body)
-                cache.put(accountOwner, kind, body)
-                decoded
-            }
-            val data = result.getOrNull() ?: previous.orEmpty()
-            deliver(data, data.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(),
-                cache.get(accountOwner, kind)?.updatedAt ?: saved?.updatedAt ?: 0L,
-                result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
-                fromNetwork = true, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+            } finally { permit?.close() }
+        } } catch (error: java.util.concurrent.RejectedExecutionException) {
+            manualPermit?.close()
+            loading = false; updateRefreshAvailability()
+            if (manualRefreshPending) finishManualRefresh("无法启动刷新", false)
+        }
+    }
+
+    private fun updateRefreshAvailability() { refresh.setBusy(loading || AppCore.syncEngine.isRunning) }
+    private fun retryDeferredRead() {
+        if (networkDeferred && !loading && !AppCore.syncEngine.isRunning && isAttachedToWindow && hostActive && isShown) {
+            networkDeferred = false
+            load(false)
         }
     }
 
     private fun finishManualRefresh(error: String?, changed: Boolean) {
         manualRefreshPending = false; manualRefreshError = null
-        refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null)
+        refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
+            shortMessage = error?.let { shortFailureMessage(it, "刷新失败") })
     }
 
     private fun classifyExams(exams: List<Exam>): Map<String, String> = ExamClassification.tags(exams,
@@ -638,5 +680,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    override fun onDetachedFromWindow() { pause(); token++; loading = false; manualRefreshPending = false; manualRefreshError = null; filterDialog?.dismiss(); super.onDetachedFromWindow() }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        AppCore.syncEngine.addObserver(refreshObserver)
+        updateRefreshAvailability()
+    }
+    override fun onDetachedFromWindow() {
+        AppCore.syncEngine.removeObserver(refreshObserver)
+        pause(); token++; loading = false; manualRefreshPending = false; manualRefreshError = null
+        filterDialog?.dismiss(); super.onDetachedFromWindow()
+    }
 }

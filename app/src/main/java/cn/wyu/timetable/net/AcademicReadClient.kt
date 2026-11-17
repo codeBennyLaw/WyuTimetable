@@ -37,8 +37,9 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
 
     private fun ready(url: String) = engine.request("GET", url, referer = AcademicApiClient.PAGE_REFERER).checked()
     private fun HttpResponse.checked(): String {
-        if (status in 300..399 || body.contains("login-form") || body.contains("pwdEncryptSalt"))
+        if (requiresLogin())
             throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+        if (status in 300..399) throw HttpEngine.UnexpectedResponse()
         check(status in 200..299) { "教务请求失败（$status），已保留上次结果" }
         return body
     }

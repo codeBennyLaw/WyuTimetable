@@ -1,14 +1,11 @@
 package cn.wyu.timetable.ui
 
 import android.app.Activity
-import android.widget.Toast
 import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.update.UpdateDownloads
 
 /** 启动检查与手动检查共用同一份更新信息。 */
 object UpdatePrompt {
-    private var downloadingToast: Toast? = null
-
     fun show(activity: Activity, update: ReleaseUpdates.Update, origin: DialogOrigin? = DialogOrigin.current, onDownload: () -> Unit) {
         // 检查结果异步返回时，下载可能已经从另一入口开始。
         if (showDownloading(activity)) return
@@ -32,10 +29,7 @@ object UpdatePrompt {
     fun showDownloading(activity: Activity): Boolean {
         val state = UpdateDownloads.state
         if (state.stage != UpdateDownloads.Stage.DOWNLOADING) return false
-        val version = state.update?.version?.let { " $it" }.orEmpty()
-        downloadingToast?.cancel()
-        downloadingToast = Toast.makeText(activity.applicationContext,
-            "正在下载更新$version（${state.progress}%），可在底部查看进度", Toast.LENGTH_SHORT).apply { show() }
+        (activity as? cn.wyu.timetable.MainActivity)?.showDownloadingFeedback()
         return true
     }
 }
