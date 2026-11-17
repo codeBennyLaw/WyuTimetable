@@ -323,16 +323,17 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val refreshFeedback by lazy { RefreshFeedback(context, column) }
     private var manualRefreshSemester: String? = null
     private val syncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+        override fun onRunningChanged(running: Boolean) { refreshAction.setBusy(AppCore.syncEngine.isRunning) }
         override fun onProgress(stage: String) { if (manualRefreshSemester != null) refreshFeedback.contentDescription = stage }
         override fun onDone(semester: String, message: String) {
             if (manualRefreshSemester == semester) {
-                manualRefreshSemester = null; refreshAction.setBusy(false)
+                manualRefreshSemester = null
                 refreshFeedback.show("课表已更新", false); refresh(recenter = false)
             }
         }
         override fun onFailed(message: String) {
             if (manualRefreshSemester != null) {
-                manualRefreshSemester = null; refreshAction.setBusy(false)
+                manualRefreshSemester = null
                 refreshFeedback.show(message, false, false)
             }
         }
@@ -340,14 +341,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun refreshFromPortal() {
+        if (AppCore.syncEngine.isRunning) return
         if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
-        if (AppCore.syncEngine.isRunning) { refreshFeedback.show("已有同步任务正在进行", false, false); return }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
         if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, replaceLocal = true, refreshExams = true)) {
             refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
         } else {
-            manualRefreshSemester = null; refreshFeedback.show("已有同步任务正在进行", false, false)
+            manualRefreshSemester = null
         }
     }
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
@@ -661,6 +662,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow(); AppCore.syncEngine.addObserver(syncObserver)
+        refreshAction.setBusy(AppCore.syncEngine.isRunning)
         updateActionOffsets(fabShown, animate = false)
     }
 

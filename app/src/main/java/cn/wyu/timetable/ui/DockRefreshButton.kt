@@ -25,7 +25,9 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         clipChildren = false; clipToPadding = false
         addView(button, LayoutParams(-1, -1)); button.addView(icon, LayoutParams(-1, -1))
         button.contentDescription = description
-        val click: (android.view.View) -> Unit = { button.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action() }
+        val click: (android.view.View) -> Unit = {
+            if (button.isEnabled) { button.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action() }
+        }
         if (dialogAction) button.setOnDialogClickListener(click) else button.setOnClickListener(click)
         AnchoredTouch.install(button, cornerDp = 30, pull = pull, onMotion = { speed ->
             (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
@@ -36,7 +38,12 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
 
     fun bind(source: ViewGroup) = Glass.bind(button, source)
     fun describe(value: String) { button.contentDescription = value }
-    fun setBusy(busy: Boolean) { button.isEnabled = !busy; icon.alpha = if (busy) .45f else 1f }
+    fun setBusy(busy: Boolean) {
+        if (button.isEnabled == !busy) return
+        button.isEnabled = !busy
+        icon.alpha = if (busy) .35f else 1f
+        if (busy) AnchoredTouch.handoff(button)
+    }
 
     fun alignWithDock(placement: DockPlacement, level: Int = 0) {
         layoutParams = (layoutParams as LayoutParams).apply {

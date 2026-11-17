@@ -58,6 +58,19 @@ class SyncEngine {
 
     val isRunning: Boolean get() = admission.isRunning
 
+    /** 阅读页的网络刷新与课表共用闸门；任务退出时释放，不依赖页面仍然挂载。 */
+    internal fun acquireReadRefresh(): AutoCloseable? {
+        if (!admission.acquire()) return null
+        main.post { notifyListeners { it.onRunningChanged(true) } }
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+        return AutoCloseable {
+            if (closed.compareAndSet(false, true)) main.post {
+                admission.release()
+                notifyListeners { it.onRunningChanged(false) }
+            }
+        }
+    }
+
     /** 登录先交付当前课表，再串行取得考试、成绩和体测，避免页面各自首次联网。 */
     internal fun syncLoginInformation(code: String, label: String): Boolean = enqueue {
         val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
