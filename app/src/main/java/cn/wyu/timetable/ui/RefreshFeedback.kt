@@ -66,10 +66,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             layout.addFeedback(this)
         } else { overlayLayout?.removeFeedback(this); overlayLayout = null }
     }
-    private val hide = Runnable {
-        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { finishHiding() }.start()
-        else finishHiding()
-    }
+    private val hide = Runnable { appearanceMotion.hide() }
     private fun finishHiding() {
         visibility = GONE; interacting = false
         AnchoredTouch.handoff(body)
@@ -91,8 +88,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
                 MotionEvent.ACTION_DOWN -> {
                     interacting = true
                     this@RefreshFeedback.removeCallbacks(hide)
-                    this@RefreshFeedback.animate().cancel()
-                    this@RefreshFeedback.alpha = 1f
+                    appearanceMotion.show()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     interacting = false
@@ -102,13 +98,16 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             return super.dispatchTouchEvent(event)
         }
     }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
+    private val appearance = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
+    private val appearanceMotion = FeedbackAppearance(appearance, this, ::finishHiding)
     init {
         visibility = GONE
         clipChildren = false; clipToPadding = false; clipToOutline = false
         outlineProvider = null
         body.addView(material, LayoutParams(-1, -1))
         body.addView(contentRow, LayoutParams(-1, -1))
-        addView(body, LayoutParams(-1, -1))
+        appearance.addView(body, LayoutParams(-1, -1))
+        addView(appearance, LayoutParams(-1, -1))
         (material as? LiquidGlassView)?.apply {
             setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
         }
@@ -118,7 +117,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         Glass.bind(material, source)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    // 外层只负责布局和透明度，避免按静止尺寸生成离屏层，截住正在放大或拖动的条体。
+    // 外层定位，内部两层分别处理进出场和触摸，避免相互覆盖运动或按静止尺寸裁切。
     override fun hasOverlappingRendering() = false
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val limitedWidth = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
@@ -128,7 +127,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         setMeasuredDimension(resolveSize(contentRow.measuredWidth, widthMeasureSpec), resolveSize(contentRow.measuredHeight, heightMeasureSpec))
         val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
-        body.measure(width, height)
+        appearance.measure(width, height)
     }
     /** 状态条默认居中贴近底栏，实际遮挡由同窗口协调器最小幅度避让。 */
     internal fun alignWithDock(placement: DockPlacement) {
@@ -144,12 +143,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
         (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
-        val hidden = visibility != VISIBLE
-        removeCallbacks(hide); animate().cancel(); visibility = VISIBLE
-        if (android.animation.ValueAnimator.areAnimatorsEnabled() && (hidden || alpha < 1f)) {
-            if (hidden) alpha = 0f
-            animate().alpha(1f).setDuration(180L).start()
-        } else alpha = 1f
+        removeCallbacks(hide); visibility = VISIBLE
+        appearanceMotion.show()
         syncOverlayLayout()
         val connectionMessage = cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
         label.text = shortMessage ?: if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
@@ -171,7 +166,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
-        removeCallbacks(hide); animate().cancel(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        removeCallbacks(hide); appearanceMotion.reset(); overlayLayout?.removeFeedback(this); overlayLayout = null
         interacting = false; AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }
