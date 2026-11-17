@@ -3,12 +3,14 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
     message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
@@ -35,6 +37,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var overlayX = 0f
         private set
     private var maximumWidth = Int.MAX_VALUE
+    private var interacting = false
+    private var dismissDelay = 0L
     internal fun setOverlayX(value: Float) {
         if (kotlin.math.abs(value - overlayX) < .1f) return
         overlayX = value; translationX = value
@@ -63,8 +67,17 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         } else { overlayLayout?.removeFeedback(this); overlayLayout = null }
     }
     private val hide = Runnable {
-        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { visibility = GONE; syncOverlayLayout() }.start()
-        else { visibility = GONE; syncOverlayLayout() }
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) animate().alpha(0f).setDuration(160L).withEndAction { finishHiding() }.start()
+        else finishHiding()
+    }
+    private fun finishHiding() {
+        visibility = GONE; interacting = false
+        AnchoredTouch.handoff(body)
+        syncOverlayLayout()
+    }
+    private fun scheduleHide() {
+        removeCallbacks(hide)
+        if (!interacting && dismissDelay > 0L && visibility == VISIBLE) postDelayed(hide, dismissDelay)
     }
     private val contentRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
@@ -72,13 +85,41 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         addView(symbol, LinearLayout.LayoutParams(dp(22), dp(24)))
         addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
     }
+    private val body = object : FrameLayout(context) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    interacting = true
+                    this@RefreshFeedback.removeCallbacks(hide)
+                    this@RefreshFeedback.animate().cancel()
+                    this@RefreshFeedback.alpha = 1f
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    interacting = false
+                    scheduleHide()
+                }
+            }
+            return super.dispatchTouchEvent(event)
+        }
+    }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
     init {
         visibility = GONE
-        addView(material, LayoutParams(-1, -1))
-        addView(contentRow, LayoutParams(-2, -2))
-        Glass.bind(material, source); Glass.clipToRoundedSurface(this, 20)
+        clipChildren = false; clipToPadding = false; clipToOutline = false
+        outlineProvider = null
+        body.addView(material, LayoutParams(-1, -1))
+        body.addView(contentRow, LayoutParams(-1, -1))
+        addView(body, LayoutParams(-1, -1))
+        (material as? LiquidGlassView)?.apply {
+            setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
+        }
+        AnchoredTouch.install(body, cornerDp = 20, onMotion = { speed ->
+            (material as? LiquidGlassView)?.let { GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed) }
+        })
+        Glass.bind(material, source)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
+    // 外层只负责布局和透明度，避免按静止尺寸生成离屏层，截住正在放大或拖动的条体。
+    override fun hasOverlappingRendering() = false
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val limitedWidth = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
             maximumWidth < MeasureSpec.getSize(widthMeasureSpec))
@@ -87,7 +128,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         setMeasuredDimension(resolveSize(contentRow.measuredWidth, widthMeasureSpec), resolveSize(contentRow.measuredHeight, heightMeasureSpec))
         val width = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
         val height = MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY)
-        material.measure(width, height); contentRow.measure(width, height)
+        body.measure(width, height)
     }
     /** 状态条默认居中贴近底栏，实际遮挡由同窗口协调器最小幅度避让。 */
     internal fun alignWithDock(placement: DockPlacement) {
@@ -112,7 +153,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
         retheme(theme.first, theme.second, theme.third)
-        if (!busy) postDelayed(hide, if (success) 1800 else 4200)
+        dismissDelay = if (busy) 0L else if (success) 1800L else 4200L
+        scheduleHide()
     }
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         theme = Triple(t, from, to)
@@ -125,6 +167,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
         removeCallbacks(hide); animate().cancel(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        interacting = false; AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }
     private fun dp(n: Int) = Glass.dp(context, n)
