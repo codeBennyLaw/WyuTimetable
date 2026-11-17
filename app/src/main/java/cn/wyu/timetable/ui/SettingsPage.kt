@@ -130,6 +130,7 @@ class SettingsPage(context: Context,
     private val initialReveal = InitialContentReveal(column)
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
+    private val updateFeedback by lazy { RefreshFeedback(context, column) }
     private val status = TextView(context).apply {
         text = "未登录"
         setSingleLine(true)
@@ -658,8 +659,8 @@ class SettingsPage(context: Context,
     private fun showUpdateResult(result: ReleaseUpdates.Check, origin: DialogOrigin?) {
         when (result) {
             is ReleaseUpdates.Check.Available -> showUpdate(result.update, origin)
-            ReleaseUpdates.Check.Current -> toast("当前已是最新版本")
-            ReleaseUpdates.Check.Failed -> toast("暂时无法检查更新，请稍后重试")
+            ReleaseUpdates.Check.Current -> updateFeedback.show("当前已是最新版本", false)
+            ReleaseUpdates.Check.Failed -> updateFeedback.show("暂时无法检查更新，请稍后重试", false, false, "暂时无法检查更新")
         }
     }
 
