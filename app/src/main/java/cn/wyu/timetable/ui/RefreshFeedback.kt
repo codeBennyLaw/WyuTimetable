@@ -23,7 +23,7 @@ internal fun shortFailureMessage(message: String, fallback: String): String = wh
 
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
-    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?) {
+    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null) {
         val label: String get() = shortText ?: if (!busy && !success && text.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE))
             cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE else text
         fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success
@@ -161,8 +161,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
-    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
-        val notice = Message(message, busy, success, shortMessage)
+    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null) {
+        val notice = Message(message, busy, success, shortMessage, autoDismissMillis)
         val activity = context as? cn.wyu.timetable.MainActivity
         if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
     }
@@ -179,7 +179,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
         retheme(theme.first, theme.second, theme.third)
-        dismissDelay = if (busy) 0L else if (success) 1800L else 4200L
+        dismissDelay = notice.autoDismissMillis ?: if (busy) 0L else if (success) 1800L else 4200L
         scheduleHide()
     }
     fun retheme(t: Float, from: Boolean, to: Boolean) {
