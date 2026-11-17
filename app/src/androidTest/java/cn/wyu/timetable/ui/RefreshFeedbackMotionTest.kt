@@ -134,6 +134,45 @@ class RefreshFeedbackMotionTest {
         main { assertEquals(0f, body.translationX, .01f); assertEquals(1f, body.scaleX, .01f) }
     }
 
+    @Test fun feedbackFadesInAndOutWithoutOriginMotionAndContinuesWhenReopened() {
+        main { (field(feedback, "hide") as Runnable).run() }
+        await { feedback.visibility == View.GONE }
+        val frames = mutableListOf<Float>()
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (feedback.visibility == View.VISIBLE) {
+                frames += feedback.alpha
+                assertEquals("通知不播放窗口缩放", 1f, feedback.scaleX, 0f)
+                assertEquals("通知不播放窗口缩放", 1f, feedback.scaleY, 0f)
+            }
+            true
+        }
+        main {
+            feedback.viewTreeObserver.addOnPreDrawListener(observer)
+            feedback.show("正在更新课表", true)
+            assertEquals(0f, feedback.alpha, 0f)
+        }
+        try {
+            await { feedback.alpha == 1f }
+            main {
+                assertTrue("入场存在中间透明度", frames.any { it > .05f && it < .95f })
+                feedback.show("正在更新考试", true)
+                assertEquals("进度更新不重新入场", 1f, feedback.alpha, 0f)
+                frames.clear()
+                (field(feedback, "hide") as Runnable).run()
+            }
+            await { feedback.alpha in .1f.. .9f }
+            main {
+                val alpha = feedback.alpha
+                feedback.show("正在更新课表", true)
+                assertEquals("退场反向承接当前透明度", alpha, feedback.alpha, .001f)
+            }
+            await { feedback.alpha == 1f }
+            main { frames.clear(); (field(feedback, "hide") as Runnable).run() }
+            await { feedback.visibility == View.GONE }
+            main { assertTrue("退场存在中间透明度", frames.any { it > .05f && it < .95f }) }
+        } finally { main { feedback.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
     private fun press(bounds: Rect) {
         downAt = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.exactCenterY())
