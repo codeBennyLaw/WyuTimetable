@@ -123,6 +123,7 @@ class RefreshFeedbackMotionTest {
 
     @Test fun resultDoesNotDisappearUnderAHeldFingerAndResumesTimeoutAfterRelease() {
         main { feedback.show("同步完成", false) }
+        await { feedback.contentDescription == "同步完成" && appearanceSettled() }
         press(rect(feedback))
         SystemClock.sleep(2300)
         main { assertTrue("按住时暂停自动消失", feedback.isShown); assertEquals(1f, feedback.alpha, .001f) }
@@ -161,7 +162,7 @@ class RefreshFeedbackMotionTest {
             main {
                 assertTrue("入场存在中间透明度", frames.any { it > .05f && it < .95f })
                 assertTrue("提示从自身位置上浮舒展", poses.any { (y, scale) -> y > dp(1) && scale in .87f.. .98f })
-                feedback.show("正在更新考试", true)
+                feedback.show("阶段二", true, shortMessage = "正在更新课表")
                 assertEquals("进度更新不重新入场", 1f, feedback.alpha, 0f)
                 assertTrue(appearanceSettled())
                 frames.clear()

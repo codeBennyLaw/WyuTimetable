@@ -151,42 +151,72 @@ class FeedbackConcurrencyTest {
         main { assertTrue(feedback.isShown); feedback.show("课表已更新", false) }
         val completedAt = SystemClock.uptimeMillis()
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
-        await { page.isShown && page.alpha == 1f }
+        await { page.isShown && page.alpha == 1f && feedback.contentDescription == "课表已更新" }
         main { assertTrue(feedback.isShown); assertEquals("课表已更新", feedback.contentDescription) }
         capture("global-refresh-completed-after-switch")
         await { feedback.visibility == View.GONE }
         assertTrue("切页不会重置结果自动收起的时间", SystemClock.uptimeMillis() - completedAt < 3000)
     }
 
-    @Test fun finishingOneGlobalRefreshKeepsOtherRefreshesAndTheDownloadOnTheCurrentTab() {
-        lateinit var more: MorePage
+    @Test fun replacementWaitsForThePreviousNoticeToLeaveAndKeepsTheDownload() {
+        val next = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
+        val events = mutableListOf<String>()
         main {
             feedback.show("正在更新课表", true)
             publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
-            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
-            more = field(activity, "morePage") as MorePage
+            val hidden = feedback.onHidden!!
+            feedback.onHidden = {
+                assertEquals("旧提示先完全消失", View.GONE, feedback.visibility)
+                events += "hidden"
+                hidden()
+            }
+            next.show("正在更新体测", true)
+            next.show("体测已更新", false)
+            assertEquals("退出前仍展示原提示", "正在更新课表", feedback.contentDescription)
+            assertEquals(View.GONE, next.visibility)
         }
-        await { more.alpha == 1f && more.clipBounds == null }
-        main { descendants(more).single { it.contentDescription == "更多：体测" }.performClick() }
-        lateinit var target: AcademicRecordPage
-        await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == MoreTab.FITNESS }?.let {
-            target = it; !it.isLayoutRequested && field(it, "loading") == false && it.alpha == 1f && it.clipBounds == null
-        } == true }
-        val fitness = refreshFeedbackOf(target)
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            assertFalse("普通提示任何一帧都不叠加", feedback.isShown && next.isShown)
+            true
+        }
+        main { activity.window.decorView.viewTreeObserver.addOnPreDrawListener(observer) }
+        try {
+            await { next.isShown && next.contentDescription == "体测已更新" && next.alpha == 1f && separated(next, download) }
+            main {
+                assertEquals(listOf("hidden"), events)
+                assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+                assertEquals(42, UpdateDownloads.state.progress)
+            }
+            capture("411-feedback-sequential-download")
+            await { next.visibility == View.GONE }
+            main { assertTrue(download.isShown) }
+        } finally { main { activity.window.decorView.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun oneTimetableFailureProducesOneOwnedResultAndIdenticalNoticesAreCoalesced() {
+        lateinit var settings: SettingsPage
         main {
-            fitness.show("正在更新体测", true)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            settings = field(activity, "settingsPage") as SettingsPage
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE)
+            page.javaClass.getDeclaredField("manualRefreshSemester").apply { isAccessible = true }.set(page, "fixture")
+            feedback.show("正在更新课表", true)
+            val callback: (cn.wyu.timetable.sync.SyncEngine.Listener) -> Unit = {
+                it.onFailed(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE)
+            }
+            AppCore.syncEngine.javaClass.getDeclaredMethod("notifyListeners", kotlin.jvm.functions.Function1::class.java)
+                .apply { isAccessible = true }.invoke(AppCore.syncEngine, callback)
+            val settingsFeedback = (field(settings, "syncFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
+            assertNull("设置监听不重复发出课表刷新结果", settingsFeedback.contentDescription)
         }
-        await { !more.isShown && separated(feedback, download) && separated(fitness, feedback) }
-        capture("global-refresh-two-tasks-and-download")
-        main { feedback.show("课表已更新", false) }
-        await { feedback.visibility == View.GONE && separated(fitness, download) }
+        await { feedback.contentDescription == cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE && feedback.alpha == 1f }
         main {
-            assertTrue(fitness.isShown); assertEquals("正在更新体测", fitness.contentDescription)
-            assertTrue((field(fitness, "progress") as View).isShown)
-            assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
-            assertEquals(42, UpdateDownloads.state.progress)
+            val duplicate = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
+            duplicate.show(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE, false, false)
+            assertEquals("重复的同文提示不入场", View.GONE, duplicate.visibility)
+            assertEquals(1, descendants(activity.window.decorView).filterIsInstance<RefreshFeedback>().count { it.isShown })
         }
+        capture("411-feedback-single-failure")
     }
 
     private fun assertLow(view: RefreshFeedback) = main {
@@ -217,26 +247,23 @@ class FeedbackConcurrencyTest {
         }
     }
 
-    @Test fun wrappedErrorsAndTwoRefreshTasksStayAboveDownloadWhenKeyboardOrThemeChanges() {
-        lateinit var global: RefreshFeedback
+    @Test fun wrappedErrorAndItsReplacementStayAboveDownloadWhenKeyboardOrThemeChanges() {
+        val next = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
         main {
             feedback.show("考试刷新失败，已保留本地记录；请到设置中重新登录教务系统后重试", false, false)
             feedback.removeCallbacks(field(feedback, "hide") as Runnable)
-            activity.javaClass.getDeclaredMethod("showAcademicFeedback", String::class.java,
-                Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-                .invoke(activity, "正在更新教务信息", true, true)
-            global = field(activity, "academicFeedback") as RefreshFeedback
             publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 60))
         }
-        await { separated(feedback, download) && separated(global, feedback) }
+        await { separated(feedback, download) }
         main { download.align(field(activity, "bottomInset") as Int, dp(260)) }
-        await { separated(feedback, download) && separated(global, feedback) && !download.isLayoutRequested }
-        main { assertTrue("最高的提示仍在窗口内", bounds(global).top >= (field(activity, "topInset") as Int)) }
+        await { separated(feedback, download) && !download.isLayoutRequested }
         for (night in listOf(false, true)) {
             main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night) }
-            await { field(activity, "themeAnimator") == null && separated(feedback, download) && separated(global, feedback) }
-            capture("feedback-parallel-keyboard-${if (night) "dark" else "light"}")
+            await { field(activity, "themeAnimator") == null && separated(feedback, download) }
+            capture("feedback-sequential-keyboard-${if (night) "dark" else "light"}")
         }
+        main { next.show("正在更新教务信息", true) }
+        await { feedback.visibility == View.GONE && separated(next, download) }
         main { assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
     }
 

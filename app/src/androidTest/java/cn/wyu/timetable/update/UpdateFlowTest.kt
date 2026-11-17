@@ -56,12 +56,8 @@ class UpdateFlowTest {
     @Test fun noUpdateChoiceShowsCurrentVersionWithoutStartingDownload() {
         clickCheck()
         main { assertNotNull(text(dialog()!!.window!!.decorView, "模拟有更新")) }
-        val event = instrumentation.uiAutomation.executeAndWaitForEvent(
-            { clickDialog("模拟无更新") },
-            { event -> event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
-                event.text.any { it.contains("当前已是最新版本") } }, 5_000L)
-        @Suppress("DEPRECATION")
-        event.recycle()
+        clickDialog("模拟无更新")
+        await { text(activity.window.decorView, "当前已是最新版本")?.isShown == true }
         main {
             assertNull("最新版本只显示短提示，不增加模态弹窗", dialog())
             assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage)
