@@ -115,16 +115,18 @@ class UpdateFlowTest {
     }
 
     private fun assertDownloadingFeedback(update: ReleaseUpdates.Update, trigger: () -> Unit) {
-        val event = instrumentation.uiAutomation.executeAndWaitForEvent(
-            { trigger() },
-            { event -> event.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
-                event.text.any { it.contains("正在下载更新 ${update.version}") && it.contains("%") } }, 5_000L)
-        @Suppress("DEPRECATION")
-        event.recycle()
+        trigger()
+        await(5_000L) { text(activity.window.decorView, "正在下载")?.isShown == true }
         main {
             assertNull("下载中只显示短提示，不增加模态弹窗", dialog())
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
+            assertEquals(update, UpdateDownloads.state.update)
         }
+        val notice = (field(activity, "downloadingFeedback\$delegate") as Lazy<*>).value as cn.wyu.timetable.ui.RefreshFeedback
+        main { assertEquals("正在下载", notice.contentDescription) }
+        captureOverlay("411-downloading-short-feedback")
+        await(4_000L) { !notice.isShown }
+        main { assertEquals("短提示消失后下载继续", UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
     }
 
     @Test fun downloadingClosesPromptSurvivesPageAndBackgroundAndCanBeCancelled() {
