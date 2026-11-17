@@ -953,8 +953,8 @@ class SettingsPage(context: Context,
         list.forEachIndexed { index, info ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-        // 各学期顶部统一收紧，仅在底部留出分隔间距。
-                setPadding(0, 0, 0, Glass.dp(context, 10))
+        // 学期之间留出间距，避免挤成一块。
+                setPadding(0, Glass.dp(context, if (index == 0) 0 else 10), 0, Glass.dp(context, 10))
             }
             row.addView(LinearLayout(context).apply {
                 gravity = android.view.Gravity.CENTER_VERTICAL
