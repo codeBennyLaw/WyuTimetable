@@ -87,6 +87,12 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         AnchoredTouch.handoff(body)
         appearanceMotion.hide()
     }
+    /** 有后续提示时，无限期的进度提示展示一段时间后让位；结果沿用原来的停留时长。 */
+    internal fun yieldToNext() {
+        if (dismissDelay != 0L) return
+        dismissDelay = 1800L
+        scheduleHide()
+    }
     internal fun hideImmediately() {
         removeCallbacks(hide); appearanceMotion.reset()
         finishHiding()
