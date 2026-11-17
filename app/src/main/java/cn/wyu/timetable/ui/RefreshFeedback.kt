@@ -144,7 +144,12 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
         (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
-        removeCallbacks(hide); animate().cancel(); alpha = 1f; visibility = VISIBLE
+        val hidden = visibility != VISIBLE
+        removeCallbacks(hide); animate().cancel(); visibility = VISIBLE
+        if (android.animation.ValueAnimator.areAnimatorsEnabled() && (hidden || alpha < 1f)) {
+            if (hidden) alpha = 0f
+            animate().alpha(1f).setDuration(180L).start()
+        } else alpha = 1f
         syncOverlayLayout()
         val connectionMessage = cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
         label.text = shortMessage ?: if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
