@@ -140,8 +140,9 @@ class MainActivity : AppCompatActivity() {
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
+    private val feedbackQueue = cn.wyu.timetable.ui.FeedbackQueue()
     private var updatingStartupInformation = false
-    internal val hasStartupInformationFeedback: Boolean get() = updatingStartupInformation
+    internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
         override fun onProgress(stage: String) = Unit
         override fun onDone(semester: String, message: String) {
@@ -163,6 +164,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
+    internal fun showRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback, message: cn.wyu.timetable.ui.RefreshFeedback.Message) {
+        if (!::rootView.isInitialized || isFinishing || isDestroyed) return
+        hostRefreshFeedback(feedback)
+        feedbackQueue.show(feedback, message)
+    }
+
     internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         if (feedback.parent !== rootView) {
@@ -755,6 +762,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        feedbackQueue.clear()
         AppCore.syncEngine.removeObserver(startupSyncObserver)
         pageTransition?.cancel()
         GlassDialog.dismissAll(this)

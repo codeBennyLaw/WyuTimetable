@@ -906,7 +906,7 @@ class SettingsPage(context: Context,
     }
 
     private fun showSyncFeedback(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
-        if ((context as? cn.wyu.timetable.MainActivity)?.hasStartupInformationFeedback != true)
+        if (!isFinishingContext() && (context as? cn.wyu.timetable.MainActivity)?.hasOwnedSyncFeedback != true)
             syncFeedback.show(message, busy, success, shortMessage)
     }
 

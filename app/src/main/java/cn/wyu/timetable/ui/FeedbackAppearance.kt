@@ -12,6 +12,7 @@ internal class FeedbackAppearance(private val envelope: View, private val host: 
     private var target = 0f
     private var spring: SpringAnimation? = null
     private val travel = Glass.dp(host.context, 10).toFloat()
+    val isHiding: Boolean get() = target == 0f
     init { render() }
 
     fun show() = moveTo(1f)

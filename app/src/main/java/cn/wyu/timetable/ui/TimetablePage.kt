@@ -322,6 +322,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var refreshOffsetTarget = 0f
     private val refreshFeedback by lazy { RefreshFeedback(context, column) }
     private var manualRefreshSemester: String? = null
+    internal val hasManualRefreshFeedback: Boolean get() = manualRefreshSemester != null
     private val syncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
         override fun onRunningChanged(running: Boolean) { refreshAction.setBusy(AppCore.syncEngine.isRunning) }
         override fun onProgress(stage: String) { if (manualRefreshSemester != null) refreshFeedback.contentDescription = stage }

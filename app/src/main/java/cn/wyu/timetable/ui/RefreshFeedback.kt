@@ -23,6 +23,14 @@ internal fun shortFailureMessage(message: String, fallback: String): String = wh
 
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
+    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?) {
+        val label: String get() = shortText ?: if (!busy && !success && text.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE))
+            cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE else text
+        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success
+    }
+    internal var onHidden: (() -> Unit)? = null
+    internal val isHiding: Boolean get() = appearanceMotion.isHiding
+    private var replacing = false
     private val material = Glass.surface(context, 20)
     private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
     private val progress = ProgressBar(context).apply { isIndeterminate = true }
@@ -68,9 +76,20 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     private val hide = Runnable { appearanceMotion.hide() }
     private fun finishHiding() {
-        visibility = GONE; interacting = false
+        visibility = GONE; interacting = false; replacing = false
         AnchoredTouch.handoff(body)
         syncOverlayLayout()
+        onHidden?.invoke()
+    }
+    internal fun dismissForReplacement() {
+        replacing = true
+        removeCallbacks(hide)
+        AnchoredTouch.handoff(body)
+        appearanceMotion.hide()
+    }
+    internal fun hideImmediately() {
+        removeCallbacks(hide); appearanceMotion.reset()
+        finishHiding()
     }
     private fun scheduleHide() {
         removeCallbacks(hide)
@@ -84,6 +103,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     private val body = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (replacing) return true
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     interacting = true
@@ -142,13 +162,19 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
-        (context as? cn.wyu.timetable.MainActivity)?.hostRefreshFeedback(this)
+        val notice = Message(message, busy, success, shortMessage)
+        val activity = context as? cn.wyu.timetable.MainActivity
+        if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
+    }
+    internal fun present(notice: Message) {
+        val busy = notice.busy
+        val success = notice.success
+        replacing = false
         removeCallbacks(hide); visibility = VISIBLE
         appearanceMotion.show()
         syncOverlayLayout()
-        val connectionMessage = cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
-        label.text = shortMessage ?: if (!busy && !success && message.contains(connectionMessage)) connectionMessage else message
-        contentDescription = message
+        label.text = notice.label
+        contentDescription = notice.text
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
