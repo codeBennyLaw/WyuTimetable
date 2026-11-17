@@ -317,7 +317,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTypeface(typeface, Typeface.BOLD)
     }
     private var fabShown = false
-    private val refreshAction = DockRefreshButton(context, "刷新课表") { refreshFromPortal() }
+    private val refreshAction = DockRefreshButton(context, "刷新课表", refreshControl = true) { refreshFromPortal() }
     private var refreshOffsetAnimator: ValueAnimator? = null
     private var refreshOffsetTarget = 0f
     private val refreshFeedback by lazy { RefreshFeedback(context, column) }

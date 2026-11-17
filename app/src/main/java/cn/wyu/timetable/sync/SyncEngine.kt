@@ -58,10 +58,15 @@ class SyncEngine {
 
     val isRunning: Boolean get() = admission.isRunning
 
+    private fun notifyRefreshStarted() {
+        val notify = Runnable { notifyListeners { it.onRunningChanged(isRunning) } }
+        if (Looper.myLooper() == main.looper) notify.run() else main.post(notify)
+    }
+
     /** 阅读页的网络刷新与课表共用闸门；任务退出时释放，不依赖页面仍然挂载。 */
     internal fun acquireReadRefresh(): AutoCloseable? {
         if (!admission.acquire()) return null
-        main.post { notifyListeners { it.onRunningChanged(true) } }
+        notifyRefreshStarted()
         val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         return AutoCloseable {
             if (closed.compareAndSet(false, true)) main.post {
@@ -123,7 +128,7 @@ class SyncEngine {
     /** 备份快照和恢复与网络刷新共用闸门，避免覆盖正在写入的学期。调用方在后台执行。 */
     fun <T> withLocalDataAccess(work: () -> T): T {
         check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
-        main.post { notifyListeners { it.onRunningChanged(true) } }
+        notifyRefreshStarted()
         return try { work() } finally {
             main.post {
                 admission.release()
@@ -188,7 +193,7 @@ class SyncEngine {
 
     private fun enqueue(work: () -> Unit): Boolean {
         if (!admission.acquire()) return false
-        main.post { notifyListeners { it.onRunningChanged(true) } }
+        notifyRefreshStarted()
         try {
             executor.execute {
                 try {

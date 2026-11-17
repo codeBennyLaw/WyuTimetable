@@ -101,7 +101,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val summary = label("", 12, R.color.on_surface_muted)
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
-    private val refresh = DockRefreshButton(context, "刷新${tab.label}") { load(true) }
+    private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
     private val bodyScene = GlassSceneLayout(context)
     private val refreshFeedback by lazy { RefreshFeedback(context, bodyScene) }
     private val status = label("", 13, R.color.on_surface_muted).apply {
