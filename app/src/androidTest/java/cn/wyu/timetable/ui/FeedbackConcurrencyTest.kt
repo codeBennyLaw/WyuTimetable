@@ -219,6 +219,102 @@ class FeedbackConcurrencyTest {
         capture("411-feedback-single-failure")
     }
 
+    @Test fun threeDistinctResultsKeepTheirOrderAndReadableLifetimeAlongsideTheDownload() {
+        val scene = field(activity, "scene") as ViewGroup
+        val second = RefreshFeedback(activity, scene)
+        val third = RefreshFeedback(activity, scene)
+        val notices = listOf(feedback, second, third)
+        val shown = mutableListOf<String>()
+        val appeared = mutableMapOf<String, Long>()
+        val hidden = mutableMapOf<String, Long>()
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            val visible = notices.filter { it.isShown }
+            assertTrue("每一帧只显示一条普通提示", visible.size <= 1)
+            visible.forEach { view ->
+                val text = view.contentDescription.toString()
+                if (text !in appeared) { shown += text; appeared[text] = SystemClock.uptimeMillis() }
+            }
+            true
+        }
+        main {
+            activity.window.decorView.viewTreeObserver.addOnPreDrawListener(observer)
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 42))
+            notices.forEachIndexed { index, view ->
+                view.show("结果${index + 1}", false)
+                val callback = view.onHidden
+                // 待显示提示还没有回调，在实际展示后逐条检查停留时长。
+                if (callback != null) view.onHidden = { hidden[view.contentDescription.toString()] = SystemClock.uptimeMillis(); callback() }
+            }
+            assertEquals("第二条排队", View.GONE, second.visibility)
+            assertEquals("第三条排队", View.GONE, third.visibility)
+        }
+        try {
+            for ((index, view) in notices.withIndex()) {
+                await { view.isShown && view.alpha == 1f && view.contentDescription == "结果${index + 1}" }
+                val start = SystemClock.uptimeMillis()
+                if (index > 0) main {
+                    val callback = view.onHidden!!
+                    view.onHidden = { hidden[view.contentDescription.toString()] = SystemClock.uptimeMillis(); callback() }
+                }
+                await { hidden.containsKey("结果${index + 1}") }
+                main {
+                    assertTrue("后续到达不能提前顶掉结果", hidden.getValue("结果${index + 1}") - start >= 1600L)
+                    assertTrue(download.isShown)
+                }
+            }
+            main { assertEquals(listOf("结果1", "结果2", "结果3"), shown) }
+        } finally { main { activity.window.decorView.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun threeResultsFromTheSameViewAreNotOverwrittenByLaterMessages() {
+        main {
+            feedback.show("第一次操作完成", false)
+            feedback.show("第二次操作完成", false)
+            feedback.show("第三次操作完成", false)
+        }
+        for (text in listOf("第一次操作完成", "第二次操作完成", "第三次操作完成")) {
+            await { feedback.isShown && feedback.alpha == 1f && feedback.contentDescription == text }
+        }
+        await { feedback.visibility == View.GONE }
+    }
+
+    @Test fun pendingProgressUsesItsLatestResultWithoutDroppingTheFollowingNotice() {
+        val scene = field(activity, "scene") as ViewGroup
+        val task = RefreshFeedback(activity, scene)
+        val last = RefreshFeedback(activity, scene)
+        main {
+            feedback.show("前一个操作已完成", false)
+            task.show("正在更新体测", true)
+            last.show("正在下载", true, autoDismissMillis = 1800L)
+            task.show("正在保存体测", true)
+            task.show("体测已更新", false)
+        }
+        await { task.isShown && task.alpha == 1f }
+        main {
+            assertEquals("合并同一任务的旧进度，保留原排队位置", "体测已更新", task.contentDescription)
+            assertEquals("不抢占排在前面的结果", View.GONE, last.visibility)
+        }
+        await { last.isShown && last.alpha == 1f }
+        main { assertEquals("正在下载", last.contentDescription) }
+        await { last.visibility == View.GONE }
+    }
+
+    @Test fun indefiniteProgressYieldsSoTheThirdNoticeCannotRemainStuckInTheQueue() {
+        val scene = field(activity, "scene") as ViewGroup
+        val second = RefreshFeedback(activity, scene)
+        val third = RefreshFeedback(activity, scene)
+        main {
+            feedback.show("正在执行第一项", true)
+            second.show("正在执行第二项", true)
+            third.show("第三项已完成", false)
+        }
+        await { second.isShown && second.alpha == 1f }
+        main { assertEquals(View.GONE, third.visibility) }
+        await { third.isShown && third.alpha == 1f }
+        main { assertEquals("第三项已完成", third.contentDescription) }
+        await { third.visibility == View.GONE }
+    }
+
     private fun assertLow(view: RefreshFeedback) = main {
         assertTrue("单独刷新只留底栏所需间距",
             kotlin.math.abs(lowMargin() - (view.layoutParams as FrameLayout.LayoutParams).bottomMargin) <= 1)
@@ -262,7 +358,11 @@ class FeedbackConcurrencyTest {
             await { field(activity, "themeAnimator") == null && separated(feedback, download) }
             capture("feedback-sequential-keyboard-${if (night) "dark" else "light"}")
         }
-        main { next.show("正在更新教务信息", true) }
+        main {
+            next.show("正在更新教务信息", true)
+            // 上面为跨主题检查暂停过自动收起，这里模拟原来的超时退出。
+            (field(feedback, "hide") as Runnable).run()
+        }
         await { feedback.visibility == View.GONE && separated(next, download) }
         main { assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage) }
     }
