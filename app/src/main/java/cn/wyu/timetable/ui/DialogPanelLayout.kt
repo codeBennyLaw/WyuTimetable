@@ -28,6 +28,7 @@ internal class DialogPanelLayout(
 ) : FrameLayout(context), GlassSource {
     private var panelWidth = 0
     private var widthLimit = 0
+    private var initialBodyHeight: Int? = null
     private var chromeHeight = 0
     private var contentHeight = 0
     private var hasNaturalSize = false
@@ -123,6 +124,7 @@ internal class DialogPanelLayout(
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         if (panelWidth == 0 || widthLimit != maxWidth) {
             widthLimit = maxWidth
+            initialBodyHeight = null
             hasNaturalSize = false
             column.measure(MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST), natural)
             panelWidth = column.measuredWidth.coerceIn(Glass.dp(context, 248).coerceAtMost(maxWidth), maxWidth)
@@ -136,7 +138,9 @@ internal class DialogPanelLayout(
                 hasNaturalSize = true
             }
             val available = (maxHeight - chromeHeight).coerceAtLeast(0)
-            val desired = if (fixedHeight) available else minOf(contentHeight, available)
+            // 初次自然测量确定视口，校验文字或展开内容交给同一个滚动容器，避免面板跳高。
+            val desired = if (fixedHeight) available else minOf(available,
+                initialBodyHeight ?: minOf(contentHeight, available).also { initialBodyHeight = it })
             // 当前正在测量，不再通过 setLayoutParams 额外请求下一轮布局。
             scroll.layoutParams.height = desired
         }
