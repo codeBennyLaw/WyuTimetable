@@ -131,8 +131,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             val range = scroll?.let { ((it.getChildAt(0)?.height ?: 0) + it.paddingTop + it.paddingBottom - it.height)
                 .coerceAtLeast(0) } ?: 0
             val distance = transitionInset.toFloat().coerceAtLeast(1f)
-            val top = (span * ((scroll?.scrollY ?: 0) / distance).coerceIn(0f, 1f)).toInt()
-            val bottom = height - (span * ((range - (scroll?.scrollY ?: 0)) / distance).coerceIn(0f, 1f)).toInt()
+            val topProgress = ((scroll?.scrollY ?: 0) / distance).coerceIn(0f, 1f)
+            val bottomProgress = ((range - (scroll?.scrollY ?: 0)) / distance).coerceIn(0f, 1f)
+            val top = (span * topProgress).toInt()
+            val bottom = height - (span * bottomProgress).toInt()
             // 上下遮罩铺满面板并沿外轮廓裁圆；正文中段不增加左右遮罩。
             val save = canvas.save()
             outline.rewind()
@@ -141,7 +143,12 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.clipPath(outline)
             if (liveFrost && Build.VERSION.SDK_INT >= 31) {
                 // 正文与多个按钮的采样共用本次 VSYNC 的真实显示列表。
-                renderer?.draw(canvas, width, height, top, bottom, frameSerial, bodyRevision) { recording ->
+                // 正文清晰区以真实视口为准；模糊延伸只进入相邻留白，不能覆盖固定标题和按钮。
+                val clearTop = viewport!!.top + (inset * topProgress).toInt()
+                val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
+                renderer?.draw(canvas, width, height, clearTop, clearBottom,
+                    (viewport.top - Glass.dp(context, 10)).coerceAtLeast(0),
+                    (viewport.bottom + Glass.dp(context, 10)).coerceAtMost(height), frameSerial, bodyRevision) { recording ->
                     liveBodyFrame.layout(0, 0, width, height)
                     liveBodyFrame.invalidate()
                     // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
@@ -232,7 +239,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private var recordedHeight = 0
 
         fun draw(canvas: Canvas, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int, frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
+            clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
+            frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
             // 仅移动、缩放整个弹窗不会改变正文的局部画面；输入和滚动失效才重录。
             if ((recordedFrame != frameTime && recordedRevision != revision) || recordedWidth != width ||
                 recordedHeight != height || !source.hasDisplayList()) {
@@ -248,9 +256,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.clipRect(0, clearTop, width, clearBottom)
             canvas.drawRenderNode(source)
             canvas.restoreToCount(save)
-            top.draw(canvas, source, width, 0, clearTop,
+            top.draw(canvas, source, width, edgeTop, clearTop,
                 0, min(height, clearTop + overscan), reverse = true)
-            bottom.draw(canvas, source, width, clearBottom, height,
+            bottom.draw(canvas, source, width, clearBottom, edgeBottom,
                 (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
         }
 
