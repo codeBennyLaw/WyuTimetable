@@ -56,7 +56,7 @@ class DialogFrostTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
     }
 
-    @Test fun courseEditorInitialTopIsClearAndBottomIndicatesRemainingContentInBothThemesAndLargeText() {
+    @Test fun courseEditorScrollEdgesRetainThePanelColorInBothThemesAndLargeText() {
         val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
             periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
             teacher = "王柱", location = "北主楼401", date = "2026-10-16", assessmentMethod = "考查")
@@ -105,7 +105,7 @@ class DialogFrostTest {
                 val top = bitmap.getPixel(position[0] + column.width / 2, position[1] + Glass.dp(activity, 5))
                 val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(activity, 5))
                 assertTrue("$mode/$font 初始顶端应保持原色", distance(top) <= 3)
-                assertTrue("$mode/$font 下方仍有内容时显示底部遮罩", distance(bottom) > 22)
+                assertTrue("$mode/$font 有溢出内容时底部也不整片着色", distance(bottom) <= 3)
                 val body = bitmap.getPixel(position[0] + Glass.dp(activity, 5), position[1] + (scroll.top + scroll.bottom) / 2)
                 assertEquals("中间正文不增加遮罩", base, body)
                 bitmap.recycle()
@@ -895,7 +895,7 @@ class DialogFrostTest {
         }
     }
 
-    @Test fun markdownEndpointsStayClearAndMasksFollowDistanceInBothThemes() {
+    @Test fun markdownEndsStayClearAndScrollingStaysBelowTheHeaderInBothThemes() {
         for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
             lateinit var scroll: ScrollView
             lateinit var column: DialogFrostedColumn
@@ -912,26 +912,15 @@ class DialogFrostTest {
                 column = views.filterIsInstance<DialogFrostedColumn>().single()
             }
             awaitSettled { scroll.height > 0 && (column.parent as View).scaleX == 1f && scroll.canScrollVertically(1) }
-            @Suppress("UNCHECKED_CAST")
-            fun masks() = column.javaClass.getDeclaredField("tintBounds").apply { isAccessible = true }
-                .get(column) as Triple<Int, Int, Int>
             var originalHeight = 0
-            main { originalHeight = column.height }
-            val topSpans = mutableListOf<Int>()
-            for (offset in listOf(0, 8, 16)) {
-                main { scroll.scrollTo(0, Glass.dp(context, offset)) }
-                Thread.sleep(120)
-                main { topSpans += masks().first }
-            }
             main {
-                assertEquals("初始顶部无遮罩", 0, topSpans[0])
-                assertTrue("随实际位移连续展开", topSpans[1] in 1 until topSpans[2])
+                originalHeight = column.height
+                assertEquals("打开时显示正文开头", 0, scroll.scrollY)
                 scroll.scrollTo(0, scroll.getChildAt(0).height)
             }
             Thread.sleep(180)
             main {
                 assertFalse("已经滑到底", scroll.canScrollVertically(1))
-                assertEquals("底部遮罩完全退去", column.height, masks().second)
                 val contentPosition = IntArray(2).also(markdown::getLocationOnScreen)
                 val viewportPosition = IntArray(2).also(scroll::getLocationOnScreen)
                 val lastLine = contentPosition[1] + markdown.totalPaddingTop + markdown.layout.getLineBottom(markdown.lineCount - 1)
@@ -1018,6 +1007,58 @@ class DialogFrostTest {
             }
         }
         baseline.recycle()
+    }
+
+    @Test fun blurredOverflowFadesBeforeTheBottomGapWithoutTintingTheWholePanel() {
+        lateinit var scroll: ScrollView
+        lateinit var column: DialogFrostedColumn
+        val base = Color.rgb(48, 56, 65)
+        main {
+            val stripe = object : View(activity) {
+                private val paint = Paint().apply { color = Color.WHITE }
+                override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                    setMeasuredDimension(MeasureSpec.getSize(widthSpec), Glass.dp(activity, 1200))
+                }
+                override fun onDraw(canvas: Canvas) {
+                    canvas.drawRect(width * .25f, 0f, width * .75f, height.toFloat(), paint)
+                }
+            }
+            dialog = GlassDialog.show(activity, "更新日志", content = stripe, negative = null, fixedHeight = true)
+            val views = descendants(dialog!!.window!!.decorView)
+            column = views.filterIsInstance<DialogFrostedColumn>().single()
+            scroll = views.filterIsInstance<ScrollView>().single()
+            column.setBackgroundColor(base)
+        }
+        awaitSettled {
+            val panel = column.parent as View
+            scroll.canScrollVertically(1) && panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f &&
+                panel.translationX == 0f && panel.translationY == 0f
+        }
+        val pos = IntArray(2)
+        main {
+            scroll.scrollTo(0, Glass.dp(activity, 120))
+            column.getLocationOnScreen(pos)
+        }
+        val bitmap = screenshot()
+        main { column.getLocationOnScreen(pos) }
+        try {
+            File(context.getExternalFilesDir(null), "412-frost-edge-probe.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            fun redAt(x: Int, y: Int) = Color.red(bitmap.getPixel(pos[0] + x, pos[1] + y))
+            for (edge in listOf(scroll.top to -1, scroll.bottom to 1)) {
+                val (y, direction) = edge
+                val center = column.width / 2
+                val inner = redAt(center, y)
+                val fading = redAt(center, y + direction * Glass.dp(activity, 6))
+                val outside = redAt(center, y + direction * Glass.dp(activity, 11))
+                assertTrue("实时正文在边缘仍可见", inner > Color.red(base) + 30)
+                assertTrue("模糊内容向外沿逐渐消失 $direction @ ${pos.toList()} / $y：$inner / $fading / $outside",
+                    fading in (outside + 8) until (inner - 8))
+                assertEquals("到外沿时完全恢复原背景", Color.red(base), outside)
+                assertEquals("正文之外没有整条泛白", base, bitmap.getPixel(pos[0] + Glass.dp(activity, 8), pos[1] + y))
+            }
+        } finally { bitmap.recycle() }
     }
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
