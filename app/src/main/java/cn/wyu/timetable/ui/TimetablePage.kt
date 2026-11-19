@@ -733,7 +733,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         else { refresh(); onDataChanged?.invoke() }
                     }
                 }
-            }, scrollContent = false, maxHeightRatio = 0.92f))
+            }, maxHeightRatio = 0.92f))
     }
 
     private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {

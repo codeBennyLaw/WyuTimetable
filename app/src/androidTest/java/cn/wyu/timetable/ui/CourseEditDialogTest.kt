@@ -121,7 +121,7 @@ class CourseEditDialogTest {
                 val scroll = descendants(root).filterIsInstance<ScrollView>().single()
                 assertFalse("$mode/$font 固定六项详情应一次显示完整", scroll.canScrollVertically(1))
                 assertFalse(scroll.canScrollVertically(-1))
-                assertEquals("$mode/$font 没有溢出时禁止拉伸", View.OVER_SCROLL_NEVER, scroll.overScrollMode)
+                assertEquals("$mode/$font 短正文也允许边缘回弹", View.OVER_SCROLL_ALWAYS, scroll.overScrollMode)
                 val last = described(root, "考核方式")!!
                 val item = IntArray(2).also(last::getLocationOnScreen)
                 val viewport = IntArray(2).also(scroll::getLocationOnScreen)
@@ -147,7 +147,7 @@ class CourseEditDialogTest {
             val root = dialog.window!!.decorView
             val scroll = descendants(root).filterIsInstance<ScrollView>().single()
             assertTrue("实际超出屏幕时仍可查看全部信息", scroll.canScrollVertically(1))
-            assertEquals(View.OVER_SCROLL_IF_CONTENT_SCROLLS, scroll.overScrollMode)
+            assertEquals(View.OVER_SCROLL_ALWAYS, scroll.overScrollMode)
             scroll.scrollTo(0, scroll.getChildAt(0).height)
             val last = described(root, "考核方式")!!
             val position = IntArray(2).also(last::getLocationOnScreen)

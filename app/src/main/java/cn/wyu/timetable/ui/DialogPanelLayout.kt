@@ -24,7 +24,6 @@ internal class DialogPanelLayout(
     private val scroll: ScrollView?,
     private val heightRatio: Float,
     private val fixedHeight: Boolean,
-    private val scrollFromStart: Boolean,
     private val acceptsInput: () -> Boolean
 ) : FrameLayout(context), GlassSource {
     private var panelWidth = 0
@@ -139,13 +138,9 @@ internal class DialogPanelLayout(
                 hasNaturalSize = true
             }
             val available = (maxHeight - chromeHeight).coerceAtLeast(0)
-            val desired = when {
-                scrollFromStart -> minOf(available, initialBodyHeight ?: minOf(available,
-                    (contentHeight - Glass.dp(context, 48)).coerceAtLeast(Glass.dp(context, 96)))
-                    .also { initialBodyHeight = it })
-                fixedHeight -> available
-                else -> minOf(contentHeight, available)
-            }
+            // 初次自然测量确定视口，校验文字或展开内容交给同一个滚动容器，避免面板跳高。
+            val desired = if (fixedHeight) available else minOf(available,
+                initialBodyHeight ?: minOf(contentHeight, available).also { initialBodyHeight = it })
             // 当前正在测量，不再通过 setLayoutParams 额外请求下一轮布局。
             scroll.layoutParams.height = desired
         }

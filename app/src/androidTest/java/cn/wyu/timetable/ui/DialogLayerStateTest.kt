@@ -107,7 +107,7 @@ class DialogLayerStateTest {
                 repeat(24) { addView(TextView(activity).apply { text = "可滚动内容 $it"; minHeight = Glass.dp(activity, 28) }) }
             }
             dialog = GlassDialog.show(activity, "表单实时帧", content = body, positive = "保存", neutral = "删除",
-                negative = "取消", scrollFromStart = true)
+                negative = "取消")
         }
         await { resting(panel(dialog)) }
         main {
@@ -213,7 +213,7 @@ class DialogLayerStateTest {
                 // 同一位置的上层内容不能倒流进下层按钮的采样。
                 addView(View(activity).apply { setBackgroundColor(Color.RED) }, FrameLayout.LayoutParams(-1, Glass.dp(activity, 70)))
             }
-            parent = GlassDialog.show(activity, "当前弹窗", content = body, scrollContent = false, negative = null,
+            parent = GlassDialog.show(activity, "当前弹窗", content = body, negative = null,
                 positive = "完成", dismissOnPositive = false)
             column(parent).setBackgroundColor(Color.GREEN)
             scene.setBackgroundColor(Color.RED)
@@ -547,7 +547,7 @@ class DialogLayerStateTest {
         main {
             menu = GlassDialog.showList(activity, "已有调课", listOf("更换调课日期", "取消调课")) {
                 picker = GlassDialog.show(activity, "选择新日期", content = CalendarDatePicker(activity, LocalDate.of(2042, 3, 3)),
-                    scrollContent = false, maxHeightRatio = .92f, positive = "确定")
+                    maxHeightRatio = .92f, positive = "确定")
             }
         }
         await { resting(panel(menu)) }

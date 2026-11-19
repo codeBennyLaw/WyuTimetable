@@ -4,7 +4,6 @@
     <color name="surface">#F5FFFFFF</color>
     <color name="academic_inset">#EDF3F7</color>
     <color name="dialog_surface">#C2F9FCFF</color>
-    <color name="dialog_chrome">#95CEDCE7</color>
     <color name="on_surface">#142A3A</color>
     <color name="on_surface_muted">#516674</color>
     <color name="scrollbar_thumb">#80176B87</color>

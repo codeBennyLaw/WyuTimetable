@@ -56,7 +56,7 @@ class DialogFrostTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
     }
 
-    @Test fun currentCourseEditorScrimsAreVisibleAgainstItsActualSurfaceInBothThemesAndLargeText() {
+    @Test fun courseEditorScrollEdgesRetainThePanelColorInBothThemesAndLargeText() {
         val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
             periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
             teacher = "王柱", location = "北主楼401", date = "2026-10-16", assessmentMethod = "考查")
@@ -104,27 +104,8 @@ class DialogFrostTest {
                     abs(Color.green(color) - Color.green(base)) + abs(Color.blue(color) - Color.blue(base))
                 val top = bitmap.getPixel(position[0] + column.width / 2, position[1] + Glass.dp(activity, 5))
                 val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(activity, 5))
-                assertTrue("$mode/$font 顶部遮罩必须与实际正文底色有可见区别", distance(top) > 22)
-                assertTrue("$mode/$font 底部遮罩必须与实际正文底色有可见区别", distance(bottom) > 22)
-                // 遮罩必须延伸到两侧圆角内，不能在正文横向边界留下方形侧缝。
-                val sideX = position[0] + column.width - Glass.dp(activity, 4)
-                val extent = minOf(scroll.top + Glass.dp(activity, 36), column.height / 2)
-                for (dy in Glass.dp(activity, 18)..extent step Glass.dp(activity, 3)) {
-                    val a = bitmap.getPixel(sideX, position[1] + dy)
-                    val b = bitmap.getPixel(sideX, position[1] + column.height - 1 - dy)
-                    val difference = abs(Color.red(a) - Color.red(b)) +
-                        abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
-                    assertTrue("$mode/$font 标题栏与按钮栏遮罩应镜像等高: $dy / $difference", difference <= 6)
-                    if (dy == Glass.dp(activity, 18)) {
-                        assertTrue("$mode/$font 上遮罩应覆盖右侧留白", distance(a) > 10)
-                        assertTrue("$mode/$font 下遮罩应覆盖右侧留白", distance(b) > 10)
-                    }
-                    val leftX = position[0] + Glass.dp(activity, 4)
-                    assertEquals("$mode/$font 上遮罩两侧应连续: $dy, bounds=${column.width}x${column.height}, position=${position.toList()}, parent=${(column.parent as View).width}x${(column.parent as View).height}", a,
-                        bitmap.getPixel(leftX, position[1] + dy))
-                    assertEquals("$mode/$font 下遮罩两侧应连续: $dy", b,
-                        bitmap.getPixel(leftX, position[1] + column.height - 1 - dy))
-                }
+                assertTrue("$mode/$font 初始顶端应保持原色", distance(top) <= 3)
+                assertTrue("$mode/$font 有溢出内容时底部也不整片着色", distance(bottom) <= 3)
                 val body = bitmap.getPixel(position[0] + Glass.dp(activity, 5), position[1] + (scroll.top + scroll.bottom) / 2)
                 assertEquals("中间正文不增加遮罩", base, body)
                 bitmap.recycle()
@@ -218,15 +199,18 @@ class DialogFrostTest {
                 Thread.sleep(1600)
                 val hidden = screenshot()
                 // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
-                val differences = (Glass.dp(activity, 3)..Glass.dp(activity, 10)).flatMap { dy ->
+                fun difference(fromDp: Int, toDp: Int) = (Glass.dp(activity, fromDp)..Glass.dp(activity, toDp)).flatMap { dy ->
                     (-Glass.dp(activity, 8)..Glass.dp(activity, 8)).map { dx ->
                         val y = edge + if (topEdge) -dy else dy
                         val a = visible.getPixel(sampleX + dx, y)
                         val b = hidden.getPixel(sampleX + dx, y)
                         abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
                     }
-                }
-                assertTrue("$mode/$edgeName 原生输入框应透过遮罩延续: ${differences.average()}", differences.average() > 15)
+                }.average()
+                val inside = difference(1, 5)
+                val outside = difference(11, 14)
+                assertTrue("$mode/$edgeName 输入框的像素在过渡区延续，并在外侧淡出: $inside / $outside",
+                    inside > outside + 4 && outside < 3)
                 visible.recycle(); hidden.recycle()
                 main { field.visibility = View.VISIBLE }
             }
@@ -234,10 +218,10 @@ class DialogFrostTest {
         }
     }
 
-    @Test fun fixedCalendarsMessagesAndActionOnlyDialogsAllHaveTopAndBottomScrims() {
+    @Test fun calendarsMessagesAndActionOnlyDialogsKeepTheirRestingEdgesClear() {
         val examples: List<() -> Dialog> = listOf(
             { GlassDialog.show(activity, "选择日期", content = CalendarDatePicker(activity, LocalDate.of(2026, 10, 17)),
-                positive = "确定", scrollContent = false, maxHeightRatio = .92f) },
+                positive = "确定", maxHeightRatio = .92f) },
             { GlassDialog.show(activity, "确认删除课程？", message = "删除后将从课表中移除这节课。", positive = "确认删除") },
             { GlassDialog.show(activity, "检查更新", positive = "确定") }
         )
@@ -248,7 +232,7 @@ class DialogFrostTest {
             val position = IntArray(2)
             main {
                 column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
-                // 用对比底色检查实际绘制；固定内容路径在旧实现中不会绘制上下遮罩。
+                // 用对比底色检查首尾没有被常驻的渐变层变色。
                 column.setBackgroundColor(Color.MAGENTA)
                 column.getLocationOnScreen(position)
             }
@@ -258,8 +242,11 @@ class DialogFrostTest {
                 val top = bitmap.getPixel(position[0] + column.width / 2, position[1] + Glass.dp(context, 5))
                 val bottom = bitmap.getPixel(position[0] + column.width / 2, position[1] + column.height - Glass.dp(context, 5))
                 fun differs(color: Int) = abs(Color.red(color) - 255) + Color.green(color) + abs(Color.blue(color) - 255) > 30
-                assertTrue("顶部应绘制半透明遮罩", differs(top))
-                assertTrue("底部应绘制半透明遮罩", differs(bottom))
+                assertFalse("归位后顶部应清晰", differs(top))
+                assertFalse("归位后底部应清晰", differs(bottom))
+                descendants(dialog!!.window!!.decorView).filterIsInstance<ScrollView>().forEach {
+                    assertEquals(View.OVER_SCROLL_ALWAYS, it.overScrollMode)
+                }
                 bitmap.recycle()
                 dialog!!.dismiss()
             }
@@ -340,7 +327,7 @@ class DialogFrostTest {
         Thread.sleep(400)
         main {
             assertFalse("放得下的内容不应受原46%正文高度限制", scroll.canScrollVertically(1))
-            assertEquals(View.OVER_SCROLL_NEVER, scroll.overScrollMode)
+            assertEquals(View.OVER_SCROLL_ALWAYS, scroll.overScrollMode)
             dialog!!.dismiss()
         }
     }
@@ -360,7 +347,7 @@ class DialogFrostTest {
                         }
                     }
                     dialog = GlassDialog.show(activity, "均衡布局", content = marker, positive = "确定",
-                        scrollContent = kind != "static", fixedHeight = kind == "fixed", maxHeightRatio = .4f)
+                        fixedHeight = kind == "fixed", maxHeightRatio = .4f)
                 }
                 Thread.sleep(400)
                 main {
@@ -392,7 +379,7 @@ class DialogFrostTest {
         }
     }
 
-    @Test fun expandableFormsScrollFromOpeningAndKeepTheirViewportWhenErrorsAppear() {
+    @Test fun expandableFormsKeepNativeScrollingAndTheirViewportWhenErrorsAppear() {
         for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
             val examples: List<() -> Dialog> = listOf(
                 { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} },
@@ -415,7 +402,7 @@ class DialogFrostTest {
                 var bodyHeight = 0
                 main {
                     assertEquals("初始位于顶部", 0, scroll.scrollY)
-                    assertTrue("$mode/$font/$index 打开即允许向下滚动", scroll.canScrollVertically(1))
+                    assertEquals("$mode/$font/$index 始终允许边缘回弹", View.OVER_SCROLL_ALWAYS, scroll.overScrollMode)
                     initialHeight = column.height
                     bodyHeight = scroll.height
                     descendants(dialog!!.window!!.decorView).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
@@ -425,7 +412,7 @@ class DialogFrostTest {
                     assertEquals("出现错误后面板不跳高", initialHeight, column.height)
                     assertEquals("出现错误后正文视口不改变", bodyHeight, scroll.height)
                     scroll.scrollTo(0, scroll.getChildAt(0).height)
-                    assertTrue("可向上返回正文顶部", scroll.canScrollVertically(-1))
+                    assertTrue("滚动位置由实际内容决定", scroll.scrollY >= 0)
                     assertFalse("已到最底", scroll.canScrollVertically(1))
                 }
                 main { dialog!!.dismiss() }
@@ -438,7 +425,7 @@ class DialogFrostTest {
         main {
             picker = CalendarDatePicker(activity, LocalDate.of(2021, 2, 1))
             dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定",
-                scrollContent = false, maxHeightRatio = .92f)
+                maxHeightRatio = .92f)
         }
         Thread.sleep(450)
         var originalHeight = 0
@@ -599,18 +586,17 @@ class DialogFrostTest {
         var top = 0
         var bottom = 0
         var width = 0
-        var height = 0
         main {
             column.getLocationOnScreen(position)
-            top = scroll.top; bottom = scroll.bottom; width = column.width; height = column.height
+            top = scroll.top; bottom = scroll.bottom; width = column.width
         }
         File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
-        val nearTop = position[1] + top - Glass.dp(context, 2)
-        val farTop = position[1] + Glass.dp(context, 8)
-        val nearBottom = position[1] + bottom + Glass.dp(context, 2)
-        val farBottom = position[1] + height - Glass.dp(context, 8)
+        val nearTop = position[1] + top + Glass.dp(context, 14)
+        val farTop = position[1] + top - Glass.dp(context, 2)
+        val nearBottom = position[1] + bottom - Glass.dp(context, 14)
+        val farBottom = position[1] + bottom + Glass.dp(context, 2)
         fun softness(y: Int, left: Float, right: Float): Float {
             val pixels = (position[0] + (width * left).toInt() until position[0] + (width * right).toInt())
                 .map { Color.red(bitmap.getPixel(it, y)) }
@@ -624,12 +610,13 @@ class DialogFrostTest {
         val bottomFar = softness(farBottom, .1f, .38f)
         assertTrue("顶部远处应比靠近正文处更模糊: $topNear → $topFar", topFar > topNear + .2f)
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
-        val clear = softness(position[1] + top + Glass.dp(context, 40), .57f, .9f)
-        assertTrue("正文仍应清晰: $clear", clear < .1f)
+        val clear = softness(position[1] + top + Glass.dp(context, 20), .57f, .9f)
+        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 20), .1f, .38f)
+        assertTrue("上下过渡以外正文应清晰: $clear / $clearBottom", clear < .1f && clearBottom < .1f)
         // 过渡收窄后，在正文内 2dp 检查仍有模糊；更靠内的区域应恢复清晰。
         val innerTop = softness(position[1] + top + Glass.dp(context, 2), .57f, .9f)
-        // 操作区比标题区高；遮罩等高后按距面板边缘相同的位置取样。
-        val innerBottom = softness(position[1] + height - top - Glass.dp(context, 2), .1f, .38f)
+        // 上下使用距各自视口边界相同的位置取样。
+        val innerBottom = softness(position[1] + bottom - Glass.dp(context, 2), .1f, .38f)
         assertTrue("顶部模糊应在正文内开始，避免视口处硬截断: $innerTop", innerTop > clear + .08f)
         assertTrue("底部应与顶部使用等高的渐进模糊: $innerBottom", innerBottom > clear + .08f)
         var oldScroll = 0
@@ -665,46 +652,41 @@ class DialogFrostTest {
     @Test fun scrollingFramesKeepFrostedEdgesInPhaseWithTheBody() {
         lateinit var scroll: AppScrollView
         lateinit var column: DialogFrostedColumn
+        lateinit var pattern: View
         var stepping = false
+        var phase = false
         main {
             AppCore.prefs.themeMode = "light"
             activity.applyThemeInPlace(false)
-            scroll = object : AppScrollView(activity) {
-                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                    super.onMeasure(widthMeasureSpec,
-                        MeasureSpec.makeMeasureSpec(Glass.dp(context, 360), MeasureSpec.EXACTLY))
-                }
-                override fun computeScroll() {
-                    if (!stepping) { super.computeScroll(); return }
-                    // 惯性滚动在绘制阶段推进位置：让相邻帧移动半个条纹周期。
-                    scrollTo(0, if (scrollY == 0) Glass.dp(context, 80) else 0)
-                    postInvalidateOnAnimation()
-                }
-            }.apply {
-                clipChildren = false
-                clipToPadding = false
-                addView(object : View(activity) {
+            pattern = object : View(activity) {
                     private val paint = Paint()
                     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), Glass.dp(context, 1200))
                     }
                     override fun onDraw(canvas: Canvas) {
-                        val band = Glass.dp(context, 80)
-                        for (row in 0..height / band) {
-                            paint.color = if (row % 2 == 0) Color.rgb(240, 30, 30) else Color.rgb(30, 30, 240)
-                            canvas.drawRect(0f, (row * band).toFloat(), width.toFloat(), ((row + 1) * band).toFloat(), paint)
-                        }
+                        paint.color = if (phase) Color.rgb(240, 30, 30) else Color.rgb(30, 30, 240)
+                        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
                     }
-                })
             }
-            dialog = GlassDialog.show(activity, "滚动同步", content = scroll, scrollContent = false, positive = "确定")
+            dialog = GlassDialog.show(activity, "滚动同步", content = pattern, positive = "确定")
             column = descendants(dialog!!.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single()
+            scroll = descendants(dialog!!.window!!.decorView).filterIsInstance<AppScrollView>().single()
         }
         Thread.sleep(500)
         val position = IntArray(2)
         var x = 0
         var top = 0
+        val driver = android.view.ViewTreeObserver.OnPreDrawListener {
+            if (stepping) {
+                phase = !phase
+                scroll.scrollTo(0, Glass.dp(context, if (phase) 120 else 200))
+                pattern.invalidate()
+                scroll.postInvalidateOnAnimation()
+            }
+            true
+        }
         main {
+            scroll.viewTreeObserver.addOnPreDrawListener(driver)
             column.getLocationOnScreen(position)
             x = position[0] + column.width / 2
             top = position[1] + scroll.top
@@ -728,7 +710,7 @@ class DialogFrostTest {
                     }
                 } finally { image.recycle() }
             }
-        } finally { main { stepping = false; scroll.invalidate() } }
+        } finally { main { stepping = false; scroll.viewTreeObserver.removeOnPreDrawListener(driver); scroll.invalidate() } }
     }
 
     @Test fun nativeCourseEditorHandlesPullingPastBothEndsAndReversing() {
@@ -893,7 +875,7 @@ class DialogFrostTest {
                     Thread.sleep(200)
                     val after = screenshot()
                     try {
-                        val y = position[1] + if (pullTop) scroll.height + Glass.dp(context, 6) else -Glass.dp(context, 6)
+                        val y = position[1] + if (pullTop) scroll.height + Glass.dp(context, 3) else -Glass.dp(context, 3)
                         val start = panel[0] + (column.width * if (pullTop) .1f else .65f).toInt()
                         val end = panel[0] + (column.width * if (pullTop) .33f else .88f).toInt()
                         val pixels = (start until end).map { before.getPixel(it, y) }
@@ -914,6 +896,172 @@ class DialogFrostTest {
             }
             main { dialogs().forEach { it.dismiss() } }
         }
+    }
+
+    @Test fun markdownEndsStayClearAndScrollingStaysBelowTheHeaderInBothThemes() {
+        for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
+            lateinit var scroll: ScrollView
+            lateinit var column: DialogFrostedColumn
+            lateinit var markdown: TextView
+            main {
+                AppCore.prefs.themeMode = mode; AppCore.prefs.appFontPercent = font
+                activity.applyThemeInPlace(mode == "dark")
+                markdown = ReleaseMarkdown.create(activity, (1..18).joinToString("\n") { "- 第 $it 项更新说明，检查正文完整可读。" } +
+                    "\n\n相关 PR：[查看详情](https://github.com/codeBennyLaw/WyuTimetable/pull/65)")
+                dialog = GlassDialog.show(activity, "详细更新日志", message = "发布时间：2026-11-19 08:18:48",
+                    content = markdown, negative = null, fixedHeight = true, maxHeightRatio = .248f)
+                val views = descendants(dialog!!.window!!.decorView)
+                scroll = views.filterIsInstance<ScrollView>().single()
+                column = views.filterIsInstance<DialogFrostedColumn>().single()
+            }
+            awaitSettled { scroll.height > 0 && (column.parent as View).scaleX == 1f && scroll.canScrollVertically(1) }
+            var originalHeight = 0
+            main {
+                originalHeight = column.height
+                assertEquals("打开时显示正文开头", 0, scroll.scrollY)
+                scroll.scrollTo(0, scroll.getChildAt(0).height)
+            }
+            Thread.sleep(180)
+            main {
+                assertFalse("已经滑到底", scroll.canScrollVertically(1))
+                val contentPosition = IntArray(2).also(markdown::getLocationOnScreen)
+                val viewportPosition = IntArray(2).also(scroll::getLocationOnScreen)
+                val lastLine = contentPosition[1] + markdown.totalPaddingTop + markdown.layout.getLineBottom(markdown.lineCount - 1)
+                assertTrue("相关 PR 末行完整留在可读视口", lastLine <= viewportPosition[1] + scroll.height - scroll.paddingBottom + 1)
+                assertEquals("滚动不改变弹窗高度", originalHeight, column.height)
+            }
+            main { markdown.setBackgroundColor(Color.GREEN) }
+            val probe = screenshot()
+            val panelPosition = IntArray(2)
+            val scrollPosition = IntArray(2)
+            main { column.getLocationOnScreen(panelPosition); scroll.getLocationOnScreen(scrollPosition) }
+            val leaked = (panelPosition[1] + Glass.dp(context, 18) until scrollPosition[1] - Glass.dp(context, 11)).sumOf { y ->
+                (panelPosition[0] + Glass.dp(context, 20) until panelPosition[0] + column.width - Glass.dp(context, 20)).count { x ->
+                    val color = probe.getPixel(x, y)
+                    Color.green(color) > 200 && Color.red(color) < 30 && Color.blue(color) < 30
+                }
+            }
+            probe.recycle()
+            assertEquals("正文不能绘制到固定标题或发布时间区域", 0, leaked)
+            main { markdown.background = null }
+            val image = screenshot()
+            File(context.getExternalFilesDir(null), "412-markdown-bottom-$mode-$font.png").outputStream().use {
+                image.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }; image.recycle()
+            main { dialog!!.dismiss() }
+        }
+    }
+
+    @Test fun shortBodyRespondsToPullingInBothDirectionsAndReturnsWithoutMovingChrome() {
+        lateinit var scroll: ScrollView
+        lateinit var column: DialogFrostedColumn
+        main {
+            val stripes = object : View(activity) {
+                val paint = Paint()
+                override fun onMeasure(w: Int, h: Int) { setMeasuredDimension(MeasureSpec.getSize(w), Glass.dp(context, 140)) }
+                override fun onDraw(canvas: Canvas) {
+                    val band = Glass.dp(context, 12)
+                    for (row in 0..height / band) {
+                        paint.color = if (row % 2 == 0) Color.WHITE else Color.BLACK
+                        canvas.drawRect(0f, (row * band).toFloat(), width.toFloat(), ((row + 1) * band).toFloat(), paint)
+                    }
+                }
+            }
+            dialog = GlassDialog.show(activity, "短正文回弹", content = stripes, positive = "确定")
+            val views = descendants(dialog!!.window!!.decorView)
+            scroll = views.filterIsInstance<ScrollView>().single()
+            column = views.filterIsInstance<DialogFrostedColumn>().single()
+        }
+        awaitSettled { scroll.height > 0 && (column.parent as View).scaleX == 1f }
+        val pos = IntArray(2)
+        main {
+            assertFalse(scroll.canScrollVertically(1) || scroll.canScrollVertically(-1))
+            assertEquals(View.OVER_SCROLL_ALWAYS, scroll.overScrollMode)
+            scroll.getLocationOnScreen(pos)
+        }
+        val baseline = screenshot()
+        for (direction in listOf(1, -1)) {
+            val time = SystemClock.uptimeMillis()
+            fun touch(action: Int, fraction: Float) {
+                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
+                    pos[0] + scroll.width * .5f, pos[1] + scroll.height * fraction, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+                Thread.sleep(20)
+            }
+            val start = if (direction > 0) .25f else .75f
+            touch(MotionEvent.ACTION_DOWN, start)
+            try {
+                for (step in 1..8) touch(MotionEvent.ACTION_MOVE, start + direction * .05f * step)
+                val pulled = screenshot()
+                val x = pos[0] + scroll.width / 2
+                val changed = (pos[1] + scroll.paddingTop until pos[1] + scroll.height - scroll.paddingBottom)
+                    .count { y -> abs(Color.red(baseline.getPixel(x, y)) - Color.red(pulled.getPixel(x, y))) > 40 }
+                assertTrue("短内容上下拉动均有真实像素响应: $direction / $changed", changed > Glass.dp(context, 4))
+                File(context.getExternalFilesDir(null), "412-short-pull-$direction.png").outputStream().use {
+                    pulled.compress(Bitmap.CompressFormat.PNG, 100, it)
+                }; pulled.recycle()
+            } finally { touch(MotionEvent.ACTION_UP, start + direction * .4f) }
+            Thread.sleep(650)
+            main {
+                assertEquals("松手归位不产生虚假滚动距离", 0, scroll.scrollY)
+                val after = IntArray(2).also(scroll::getLocationOnScreen)
+                assertArrayEquals("标题和正文布局不被拖动改变", pos, after)
+            }
+        }
+        baseline.recycle()
+    }
+
+    @Test fun blurredOverflowFadesBeforeTheBottomGapWithoutTintingTheWholePanel() {
+        lateinit var scroll: ScrollView
+        lateinit var column: DialogFrostedColumn
+        val base = Color.rgb(48, 56, 65)
+        main {
+            val stripe = object : View(activity) {
+                private val paint = Paint().apply { color = Color.WHITE }
+                override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                    setMeasuredDimension(MeasureSpec.getSize(widthSpec), Glass.dp(activity, 1200))
+                }
+                override fun onDraw(canvas: Canvas) {
+                    canvas.drawRect(width * .25f, 0f, width * .75f, height.toFloat(), paint)
+                }
+            }
+            dialog = GlassDialog.show(activity, "更新日志", content = stripe, negative = null, fixedHeight = true)
+            val views = descendants(dialog!!.window!!.decorView)
+            column = views.filterIsInstance<DialogFrostedColumn>().single()
+            scroll = views.filterIsInstance<ScrollView>().single()
+            column.setBackgroundColor(base)
+        }
+        awaitSettled {
+            val panel = column.parent as View
+            scroll.canScrollVertically(1) && panel.alpha == 1f && panel.scaleX == 1f && panel.scaleY == 1f &&
+                panel.translationX == 0f && panel.translationY == 0f
+        }
+        val pos = IntArray(2)
+        main {
+            scroll.scrollTo(0, Glass.dp(activity, 120))
+            column.getLocationOnScreen(pos)
+        }
+        val bitmap = screenshot()
+        main { column.getLocationOnScreen(pos) }
+        try {
+            File(context.getExternalFilesDir(null), "412-frost-edge-probe.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            fun redAt(x: Int, y: Int) = Color.red(bitmap.getPixel(pos[0] + x, pos[1] + y))
+            for (edge in listOf(scroll.top to -1, scroll.bottom to 1)) {
+                val (y, direction) = edge
+                val center = column.width / 2
+                val profile = listOf(-4, 0, 3, 6, 9, 11).map { offset ->
+                    redAt(center, y + direction * Glass.dp(activity, offset))
+                }
+                assertTrue("实时正文在视口边缘仍可见", profile[1] > Color.red(base) + 30)
+                assertTrue("模糊横跨视口边界并逐段淡出 $direction：$profile",
+                    profile.zipWithNext().all { (inner, outer) -> inner > outer })
+                assertEquals("到外沿时完全恢复原背景", Color.red(base), profile.last())
+                assertEquals("正文之外没有整条泛白", base, bitmap.getPixel(pos[0] + Glass.dp(activity, 8), pos[1] + y))
+            }
+        } finally { bitmap.recycle() }
     }
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)

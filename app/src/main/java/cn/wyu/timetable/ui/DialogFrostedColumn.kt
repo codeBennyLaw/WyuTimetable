@@ -5,7 +5,6 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RenderEffect
@@ -18,36 +17,30 @@ import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
-import cn.wyu.timetable.R
 import kotlin.math.min
 
-/** 正文在标题和操作区后面继续滚动，只有延伸部分逐渐加深模糊。 */
+/** 将实时正文绘制为清晰视口和两端的渐进模糊。 */
 internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
-    private var body: View? = null
-    private var actions: View? = null
+    private var body: ScrollView? = null
     private val outline = Path()
-    private val tint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val chromeColor = context.getColor(R.color.dialog_chrome)
     private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
-    private var topTint: Shader? = null
-    private var bottomTint: Shader? = null
-    private var tintBounds = Triple(0, 0, 0)
+    // 正文内 16dp 和相邻留白 10dp 共用一条软过渡，上下两端镜像绘制。
     private val transitionInset = Glass.dp(context, 16)
+    private val edgeOverhang = Glass.dp(context, 10)
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
     private var bodyRevision = 0L
     internal var samplingRevision = 0L
         private set
     private var frameSerial = 0L
+    private var scrollFrame = -1L
     // 在后代按钮的采样监听之前注册，不增加独立的帧循环或空闲刷新。
     private val beginFrame = ViewTreeObserver.OnPreDrawListener { frameSerial++; true }
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
     // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
     private val liveBodyFrame = object : View(context) {
         override fun onDraw(canvas: Canvas) {
-            val scroll = body as? ScrollView ?: return
-            // 只推进一次惯性位置，清晰正文和模糊延伸始终使用同一帧。
-            scroll.computeScroll()
+            val scroll = body ?: return
             val save = canvas.save()
             canvas.translate(scroll.left.toFloat(), scroll.top.toFloat())
             canvas.concat(scroll.matrix)
@@ -76,14 +69,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         }, LayoutParams(0, 0))
     }
 
-    fun follow(content: View) {
+    fun follow(content: ScrollView) {
         body = content
         bodyRevision++
-        if (content is ScrollView) content.setOnScrollChangeListener { _, _, _, _, _ -> bodyRevision++; invalidate() }
-    }
-
-    fun setActions(view: View) {
-        actions = view
+        content.setOnScrollChangeListener { _, _, _, _, _ -> bodyRevision++; invalidate() }
     }
 
     override fun onDescendantInvalidated(child: View, target: View) {
@@ -113,72 +102,47 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     private fun drawUnderlay(canvas: Canvas, includeBody: Boolean) {
-        val viewport = body
-        if (width > 0 && height > 0) {
-            // 固定日历、纯文字提示和仅有按钮的弹窗也使用同一套上下遮罩。
-            val canFrost = Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated &&
-                viewport is ScrollView && viewport.childCount > 0 && viewport.height > 0
-            val liveFrost = canFrost && includeBody
-            // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
-            val inset = if (canFrost) min(transitionInset, viewport!!.height / 4) else 0
-            val upperSpan = (viewport?.top ?: actions?.top ?: height) + inset
-            // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 2dp 清晰间距。
-            val bottomInset = if (viewport is ScrollView &&
-                !viewport.canScrollVertically(-1) && !viewport.canScrollVertically(1))
-                min(inset, (viewport.paddingBottom - Glass.dp(context, 2)).coerceAtLeast(0)) else inset
-            val lowerSpan = height - ((viewport?.bottom ?: upperSpan) - bottomInset)
-            // 两端使用同一高度，取原有遮罩中较短的一端，避免加大对正文的遮挡。
-            val span = minOf(upperSpan, lowerSpan, height / 2).coerceAtLeast(0)
-            val top = span
-            val bottom = height - span
-            // 上下遮罩铺满面板并沿外轮廓裁圆；正文中段不增加左右遮罩。
-            val save = canvas.save()
-            outline.rewind()
-            outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()),
-                Glass.dp(context, 28).toFloat(), Glass.dp(context, 28).toFloat(), Path.Direction.CW)
-            canvas.clipPath(outline)
-            if (liveFrost && Build.VERSION.SDK_INT >= 31) {
-                // 正文与多个按钮的采样共用本次 VSYNC 的真实显示列表。
-                renderer?.draw(canvas, width, height, top, bottom, frameSerial, bodyRevision) { recording ->
-                    liveBodyFrame.layout(0, 0, width, height)
-                    liveBodyFrame.invalidate()
-                    // 走正常 View 绘制入口，每帧由系统清理上一帧的拉伸状态。
-                    bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
-                }
-            }
-            updateTints(top, bottom)
-            tint.shader = topTint
-            canvas.drawRect(0f, 0f, width.toFloat(), top.toFloat(), tint)
-            tint.shader = bottomTint
-            canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
-            canvas.restoreToCount(save)
-            frostedBody = if (liveFrost) viewport else null
+        val viewport = body ?: return
+        val content = viewport.getChildAt(0) ?: return
+        if (!includeBody || Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated ||
+            viewport.height <= 0 || width <= 0 || height <= 0) return
+
+        // 惯性位置在录制前更新，模糊范围与正文使用同一帧的位置。
+        if (scrollFrame != frameSerial) {
+            scrollFrame = frameSerial
+            viewport.computeScroll()
         }
+        val range = (content.height + viewport.paddingTop + viewport.paddingBottom - viewport.height).coerceAtLeast(0)
+        val inset = min(transitionInset, viewport.height / 4)
+        val distance = transitionInset.coerceAtLeast(1).toFloat()
+        val topProgress = (viewport.scrollY / distance).coerceIn(0f, 1f)
+        val bottomProgress = ((range - viewport.scrollY) / distance).coerceIn(0f, 1f)
+        val clearTop = viewport.top + (inset * topProgress).toInt()
+        val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
+        val edgeTop = (viewport.top - (edgeOverhang * topProgress).toInt()).coerceAtLeast(0)
+        val edgeBottom = (viewport.bottom + (edgeOverhang * bottomProgress).toInt()).coerceAtMost(height)
+        val save = canvas.save()
+        canvas.clipPath(outline)
+        renderer?.draw(canvas, width, height, clearTop, clearBottom, edgeTop, edgeBottom,
+            frameSerial, bodyRevision) { recording ->
+            liveBodyFrame.layout(0, 0, width, height)
+            liveBodyFrame.invalidate()
+            bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
+        }
+        canvas.restoreToCount(save)
+        frostedBody = viewport
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
         if (child === liveBodyFrame) return false
         // 正文已连同其滚动变换一起绘制，不能再单独重画或推进一次滚动位置。
         if (child === frostedBody) return bodyNeedsFrame
-        if (child !== body || child !is ScrollView) return super.drawChild(canvas, child, drawingTime)
+        if (child !== body) return super.drawChild(canvas, child, drawingTime)
         // 软件绘制及旧系统没有实时模糊，仍将正文限制在正常的滚动视口内。
         val save = canvas.save()
         canvas.clipRect(child.left, child.top, child.right, child.bottom)
         return try { super.drawChild(canvas, child, drawingTime) }
             finally { canvas.restoreToCount(save) }
-    }
-
-    private fun updateTints(top: Int, bottom: Int) {
-        val bounds = Triple(top, bottom, height)
-        if (bounds == tintBounds) return
-        tintBounds = bounds
-        // 与正文底色分开定义，保证静止时也能辨认上下半透明层。
-        val outer = chromeColor
-        val clear = Color.argb(0, Color.red(chromeColor), Color.green(chromeColor), Color.blue(chromeColor))
-        topTint = if (top > 0) LinearGradient(0f, 0f, 0f, top.toFloat(),
-            intArrayOf(outer, outer, clear), floatArrayOf(0f, 0.28f, 1f), Shader.TileMode.CLAMP) else null
-        bottomTint = if (height > bottom) LinearGradient(0f, bottom.toFloat(), 0f, height.toFloat(),
-            intArrayOf(clear, outer, outer), floatArrayOf(0f, 0.72f, 1f), Shader.TileMode.CLAMP) else null
     }
 
     override fun onAttachedToWindow() {
@@ -188,6 +152,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        outline.rewind()
+        val corner = Glass.dp(context, 28).toFloat()
+        outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), corner, corner, Path.Direction.CW)
         bodyRevision++
         samplingRevision++
     }
@@ -218,7 +185,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     /** 只处理上下两条窄区域，复用 GPU 显示列表；四档真实模糊连续混合。 */
     @RequiresApi(31)
     private class FrostedEdges(context: Context) {
-        private val radius = Glass.dp(context, 12).toFloat()
+        private val radius = Glass.dp(context, 8).toFloat()
         private val overscan = (radius * 3).toInt()
         private val top = Edge("DialogTopFrost", radius)
         private val bottom = Edge("DialogBottomFrost", radius)
@@ -230,7 +197,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private var recordedHeight = 0
 
         fun draw(canvas: Canvas, width: Int, height: Int,
-            clearTop: Int, clearBottom: Int, frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
+            clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
+            frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
             // 仅移动、缩放整个弹窗不会改变正文的局部画面；输入和滚动失效才重录。
             if ((recordedFrame != frameTime && recordedRevision != revision) || recordedWidth != width ||
                 recordedHeight != height || !source.hasDisplayList()) {
@@ -246,9 +214,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             canvas.clipRect(0, clearTop, width, clearBottom)
             canvas.drawRenderNode(source)
             canvas.restoreToCount(save)
-            top.draw(canvas, source, width, 0, clearTop,
+            top.draw(canvas, source, width, edgeTop, clearTop,
                 0, min(height, clearTop + overscan), reverse = true)
-            bottom.draw(canvas, source, width, clearBottom, height,
+            bottom.draw(canvas, source, width, clearBottom, edgeBottom,
                 (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
         }
 
@@ -283,7 +251,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
             private fun effect(start: Int, end: Int, height: Int, reverse: Boolean): RenderEffect {
                 val span = (end - start).toFloat()
-                // 从无遮罩的边界开始，按 0 → 3 → 7 → 12dp 连续加深，而不是只改遮罩透明度。
+                // 从无遮罩的边界开始，连贯混合四档模糊半径。
                 val levels = floatArrayOf(0f, 0.25f, 7f / 12f, 1f)
                 val positions = if (reverse) floatArrayOf(0f, end - span * levels[2],
                     end - span * levels[1], end.toFloat(), height.toFloat())
@@ -300,7 +268,15 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                     val masked = RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
                     result = result?.let { RenderEffect.createBlendModeEffect(it, masked, BlendMode.PLUS) } ?: masked
                 }
-                return result!!
+                // 跨过视口边界再渐隐，用两端斜率较缓的曲线消除外沿横线。
+                val fade = span * .65f
+                val fadeStart = if (reverse) start.toFloat() else end - fade
+                val fadeEnd = fadeStart + fade
+                val alphaStops = if (reverse) intArrayOf(0, 40, 128, 215, 255)
+                    else intArrayOf(255, 215, 128, 40, 0)
+                val colors = alphaStops.map { Color.argb(it, 255, 255, 255) }.toIntArray()
+                val edgeFade = LinearGradient(0f, fadeStart, 0f, fadeEnd, colors, null, Shader.TileMode.CLAMP)
+                return RenderEffect.createBlendModeEffect(result!!, RenderEffect.createShaderEffect(edgeFade), BlendMode.DST_IN)
             }
 
             fun release() { node.discardDisplayList(); geometry = emptyList() }

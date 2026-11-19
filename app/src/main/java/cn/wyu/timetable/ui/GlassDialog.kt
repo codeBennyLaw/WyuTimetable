@@ -142,7 +142,6 @@ object GlassDialog {
         neutral: String? = null,
         onNeutral: (() -> Unit)? = null,
         neutralColor: Int? = null,
-        scrollContent: Boolean = true,
         maxHeightRatio: Float = MAX_HEIGHT_RATIO,
         dismissOnPositive: Boolean = true,
         dismissOnBack: Boolean = true,
@@ -150,7 +149,6 @@ object GlassDialog {
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
         fixedHeight: Boolean = false,
-        scrollFromStart: Boolean = false,
         origin: DialogOrigin? = DialogOrigin.current
     ): Dialog {
         val context = activity
@@ -210,15 +208,10 @@ object GlassDialog {
         if (content != null && messageView != null) column.addView(messageView)
         var scroller: ScrollView? = null
         val contentView = content ?: messageView
-        if (contentView != null && scrollContent) {
-            val view = object : AppScrollView(context, reserveScrollbarSpace = true) {
-                override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-                    super.onLayout(changed, left, top, right, bottom)
-                    // 以最终布局判断，测量阶段的换行和填满视口可能改变实际滚动范围。
-                    overScrollMode = if (canScrollVertically(-1) || canScrollVertically(1))
-                        OVER_SCROLL_IF_CONTENT_SCROLLS else OVER_SCROLL_NEVER
-                }
-            }.apply {
+        if (contentView != null) {
+            val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
+                // 所有正文共用原生滚动与边缘回弹，短内容不再关闭手势。
+                overScrollMode = View.OVER_SCROLL_ALWAYS
                 // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
                 addView(FrameLayout(context).apply {
                     // 正文按钮的按压放大、横向跟手可以进入视口内的留白。
@@ -232,9 +225,8 @@ object GlassDialog {
                 clipChildren = false
                 clipToPadding = false
                 clipToOutline = false
-                // 保留 16dp 模糊过渡，只再留 2dp，让首末项靠近清晰区边界。
-                setPadding(Glass.dp(context, 12), Glass.dp(context, 18),
-                    Glass.dp(context, 12), Glass.dp(context, 18))
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
+                    Glass.dp(context, 12), Glass.dp(context, 8))
             }
             scroller = view
             column.follow(view)
@@ -246,15 +238,6 @@ object GlassDialog {
                 marginEnd = -Glass.dp(context, 12)
                 // 与按钮区顶部的 10dp 对齐，使短正文的前后间距相等。
                 topMargin = Glass.dp(context, 10)
-            })
-        } else if (contentView != null) {
-            column.follow(contentView)
-            column.addView(contentView, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 16)
-                // 加上按钮区自身的 10dp，正文到按钮的间距也为 16dp。
-                bottomMargin = Glass.dp(context, 6)
             })
         }
 
@@ -323,14 +306,13 @@ object GlassDialog {
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })
-        column.setActions(buttons)
 
         glass.addView(column, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     // 窗口铺满屏幕，保证采样坐标与 Activity 对齐。
 
         val outer = DialogPanelLayout(context, glass, column, contentView, scroller,
-            maxHeightRatio, fixedHeight, scrollFromStart) {
+            maxHeightRatio, fixedHeight) {
             !dialog.closing && !originMotion.isTrackingBack && top(activity) === dialog
         }.apply {
             setOnClickListener { if (allowOutsideDismiss) closeDialog() }
