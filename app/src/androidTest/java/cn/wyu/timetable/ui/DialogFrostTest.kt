@@ -199,15 +199,18 @@ class DialogFrostTest {
                 Thread.sleep(1600)
                 val hidden = screenshot()
                 // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
-                val differences = (Glass.dp(activity, 3)..Glass.dp(activity, 10)).flatMap { dy ->
+                fun difference(fromDp: Int, toDp: Int) = (Glass.dp(activity, fromDp)..Glass.dp(activity, toDp)).flatMap { dy ->
                     (-Glass.dp(activity, 8)..Glass.dp(activity, 8)).map { dx ->
                         val y = edge + if (topEdge) -dy else dy
                         val a = visible.getPixel(sampleX + dx, y)
                         val b = hidden.getPixel(sampleX + dx, y)
                         abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
                     }
-                }
-                assertTrue("$mode/$edgeName 原生输入框应透过遮罩延续: ${differences.average()}", differences.average() > 15)
+                }.average()
+                val inside = difference(1, 5)
+                val outside = difference(11, 14)
+                assertTrue("$mode/$edgeName 输入框的像素在过渡区延续，并在外侧淡出: $inside / $outside",
+                    inside > outside + 4 && outside < 3)
                 visible.recycle(); hidden.recycle()
                 main { field.visibility = View.VISIBLE }
             }
@@ -583,18 +586,17 @@ class DialogFrostTest {
         var top = 0
         var bottom = 0
         var width = 0
-        var height = 0
         main {
             column.getLocationOnScreen(position)
-            top = scroll.top; bottom = scroll.bottom; width = column.width; height = column.height
+            top = scroll.top; bottom = scroll.bottom; width = column.width
         }
         File(context.getExternalFilesDir(null), "dialog-frost-stripes.png").outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         val nearTop = position[1] + top + Glass.dp(context, 14)
-        val farTop = position[1] + top - Glass.dp(context, 8)
+        val farTop = position[1] + top - Glass.dp(context, 2)
         val nearBottom = position[1] + bottom - Glass.dp(context, 14)
-        val farBottom = position[1] + bottom + Glass.dp(context, 8)
+        val farBottom = position[1] + bottom + Glass.dp(context, 2)
         fun softness(y: Int, left: Float, right: Float): Float {
             val pixels = (position[0] + (width * left).toInt() until position[0] + (width * right).toInt())
                 .map { Color.red(bitmap.getPixel(it, y)) }
@@ -608,11 +610,12 @@ class DialogFrostTest {
         val bottomFar = softness(farBottom, .1f, .38f)
         assertTrue("顶部远处应比靠近正文处更模糊: $topNear → $topFar", topFar > topNear + .2f)
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
-        val clear = softness(position[1] + top + Glass.dp(context, 40), .57f, .9f)
-        assertTrue("正文仍应清晰: $clear", clear < .1f)
+        val clear = softness(position[1] + top + Glass.dp(context, 20), .57f, .9f)
+        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 20), .1f, .38f)
+        assertTrue("上下过渡以外正文应清晰: $clear / $clearBottom", clear < .1f && clearBottom < .1f)
         // 过渡收窄后，在正文内 2dp 检查仍有模糊；更靠内的区域应恢复清晰。
         val innerTop = softness(position[1] + top + Glass.dp(context, 2), .57f, .9f)
-        // 操作区比标题区高；遮罩等高后按距面板边缘相同的位置取样。
+        // 上下使用距各自视口边界相同的位置取样。
         val innerBottom = softness(position[1] + bottom - Glass.dp(context, 2), .1f, .38f)
         assertTrue("顶部模糊应在正文内开始，避免视口处硬截断: $innerTop", innerTop > clear + .08f)
         assertTrue("底部应与顶部使用等高的渐进模糊: $innerBottom", innerBottom > clear + .08f)
@@ -872,7 +875,7 @@ class DialogFrostTest {
                     Thread.sleep(200)
                     val after = screenshot()
                     try {
-                        val y = position[1] + if (pullTop) scroll.height + Glass.dp(context, 6) else -Glass.dp(context, 6)
+                        val y = position[1] + if (pullTop) scroll.height + Glass.dp(context, 3) else -Glass.dp(context, 3)
                         val start = panel[0] + (column.width * if (pullTop) .1f else .65f).toInt()
                         val end = panel[0] + (column.width * if (pullTop) .33f else .88f).toInt()
                         val pixels = (start until end).map { before.getPixel(it, y) }
@@ -1049,13 +1052,13 @@ class DialogFrostTest {
             for (edge in listOf(scroll.top to -1, scroll.bottom to 1)) {
                 val (y, direction) = edge
                 val center = column.width / 2
-                val inner = redAt(center, y)
-                val fading = redAt(center, y + direction * Glass.dp(activity, 6))
-                val outside = redAt(center, y + direction * Glass.dp(activity, 11))
-                assertTrue("实时正文在边缘仍可见", inner > Color.red(base) + 30)
-                assertTrue("模糊内容向外沿逐渐消失 $direction @ ${pos.toList()} / $y：$inner / $fading / $outside",
-                    fading in (outside + 8) until (inner - 8))
-                assertEquals("到外沿时完全恢复原背景", Color.red(base), outside)
+                val profile = listOf(-4, 0, 3, 6, 9, 11).map { offset ->
+                    redAt(center, y + direction * Glass.dp(activity, offset))
+                }
+                assertTrue("实时正文在视口边缘仍可见", profile[1] > Color.red(base) + 30)
+                assertTrue("模糊横跨视口边界并逐段淡出 $direction：$profile",
+                    profile.zipWithNext().all { (inner, outer) -> inner > outer })
+                assertEquals("到外沿时完全恢复原背景", Color.red(base), profile.last())
                 assertEquals("正文之外没有整条泛白", base, bitmap.getPixel(pos[0] + Glass.dp(activity, 8), pos[1] + y))
             }
         } finally { bitmap.recycle() }
