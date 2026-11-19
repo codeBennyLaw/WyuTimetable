@@ -122,15 +122,17 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             // 过渡从正文内侧开始，不把输入框在滚动视口边缘一刀切成清晰/模糊两段。
             val inset = if (canFrost) min(transitionInset, viewport!!.height / 4) else 0
             val upperSpan = (viewport?.top ?: actions?.top ?: height) + inset
-            // 无法滚动时，底部过渡只占用留白，给最后一项至少保留 2dp 清晰间距。
-            val bottomInset = if (viewport is ScrollView &&
-                !viewport.canScrollVertically(-1) && !viewport.canScrollVertically(1))
-                min(inset, (viewport.paddingBottom - Glass.dp(context, 2)).coerceAtLeast(0)) else inset
-            val lowerSpan = height - ((viewport?.bottom ?: upperSpan) - bottomInset)
+            val lowerSpan = height - ((viewport?.bottom ?: upperSpan) - inset)
             // 两端使用同一高度，取原有遮罩中较短的一端，避免加大对正文的遮挡。
             val span = minOf(upperSpan, lowerSpan, height / 2).coerceAtLeast(0)
-            val top = span
-            val bottom = height - span
+            // 只使用原生容器的实际滚动距离；首尾各 16dp 内连续收放遮罩。
+            // 顶端、底端和短正文归位后相应遮罩完全退去，不把末行留在模糊区。
+            val scroll = viewport as? ScrollView
+            val range = scroll?.let { ((it.getChildAt(0)?.height ?: 0) + it.paddingTop + it.paddingBottom - it.height)
+                .coerceAtLeast(0) } ?: 0
+            val distance = transitionInset.toFloat().coerceAtLeast(1f)
+            val top = (span * ((scroll?.scrollY ?: 0) / distance).coerceIn(0f, 1f)).toInt()
+            val bottom = height - (span * ((range - (scroll?.scrollY ?: 0)) / distance).coerceIn(0f, 1f)).toInt()
             // 上下遮罩铺满面板并沿外轮廓裁圆；正文中段不增加左右遮罩。
             val save = canvas.save()
             outline.rewind()
@@ -148,9 +150,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             }
             updateTints(top, bottom)
             tint.shader = topTint
-            canvas.drawRect(0f, 0f, width.toFloat(), top.toFloat(), tint)
+            if (top > 0) canvas.drawRect(0f, 0f, width.toFloat(), top.toFloat(), tint)
             tint.shader = bottomTint
-            canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
+            if (bottom < height) canvas.drawRect(0f, bottom.toFloat(), width.toFloat(), height.toFloat(), tint)
             canvas.restoreToCount(save)
             frostedBody = if (liveFrost) viewport else null
         }
