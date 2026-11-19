@@ -2,6 +2,9 @@ package cn.wyu.timetable.ui
 
 import android.app.Dialog
 import android.content.Intent
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.graphics.Bitmap
@@ -188,6 +191,23 @@ class AgendaEditDialogTest {
             main { assertTrue(minuteWheel.accessibilityNodeProvider.performAction(View.NO_ID,
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null)) }
             await { picker.minute == 38 }
+            Thread.sleep(350)
+            val position = IntArray(2)
+            main { minuteWheel.getLocationOnScreen(position) }
+            val downAt = SystemClock.uptimeMillis()
+            fun touch(action: Int, fraction: Float) {
+                val event = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action,
+                    position[0] + minuteWheel.width * .5f, position[1] + minuteWheel.height * fraction, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+                Thread.sleep(25)
+            }
+            touch(MotionEvent.ACTION_DOWN, .75f)
+            for (step in 1..8) touch(MotionEvent.ACTION_MOVE, .75f - step * .06f)
+            touch(MotionEvent.ACTION_UP, .27f)
+            await { picker.minute != 38 }
+            main { assertEquals("外层正文不抢走分钟滚轮的手势", 0,
+                descendants(dialogs().last().window!!.decorView).filterIsInstance<android.widget.ScrollView>().single().scrollY) }
             Thread.sleep(350)
             val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
             File(context.getExternalFilesDir(null), "agenda-time-picker-$mode-$font.png").outputStream().use {

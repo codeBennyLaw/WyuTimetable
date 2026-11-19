@@ -122,7 +122,7 @@ class TouchGlowTest {
                 }
                 Widgets.retheme(content, ThemePalette(activity), 1f, mode != "dark", mode == "dark")
                 dialog = GlassDialog.show(activity, "按钮光圈", content = content, positive = "关闭",
-                    negative = null, scrollContent = false)
+                    negative = null)
             }
             await {
                 var ancestor: View? = button
@@ -208,8 +208,7 @@ class TouchGlowTest {
                 Widgets.styleField(this) // 重复应用样式也不能替换原生编辑行为或重复安装反馈。
                 minimumWidth = dp(300)
             }
-            dialog = GlassDialog.show(activity, "输入框交互", content = field, positive = "关闭", negative = null,
-                scrollContent = false)
+            dialog = GlassDialog.show(activity, "输入框交互", content = field, positive = "关闭", negative = null)
         }
         await { field.width > 0 && field.hasWindowFocus() &&
             (field.parent.parent as View).scaleX >= .999f }
@@ -269,8 +268,7 @@ class TouchGlowTest {
                 addView(field, LinearLayout.LayoutParams(-1, dp(56)))
                 addView(View(activity), LinearLayout.LayoutParams(-1, dp(800)))
             }
-            dialog = GlassDialog.show(activity, "输入框滑动", content = content, positive = "关闭", negative = null,
-                scrollFromStart = true)
+            dialog = GlassDialog.show(activity, "输入框滑动", content = content, positive = "关闭", negative = null)
             fun find(view: View): ScrollView? = if (view is ScrollView) view else if (view is ViewGroup)
                 (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) } else null
             scroll = find(dialog!!.window!!.decorView)!!

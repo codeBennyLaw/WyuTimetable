@@ -62,7 +62,7 @@ class DialogSurfaceTransitionTest {
         main {
             scene.addView(stripes(), 0, FrameLayout.LayoutParams(-1, -1))
             parent = GlassDialog.show(activity, "父层", content = stripes().apply { minimumHeight = dp(450); minimumWidth = dp(320) },
-                negative = null, positive = "关闭", origin = DialogOrigin(card), scrollContent = false)
+                negative = null, positive = "关闭", origin = DialogOrigin(card))
             opened += parent
         }
         await { resting(panel(parent)) }
@@ -357,7 +357,7 @@ class DialogSurfaceTransitionTest {
                 addView(marker, FrameLayout.LayoutParams(dp(90), dp(24)).apply { leftMargin = dp(20); topMargin = dp(600) })
             }
             dialog = GlassDialog.show(activity, "滚动后收回", content = body, positive = "关闭", negative = null,
-                scrollFromStart = true, origin = DialogOrigin(card))
+                origin = DialogOrigin(card))
             opened += dialog
         }
         await { resting(panel(dialog)) }
@@ -590,7 +590,7 @@ class DialogSurfaceTransitionTest {
         lateinit var dialog: Dialog
         main {
             dialog = GlassDialog.show(activity, "过渡表面", content = FrameLayout(activity).apply { minimumHeight = dp(240) },
-                scrollContent = false, positive = "关闭", negative = null, origin = origin)
+                positive = "关闭", negative = null, origin = origin)
             opened += dialog
         }
         await { resting(panel(dialog)) }
