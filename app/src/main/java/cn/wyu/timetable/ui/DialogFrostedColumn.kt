@@ -24,6 +24,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var body: ScrollView? = null
     private val outline = Path()
     private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
+    // 正文内 16dp 和相邻留白 10dp 共用一条软过渡，上下两端镜像绘制。
     private val transitionInset = Glass.dp(context, 16)
     private val edgeOverhang = Glass.dp(context, 10)
     private var frostedBody: View? = null
@@ -184,10 +185,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     /** 只处理上下两条窄区域，复用 GPU 显示列表；四档真实模糊连续混合。 */
     @RequiresApi(31)
     private class FrostedEdges(context: Context) {
-        private val radius = Glass.dp(context, 12).toFloat()
+        private val radius = Glass.dp(context, 8).toFloat()
         private val overscan = (radius * 3).toInt()
-        private val top = Edge("DialogTopFrost", radius, Glass.dp(context, 8).toFloat())
-        private val bottom = Edge("DialogBottomFrost", radius, Glass.dp(context, 8).toFloat())
+        private val top = Edge("DialogTopFrost", radius)
+        private val bottom = Edge("DialogBottomFrost", radius)
 
         private val source = RenderNode("DialogLiveScroll")
         private var recordedFrame: Long? = null
@@ -221,7 +222,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
         fun release() { source.discardDisplayList(); recordedFrame = null; top.release(); bottom.release() }
 
-        private class Edge(name: String, private val radius: Float, private val fadeDistance: Float) {
+        private class Edge(name: String, private val radius: Float) {
             private val node = RenderNode(name)
             private var geometry: List<Int> = emptyList()
 
@@ -250,7 +251,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
             private fun effect(start: Int, end: Int, height: Int, reverse: Boolean): RenderEffect {
                 val span = (end - start).toFloat()
-                // 从无遮罩的边界开始，按 0 → 3 → 7 → 12dp 连续加深，而不是只改遮罩透明度。
+                // 从无遮罩的边界开始，连贯混合四档模糊半径。
                 val levels = floatArrayOf(0f, 0.25f, 7f / 12f, 1f)
                 val positions = if (reverse) floatArrayOf(0f, end - span * levels[2],
                     end - span * levels[1], end.toFloat(), height.toFloat())
@@ -267,12 +268,13 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                     val masked = RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
                     result = result?.let { RenderEffect.createBlendModeEffect(it, masked, BlendMode.PLUS) } ?: masked
                 }
-                // 模糊文字在延伸区的外沿淡到透明，避免裁切处出现横线。
-                val fade = min(fadeDistance, span / 2f)
+                // 跨过视口边界再渐隐，用两端斜率较缓的曲线消除外沿横线。
+                val fade = span * .65f
                 val fadeStart = if (reverse) start.toFloat() else end - fade
                 val fadeEnd = fadeStart + fade
-                val colors = if (reverse) intArrayOf(Color.TRANSPARENT, Color.WHITE)
-                    else intArrayOf(Color.WHITE, Color.TRANSPARENT)
+                val alphaStops = if (reverse) intArrayOf(0, 40, 128, 215, 255)
+                    else intArrayOf(255, 215, 128, 40, 0)
+                val colors = alphaStops.map { Color.argb(it, 255, 255, 255) }.toIntArray()
                 val edgeFade = LinearGradient(0f, fadeStart, 0f, fadeEnd, colors, null, Shader.TileMode.CLAMP)
                 return RenderEffect.createBlendModeEffect(result!!, RenderEffect.createShaderEffect(edgeFade), BlendMode.DST_IN)
             }
