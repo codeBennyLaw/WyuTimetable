@@ -161,7 +161,7 @@ object CourseEditDialog {
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
                 dateButton.text = date.toString()
-            }, scrollContent = false, maxHeightRatio = 0.92f)
+            }, maxHeightRatio = 0.92f)
         }
         val periods = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
         form.addView(periods)
@@ -186,7 +186,7 @@ object CourseEditDialog {
         var saving = false
         var dialog: Dialog? = null
         dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
-            scrollFromStart = true, origin = origin,
+            origin = origin,
             positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
             dismissOnPositive = false, onPositive = {
                 if (!saving) {
