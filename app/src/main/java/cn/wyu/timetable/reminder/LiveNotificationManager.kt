@@ -297,7 +297,7 @@ object LiveNotificationManager {
     ): Notification {
         val content = countdownContent(text, countdownTarget, countdownLabel)
         val builder = Notification.Builder(context, channel)
-            .setSmallIcon(appIcon)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setColor(0xFFE04444.toInt())
             .setContentTitle(title)
             .setContentText(content)
