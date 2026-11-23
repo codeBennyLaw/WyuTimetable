@@ -8,7 +8,8 @@ data class GradeRecord(val id: String, val semester: String, val name: String, v
     val credits: String, val points: String, val category: String, val pendingEvaluation: Boolean, val examTag: String = "",
     val taskId: String = "", val courseCode: String = "", val isRetake: Boolean = false)
 
-data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>, val gender: FitnessGender = FitnessGender.UNKNOWN)
+data class FitnessRecord(val title: String, val fields: List<Pair<String, String>>,
+    val gender: FitnessGender = FitnessGender.UNKNOWN, val semesterCode: String = "")
 
 /** 新阅读页的严格解码；错误页、失效会话和不完整分页不会覆盖已有缓存。 */
 internal object AcademicContent {
@@ -166,7 +167,8 @@ internal object AcademicContent {
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
             val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")
                 .map { FitnessGender.of(row.value(it)) }.firstOrNull { it != FitnessGender.UNKNOWN } ?: FitnessGender.UNKNOWN
-            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" }, fields, gender)
+            FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" },
+                fields, gender, semesterCode = row.value("xnxqdm"))
         }
     }
 

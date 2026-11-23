@@ -2,6 +2,9 @@ package cn.wyu.timetable.data
 
 import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.FitnessGender
+import cn.wyu.timetable.net.FitnessAcademicYear
+import cn.wyu.timetable.net.WeekMath
+import java.time.LocalDate
 
 internal data class FitnessMetric(val name: String, val value: String, val details: String)
 internal data class FitnessCardContent(val title: String, val total: String, val totalCaption: String,
@@ -9,6 +12,22 @@ internal data class FitnessCardContent(val title: String, val total: String, val
 
 /** 重排原始项目，规范明确的分秒写法，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
+    private val periodFieldNames = setOf("学年", "学期", "学年学期", "学期代码")
+    private data class SortKey(val year: Int, val semester: Int, val date: LocalDate)
+
+    /** 按学年、学期和同学期的测试日期排列；缺少学期的学年记录仍正常展示。 */
+    fun sorted(records: List<FitnessRecord>): List<FitnessRecord> = records.map { record ->
+        val periods = listOf(record.title, record.semesterCode) + record.fields
+            .filter { it.first in periodFieldNames }.map { it.second }
+        val year = periods.firstNotNullOfOrNull(FitnessAcademicYear::year)
+        val semester = periods.firstNotNullOfOrNull { period ->
+            val periodYear = FitnessAcademicYear.year(period)
+            FitnessAcademicYear.semester(period)?.takeIf { periodYear == null || periodYear == year }
+        }
+        val date = record.fields.firstOrNull { it.first == "测试日期" }?.second?.let(WeekMath::parseDate)
+        record to SortKey(year ?: Int.MAX_VALUE, semester ?: Int.MAX_VALUE, date ?: LocalDate.MAX)
+    }.sortedWith(compareBy({ it.second.year }, { it.second.semester }, { it.second.date })).map { it.first }
+
     fun of(record: FitnessRecord): FitnessCardContent {
         val visible = personalFields(record)
         val total = listOf("标准总分", "总成绩", "总分", "总评成绩").firstNotNullOfOrNull { name -> visible.firstOrNull { it.first == name } }

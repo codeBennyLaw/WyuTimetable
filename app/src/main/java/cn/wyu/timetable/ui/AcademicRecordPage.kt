@@ -568,7 +568,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (tab == MoreTab.CREDITS) return AcademicContent.credits(body).map { record -> Row(record.title, "", "", credit = record) }
         val columns = JSONObject(body).optJSONObject("columns")
         val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
-        return AcademicContent.fitness(body, names).map { record ->
+        return FitnessPresentation.sorted(AcademicContent.fitness(body, names)).map { record ->
             Row(record.title, "", "", fitness = FitnessPresentation.of(record), fitnessRecord = record)
         }
     }
