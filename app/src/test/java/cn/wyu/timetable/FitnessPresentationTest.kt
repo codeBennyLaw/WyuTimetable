@@ -1,11 +1,38 @@
 package cn.wyu.timetable
 
 import cn.wyu.timetable.data.FitnessPresentation
+import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.FitnessRecord
 import org.junit.Assert.*
 import org.junit.Test
 
 class FitnessPresentationTest {
+    @Test fun ordersMixedYearAndSemesterCardsChronologically() {
+        val records = AcademicContent.fitness("""{"total":3,"rows":[
+            {"xnxqmc":"2025-2026学年第一学期","bzzf":85},
+            {"xnmc":"2024-2025","bzzf":80},
+            {"xnmc":"2025-2026","bzzf":87}]}
+        """.trimIndent(), emptyMap())
+
+        val titles = FitnessPresentation.sorted(records).map { FitnessPresentation.of(it).title }
+
+        assertEquals(listOf("2024-2025", "2025-2026学年第一学期", "2025-2026"), titles)
+    }
+
+    @Test fun usesSemesterMetadataAndTestDateWhenTitlesAreIncomplete() {
+        val records = AcademicContent.fitness("""{"total":5,"rows":[
+            {"xnmc":"2025-2026","xnxqdm":"202502","tcrq":"2026-04-08","bzzf":90},
+            {"xnxqmc":"2025-2026-1","tcrq":"2025-11-10","bzzf":83},
+            {"bzzf":70},
+            {"xnxqmc":"2025-2026学年第一学期","tcrq":"2025-10-12","bzzf":82},
+            {"xnxqmc":"2025-2026-2","tcrq":"2026-05-01","bzzf":91}]}
+        """.trimIndent(), emptyMap())
+
+        val scores = FitnessPresentation.sorted(records).map { FitnessPresentation.of(it).total }
+
+        assertEquals(listOf("82", "83", "90", "91", "70"), scores)
+    }
+
     @Test fun splitsSchoolIndoorAndOutdoorProjectsWithoutDroppingUnknownFields() {
         val card = FitnessPresentation.of(FitnessRecord("体测样例", listOf(
             "身高" to "172", "BMI" to "20.3", "肺活量" to "4200", "立定跳远" to "220", "坐位体前屈" to "15",
