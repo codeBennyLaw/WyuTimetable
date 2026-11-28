@@ -63,13 +63,12 @@ class RefreshAdmissionTest {
     }
 
     @Test fun eachReadingRefreshDimsAllFourButtonsAndRejectsOtherClicksAcrossTabs() {
-        val executor = field(more, "executor") as ExecutorService
         for ((tab, page) in pages) {
             select(tab)
             await { !loading(page) && page.alpha == 1f && page.clipBounds == null }
             val gate = CountDownLatch(1).also { gates += it }
             val started = CountDownLatch(1)
-            executor.execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+            recordExecutor(page).execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
             assertTrue(started.await(3, TimeUnit.SECONDS))
             val untouched = (listOf<Any>(timetable) + pages.values).filter { it !== page }.associateWith { owner ->
                 val feedback = refreshFeedbackOf(owner)
@@ -128,14 +127,13 @@ class RefreshAdmissionTest {
     }
 
     @Test fun refreshAndImmediateTabSwitchDisableOtherButtonsBeforeTheMainLoopContinues() {
-        val executor = field(more, "executor") as ExecutorService
         for ((source, page) in pages) {
             main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA) }
             select(source)
             await { pages.values.none { loading(it) } && page.alpha == 1f && page.clipBounds == null }
             val gate = CountDownLatch(1).also { gates += it }
             val started = CountDownLatch(1)
-            executor.execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+            recordExecutor(page).execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
             assertTrue(started.await(3, TimeUnit.SECONDS))
             try {
                 main {
@@ -204,6 +202,7 @@ class RefreshAdmissionTest {
     }
 
     private fun select(tab: MoreTab) = main { descendants(more).single { it.contentDescription == "更多：${tab.label}" }.performClick() }
+    private fun recordExecutor(page: AcademicRecordPage) = field(page, "executor") as ExecutorService
     private fun refresh(page: AcademicRecordPage) = field(page, "refresh") as DockRefreshButton
     private fun buttons() = listOf(field(timetable, "refreshAction") as DockRefreshButton) + pages.values.map(::refresh)
     private fun button(host: DockRefreshButton) = field(host, "button") as View
