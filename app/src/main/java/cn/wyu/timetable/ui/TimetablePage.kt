@@ -159,6 +159,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var semester = ""
     private var displayedSemester = ""
     private var displayedWeek = 0
+    private var hostActive = true
     private var animatePickedWeek = false
     private enum class ContentTransition { SEMESTER, WEEK }
     private var switchAnimator: ValueAnimator? = null
@@ -171,7 +172,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val refreshGeneration = AtomicLong()
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
-    private var pendingSnapshot: Triple<GridSnapshot, Boolean, Boolean>? = null
+    private data class PendingSnapshot(val snapshot: GridSnapshot, val recenter: Boolean,
+        val animateConflict: Boolean, val animateUpdate: Boolean)
+    private var pendingSnapshot: PendingSnapshot? = null
     private var appliedSnapshot: GridSnapshot? = null
     private var currentTeachingWeek: Int? = null
     /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
@@ -221,6 +224,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipToPadding = false
     }
     private val initialReveal = InitialContentReveal(column)
+    private val refreshTransition = ReadingContentTransition(column)
     private val gridScroll = AppScrollView(context).apply {
         isFillViewport = false
         clipToPadding = false
@@ -329,7 +333,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         override fun onDone(semester: String, message: String) {
             if (manualRefreshSemester == semester) {
                 manualRefreshSemester = null
-                refreshFeedback.show("课表已更新", false); refresh(recenter = false)
+                refreshFeedback.show("课表已更新", false)
             }
         }
         override fun onFailed(message: String) {
@@ -506,8 +510,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (pager.isMoving) return
         val pending = pendingSnapshot ?: return
         pendingSnapshot = null
-        if (pending.first.week == viewedWeek) {
-            applySnapshot(pending.first, pending.second, pending.third)
+        if (pending.snapshot.week == viewedWeek) {
+            applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate)
         }
     }
 
@@ -583,9 +587,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     /** 刷新课表；滑动动画完成后可保持当前位置。 */
-    fun refresh(recenter: Boolean = true, animateConflict: Boolean = false) {
+    fun refresh(recenter: Boolean = true, animateConflict: Boolean = false, animateUpdate: Boolean = false) {
         val requestedSemester = semester
+        if (requestedSemester.isBlank()) return
         val requestedWeek = viewedWeek
+        val showUpdate = animateUpdate && hostActive
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
             if (generation != refreshGeneration.get()) return@execute
@@ -594,9 +600,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
                     viewedWeek != requestedWeek) return@post
                 if (pager.isMoving) {
-                    pendingSnapshot = Triple(snapshot, recenter, animateConflict)
+                    pendingSnapshot = PendingSnapshot(snapshot, recenter, animateConflict, showUpdate)
                 } else {
-                    applySnapshot(snapshot, recenter, animateConflict)
+                    applySnapshot(snapshot, recenter, animateConflict, showUpdate)
                 }
             }
         }
@@ -673,9 +679,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
-    fun onHostHidden() {
+    fun onHostResume() { hostActive = true }
+
+    fun onHostPause() {
+        hostActive = false
         finishContentTransition()
         finishLessonCount()
+    }
+
+    fun onHostHidden() {
+        onHostPause()
         clearHeaderLongPress()
         headerTapDate = null
         removeCallbacks(scrollStop)
@@ -736,7 +749,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             }, maxHeightRatio = 0.92f))
     }
 
-    private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean) {
+    private fun applySnapshot(snapshot: GridSnapshot, recenter: Boolean, animateConflict: Boolean, animateUpdate: Boolean = false) {
         val firstSnapshot = displayedSemester.isBlank()
         // 切回缓存页仍核对后台数据，但相同内容不重设文字、颜色和三页表头。
         // 强制回中、冲突切换与跨学期操作继续走完整应用流程。
@@ -748,6 +761,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             else -> null
         }
         val direction = (snapshot.week - displayedWeek).coerceIn(-1, 1)
+        val showUpdate = animateUpdate && hostActive && isShown && kind == null && switchAnimator == null &&
+            displayedWeek == snapshot.week && appliedSnapshot?.let { weekContentChanged(it, snapshot) } == true
         val overlay = if (kind != null) prepareContentTransition() else null
         if (recenter) pager.reset()
         pager.reloadColors()
@@ -781,7 +796,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val isCurrentWeek = viewedWeek == snapshot.currentWeek
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
-        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek)
+        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
         weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
         else "第 $viewedWeek 周 （非本周）"
         val shown = snapshot.firstDate
@@ -792,8 +807,21 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         appliedSnapshot = snapshot
         animatePickedWeek = false
         if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
-        if (firstSnapshot) initialReveal.reveal()
+        if (firstSnapshot) initialReveal.reveal(animate = hostActive && isShown)
+        if (showUpdate) {
+            initialReveal.finish()
+            refreshTransition.revealUpdate()
+        }
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }
+    }
+
+    private fun weekContentChanged(before: GridSnapshot, after: GridSnapshot): Boolean {
+        if (before.currentDates != after.currentDates || before.firstDate != after.firstDate ||
+            before.currentDates.values.any { before.agendaMarkers[it] != after.agendaMarkers[it] }) return true
+        // 同步重建的行号和详情字段不改变周视图中的课卡。
+        fun card(course: cn.wyu.timetable.Course) = course.copy(sourceId = 0, rawText = "", courseType = "",
+            courseSequence = "", assessmentMethod = "")
+        return before.current != after.current && before.current.map(::card) != after.current.map(::card)
     }
 
     /** 快照只包含原生课表内容；底栏和液滴继续实时采样，不重建玻璃渲染器。 */
@@ -856,6 +884,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun finishContentTransition() {
         initialReveal.finish()
+        refreshTransition.finish()
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
@@ -868,7 +897,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && switchAnimator != null) finishContentTransition()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && (switchAnimator != null || refreshTransition.isRunning)) finishContentTransition()
         return super.dispatchTouchEvent(event)
     }
 
@@ -1123,7 +1152,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun updateLessonCount() {
         val count = pager.currentGrid.lessonCount
         if (lessonCountValue == count) return
-        val animate = lessonCountValue != null && lessonCount.isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
+        val animate = hostActive && lessonCountValue != null && lessonCount.isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
         lessonCountValue = count
         // 连续切周沿用正在进行的交叠，只更新目标文字，避免透明度反复归零。
         if (lessonCountAnimator != null) { lessonCount.text = "· 共 $count 节"; return }
