@@ -28,6 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {
@@ -712,7 +715,7 @@ class MoreNavigationTest {
                 await { settled(page) && field(page, "loading") == false && list(page).alpha == 1f && !list(page).isLayoutRequested }
                 val gate = java.util.concurrent.CountDownLatch(1)
                 val entered = java.util.concurrent.CountDownLatch(1)
-                val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+                val executor = recordExecutor(page)
                 executor.execute { entered.countDown(); gate.await(8, java.util.concurrent.TimeUnit.SECONDS) }
                 assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
                 var count = 0; var top = 0
@@ -1016,7 +1019,7 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { settled(page) && field(page, "loading") == false }
-        val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+        val executor = recordExecutor(page)
         var id = 0L
         try {
             main {
@@ -1427,6 +1430,54 @@ class MoreNavigationTest {
             {"sbxfdm":"credit-fixture-b","xmmc":"跨学年综合实践项目与协作成果展示","xmflmc":"社会实践","xmlxmc":"其他拓展训练","xnxqmc":"2030-2031-2","sqxf":1,"rdxf":null,"shztmc":"审核中","cjsj":"2031-03-08 10:00:00"}]}""")
     }
 
+    @Test fun firstVisitToCreditsAndFitnessShowsCacheDuringExamRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.EXAMS)
+
+    @Test fun firstVisitToExamsAndCreditsShowsCacheDuringFitnessRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.FITNESS)
+
+    @Test fun firstVisitToExamsAndFitnessShowsCacheDuringCreditRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.CREDITS)
+
+    private fun assertOtherTabCachesWhileRefreshing(source: MoreTab) {
+        seedReadCache()
+        select(source)
+        val sourcePage = records(source)
+        await { settled(sourcePage) && field(sourcePage, "loading") == false }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        val release = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            recordExecutor(sourcePage).execute {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            main {
+                descendants(sourcePage).single { it.contentDescription == "刷新${source.label}" }.performClick()
+                assertTrue(AppCore.syncEngine.isRunning)
+            }
+            val cachedText = mapOf(MoreTab.EXAMS to "课程样例 ", MoreTab.FITNESS to "2026学年", MoreTab.CREDITS to "科研实践")
+            for ((tab, title) in cachedText.filterKeys { it != source }) {
+                main { assertNull("首次打开${tab.label}", recordsOrNull(tab)) }
+                select(tab)
+                val page = records(tab)
+                await { settled(page) && texts(page).any { it.startsWith(title) } }
+                main {
+                    assertTrue("${source.label}仍在刷新", AppCore.syncEngine.isRunning)
+                    assertFalse(descendants(page).single { it.contentDescription == "刷新${tab.label}" }.isEnabled)
+                    if (tab == MoreTab.CREDITS) assertTrue("累计学分  1.25" in texts(page))
+                }
+            }
+        } finally {
+            release.countDown()
+            try { await { !AppCore.syncEngine.isRunning && field(sourcePage, "loading") == false } }
+            finally { cooldown.setLong(AppCore.engine, previous) }
+        }
+    }
+
     @Test fun creditsShowAllTermsWithoutFiltersAndReflectCachedEdits() {
         seedReadCache(); select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
@@ -1703,6 +1754,7 @@ class MoreNavigationTest {
     private fun records(tab: MoreTab): AcademicRecordPage { lateinit var page: AcademicRecordPage
         await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let { page = it; true } == true }; return page }
     private fun recordsOrNull(tab: MoreTab) = descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }
+    private fun recordExecutor(page: AcademicRecordPage) = field(page, "executor") as ExecutorService
     private fun activePage() = (field(more, "host") as ViewGroup).let { host -> (0 until host.childCount).map(host::getChildAt).lastOrNull { it.visibility == View.VISIBLE } }
     private fun selected() = field(more, "selected") as MoreTab
     private fun list(page: View) = descendants(page).filterIsInstance<ListView>().single()
