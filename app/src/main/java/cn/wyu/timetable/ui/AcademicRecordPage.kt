@@ -224,7 +224,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
-    fun pause() { hostActive = false; timer.removeCallbacks(examTick); contentTransition.finish(); endedTransition.finish() }
+    fun pause() {
+        hostActive = false
+        timer.removeCallbacks(examTick)
+        initialReveal.finish()
+        contentTransition.finish()
+        endedTransition.finish()
+        filter.finishText()
+    }
     fun invalidateData() {
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
             if (tab == MoreTab.EXAMS && hostActive && isShown) render(false)
@@ -312,13 +319,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return listOf(full, compact, shortest).firstOrNull { filter.fitsLabel(it, slot - dp(16)) } ?: shortest
     }
 
-    private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false) {
+    private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false, animateUpdate: Boolean = false) {
         if (!sortingOnly) bindings.clear()
         val semester = effectiveSemester()
         val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
         val now = currentTime()
         val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
-        visibleRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
+        val projectedRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
             val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
             if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
@@ -332,13 +339,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 section = ExamPresentation.Phase.COMPLETED)) else emptyList()
             heading + ExamResultOrdering.sorted(results, gradeSort)
         } else filtered
+        val showUpdate = animateUpdate && visibleRows != projectedRows
+        visibleRows = projectedRows
         endedStartPosition = if (tab == MoreTab.EXAMS) visibleRows.indexOfFirst {
             it.section == ExamPresentation.Phase.COMPLETED || (it.section == null &&
                 (it.exam == null || ExamPresentation.of(it.exam, now).phase == ExamPresentation.Phase.COMPLETED))
         }.takeIf { it >= 0 } ?: Int.MAX_VALUE else Int.MAX_VALUE
         sort.describe("排序：${gradeSort.label}")
         if (!sortingOnly) {
-            filter.text = filterCaption(semester)
+            filter.updateText(filterCaption(semester), animate = hostActive && isShown)
             filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
             val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
             val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
@@ -351,9 +360,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         adapter.notifyDataSetChanged()
         scheduleExamTick()
-        if (loaded) initialReveal.reveal()
+        if (loaded) initialReveal.reveal(animate = hostActive && isShown)
         if (restoreScroll) positions[selectedSemester ?: "latest"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
         renderStatus()
+        if (showUpdate) {
+            initialReveal.finish()
+            contentTransition.revealUpdate()
+        }
     }
 
     private fun renderStatus() {
@@ -440,11 +453,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     }
                     if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
                     if (unchanged) { updated = time; renderStatus(); retryDeferredRead(); return@post }
+                    val animateUpdate = loaded && !changedOwner && hostActive && isShown
+                    contentTransition.finish()
+                    endedTransition.finish()
                     if (changedOwner) { positions.clear(); selectedSemester = null }
                     rowIds.clear()
                     owner = accountOwner; rows = data; semesterOptions = options; updated = time
                     loaded = true; loading = false; updateRefreshAvailability()
-                    render(false)
+                    render(false, animateUpdate = animateUpdate)
                     retryDeferredRead()
                 }
                 if (tab == MoreTab.EXAMS) {
