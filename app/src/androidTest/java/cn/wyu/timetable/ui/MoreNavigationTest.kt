@@ -1441,6 +1441,40 @@ class MoreNavigationTest {
     @Test fun firstVisitToExamsAndFitnessShowsCacheDuringCreditRefresh() =
         assertOtherTabCachesWhileRefreshing(MoreTab.CREDITS)
 
+    @Test fun refreshedCreditsAnimateWhileSelectedAndBindSilentlyWhileHidden() {
+        seedReadCache()
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        val credits = AcademicReadRepository(AppCore.db)
+        val motion = field(page, "contentTransition") as ReadingContentTransition
+        val summary = field(page, "summary") as TextView
+        fun publish(title: String, amount: Int) = main {
+            credits.put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount}]}""")
+            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+        }
+        await { settled(page) && list(page).alpha == 1f && summary.text.toString() == "累计学分  1.25" }
+        publish("前台学分记录", 2)
+        await { motion.isRunning && "前台学分记录" in texts(page) && list(page).alpha < 1f }
+        main {
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            assertFalse("离开后立即结束内容过渡", motion.isRunning)
+            assertEquals(1f, list(page).alpha, 0f)
+        }
+        await { !more.isShown }
+        publish("后台学分记录", 3)
+        await { summary.text.toString() == "累计学分  3" && field(page, "loading") == false }
+        main {
+            assertFalse("隐藏期间已经更新且未启动动画", motion.isRunning)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            assertEquals("累计学分  3", summary.text.toString())
+            assertEquals(1f, list(page).alpha, 0f)
+        }
+        await { settled(more) && settled(page) && "后台学分记录" in texts(page) && field(page, "loading") == false }
+        publish("后台学分记录", 3)
+        await { field(page, "loading") == false }
+        main { assertFalse("同一份缓存不重播内容过渡", motion.isRunning) }
+    }
+
     private fun assertOtherTabCachesWhileRefreshing(source: MoreTab) {
         seedReadCache()
         select(source)
