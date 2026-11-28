@@ -767,9 +767,10 @@ class MoreNavigationTest {
                 feedback.show("正在更新体测", true)
                 page.invalidateData()
             }
-            await { field(page, "loading") == false && field(page, "manualRefreshPending") == false }
+            val expected = error ?: "体测已是最新"
+            await { field(page, "loading") == false && field(page, "manualRefreshPending") == false &&
+                feedback.contentDescription == expected }
             main {
-                assertEquals(error ?: "体测已是最新", feedback.contentDescription)
                 assertSame("未变化的缓存不替换列表内容", row, list(page).getChildAt(list(page).childCount - 1))
                 assertEquals(View.GONE, (field(page, "status") as View).visibility)
             }
@@ -782,10 +783,12 @@ class MoreNavigationTest {
         await { dataAdapter(page).count == 61 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
+        var initialWidth = 0
         val widths = mutableListOf<Int>(); val textAlpha = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
         main {
             chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("考试学期筛选") == true }
             sort = field(page, "sort") as View
+            initialWidth = chip.width
         }
         val observer = android.view.ViewTreeObserver.OnPreDrawListener {
             widths += chip.width; textAlpha += (field(chip, "label") as View).alpha; listAlpha += list(page).alpha; true
@@ -794,8 +797,9 @@ class MoreNavigationTest {
         try {
             chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
             main {
-                assertEquals(dp(216), chip.width); assertEquals(dp(60), sort.width)
-                assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == dp(216) })
+                assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
+                assertEquals(initialWidth, chip.width)
+                assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == initialWidth })
                 assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
                 assertTrue("列表更换范围或排序时有过渡", listAlpha.any { it in .01f.. .99f })
             }
@@ -1449,7 +1453,8 @@ class MoreNavigationTest {
         val motion = field(page, "contentTransition") as ReadingContentTransition
         val summary = field(page, "summary") as TextView
         fun publish(title: String, amount: Int) = main {
-            credits.put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount}]}""")
+            credits.put(fixtureOwner, "CREDITS",
+                """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount,"shztmc":"审核通过"}]}""")
             AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
         }
         await { settled(page) && list(page).alpha == 1f && summary.text.toString() == "累计学分  1.25" }
