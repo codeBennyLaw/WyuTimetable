@@ -1019,6 +1019,8 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { settled(page) && field(page, "loading") == false }
+        chooseGradeSemester(page, "")
+        val examDate = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1).toString()
         val executor = recordExecutor(page)
         var id = 0L
         try {
@@ -1027,7 +1029,7 @@ class MoreNavigationTest {
                 val finishedRead = java.util.concurrent.CountDownLatch(1)
                 executor.execute { finishedRead.countDown() }
                 assertTrue("先读完旧快照，回填尚在主线程排队", finishedRead.await(4, java.util.concurrent.TimeUnit.SECONDS))
-                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = "2026-11-14",
+                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = examDate,
                     startTime = "09:00", endTime = "11:00", tags = listOf("考试", "已缓考")))
                 more.agenda.onDataChanged?.invoke()
             }
