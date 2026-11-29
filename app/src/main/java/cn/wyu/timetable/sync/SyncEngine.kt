@@ -24,10 +24,10 @@ class SyncEngine {
 
     interface Listener {
         /** 报告当前同步阶段。 */
-        fun onProgress(stage: String)
-        fun onDone(semester: String, message: String)
-        fun onFailed(message: String)
-        fun onReLoginNeeded(username: String)
+        fun onProgress(stage: String) {}
+        fun onDone(semester: String, message: String) {}
+        fun onFailed(message: String) {}
+        fun onReLoginNeeded(username: String) {}
         fun onRunningChanged(running: Boolean) {}
         fun onBatchDone(summary: SemesterSyncSummary) {}
     }
@@ -63,16 +63,17 @@ class SyncEngine {
         if (Looper.myLooper() == main.looper) notify.run() else main.post(notify)
     }
 
+    private fun postProgress(stage: String) {
+        main.post { notifyListeners { it.onProgress(stage) } }
+    }
+
     /** 阅读页的网络刷新与课表共用闸门；任务退出时释放，不依赖页面仍然挂载。 */
     internal fun acquireReadRefresh(): AutoCloseable? {
         if (!admission.acquire()) return null
         notifyRefreshStarted()
         val closed = java.util.concurrent.atomic.AtomicBoolean(false)
         return AutoCloseable {
-            if (closed.compareAndSet(false, true)) main.post {
-                admission.release()
-                notifyListeners { it.onRunningChanged(false) }
-            }
+            if (closed.compareAndSet(false, true)) finish()
         }
     }
 
@@ -81,10 +82,10 @@ class SyncEngine {
         val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
         val failures = mutableListOf<String>()
         try {
-            run(code, label, false) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
+            run(code, label, false, progress = ::postProgress)
         } catch (error: HttpEngine.SessionExpired) { throw error }
         catch (_: Exception) { failures += "课表" }
-        main.post { notifyListeners { it.onProgress("正在获取考试、成绩与体测…") } }
+        postProgress("正在获取考试、成绩与体测…")
         failures += AcademicDataSync.refreshAfterLogin(expectedOwner)
         check(AppCore.account.get()?.username == expectedOwner) { "账号已变化" }
         notifyHook { afterSync?.invoke(code) }
@@ -103,7 +104,7 @@ class SyncEngine {
             }
         }
         changes.update(refreshSchedule = { snapshot ->
-            run(snapshot.semester, snapshot.label, true) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
+            run(snapshot.semester, snapshot.label, true, progress = ::postProgress)
             refreshSemesterExams(snapshot.semester)
             AppCore.prefs.putString("scheduleCheckedDate", today)
             AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
@@ -125,23 +126,18 @@ class SyncEngine {
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
     }
 
-    /** 备份快照和恢复与网络刷新共用闸门，避免覆盖正在写入的学期。调用方在后台执行。 */
+    /** 课程编辑与网络刷新共用闸门，避免同时写入同一份课表。调用方在后台执行。 */
     fun <T> withLocalDataAccess(work: () -> T): T {
         check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
         notifyRefreshStarted()
-        return try { work() } finally {
-            main.post {
-                admission.release()
-                notifyListeners { it.onRunningChanged(false) }
-            }
-        }
+        return try { work() } finally { finish() }
     }
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
     fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
-            val message = run(code, label, replaceLocal) { stage -> main.post { notifyListeners { it.onProgress(stage) } } }
+            val message = run(code, label, replaceLocal, progress = ::postProgress)
             if (refreshExams) refreshSemesterExams(code)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
@@ -172,8 +168,7 @@ class SyncEngine {
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
                 val message = run(target.code, target.label, replaceLocal, client) { stage ->
-                    val message = prefix + stage
-                    main.post { notifyListeners { it.onProgress(message) } }
+                    postProgress(prefix + stage)
                 }
                 if (refreshExams) refreshSemesterExams(target.code)
                 message
@@ -208,7 +203,7 @@ class SyncEngine {
         return true
     }
 
-    private fun finish(deliver: () -> Unit) {
+    private fun finish(deliver: () -> Unit = {}) {
         main.post {
             try {
                 deliver()
@@ -369,7 +364,7 @@ class SyncEngine {
             .getOrDefault(emptyMap())
         candidates.filter { options.isEmpty() || it in options }.forEach { code ->
             if (AppCore.engine.coolingDown()) return@forEach
-        // 以批量接口是否返回课程判断学期是否有课表。
+            // 以批量接口是否返回课程判断学期是否有课表。
             val courses = runCatching { client.fetchSemesterBulk(code) }
                 .onFailure { Log.w("WyuTimetable", "discover $code failed", it) }
                 .getOrNull() ?: return@forEach
@@ -395,11 +390,6 @@ class SyncEngine {
             repo.deleteSemesters(confirmedEmpty.filter { repo.countVisible(it) == 0 })
         }
         return repo.semesters()
-    }
-
-    private fun defaultSemesterCode(today: LocalDate): String {
-        val year = if (today.monthValue >= 8) today.year else today.year - 1
-        return "$year${if (today.monthValue in 2..7) "02" else "01"}"
     }
 
 }

@@ -148,7 +148,6 @@ class MainActivity : AppCompatActivity() {
     private var updatingStartupInformation = false
     internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
-        override fun onProgress(stage: String) = Unit
         override fun onDone(semester: String, message: String) {
             if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback("教务信息已更新", false) }
         }
