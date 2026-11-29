@@ -153,6 +153,8 @@ CREATE INDEX idx_exams_date ON exams(date);
 
 APK 输出到 `app/build/outputs/apk/`。签名及文件命名配置见 [`app/build.gradle.kts`](app/build.gradle.kts)，覆盖安装需保持签名一致。
 
+私有 Gitee 发行版使用本机 `local.properties` 中的 `giteeReleaseToken` 或环境变量 `GITEE_RELEASE_TOKEN`。用于 App 检查更新的令牌应来自仅具备目标仓库读取权限的身份。双平台发行版使用相同版本标签和同一个正式 APK。
+
 ## 参考与依赖
 
 - 液态玻璃：[QmDeve/AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)，项目内保留 MIT 许可证。
