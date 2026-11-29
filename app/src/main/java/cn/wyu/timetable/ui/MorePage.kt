@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import java.time.LocalDate
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
@@ -20,7 +21,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     var onDataChanged: (() -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
     val agenda = AgendaPage(context)
-    private val executor = Executors.newSingleThreadExecutor()
+    // 联网刷新由 SyncEngine 互斥，各子页读取本地缓存时可以独立执行。
+    private val recordExecutors = mutableMapOf<MoreTab, ExecutorService>()
     private val palette = ThemePalette(context)
     private val source = GlassSceneLayout(context).apply {
         setBackgroundColor(context.getColor(R.color.app_bg)); clipChildren = false; clipToPadding = false
@@ -88,7 +90,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         val entry = entries.getOrPut(tab) {
             val page: View = when (tab) {
                 MoreTab.AGENDA -> agenda
-                else -> AcademicRecordPage(context, tab, executor, { date -> openAgenda(date) },
+                else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { Executors.newSingleThreadExecutor() },
+                    { date -> openAgenda(date) },
                     { onDataChanged?.invoke() }, { onOpenSettings?.invoke() })
             }
             page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
@@ -191,7 +194,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
-        onHostPause(); entries.values.forEach { it.motion.cancel() }; executor.shutdownNow()
+        onHostPause()
+        entries.values.forEach { it.motion.cancel() }
+        recordExecutors.values.forEach { it.shutdownNow() }
         super.onDetachedFromWindow()
     }
 }

@@ -449,7 +449,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                         eventsByDate = byDate
                         contentDirty = true
                         // 保留手势中的页面内容，数据到达后在过渡结束时统一刷新。
-                        if (isShown && !pager.isMoving()) render()
+                        if (!pager.isMoving()) render(animateContent = !firstLoad)
                     }
                 }
             }
@@ -578,7 +578,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun render() {
+    private fun render(animateContent: Boolean = true) {
         contentDirty = false
         val week = teachingWeeks.values.firstNotNullOfOrNull {
             cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
@@ -590,11 +590,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending
                 else day.plusDays((index - 1).toLong())
-            renderPane(pane, dateForPane)
+            renderPane(pane, dateForPane, animateContent)
         }
         showTodayButton(day != LocalDate.now(zone))
         updateCountdown()
-        if (initialDataReady) initialReveal.reveal()
+        if (initialDataReady) initialReveal.reveal(animate = running && isShown)
     }
 
     private fun updateCountdown() {
@@ -669,7 +669,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         ?: event.courseId?.let { "agenda:course:${event.semester}:$it:${event.date}" }
         ?: "agenda:event:${event.semester}:${event.start}:${event.end}:${event.title}:${event.location}:${event.exam}"
 
-    private fun renderPane(pane: DayPane, selected: LocalDate) {
+    private fun renderPane(pane: DayPane, selected: LocalDate, animateContent: Boolean = true) {
         val list = pane.list
         val now = System.currentTimeMillis()
         val rows = eventsByDate[selected.toString()].orEmpty()
@@ -677,17 +677,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
         if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
         val previousRows = pane.renderedRows
-        val addedIds = rows.mapNotNull { it.manualId }.toSet() - previousRows.mapNotNull { it.manualId }.toSet()
-        val removedIds = previousRows.mapNotNull { it.manualId }.toSet() - rows.mapNotNull { it.manualId }.toSet()
-        val previousNames = previousRows.map(::eventTransitionName)
-        val names = rows.map(::eventTransitionName)
-        val reordered = previousNames != names && previousNames.toSet() == names.toSet()
-        val stateChanged = pane.renderedState != state
-        // 缓存页面刚重新挂载时会请求布局，但旧行尺寸仍可用于过渡快照。
-        val motion = if (pane.renderedDate == selected && selected == day && list.width > 0 && list.height > 0 && isAttachedToWindow &&
-            !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
-            (stateChanged || addedIds.isNotEmpty() || removedIds.isNotEmpty() || reordered)) {
-            pane.motion.capture(rows.map(::eventTransitionName).toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
+        var reordered = false
+        val motion = if (animateContent && running && isShown && pane.renderedDate == selected && selected == day &&
+            list.width > 0 && list.height > 0 && !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
+            (pane.renderedState != state || rows.map { it.copy(courseId = null) } != previousRows.map { it.copy(courseId = null) })) {
+            val previousNames = previousRows.map(::eventTransitionName)
+            val names = rows.map(::eventTransitionName)
+            reordered = previousNames != names && previousNames.toSet() == names.toSet()
+            pane.motion.capture(names.toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
         pane.renderedRows = rows
@@ -835,13 +832,23 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
-    fun onHostResume() { if (isAttachedToWindow && isShown && !running) { running = true; timer.removeCallbacks(tick); tick.run(); refresh() } }
-    fun onHostPause() { running = false; timer.removeCallbacks(tick) }
-    fun onHostHidden() {
+    fun onHostResume() {
+        if (!isAttachedToWindow || !isShown || running) return
+        if (contentDirty && !pager.isMoving()) render(animateContent = false)
+        running = true
+        timer.removeCallbacks(tick)
+        tick.run()
+        refresh()
+    }
+    fun onHostPause() {
+        running = false
+        timer.removeCallbacks(tick)
         initialReveal.finish()
+        panes.forEach { it.motion.finish() }
+    }
+    fun onHostHidden() {
         onHostPause()
         addHolder.animate().cancel()
         pager.stop()
-        panes.forEach { it.motion.finish() }
     }
 }

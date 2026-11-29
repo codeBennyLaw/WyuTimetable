@@ -70,6 +70,11 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val offset = previous?.let { (it.top - bounds(view).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
                 Triple(view, offset, previous == null)
             }
+            val updated = rows.filter { (name, view) ->
+                before.textColors[name]?.map { it.first }?.let { old ->
+                    old != textViews(view).map { it.text.toString() }
+                } == true
+            }.values.toSet()
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
                     if (view.text.toString() != old.first || view.currentTextColor == old.second) null
@@ -109,7 +114,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                         view.alpha = (kotlin.math.abs(fraction - 0.5f) * 2f).coerceIn(0f, 1f)
                         view.translationX = kotlin.math.sign(offset) * Glass.dp(root.context, 8) *
                             kotlin.math.sin(Math.PI * fraction).toFloat()
-                    }
+                    } else if (view in updated) view.alpha = .72f + .28f * fraction
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
                     val (from, to) = rectangles
