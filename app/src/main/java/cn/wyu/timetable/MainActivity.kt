@@ -123,15 +123,23 @@ class MainActivity : AppCompatActivity() {
         else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private val refreshExecutor = Executors.newSingleThreadExecutor()
-    private val liveExecutor = Executors.newSingleThreadExecutor()
-    private val liveQueued = AtomicBoolean(false)
-    private val liveRequested = AtomicBoolean(false)
-    private val widgetExecutor = Executors.newSingleThreadExecutor()
-    private val widgetQueued = AtomicBoolean(false)
-    private val widgetRequested = AtomicBoolean(false)
-    private val refreshQueued = AtomicBoolean(false)
-    private val refreshRequested = AtomicBoolean(false)
+    private val reminderRefresh = CoalescedRefresh {
+        runCatching { rescheduleReminders() }
+        runCatching { WidgetUpdater.scheduleMidnight(this) }
+    }
+    // 实时通知有独立线程，不必等待普通提醒或桌面组件。
+    private val liveRefresh = CoalescedRefresh {
+        runCatching { LiveNotificationManager.refresh(this) }
+        runOnUiThread {
+            // 发布后再读取系统中的通知状态。
+            settingsPage?.postDelayed({
+                if (!isDestroyed) settingsPage?.refreshLiveCapability()
+            }, 250L)
+        }
+    }
+    private val widgetRefresh = CoalescedRefresh {
+        runCatching { WidgetUpdater.updateAll(this) }
+    }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
@@ -187,72 +195,20 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptOrder = 0L
     private val dailyStartupCheck = DailyStartupCheck()
 
-/** 合并数据通知，后台执行仓库和提醒任务。 */
+    /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
     private fun scheduleDataRefresh(refreshTimetable: Boolean = true, animateTimetable: Boolean = false) {
         if (refreshTimetable) AgendaPage.discardPrewarm()
-        refreshRequested.set(true)
-        scheduleWidgetRefresh()
-        scheduleLiveRefresh()
+        widgetRefresh.request()
+        liveRefresh.request()
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized && !isFinishing && !isDestroyed) {
                 timetablePage?.refresh(recenter = false, animateUpdate = animateTimetable)
                 morePage?.refresh()
             }
         }
-        if (!refreshQueued.compareAndSet(false, true)) return
-        refreshExecutor.execute {
-            try {
-                do {
-                    refreshRequested.set(false)
-                    runCatching { rescheduleReminders() }
-                    runCatching { WidgetUpdater.scheduleMidnight(this) }
-                } while (refreshRequested.get())
-            } finally {
-                refreshQueued.set(false)
-                if (refreshRequested.get()) scheduleDataRefresh()
-            }
-        }
-    }
-
-    /** 实时通知不再排在整学期普通提醒和组件更新之后。 */
-    private fun scheduleLiveRefresh() {
-        liveRequested.set(true)
-        if (!liveQueued.compareAndSet(false, true)) return
-        liveExecutor.execute {
-            try {
-                do {
-                    liveRequested.set(false)
-                    runCatching { LiveNotificationManager.refresh(this) }
-                    runOnUiThread {
-                        // notify 异步交给系统；发布后再更新设置页的实际通知状态。
-                        settingsPage?.postDelayed({
-                            if (!isDestroyed) settingsPage?.refreshLiveCapability()
-                        }, 250L)
-                    }
-                } while (liveRequested.get())
-            } finally {
-                liveQueued.set(false)
-                if (liveRequested.get()) scheduleLiveRefresh()
-            }
-        }
-    }
-
-    private fun scheduleWidgetRefresh() {
-        widgetRequested.set(true)
-        if (!widgetQueued.compareAndSet(false, true)) return
-        widgetExecutor.execute {
-            try {
-                do {
-                    widgetRequested.set(false)
-                    runCatching { WidgetUpdater.updateAll(this) }
-                } while (widgetRequested.get())
-            } finally {
-                widgetQueued.set(false)
-                if (widgetRequested.get()) scheduleWidgetRefresh()
-            }
-        }
+        reminderRefresh.request()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -383,8 +339,8 @@ class MainActivity : AppCompatActivity() {
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
         if (!dateChanged) {
-            scheduleLiveRefresh()
-            if (resumedOnce) scheduleWidgetRefresh()
+            liveRefresh.request()
+            if (resumedOnce) widgetRefresh.request()
         }
         resumedOnce = true
     }
@@ -725,7 +681,7 @@ class MainActivity : AppCompatActivity() {
         TimetableApplication.applyTheme(mode)
         configureSystemBars(target)
         applyThemeInPlace(target)
-        scheduleWidgetRefresh()
+        widgetRefresh.request()
     }
 
     /** 保留页面实例并原位过渡颜色。 */
@@ -803,7 +759,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
         applyThemeInPlace(isNight(newConfig))
-        scheduleWidgetRefresh()
+        widgetRefresh.request()
     }
 
     private fun showStartupError(error: Throwable) {
@@ -839,7 +795,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val dateChanged = refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
             // 同一天的分钟更新也要补查：边界闹钟漏触发后，停留当前页即可恢复。
-            if (!dateChanged) scheduleLiveRefresh()
+            if (!dateChanged) liveRefresh.request()
         }
     }
 
@@ -892,5 +848,30 @@ class MainActivity : AppCompatActivity() {
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"
+    }
+}
+
+/** 每类工作独立串行执行，合并等待中的重复请求。 */
+private class CoalescedRefresh(private val refresh: () -> Unit) {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val running = AtomicBoolean(false)
+    private val pending = AtomicBoolean(false)
+
+    fun request() {
+        pending.set(true)
+        startIfIdle()
+    }
+
+    private fun startIfIdle() {
+        if (!running.compareAndSet(false, true)) return
+        executor.execute {
+            try {
+                while (pending.getAndSet(false)) refresh()
+            } finally {
+                running.set(false)
+                // 处理在最后一次读取 pending 后到达的请求。
+                if (pending.get()) startIfIdle()
+            }
+        }
     }
 }
