@@ -18,8 +18,6 @@ import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.MorePage
 import cn.wyu.timetable.ui.AgendaPage
-import cn.wyu.timetable.sync.ExamChanges
-import cn.wyu.timetable.net.WeekMath
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -28,10 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
-import cn.wyu.timetable.sync.ColdStartScheduleCheck
-import cn.wyu.timetable.sync.ExamChangeSnapshot
-import cn.wyu.timetable.sync.ScheduleChangeSnapshot
-import cn.wyu.timetable.sync.StartupChangeBatch
+import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.StartupChanges
 import cn.wyu.timetable.sync.DailyStartupCheck
 import cn.wyu.timetable.ui.StartupChangesDialog
@@ -344,22 +339,7 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val owner = AppCore.account.get()?.username ?: return
         if (!dailyStartupCheck.begin(today)) return
-        val batch = StartupChangeBatch(includeAcademic = true)
-        Thread({
-            val result = runCatching { checkScheduleChanges(today) }
-                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
-            batch.completeSchedule(result)?.let { finishStartupChanges(it, today, owner) }
-        }, "schedule-compare").start()
-        Thread({
-            val records = runCatching { cn.wyu.timetable.sync.AcademicDataSync.compare(today) }.getOrDefault(emptyList())
-            batch.completeAcademic(records)?.let { finishStartupChanges(it, today, owner) }
-            val newCodes = records.filter { it.kind == "GRADES" }.flatMap { snapshot ->
-                runCatching { cn.wyu.timetable.net.AcademicContent.grades(snapshot.body).map { it.semester } }.getOrDefault(emptyList())
-            }
-            val exams = runCatching { checkExamChanges(today, newCodes) }
-                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrDefault(emptyList())
-            batch.completeExamSnapshots(exams)?.let { finishStartupChanges(it, today, owner) }
-        }, "academic-compare").start()
+        StartupChangeScanner.scan(today) { finishStartupChanges(it, today, owner) }
     }
 
     private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String) {
@@ -376,40 +356,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkExamChanges(today: String, extraCodes: List<String> = emptyList()): List<ExamChangeSnapshot> {
-        if (AppCore.prefs.getString("examCheckedDate") == today) return emptyList()
-        val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
-        val grades = cn.wyu.timetable.data.AcademicReadRepository(AppCore.db).get(account.username, "GRADES")
-            ?.let { runCatching { cn.wyu.timetable.net.AcademicContent.grades(it.body).map { it.semester } }.getOrDefault(emptyList()) }.orEmpty()
-        val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
-            WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-        var succeeded = true
-        val result = codes.mapNotNull { semester ->
-            runCatching {
-                check(AppCore.account.get()?.username == account.username) { "账号已变化" }
-                val saved = AppCore.exams.forSemester(semester)
-                val remote = AppCore.apiClient().fetchExams(semester)
-                val changes = ExamChanges.between(saved, remote)
-                val fingerprint = ExamChanges.fingerprint(remote)
-                if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) null
-                else ExamChangeSnapshot(semester, fingerprint, remote, changes, ExamChanges.fingerprint(saved), account.username)
-            }.onFailure { succeeded = false }.getOrNull()
-        }
-        if (succeeded && result.isEmpty() && AppCore.account.get()?.username == account.username) AppCore.prefs.putString("examCheckedDate", today)
-        return result
-    }
-
-    private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
-        if (AppCore.prefs.getString("scheduleCheckedDate") == today) return null
-        val snapshot = ColdStartScheduleCheck.compare() ?: return null
-        if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
-            AppCore.prefs.putString("scheduleCheckedDate", today)
-            return null
-        }
-        return snapshot
-    }
-
     private fun presentStartupChanges(changes: StartupChanges, today: String) {
         if (!changes.hasChanges) return
         runOnUiThread {
@@ -420,18 +366,7 @@ class MainActivity : AppCompatActivity() {
                     if (accepted) { updatingStartupInformation = true; showAcademicFeedback("正在更新教务信息", true) }
                     accepted
                 }, onIgnore = {
-                    changes.schedule?.let {
-                        AppCore.prefs.putString("ignoredSchedule:${it.semester}", it.fingerprint)
-                        AppCore.prefs.putString("scheduleCheckedDate", today)
-                    }
-                    changes.examSnapshots.forEach {
-                        AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
-                        AppCore.prefs.putString("examCheckedDate", today)
-                    }
-                    changes.academic.forEach {
-                        AppCore.prefs.putString("ignoredAcademic:${it.kind}:${it.owner}", it.fingerprint)
-                        AppCore.prefs.putString("academicChecked:${it.kind}:${it.owner}", today)
-                    }
+                    StartupChangeScanner.ignore(changes, today)
                 })
             }
         }
