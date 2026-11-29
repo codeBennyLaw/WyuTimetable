@@ -78,10 +78,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var loading = false
     private var networkDeferred = false
     private val refreshObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
-        override fun onProgress(stage: String) = Unit
-        override fun onDone(semester: String, message: String) = Unit
-        override fun onFailed(message: String) = Unit
-        override fun onReLoginNeeded(username: String) = Unit
         override fun onRunningChanged(running: Boolean) {
             updateRefreshAvailability()
             retryDeferredRead()
