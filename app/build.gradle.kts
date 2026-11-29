@@ -13,6 +13,10 @@ val releaseToken = (providers.gradleProperty("githubReleaseToken").orNull
     ?: System.getenv("GITHUB_RELEASE_TOKEN")
     ?: localReleaseProperties.getProperty("githubReleaseToken") ?: "").trim()
 val escapedReleaseToken = releaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
+val giteeReleaseToken = (providers.gradleProperty("giteeReleaseToken").orNull
+    ?: providers.environmentVariable("GITEE_RELEASE_TOKEN").orNull
+    ?: localReleaseProperties.getProperty("giteeReleaseToken") ?: "").trim()
+val escapedGiteeReleaseToken = giteeReleaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "cn.wyu.timetable"
@@ -24,8 +28,9 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
-        versionName = "4.1.5"
+        versionCode = 66
+        versionName = "4.1.6"
+        buildConfigField("String", "GITEE_RELEASE_TOKEN", "\"$escapedGiteeReleaseToken\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
