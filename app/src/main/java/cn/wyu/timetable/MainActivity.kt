@@ -18,8 +18,6 @@ import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.MorePage
 import cn.wyu.timetable.ui.AgendaPage
-import cn.wyu.timetable.sync.ExamChanges
-import cn.wyu.timetable.net.WeekMath
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -28,10 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
-import cn.wyu.timetable.sync.ColdStartScheduleCheck
-import cn.wyu.timetable.sync.ExamChangeSnapshot
-import cn.wyu.timetable.sync.ScheduleChangeSnapshot
-import cn.wyu.timetable.sync.StartupChangeBatch
+import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.StartupChanges
 import cn.wyu.timetable.sync.DailyStartupCheck
 import cn.wyu.timetable.ui.StartupChangesDialog
@@ -128,15 +123,23 @@ class MainActivity : AppCompatActivity() {
         else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    private val refreshExecutor = Executors.newSingleThreadExecutor()
-    private val liveExecutor = Executors.newSingleThreadExecutor()
-    private val liveQueued = AtomicBoolean(false)
-    private val liveRequested = AtomicBoolean(false)
-    private val widgetExecutor = Executors.newSingleThreadExecutor()
-    private val widgetQueued = AtomicBoolean(false)
-    private val widgetRequested = AtomicBoolean(false)
-    private val refreshQueued = AtomicBoolean(false)
-    private val refreshRequested = AtomicBoolean(false)
+    private val reminderRefresh = CoalescedRefresh {
+        runCatching { rescheduleReminders() }
+        runCatching { WidgetUpdater.scheduleMidnight(this) }
+    }
+    // 实时通知有独立线程，不必等待普通提醒或桌面组件。
+    private val liveRefresh = CoalescedRefresh {
+        runCatching { LiveNotificationManager.refresh(this) }
+        runOnUiThread {
+            // 发布后再读取系统中的通知状态。
+            settingsPage?.postDelayed({
+                if (!isDestroyed) settingsPage?.refreshLiveCapability()
+            }, 250L)
+        }
+    }
+    private val widgetRefresh = CoalescedRefresh {
+        runCatching { WidgetUpdater.updateAll(this) }
+    }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
@@ -145,7 +148,6 @@ class MainActivity : AppCompatActivity() {
     private var updatingStartupInformation = false
     internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
-        override fun onProgress(stage: String) = Unit
         override fun onDone(semester: String, message: String) {
             if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback("教务信息已更新", false) }
         }
@@ -192,72 +194,20 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptOrder = 0L
     private val dailyStartupCheck = DailyStartupCheck()
 
-/** 合并数据通知，后台执行仓库和提醒任务。 */
+    /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
     private fun scheduleDataRefresh(refreshTimetable: Boolean = true, animateTimetable: Boolean = false) {
         if (refreshTimetable) AgendaPage.discardPrewarm()
-        refreshRequested.set(true)
-        scheduleWidgetRefresh()
-        scheduleLiveRefresh()
+        widgetRefresh.request()
+        liveRefresh.request()
         if (refreshTimetable) runOnUiThread {
             if (::content.isInitialized && !isFinishing && !isDestroyed) {
                 timetablePage?.refresh(recenter = false, animateUpdate = animateTimetable)
                 morePage?.refresh()
             }
         }
-        if (!refreshQueued.compareAndSet(false, true)) return
-        refreshExecutor.execute {
-            try {
-                do {
-                    refreshRequested.set(false)
-                    runCatching { rescheduleReminders() }
-                    runCatching { WidgetUpdater.scheduleMidnight(this) }
-                } while (refreshRequested.get())
-            } finally {
-                refreshQueued.set(false)
-                if (refreshRequested.get()) scheduleDataRefresh()
-            }
-        }
-    }
-
-    /** 实时通知不再排在整学期普通提醒和组件更新之后。 */
-    private fun scheduleLiveRefresh() {
-        liveRequested.set(true)
-        if (!liveQueued.compareAndSet(false, true)) return
-        liveExecutor.execute {
-            try {
-                do {
-                    liveRequested.set(false)
-                    runCatching { LiveNotificationManager.refresh(this) }
-                    runOnUiThread {
-                        // notify 异步交给系统；发布后再更新设置页的实际通知状态。
-                        settingsPage?.postDelayed({
-                            if (!isDestroyed) settingsPage?.refreshLiveCapability()
-                        }, 250L)
-                    }
-                } while (liveRequested.get())
-            } finally {
-                liveQueued.set(false)
-                if (liveRequested.get()) scheduleLiveRefresh()
-            }
-        }
-    }
-
-    private fun scheduleWidgetRefresh() {
-        widgetRequested.set(true)
-        if (!widgetQueued.compareAndSet(false, true)) return
-        widgetExecutor.execute {
-            try {
-                do {
-                    widgetRequested.set(false)
-                    runCatching { WidgetUpdater.updateAll(this) }
-                } while (widgetRequested.get())
-            } finally {
-                widgetQueued.set(false)
-                if (widgetRequested.get()) scheduleWidgetRefresh()
-            }
-        }
+        reminderRefresh.request()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -344,22 +294,7 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val owner = AppCore.account.get()?.username ?: return
         if (!dailyStartupCheck.begin(today)) return
-        val batch = StartupChangeBatch(includeAcademic = true)
-        Thread({
-            val result = runCatching { checkScheduleChanges(today) }
-                .onFailure { Log.w("WyuTimetable", "Cold-start schedule check failed", it) }.getOrNull()
-            batch.completeSchedule(result)?.let { finishStartupChanges(it, today, owner) }
-        }, "schedule-compare").start()
-        Thread({
-            val records = runCatching { cn.wyu.timetable.sync.AcademicDataSync.compare(today) }.getOrDefault(emptyList())
-            batch.completeAcademic(records)?.let { finishStartupChanges(it, today, owner) }
-            val newCodes = records.filter { it.kind == "GRADES" }.flatMap { snapshot ->
-                runCatching { cn.wyu.timetable.net.AcademicContent.grades(snapshot.body).map { it.semester } }.getOrDefault(emptyList())
-            }
-            val exams = runCatching { checkExamChanges(today, newCodes) }
-                .onFailure { Log.w("WyuTimetable", "Exam check failed", it) }.getOrDefault(emptyList())
-            batch.completeExamSnapshots(exams)?.let { finishStartupChanges(it, today, owner) }
-        }, "academic-compare").start()
+        StartupChangeScanner.scan(today) { finishStartupChanges(it, today, owner) }
     }
 
     private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String) {
@@ -376,40 +311,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkExamChanges(today: String, extraCodes: List<String> = emptyList()): List<ExamChangeSnapshot> {
-        if (AppCore.prefs.getString("examCheckedDate") == today) return emptyList()
-        val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
-        val grades = cn.wyu.timetable.data.AcademicReadRepository(AppCore.db).get(account.username, "GRADES")
-            ?.let { runCatching { cn.wyu.timetable.net.AcademicContent.grades(it.body).map { it.semester } }.getOrDefault(emptyList()) }.orEmpty()
-        val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
-            WeekMath.defaultSemesterCode(java.time.LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-        var succeeded = true
-        val result = codes.mapNotNull { semester ->
-            runCatching {
-                check(AppCore.account.get()?.username == account.username) { "账号已变化" }
-                val saved = AppCore.exams.forSemester(semester)
-                val remote = AppCore.apiClient().fetchExams(semester)
-                val changes = ExamChanges.between(saved, remote)
-                val fingerprint = ExamChanges.fingerprint(remote)
-                if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) null
-                else ExamChangeSnapshot(semester, fingerprint, remote, changes, ExamChanges.fingerprint(saved), account.username)
-            }.onFailure { succeeded = false }.getOrNull()
-        }
-        if (succeeded && result.isEmpty() && AppCore.account.get()?.username == account.username) AppCore.prefs.putString("examCheckedDate", today)
-        return result
-    }
-
-    private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
-        if (AppCore.prefs.getString("scheduleCheckedDate") == today) return null
-        val snapshot = ColdStartScheduleCheck.compare() ?: return null
-        if (!snapshot.hasChanges || AppCore.prefs.getString("ignoredSchedule:${snapshot.semester}") == snapshot.fingerprint) {
-            AppCore.prefs.putString("scheduleCheckedDate", today)
-            return null
-        }
-        return snapshot
-    }
-
     private fun presentStartupChanges(changes: StartupChanges, today: String) {
         if (!changes.hasChanges) return
         runOnUiThread {
@@ -420,18 +321,7 @@ class MainActivity : AppCompatActivity() {
                     if (accepted) { updatingStartupInformation = true; showAcademicFeedback("正在更新教务信息", true) }
                     accepted
                 }, onIgnore = {
-                    changes.schedule?.let {
-                        AppCore.prefs.putString("ignoredSchedule:${it.semester}", it.fingerprint)
-                        AppCore.prefs.putString("scheduleCheckedDate", today)
-                    }
-                    changes.examSnapshots.forEach {
-                        AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
-                        AppCore.prefs.putString("examCheckedDate", today)
-                    }
-                    changes.academic.forEach {
-                        AppCore.prefs.putString("ignoredAcademic:${it.kind}:${it.owner}", it.fingerprint)
-                        AppCore.prefs.putString("academicChecked:${it.kind}:${it.owner}", today)
-                    }
+                    StartupChangeScanner.ignore(changes, today)
                 })
             }
         }
@@ -448,8 +338,8 @@ class MainActivity : AppCompatActivity() {
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
         if (!dateChanged) {
-            scheduleLiveRefresh()
-            if (resumedOnce) scheduleWidgetRefresh()
+            liveRefresh.request()
+            if (resumedOnce) widgetRefresh.request()
         }
         resumedOnce = true
     }
@@ -790,7 +680,7 @@ class MainActivity : AppCompatActivity() {
         TimetableApplication.applyTheme(mode)
         configureSystemBars(target)
         applyThemeInPlace(target)
-        scheduleWidgetRefresh()
+        widgetRefresh.request()
     }
 
     /** 保留页面实例并原位过渡颜色。 */
@@ -868,7 +758,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
         applyThemeInPlace(isNight(newConfig))
-        scheduleWidgetRefresh()
+        widgetRefresh.request()
     }
 
     private fun showStartupError(error: Throwable) {
@@ -904,7 +794,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val dateChanged = refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
             // 同一天的分钟更新也要补查：边界闹钟漏触发后，停留当前页即可恢复。
-            if (!dateChanged) scheduleLiveRefresh()
+            if (!dateChanged) liveRefresh.request()
         }
     }
 
@@ -957,5 +847,30 @@ class MainActivity : AppCompatActivity() {
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"
+    }
+}
+
+/** 每类工作独立串行执行，合并等待中的重复请求。 */
+private class CoalescedRefresh(private val refresh: () -> Unit) {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val running = AtomicBoolean(false)
+    private val pending = AtomicBoolean(false)
+
+    fun request() {
+        pending.set(true)
+        startIfIdle()
+    }
+
+    private fun startIfIdle() {
+        if (!running.compareAndSet(false, true)) return
+        executor.execute {
+            try {
+                while (pending.getAndSet(false)) refresh()
+            } finally {
+                running.set(false)
+                // 处理在最后一次读取 pending 后到达的请求。
+                if (pending.get()) startIfIdle()
+            }
+        }
     }
 }
