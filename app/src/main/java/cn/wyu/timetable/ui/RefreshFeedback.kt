@@ -30,7 +30,6 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
-    private var replacing = false
     private val material = Glass.surface(context, 20)
     private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
     private val progress = ProgressBar(context).apply { isIndeterminate = true }
@@ -45,7 +44,6 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var overlayX = 0f
         private set
     private var maximumWidth = Int.MAX_VALUE
-    private var interacting = false
     private var dismissDelay = 0L
     internal fun setOverlayX(value: Float) {
         if (kotlin.math.abs(value - overlayX) < .1f) return
@@ -76,13 +74,12 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     private val hide = Runnable { appearanceMotion.hide() }
     private fun finishHiding() {
-        visibility = GONE; interacting = false; replacing = false
+        visibility = GONE
         AnchoredTouch.handoff(body)
         syncOverlayLayout()
         onHidden?.invoke()
     }
     internal fun dismissForReplacement() {
-        replacing = true
         removeCallbacks(hide)
         AnchoredTouch.handoff(body)
         appearanceMotion.hide()
@@ -99,7 +96,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     private fun scheduleHide() {
         removeCallbacks(hide)
-        if (!interacting && dismissDelay > 0L && visibility == VISIBLE) postDelayed(hide, dismissDelay)
+        if (dismissDelay > 0L && visibility == VISIBLE) postDelayed(hide, dismissDelay)
     }
     private val contentRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
@@ -108,21 +105,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
     }
     private val body = object : FrameLayout(context) {
-        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            if (replacing) return true
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    interacting = true
-                    this@RefreshFeedback.removeCallbacks(hide)
-                    appearanceMotion.show()
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    interacting = false
-                    scheduleHide()
-                }
-            }
-            return super.dispatchTouchEvent(event)
-        }
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+            isHiding || super.dispatchTouchEvent(event)
     }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
     private val appearance = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
     private val appearanceMotion = FeedbackAppearance(appearance, this, ::finishHiding)
@@ -175,8 +159,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal fun present(notice: Message) {
         val busy = notice.busy
         val success = notice.success
-        replacing = false
-        removeCallbacks(hide); visibility = VISIBLE
+        visibility = VISIBLE
         appearanceMotion.show()
         syncOverlayLayout()
         label.text = notice.label
@@ -199,7 +182,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
         removeCallbacks(hide); appearanceMotion.reset(); overlayLayout?.removeFeedback(this); overlayLayout = null
-        interacting = false; AnchoredTouch.handoff(body)
+        AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }
     private fun dp(n: Int) = Glass.dp(context, n)
