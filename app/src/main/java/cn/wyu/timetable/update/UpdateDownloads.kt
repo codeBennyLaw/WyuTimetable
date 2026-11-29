@@ -122,10 +122,7 @@ object UpdateDownloads {
             val directory = File(context.cacheDir, "updates").canonicalFile
             val file = File(directory, json.getString("file")).canonicalFile
             require(file.parentFile == directory && file.isFile)
-            val info = context.packageManager.getPackageArchiveInfo(file.path, 0)
-            @Suppress("DEPRECATION")
-            val code = if (android.os.Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
-            require(info?.packageName == context.packageName && code != null && code > BuildConfig.VERSION_CODE)
+            ReleaseUpdates.verifyApk(context, file, update.version)
             State(Stage.READY, update, 100, file, autoInstall = true)
         }.getOrNull()
         if (recovered != null) state = recovered
@@ -135,11 +132,17 @@ object UpdateDownloads {
     internal fun encode(update: ReleaseUpdates.Update): JSONObject = JSONObject()
         .put("version", update.version).put("notes", update.notes).put("assetId", update.assetId)
         .put("size", update.size).put("digest", update.digest)
+        .put("source", update.source.name).put("tag", update.tag).put("releaseId", update.releaseId)
         .put("publishedAt", update.publishedAt?.toString().orEmpty())
 
-    internal fun decode(json: JSONObject) = ReleaseUpdates.Update(
-        json.getString("version"), json.getString("notes"), json.getLong("assetId"),
-        json.getLong("size"), json.getString("digest"),
-        json.optString("publishedAt").takeIf { it.isNotBlank() }?.let(Instant::parse)
-    )
+    internal fun decode(json: JSONObject): ReleaseUpdates.Update {
+        val version = json.getString("version")
+        val source = json.optString("source").ifEmpty { ReleaseUpdates.Source.GITHUB.name }
+        return ReleaseUpdates.Update(
+            version, json.getString("notes"), json.getLong("assetId"),
+            json.getLong("size"), json.getString("digest"),
+            json.optString("publishedAt").takeIf { it.isNotBlank() }?.let(Instant::parse),
+            ReleaseUpdates.Source.valueOf(source), json.optString("tag").ifEmpty { "v$version" }, json.optLong("releaseId")
+        )
+    }
 }
