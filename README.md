@@ -15,13 +15,16 @@
 
 | 目录或入口 | 职责 |
 | --- | --- |
-| [`app/src/main/java/cn/wyu/timetable/`](app/src/main/java/cn/wyu/timetable/) | 应用入口、主界面与服务初始化 |
-| [`ui/`](app/src/main/java/cn/wyu/timetable/ui/) | 页面、弹窗、控件和转场 |
+| [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 应用初始化与仓库、网络、同步服务的装配 |
+| [`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`ui/`](app/src/main/java/cn/wyu/timetable/ui/) | 标签页导航、界面渲染、弹窗、控件和转场 |
 | [`net/`](app/src/main/java/cn/wyu/timetable/net/)、[`auth/`](app/src/main/java/cn/wyu/timetable/auth/) | 教务请求、数据解析和登录认证 |
-| [`data/`](app/src/main/java/cn/wyu/timetable/data/)、[`sync/`](app/src/main/java/cn/wyu/timetable/sync/) | 本地存储、数据投影、同步与变化检测 |
+| [`sync/`](app/src/main/java/cn/wyu/timetable/sync/) | `SyncEngine` 调度同步，`StartupChangeScanner` 比对教务端和本地数据 |
+| [`data/`](app/src/main/java/cn/wyu/timetable/data/) | 仓库读写 SQLite，`TimetableWeekReader` 组装课表周快照 |
 | [`reminder/`](app/src/main/java/cn/wyu/timetable/reminder/)、[`widget/`](app/src/main/java/cn/wyu/timetable/widget/) | 通知提醒和桌面组件 |
 | [`update/`](app/src/main/java/cn/wyu/timetable/update/) | 版本检查和安装包下载 |
 | [`liquidglass/`](liquidglass/) | 液态玻璃渲染库 |
+
+课表的数据链路是教务请求 → `SyncEngine` → SQLite → `TimetableWeekReader` → `TimetablePage`。首屏直接读取本地快照，日期调换在读取时应用。
 
 ## SQLite 数据库
 
