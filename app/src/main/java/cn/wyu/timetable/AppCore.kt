@@ -11,6 +11,7 @@ import cn.wyu.timetable.data.LegacyMigrator
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.TimetableDb
 import cn.wyu.timetable.data.TimetableRepository
+import cn.wyu.timetable.data.TimetableWeekReader
 import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine
 
@@ -24,6 +25,7 @@ object AppCore {
     val courses: TimetableRepository by lazy { TimetableRepository(db, daySwaps) }
     val exams: ExamRepository by lazy { ExamRepository(db) }
     val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
+    internal val timetableWeeks by lazy { TimetableWeekReader(courses, daySwaps, exams, agendaTasks) }
     val account: AccountRepository by lazy { AccountRepository(db) }
     val cookieJar: CookieJar by lazy {
         CookieJar().apply { replaceAll(account.loadCookies()) }
