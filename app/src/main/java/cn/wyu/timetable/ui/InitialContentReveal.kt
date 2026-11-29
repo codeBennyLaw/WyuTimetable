@@ -22,10 +22,10 @@ internal class InitialContentReveal(private val content: View) {
         })
     }
 
-    fun reveal() {
+    fun reveal(animate: Boolean = true) {
         if (requested) return
         requested = true
-        if (!ValueAnimator.areAnimatorsEnabled()) { finish(); return }
+        if (!animate || !ValueAnimator.areAnimatorsEnabled()) { finish(); return }
         pending = content.doOnPreDraw {
             pending = null
             if (!content.isShown || !ValueAnimator.areAnimatorsEnabled()) { finish(); return@doOnPreDraw }

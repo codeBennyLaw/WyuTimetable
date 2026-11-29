@@ -195,15 +195,15 @@ class MainActivity : AppCompatActivity() {
 /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
-    private fun scheduleDataRefresh(refreshTimetable: Boolean = true) {
+    private fun scheduleDataRefresh(refreshTimetable: Boolean = true, animateTimetable: Boolean = false) {
         if (refreshTimetable) AgendaPage.discardPrewarm()
         refreshRequested.set(true)
         scheduleWidgetRefresh()
         scheduleLiveRefresh()
         if (refreshTimetable) runOnUiThread {
-            if (::content.isInitialized) {
-                timetablePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
-                morePage?.takeIf { it.visibility == View.VISIBLE }?.refresh()
+            if (::content.isInitialized && !isFinishing && !isDestroyed) {
+                timetablePage?.refresh(recenter = false, animateUpdate = animateTimetable)
+                morePage?.refresh()
             }
         }
         if (!refreshQueued.compareAndSet(false, true)) return
@@ -441,7 +441,8 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         checkStartupChangesInBackground()
         lockPortrait()
-        morePage?.onHostResume()
+        if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
+        if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
@@ -468,6 +469,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
+        timetablePage?.onHostPause()
         morePage?.onHostPause()
         super.onPause()
     }
@@ -598,11 +600,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        AppCore.syncEngine.afterSnapshot = { dataChanged() }
+        AppCore.syncEngine.afterSnapshot = { scheduleDataRefresh(animateTimetable = true) }
         AppCore.syncEngine.afterSync = { semester ->
             val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
-            dataChanged()
+            scheduleDataRefresh(animateTimetable = true)
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
                 if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
@@ -613,7 +615,7 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
             val origin = settingsPage?.takeSyncDialogOrigin()
-            dataChanged()
+            scheduleDataRefresh(animateTimetable = true)
             val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
@@ -679,7 +681,6 @@ class MainActivity : AppCompatActivity() {
     private fun show(target: BottomPillBar.Tab, agendaDate: java.time.LocalDate? = null) {
         GlassDialog.clearInactiveBackdrop(this)
         val from = tab
-        val cachedTimetable = timetablePage
         tab = target
         pill.select(target)
         val previous = when (from) {
@@ -755,10 +756,10 @@ class MainActivity : AppCompatActivity() {
         updateDockLayout()
         if (target != BottomPillBar.Tab.AGENDA) morePage?.onHostHidden()
         if (target != BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostHidden()
-        if (from != target && page === cachedTimetable) cachedTimetable?.refresh(recenter = false)
         pageTransition?.show(page, target, animate = from != target && previous != null && content.isLaidOut)
         // 恢复计时之前先显示页面，避免缓存页仍不可见而跳过恢复。
         if (target == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
+        if (target == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
     }
 
     private fun applyFontSizeWithTransition() {

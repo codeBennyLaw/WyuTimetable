@@ -30,38 +30,41 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     private var textAnimator: android.animation.ValueAnimator? = null
     var text: CharSequence
         get() = targetText
-        set(value) {
-            if (TextUtils.equals(targetText, value)) return
-            targetText = value
-            val start = label.alpha
-            val previous = textAnimator; textAnimator = null; previous?.cancel()
-            if (!isLaidOut || !isShown || label.text.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                finishText(); return
-            }
-            var swapped = false
-            textAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 180L
-                addUpdateListener {
-                    val t = it.animatedValue as Float
-                    if (t < .4f) label.alpha = start * (1f - t / .4f)
-                    else {
-                        if (!swapped) { updateLabel(); swapped = true }
-                        label.alpha = (t - .4f) / .6f
-                    }
-                }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        if (textAnimator === animation) { textAnimator = null; updateLabel(); label.alpha = 1f }
-                    }
-                })
-                start()
-            }
+        set(value) = updateText(value, animate = true)
+
+    fun updateText(value: CharSequence, animate: Boolean) {
+        if (TextUtils.equals(targetText, value)) return
+        targetText = value
+        val start = label.alpha
+        val previous = textAnimator; textAnimator = null; previous?.cancel()
+        if (!animate || !isLaidOut || !isShown || label.text.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            finishText(); return
         }
+        var swapped = false
+        textAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180L
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                if (t < .4f) label.alpha = start * (1f - t / .4f)
+                else {
+                    if (!swapped) { updateLabel(); swapped = true }
+                    label.alpha = (t - .4f) / .6f
+                }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (textAnimator === animation) { textAnimator = null; updateLabel(); label.alpha = 1f }
+                }
+            })
+            start()
+        }
+    }
 
     private fun updateLabel() { label.text = targetText; label.requestLayout(); requestLayout() }
-    private fun finishText() {
+    fun finishText() {
         val previous = textAnimator; textAnimator = null; previous?.cancel()
-        updateLabel(); label.alpha = 1f
+        if (!TextUtils.equals(label.text, targetText)) updateLabel()
+        label.alpha = 1f
     }
 
     init {

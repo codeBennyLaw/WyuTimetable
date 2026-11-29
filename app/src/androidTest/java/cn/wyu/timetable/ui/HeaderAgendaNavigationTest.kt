@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,6 +11,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.Course
+import cn.wyu.timetable.data.ManualAgenda
+import cn.wyu.timetable.data.StoredCourse
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -51,6 +55,7 @@ class HeaderAgendaNavigationTest {
     @After fun tearDown() {
         if (::scenario.isInitialized) scenario.close()
         main {
+            AppCore.db.writableDatabase.delete("courses", "semester = ?", arrayOf(semester))
             AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(semester))
             AppCore.db.writableDatabase.delete("app_prefs", "key = ?", arrayOf("lastWeek:$semester"))
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
@@ -90,6 +95,87 @@ class HeaderAgendaNavigationTest {
             more.openAgenda(monday.plusDays(5))
         }
         assertAgenda(6)
+    }
+
+    @Test fun timetableBindsNewCoursesBeforeReturningAndOnlyAnimatesVisibleRefreshes() {
+        val column = field(timetable, "column") as View
+        val motion = field(timetable, "refreshTransition") as ReadingContentTransition
+        val course = StoredCourse(semester = semester, week = 1, dayOfWeek = today.dayOfWeek.value,
+            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "课表同步样例",
+            date = today.toString(), startTime = "08:15", endTime = "09:50", location = "初始教室")
+        var courseId = 0L
+        fun appliedRoom(): String? {
+            val snapshot = field(timetable, "appliedSnapshot") ?: return null
+            return (field(snapshot, "current") as List<*>).filterIsInstance<Course>()
+                .firstOrNull { it.sourceId == courseId }?.location
+        }
+        main {
+            courseId = AppCore.courses.insert(course)
+            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+        }
+        await { appliedRoom() == "初始教室" && column.alpha == 1f }
+        main {
+            AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "前台教室"))
+            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+        }
+        await { appliedRoom() == "前台教室" && motion.isRunning && column.alpha < 1f }
+        main {
+            rootTab(BottomPillBar.Tab.SETTINGS)
+            assertFalse(motion.isRunning)
+        }
+        await { !timetable.isShown }
+        main {
+            AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "后台教室"))
+            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+        }
+        await { appliedRoom() == "后台教室" }
+        main {
+            assertFalse(motion.isRunning)
+            rootTab(BottomPillBar.Tab.TIMETABLE)
+            assertEquals("切回当下已绑定新教室", "后台教室", appliedRoom())
+            assertEquals(1f, column.alpha, 0f)
+        }
+        await { settled(timetable) }
+        main { assertFalse(motion.isRunning) }
+    }
+
+    @Test fun refreshedAgendaRowsMoveOnlyWhileAgendaIsSelected() {
+        main { rootTab(BottomPillBar.Tab.AGENDA) }
+        val more = field(activity, "morePage") as MorePage
+        val agenda = more.agenda
+        val pane = requireNotNull((field(agenda, "panes") as Array<*>)[1])
+        val motion = requireNotNull(field(pane, "motion"))
+        val list = field(pane, "list") as ViewGroup
+        fun containsTitle(view: View, title: String): Boolean = when (view) {
+            is TextView -> view.text.toString() == title
+            is ViewGroup -> (0 until view.childCount).any { containsTitle(view.getChildAt(it), title) }
+            else -> false
+        }
+        var id = 0L
+        fun publish(title: String) = main {
+            id = AppCore.agendaTasks.save(ManualAgenda(id = id, title = title, date = today.toString(),
+                startTime = "08:15", endTime = "09:50", tags = listOf("考试")))
+            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+        }
+        try {
+            await { settled(more) && settled(agenda) && field(agenda, "initialDataReady") == true }
+            publish("日程前台样例")
+            await { containsTitle(list, "日程前台样例") && field(motion, "animator") != null }
+            main {
+                (field(more, "dock") as MoreTabDock).onTab!!(MoreTab.FITNESS)
+                assertNull(field(motion, "animator"))
+            }
+            await { !agenda.isShown }
+            publish("日程后台样例")
+            await { containsTitle(list, "日程后台样例") }
+            main {
+                assertNull(field(motion, "animator"))
+                (field(more, "dock") as MoreTabDock).onTab!!(MoreTab.AGENDA)
+                assertTrue(containsTitle(list, "日程后台样例"))
+            }
+            await { settled(agenda) }
+            main { assertNull(field(motion, "animator")) }
+        } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
     }
 
     private fun tapHeader(day: Int) {
