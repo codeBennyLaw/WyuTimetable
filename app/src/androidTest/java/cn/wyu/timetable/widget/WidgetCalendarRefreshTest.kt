@@ -158,7 +158,11 @@ class WidgetCalendarRefreshTest {
                     uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                         if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
                 }
-                val expected = context.createConfigurationContext(config).getColor(R.color.on_surface)
+                val expected = when (mode) {
+                    "dark" -> context.getColor(R.color.widget_on_surface_dark)
+                    "light" -> context.getColor(R.color.widget_on_surface_light)
+                    else -> context.createConfigurationContext(config).getColor(R.color.on_surface)
+                }
                 // 之前只检查标题，无法发现外框和列表已经使用不同主题。
                 await { views.all { hasConsistentTheme(it.second, expected, night) } }
                 main { views.indices.forEach { assertSame(existingHosts[it], views[it].second) } }
