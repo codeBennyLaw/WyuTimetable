@@ -646,7 +646,7 @@ class SettingsPage(context: Context,
         }
         checkUpdatesButton.isEnabled = false
         releaseIo.execute {
-            val result = ReleaseUpdates.check()
+            val result = ReleaseUpdates.check(context.applicationContext)
             post {
                 checkingUpdate.set(false)
                 checkUpdatesButton.isEnabled = true

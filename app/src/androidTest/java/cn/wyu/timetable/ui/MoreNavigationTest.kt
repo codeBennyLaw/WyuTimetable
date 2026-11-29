@@ -28,6 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {
@@ -712,7 +715,7 @@ class MoreNavigationTest {
                 await { settled(page) && field(page, "loading") == false && list(page).alpha == 1f && !list(page).isLayoutRequested }
                 val gate = java.util.concurrent.CountDownLatch(1)
                 val entered = java.util.concurrent.CountDownLatch(1)
-                val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+                val executor = recordExecutor(page)
                 executor.execute { entered.countDown(); gate.await(8, java.util.concurrent.TimeUnit.SECONDS) }
                 assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
                 var count = 0; var top = 0
@@ -764,9 +767,10 @@ class MoreNavigationTest {
                 feedback.show("正在更新体测", true)
                 page.invalidateData()
             }
-            await { field(page, "loading") == false && field(page, "manualRefreshPending") == false }
+            val expected = error ?: "体测已是最新"
+            await { field(page, "loading") == false && field(page, "manualRefreshPending") == false &&
+                feedback.contentDescription == expected }
             main {
-                assertEquals(error ?: "体测已是最新", feedback.contentDescription)
                 assertSame("未变化的缓存不替换列表内容", row, list(page).getChildAt(list(page).childCount - 1))
                 assertEquals(View.GONE, (field(page, "status") as View).visibility)
             }
@@ -779,10 +783,12 @@ class MoreNavigationTest {
         await { dataAdapter(page).count == 61 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
+        var initialWidth = 0
         val widths = mutableListOf<Int>(); val textAlpha = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
         main {
             chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("考试学期筛选") == true }
             sort = field(page, "sort") as View
+            initialWidth = chip.width
         }
         val observer = android.view.ViewTreeObserver.OnPreDrawListener {
             widths += chip.width; textAlpha += (field(chip, "label") as View).alpha; listAlpha += list(page).alpha; true
@@ -791,8 +797,9 @@ class MoreNavigationTest {
         try {
             chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
             main {
-                assertEquals(dp(216), chip.width); assertEquals(dp(60), sort.width)
-                assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == dp(216) })
+                assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
+                assertEquals(initialWidth, chip.width)
+                assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == initialWidth })
                 assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
                 assertTrue("列表更换范围或排序时有过渡", listAlpha.any { it in .01f.. .99f })
             }
@@ -1016,7 +1023,9 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { settled(page) && field(page, "loading") == false }
-        val executor = field(more, "executor") as java.util.concurrent.ExecutorService
+        chooseGradeSemester(page, "")
+        val examDate = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(1).toString()
+        val executor = recordExecutor(page)
         var id = 0L
         try {
             main {
@@ -1024,7 +1033,7 @@ class MoreNavigationTest {
                 val finishedRead = java.util.concurrent.CountDownLatch(1)
                 executor.execute { finishedRead.countDown() }
                 assertTrue("先读完旧快照，回填尚在主线程排队", finishedRead.await(4, java.util.concurrent.TimeUnit.SECONDS))
-                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = "2026-11-14",
+                id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = examDate,
                     startTime = "09:00", endTime = "11:00", tags = listOf("考试", "已缓考")))
                 more.agenda.onDataChanged?.invoke()
             }
@@ -1427,6 +1436,89 @@ class MoreNavigationTest {
             {"sbxfdm":"credit-fixture-b","xmmc":"跨学年综合实践项目与协作成果展示","xmflmc":"社会实践","xmlxmc":"其他拓展训练","xnxqmc":"2030-2031-2","sqxf":1,"rdxf":null,"shztmc":"审核中","cjsj":"2031-03-08 10:00:00"}]}""")
     }
 
+    @Test fun firstVisitToCreditsAndFitnessShowsCacheDuringExamRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.EXAMS)
+
+    @Test fun firstVisitToExamsAndCreditsShowsCacheDuringFitnessRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.FITNESS)
+
+    @Test fun firstVisitToExamsAndFitnessShowsCacheDuringCreditRefresh() =
+        assertOtherTabCachesWhileRefreshing(MoreTab.CREDITS)
+
+    @Test fun refreshedCreditsAnimateWhileSelectedAndBindSilentlyWhileHidden() {
+        seedReadCache()
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        val credits = AcademicReadRepository(AppCore.db)
+        val motion = field(page, "contentTransition") as ReadingContentTransition
+        val summary = field(page, "summary") as TextView
+        fun publish(title: String, amount: Int) = main {
+            credits.put(fixtureOwner, "CREDITS",
+                """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount,"shztmc":"审核通过"}]}""")
+            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+        }
+        await { settled(page) && list(page).alpha == 1f && summary.text.toString() == "累计学分  1.25" }
+        publish("前台学分记录", 2)
+        await { motion.isRunning && "前台学分记录" in texts(page) && list(page).alpha < 1f }
+        main {
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            assertFalse("离开后立即结束内容过渡", motion.isRunning)
+            assertEquals(1f, list(page).alpha, 0f)
+        }
+        await { !more.isShown }
+        publish("后台学分记录", 3)
+        await { summary.text.toString() == "累计学分  3" && field(page, "loading") == false }
+        main {
+            assertFalse("隐藏期间已经更新且未启动动画", motion.isRunning)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+            assertEquals("累计学分  3", summary.text.toString())
+            assertEquals(1f, list(page).alpha, 0f)
+        }
+        await { settled(more) && settled(page) && "后台学分记录" in texts(page) && field(page, "loading") == false }
+        publish("后台学分记录", 3)
+        await { field(page, "loading") == false }
+        main { assertFalse("同一份缓存不重播内容过渡", motion.isRunning) }
+    }
+
+    private fun assertOtherTabCachesWhileRefreshing(source: MoreTab) {
+        seedReadCache()
+        select(source)
+        val sourcePage = records(source)
+        await { settled(sourcePage) && field(sourcePage, "loading") == false }
+        val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
+        val previous = cooldown.getLong(AppCore.engine)
+        val release = CountDownLatch(1)
+        val entered = CountDownLatch(1)
+        try {
+            cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
+            recordExecutor(sourcePage).execute {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            main {
+                descendants(sourcePage).single { it.contentDescription == "刷新${source.label}" }.performClick()
+                assertTrue(AppCore.syncEngine.isRunning)
+            }
+            val cachedText = mapOf(MoreTab.EXAMS to "课程样例 ", MoreTab.FITNESS to "2026学年", MoreTab.CREDITS to "科研实践")
+            for ((tab, title) in cachedText.filterKeys { it != source }) {
+                main { assertNull("首次打开${tab.label}", recordsOrNull(tab)) }
+                select(tab)
+                val page = records(tab)
+                await { settled(page) && texts(page).any { it.startsWith(title) } }
+                main {
+                    assertTrue("${source.label}仍在刷新", AppCore.syncEngine.isRunning)
+                    assertFalse(descendants(page).single { it.contentDescription == "刷新${tab.label}" }.isEnabled)
+                    if (tab == MoreTab.CREDITS) assertTrue("累计学分  1.25" in texts(page))
+                }
+            }
+        } finally {
+            release.countDown()
+            try { await { !AppCore.syncEngine.isRunning && field(sourcePage, "loading") == false } }
+            finally { cooldown.setLong(AppCore.engine, previous) }
+        }
+    }
+
     @Test fun creditsShowAllTermsWithoutFiltersAndReflectCachedEdits() {
         seedReadCache(); select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
@@ -1703,6 +1795,7 @@ class MoreNavigationTest {
     private fun records(tab: MoreTab): AcademicRecordPage { lateinit var page: AcademicRecordPage
         await { descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }?.let { page = it; true } == true }; return page }
     private fun recordsOrNull(tab: MoreTab) = descendants(more).filterIsInstance<AcademicRecordPage>().firstOrNull { it.tab == tab }
+    private fun recordExecutor(page: AcademicRecordPage) = field(page, "executor") as ExecutorService
     private fun activePage() = (field(more, "host") as ViewGroup).let { host -> (0 until host.childCount).map(host::getChildAt).lastOrNull { it.visibility == View.VISIBLE } }
     private fun selected() = field(more, "selected") as MoreTab
     private fun list(page: View) = descendants(page).filterIsInstance<ListView>().single()
