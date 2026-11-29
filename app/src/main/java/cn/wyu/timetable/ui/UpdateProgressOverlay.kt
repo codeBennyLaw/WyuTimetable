@@ -403,7 +403,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                     Uri.parse("package:${context.packageName}")))
             }.onFailure { installationFailed("请在系统设置中允许安装应用") }
         } else {
-            UpdateDownloads.installationStarted(context)
+            UpdateDownloads.installationStarted()
             runCatching {
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
                 @Suppress("DEPRECATION")

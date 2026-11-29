@@ -78,14 +78,15 @@ class UpdateDownloadService : Service() {
             main.post {
                 if (!running || task != requestedTask || !UpdateDownloads.isCurrentTask(requestedTask)) return@post
                 running = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
                 result.onSuccess { file ->
-                    if (file == null) UpdateDownloads.complete(selected)
-                    else {
-                        runCatching { notifications.notify(NOTIFICATION_ID, notification(100, finished = true)) }
-                        UpdateDownloads.ready(applicationContext, selected, file)
-                    }
+                    if (file == null) UpdateDownloads.complete(applicationContext, selected)
+                    else UpdateDownloads.ready(applicationContext, selected, file)
+                    val posted = runCatching {
+                        notifications.notify(NOTIFICATION_ID, notification(100, finished = true))
+                    }.isSuccess
+                    stopForeground(if (posted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
                 }.onFailure {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     UpdateDownloads.failed(selected)
                     runCatching { notifications.notify(NOTIFICATION_ID, notification(0, failed = true)) }
                 }
@@ -110,7 +111,7 @@ class UpdateDownloadService : Service() {
     }
 
     private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification =
-        UpdateDownloadNotification.create(this, if (finished || failed) CHANNEL else progressChannel,
+        UpdateDownloadNotification.create(this, if (failed) CHANNEL else progressChannel,
             update?.version.orEmpty(), percent, finished, failed)
 
     override fun onTimeout(startId: Int, fgsType: Int) {

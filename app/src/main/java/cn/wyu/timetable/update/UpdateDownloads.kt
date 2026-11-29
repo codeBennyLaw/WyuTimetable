@@ -62,11 +62,11 @@ object UpdateDownloads {
         publish(State(Stage.READY, update, 100, file, autoInstall = true))
     }
 
-    internal fun complete(update: ReleaseUpdates.Update) {
+    internal fun complete(context: Context, update: ReleaseUpdates.Update) {
         if (state.stage != Stage.DOWNLOADING || state.update != update) return
         val completed = State(Stage.COMPLETE, update, 100)
         publish(completed)
-        handler.postDelayed({ if (state === completed) publish(State()) }, 2_000L)
+        handler.postDelayed({ if (state === completed) dismiss(context) }, 2_000L)
     }
 
     internal fun failed(update: ReleaseUpdates.Update) {
@@ -78,8 +78,7 @@ object UpdateDownloads {
         publish(state.copy(autoInstall = false, permissionRequested = true))
     }
 
-    fun installationStarted(context: Context) {
-        context.getSystemService(NotificationManager::class.java).cancel(UpdateDownloadService.NOTIFICATION_ID)
+    fun installationStarted() {
         publish(state.copy(autoInstall = false, permissionRequested = false))
     }
 
@@ -126,7 +125,7 @@ object UpdateDownloads {
             State(Stage.READY, update, 100, file, autoInstall = true)
         }.getOrNull()
         if (recovered != null) state = recovered
-        else prefs(context).edit().remove("ready").apply()
+        else dismiss(context)
     }
 
     internal fun encode(update: ReleaseUpdates.Update): JSONObject = JSONObject()

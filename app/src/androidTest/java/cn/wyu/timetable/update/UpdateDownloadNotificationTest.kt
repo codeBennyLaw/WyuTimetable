@@ -50,23 +50,35 @@ class UpdateDownloadNotificationTest {
         }
     }
 
-    @Test fun finishedAndFailedDownloadsEndLiveProgressAndRemainDismissible() {
-        for (failed in listOf(false, true)) {
-            val notification = UpdateDownloadNotification.create(context, channel, "2.10.5", 100,
-                finished = !failed, failed = failed)
-            assertEquals(if (failed) "更新下载失败" else "更新已下载", notification.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals(if (failed) "点击返回应用重试" else "点击返回应用安装", notification.extras.getString(Notification.EXTRA_TEXT))
-            assertEquals(0, notification.flags and Notification.FLAG_ONGOING_EVENT)
-            assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
-            assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
-            assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
-            assertNotNull(notification.contentIntent)
-            if (LiveUpdatePlatform.isSupported()) {
-                assertEquals(false, LiveUpdatePlatform.isEligible(notification))
-                assertNull(Notification::class.java.getMethod("getShortCriticalText").invoke(notification))
-                val request = runCatching { Notification::class.java.getMethod("isRequestPromotedOngoing") }.getOrNull()
-                if (request != null) assertEquals(false, request.invoke(notification))
-            }
-        }
+    @Test fun finishedDownloadKeepsLiveInstallEntryWhereSupported() {
+        val notification = UpdateDownloadNotification.create(context, channel, "4.1.7", 100, finished = true)
+        assertEquals(channel, notification.channelId)
+        assertEquals("更新已下载", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("点击返回应用安装", notification.extras.getString(Notification.EXTRA_TEXT))
+        assertNotNull(notification.contentIntent)
+        if (LiveUpdatePlatform.isSupported()) {
+            assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertEquals(0, notification.flags and Notification.FLAG_AUTO_CANCEL)
+            assertEquals(100, notification.extras.getInt(Notification.EXTRA_PROGRESS))
+            assertEquals(true, LiveUpdatePlatform.isEligible(notification))
+            assertEquals("android.app.Notification\$ProgressStyle", notification.extras.getString(Notification.EXTRA_TEMPLATE))
+            assertEquals("待安装", Notification::class.java.getMethod("getShortCriticalText").invoke(notification))
+        } else assertOrdinaryResult(notification)
+    }
+
+    @Test fun failedDownloadEndsLiveProgressAndRemainsDismissible() {
+        val notification = UpdateDownloadNotification.create(context, channel, "4.1.7", 0, failed = true)
+        assertEquals("更新下载失败", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("点击返回应用重试", notification.extras.getString(Notification.EXTRA_TEXT))
+        assertNotNull(notification.contentIntent)
+        assertOrdinaryResult(notification)
+        if (LiveUpdatePlatform.isSupported()) assertEquals(false, LiveUpdatePlatform.isEligible(notification))
+    }
+
+    private fun assertOrdinaryResult(notification: Notification) {
+        assertEquals(0, notification.flags and Notification.FLAG_ONGOING_EVENT)
+        assertTrue(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
+        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
     }
 }
