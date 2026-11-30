@@ -572,9 +572,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             shortMessage = error?.let { shortFailureMessage(it, "刷新失败") })
     }
 
-    private fun classifyExams(exams: List<Exam>): Map<String, String> = ExamClassification.tags(exams,
-        AppCore.courses.displayedDatedCourses(includeConflicts = true).groupBy { it.semester }
-            .mapValues { (_, courses) -> courses.map { it.name }.toSet() })
+    private fun classifyExams(exams: List<Exam>): Map<String, String> =
+        ExamClassification.tagsForCourses(exams, AppCore.courses.displayedDatedCourses(includeConflicts = true))
 
     private fun decode(body: String): List<Row> {
         if (tab == MoreTab.CREDITS) return AcademicContent.credits(body).map { record -> Row(record.title, "", "", credit = record) }

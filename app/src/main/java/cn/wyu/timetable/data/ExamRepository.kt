@@ -86,6 +86,9 @@ object ExamClassification {
 
     private fun semesterOrder(value: String): String = value.filter { it.isDigit() }
 
+    internal fun tagsForCourses(exams: List<Exam>, courses: List<StoredCourse>): Map<String, String> =
+        tags(exams, courses.groupBy({ it.semester }, { it.name }).mapValues { (_, names) -> names.toSet() })
+
     fun tags(exams: List<Exam>, courseNamesBySemester: Map<String, Set<String>> = emptyMap()): Map<String, String> {
         val result = mutableMapOf<String, String>()
         exams.groupBy { normalizeName(it.name) }.forEach { (_, group) ->

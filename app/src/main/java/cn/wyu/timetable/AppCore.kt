@@ -5,6 +5,7 @@ import cn.wyu.timetable.net.AcademicApiClient
 import android.content.Context
 import cn.wyu.timetable.data.ManualAgendaRepository
 import cn.wyu.timetable.data.AccountRepository
+import cn.wyu.timetable.data.AgendaEventReader
 import cn.wyu.timetable.data.DaySwapStore
 import cn.wyu.timetable.data.ExamRepository
 import cn.wyu.timetable.data.LegacyMigrator
@@ -26,6 +27,7 @@ object AppCore {
     val exams: ExamRepository by lazy { ExamRepository(db) }
     val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
     internal val timetableWeeks by lazy { TimetableWeekReader(courses, daySwaps, exams, agendaTasks) }
+    internal val agendaEvents by lazy { AgendaEventReader(courses, exams, agendaTasks) }
     val account: AccountRepository by lazy { AccountRepository(db) }
     val cookieJar: CookieJar by lazy {
         CookieJar().apply { replaceAll(account.loadCookies()) }
