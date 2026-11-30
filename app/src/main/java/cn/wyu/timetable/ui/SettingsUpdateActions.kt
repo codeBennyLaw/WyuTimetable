@@ -1,0 +1,89 @@
+package cn.wyu.timetable.ui
+
+import android.app.Activity
+import android.view.View
+import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.update.UpdateDownloads
+import java.time.Instant
+import java.util.concurrent.Executor
+
+/** 处理设置页底部的版本检查与更新日志，结果在原窗口展示。 */
+internal class SettingsUpdateActions(
+    private val host: View,
+    private val io: Executor,
+    private val feedback: () -> RefreshFeedback,
+    private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage
+) {
+    private val activity get() = host.context as Activity
+    private val closing get() = activity.isFinishing || activity.isDestroyed
+    private var checkingUpdate = false
+    private var loadingReleaseNotes = false
+
+    fun checkUpdates(button: View) {
+        val origin = DialogOrigin.current
+        if (UpdatePrompt.showDownloading(activity) || checkingUpdate) return
+        checkingUpdate = true
+        if (BuildConfig.DEBUG) {
+            showSimulation(origin)
+            return
+        }
+
+        button.isEnabled = false
+        io.execute {
+            val result = ReleaseUpdates.check(activity.applicationContext)
+            host.post {
+                checkingUpdate = false
+                button.isEnabled = true
+                if (!closing) showResult(result, origin)
+            }
+        }
+    }
+
+    fun showReleaseNotes(button: View) {
+        if (closing || loadingReleaseNotes) return
+        loadingReleaseNotes = true
+        button.isEnabled = false
+        ReleaseNotesDialog.showLoading(activity, io, origin = DialogOrigin.current,
+            onDismissed = {
+                loadingReleaseNotes = false
+                button.isEnabled = true
+            }, loadPage = readReleaseNotes)
+    }
+
+    private fun showSimulation(origin: DialogOrigin?) {
+        var selected: ReleaseUpdates.Check? = null
+        GlassDialog.show(activity, "检查更新", message = "选择要模拟的检查结果",
+            positive = "模拟有更新", onPositive = { selected = ReleaseUpdates.Check.Available(simulatedUpdate()) },
+            negative = "模拟无更新", onNegative = { selected = ReleaseUpdates.Check.Current },
+            onDismissed = {
+                checkingUpdate = false
+                if (!closing) selected?.let { showResult(it, origin) }
+            })
+    }
+
+    private fun simulatedUpdate(): ReleaseUpdates.Update {
+        val next = BuildConfig.VERSION_NAME.split('.').toMutableList().apply {
+            this[lastIndex] = (last().toInt() + 1).toString()
+        }.joinToString(".")
+        val notes = """
+            ## 更新说明
+
+            - **更新内容**与更新日志使用相同的 Markdown 排版。
+            - 支持标题、列表、`行内代码`和可点击链接。
+
+            [查看项目说明](${ReleaseUpdates.REPOSITORY})
+        """.trimIndent()
+        return ReleaseUpdates.Update(next, notes, 0L, 0L, "", Instant.now())
+    }
+
+    private fun showResult(result: ReleaseUpdates.Check, origin: DialogOrigin?) {
+        when (result) {
+            is ReleaseUpdates.Check.Available -> UpdatePrompt.show(activity, result.update, origin = origin) {
+                UpdateDownloads.start(host.context, result.update)
+            }
+            ReleaseUpdates.Check.Current -> feedback().show("当前已是最新版本", false)
+            ReleaseUpdates.Check.Failed -> feedback().show("暂时无法检查更新，请稍后重试", false, false, "暂时无法检查更新")
+        }
+    }
+}
