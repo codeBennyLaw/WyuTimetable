@@ -24,7 +24,6 @@ internal data class TimetableWeekSnapshot(
 /** 组合当前周及相邻两周的课程、日期、冲突和日程标记。 */
 internal class TimetableWeekReader(
     private val repo: TimetableRepository,
-    private val daySwaps: DaySwapStore,
     private val exams: ExamRepository,
     private val agendaTasks: ManualAgendaRepository
 ) {
@@ -35,24 +34,13 @@ internal class TimetableWeekReader(
 
     fun load(semester: String, week: Int): TimetableWeekSnapshot {
         val label = repo.semesterLabel(semester)
-        val projection = repo.semesterConflictProjection(semester)
-        val swaps = daySwaps.load()
-        val all = if (swaps.pairs.isNotEmpty()) projection.all() else emptyList()
-        val originalDates = mutableMapOf<Pair<Int, Int>, String>()
+        val projection = repo.weekCourseProjection(semester)
         fun cards(targetWeek: Int, knownDates: Map<Int, String>): List<Course> {
             if (targetWeek !in 1..WeekMath.MAX_WEEK) return emptyList()
-            val scheduled = projection.week(targetWeek)
-            val displayed = if (swaps.pairs.isEmpty()) scheduled else {
-                if (knownDates.isEmpty()) return emptyList()
-                swaps.projectWeek(
-                    all + scheduled.filter { it.course.week == 0 && it.course.date.isBlank() },
-                    targetWeek, knownDates.values.toSet()
-                ) { row ->
-                    if (row.week == targetWeek) knownDates[row.dayOfWeek].orEmpty()
-                    else originalDates.getOrPut(row.week to row.dayOfWeek) {
-                        repo.dateForWeekDay(semester, row.week, row.dayOfWeek)
-                    }
-                }
+            val displayed = projection.week(targetWeek, keepScheduledIfUndated = false, dates = {
+                knownDates.values.toSet()
+            }) { day ->
+                knownDates[day].orEmpty()
             }
             return displayed.map {
                 it.course.toCourse().copy(conflictGroup = it.groupKey, conflictCount = it.candidateCount)
@@ -63,7 +51,7 @@ internal class TimetableWeekReader(
             if (targetWeek !in 1..WeekMath.MAX_WEEK) return saved
             val monday = saved.entries.firstNotNullOfOrNull { (day, text) ->
                 WeekMath.parseDate(text)?.minusDays((day - 1).toLong())
-            } ?: WeekMath.parseDate(repo.dateForWeekDay(semester, targetWeek, 1))
+            } ?: WeekMath.parseDate(projection.dateFor(targetWeek, 1))
                 ?: return saved
             return (1..7).associateWith { saved[it] ?: monday.plusDays((it - 1).toLong()).toString() }
         }
