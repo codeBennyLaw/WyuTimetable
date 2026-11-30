@@ -6,6 +6,7 @@ import android.content.Context
 import cn.wyu.timetable.data.ManualAgendaRepository
 import cn.wyu.timetable.data.AccountRepository
 import cn.wyu.timetable.data.AgendaEventReader
+import cn.wyu.timetable.data.DaySwapEditor
 import cn.wyu.timetable.data.DaySwapStore
 import cn.wyu.timetable.data.ExamRepository
 import cn.wyu.timetable.data.LegacyMigrator
@@ -24,6 +25,7 @@ object AppCore {
     val prefs: PrefsRepository by lazy { PrefsRepository(db) }
     val daySwaps: DaySwapStore by lazy { DaySwapStore(appContext) }
     val courses: TimetableRepository by lazy { TimetableRepository(db, daySwaps) }
+    internal val daySwapEditor by lazy { DaySwapEditor(courses, daySwaps) }
     val exams: ExamRepository by lazy { ExamRepository(db) }
     val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
     internal val timetableWeeks by lazy { TimetableWeekReader(courses, daySwaps, exams, agendaTasks) }

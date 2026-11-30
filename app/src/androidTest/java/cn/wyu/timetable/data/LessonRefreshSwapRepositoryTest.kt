@@ -94,4 +94,30 @@ class LessonRefreshSwapRepositoryTest {
         assertEquals(source,restored.date);assertEquals(5,restored.dayOfWeek);assertFalse(restored.isSwapped)
         assertEquals("余国雄",restored.teacher);assertEquals("北主楼401",restored.location)
     }
+
+    @Test fun editingDatePairsKeepsRejectedChangesAndOriginalCoursesOutOfStorageUpdates() {
+        refresh(incoming())
+        val editor = DaySwapEditor(repo, swaps)
+        val first = LocalDate.parse(source)
+        val second = LocalDate.parse(target)
+        val occupied = second.plusDays(2)
+        swaps.save(checkNotNull(swaps.load().add(first.minusDays(1).toString(), occupied.toString())))
+        val originalPairs = swaps.load().pairs
+        val originalCourses = repo.apiRows("202601")
+
+        assertEquals(DaySwapEditor.Rejection.SAME_DATE, editor.swap("202601", 11, first, first))
+        assertEquals(DaySwapEditor.Rejection.OUTSIDE_SEMESTER, editor.swap("202601", 11, first, first.plusYears(1)))
+        assertEquals(DaySwapEditor.Rejection.ALREADY_PAIRED, editor.swap("202601", 11, first, occupied))
+        assertEquals(DaySwapEditor.Rejection.NO_COURSES,
+            editor.swap("202601", 12, second.plusDays(3), second.plusDays(4)))
+        assertEquals(originalPairs, swaps.load().pairs)
+
+        val replacement = second.plusWeeks(1)
+        assertNull(editor.swap("202601", 11, first, replacement))
+        assertEquals(replacement.toString(), editor.partner(first))
+        assertNull(editor.partner(second))
+        editor.cancel(replacement)
+        assertEquals(originalPairs.drop(1), swaps.load().pairs)
+        assertEquals(originalCourses, repo.apiRows("202601"))
+    }
 }
