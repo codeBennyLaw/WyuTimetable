@@ -28,7 +28,7 @@ object AppCore {
     internal val daySwapEditor by lazy { DaySwapEditor(courses, daySwaps) }
     val exams: ExamRepository by lazy { ExamRepository(db) }
     val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
-    internal val timetableWeeks by lazy { TimetableWeekReader(courses, daySwaps, exams, agendaTasks) }
+    internal val timetableWeeks by lazy { TimetableWeekReader(courses, exams, agendaTasks) }
     internal val agendaEvents by lazy { AgendaEventReader(courses, exams, agendaTasks) }
     val account: AccountRepository by lazy { AccountRepository(db) }
     val cookieJar: CookieJar by lazy {
