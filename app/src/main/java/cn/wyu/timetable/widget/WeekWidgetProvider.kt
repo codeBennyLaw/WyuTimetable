@@ -3,7 +3,6 @@ package cn.wyu.timetable.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.widget.RemoteViews
 import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.time.ZoneId
@@ -19,22 +18,10 @@ class WeekWidgetProvider : AppWidgetProvider() {
 
     internal fun update(context: Context, manager: AppWidgetManager, ids: IntArray, theme: WidgetTheme) {
         val items = WidgetDataSource.week(context)
-        ids.forEach { id ->
-            val views = RemoteViews(context.packageName, theme.containerLayout).apply {
-                WidgetCollection.bind(context, this, id, theme, items, WeekWidgetService::class.java)
-                setEmptyView(R.id.widget_list, R.id.widget_empty)
-                setTextViewText(R.id.widget_empty, context.getString(R.string.widget_week_empty))
-                setTextViewText(R.id.widget_title, context.getString(R.string.widget_week_title))
-                val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-                setTextViewText(R.id.widget_meta, "${today.monthValue}.${today.dayOfMonth}")
-                val open = WidgetUpdater.openApp(context)
-                setOnClickPendingIntent(R.id.widget_header, open)
-                setOnClickPendingIntent(R.id.widget_empty, open)
-                setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
-                theme.applyContainer(this)
-            }
-            manager.updateAppWidget(id, views)
-        }
-        if (android.os.Build.VERSION.SDK_INT < 31) manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        WidgetCollection.publish(context, manager, ids, theme, WeekWidgetService::class.java, items,
+            title = context.getString(R.string.widget_week_title),
+            meta = "${today.monthValue}.${today.dayOfMonth}",
+            emptyText = context.getString(R.string.widget_week_empty))
     }
 }
