@@ -124,7 +124,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val reminderRefresh = CoalescedRefresh {
-        runCatching { rescheduleReminders() }
+        runCatching { ReminderScheduler.rebuildFromLocalData(this) }
         runCatching { WidgetUpdater.scheduleMidnight(this) }
     }
     // 实时通知有独立线程，不必等待普通提醒或桌面组件。
@@ -827,16 +827,6 @@ class MainActivity : AppCompatActivity() {
             if (sent) "已发送测试通知，30 秒后自动关闭" else "通知未能发送，请检查系统通知设置",
             android.widget.Toast.LENGTH_SHORT).show()
         settingsPage?.postDelayed({ settingsPage?.refreshLiveCapability() }, 500L)
-    }
-
-    private fun rescheduleReminders() {
-        val prefs = AppCore.prefs
-        val courses = AppCore.courses.displayedDatedCourses().map { it.toCourse() }
-        val exams = AppCore.exams.all()
-        if (prefs.reminderEnabled) ReminderScheduler.scheduleAll(this, courses, prefs.reminderMinutes)
-        else ReminderScheduler.cancelAll(this, AppCore.courses.allDatedCourses().map { it.toCourse() })
-        if (prefs.examReminderEnabled) ReminderScheduler.scheduleExams(this, exams, prefs.examReminderMinutes)
-        else ReminderScheduler.cancelExams(this, exams)
     }
 
     private companion object {
