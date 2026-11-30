@@ -7,7 +7,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.icu.text.Collator
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -31,7 +30,6 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.AgendaTimeline
-import cn.wyu.timetable.data.ExamClassification
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -94,31 +92,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
 
-    private data class AgendaSnapshot(val events: List<AgendaEvent>)
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
-        @Volatile private var prewarmed: Future<AgendaSnapshot?>? = null
-        private val titleCollator = Collator.getInstance(Locale.CHINA).apply {
-            strength = Collator.PRIMARY
-        }
-        private val eventOrder = Comparator<AgendaEvent> { left, right ->
-            val start = left.start.compareTo(right.start)
-            if (start != 0) return@Comparator start
-            val priority = fun(event: AgendaEvent) = when {
-                event.exam -> 0
-                event.manualId != null -> 1
-                else -> 2
-            }
-            val priorityDiff = priority(left).compareTo(priority(right))
-            if (priorityDiff != 0) return@Comparator priorityDiff
-            val first = titleCollator.compare(left.title.take(1), right.title.take(1))
-            if (first != 0) return@Comparator first
-            val title = titleCollator.compare(left.title, right.title)
-            if (title != 0) return@Comparator title
-            left.end.compareTo(right.end)
-        }
+        private var prewarmed: Future<List<AgendaEvent>>? = null
 
         @Synchronized
         fun discardPrewarm() {
@@ -130,25 +108,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         @Synchronized
         fun prewarm() {
             if (prewarmed != null) return
-            prewarmed = warmExecutor.submit<AgendaSnapshot?> { loadEvents() }
+            prewarmed = warmExecutor.submit<List<AgendaEvent>> { AppCore.agendaEvents.read() }
         }
 
         @Synchronized
-        private fun takePrewarm(): Future<AgendaSnapshot?>? = prewarmed.also { prewarmed = null }
-
-        private fun loadEvents(): AgendaSnapshot? = runCatching {
-            val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
-            val exams = AppCore.exams.all()
-            val manual = AppCore.agendaTasks.all()
-            val courseNames = courses.groupBy { it.semester }
-                .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
-            val tags = ExamClassification.tags(exams, courseNames)
-            val events = cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
-                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
-                manual.mapNotNull(AgendaEvent::from))
-                .sortedWith(eventOrder))
-            AgendaSnapshot(events)
-        }.getOrNull()
+        private fun takePrewarm(): Future<List<AgendaEvent>>? = prewarmed.also { prewarmed = null }
     }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
@@ -435,8 +399,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         executor.execute {
             if (token != generation.get()) return@execute
             val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
-            val loaded = warmed ?: loadEvents() ?: return@execute
-            val snapshot = loaded.events
+            val snapshot = warmed ?: runCatching { AppCore.agendaEvents.read() }.getOrNull() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
             val weeks = AppCore.courses.teachingWeeks()
             post {
