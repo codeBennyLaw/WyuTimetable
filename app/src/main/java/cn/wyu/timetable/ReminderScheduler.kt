@@ -20,12 +20,27 @@ object ReminderScheduler {
     private const val EXAM_ALARM_PREFS = "scheduled_exam_alarms"
     private const val IDS = "ids"
 
-    fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int) {
+    internal fun rebuildFromLocalData(context: Context) {
+        val prefs = AppCore.prefs
+        if (prefs.reminderEnabled) {
+            scheduleAll(context, AppCore.courses.displayedDatedCourses().map { it.toCourse() }, prefs.reminderMinutes)
+        } else {
+            cancelAll(context, AppCore.courses.allDatedCourses().map { it.toCourse() })
+        }
+        val exams = AppCore.exams.all()
+        if (prefs.examReminderEnabled) {
+            scheduleExams(context, exams, prefs.examReminderMinutes)
+        } else {
+            cancelExams(context, exams)
+        }
+    }
+
+    private fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int) {
         cancelAll(context, courses)
         courses.forEach { schedule(context, it, minutesBefore) }
     }
 
-    fun cancelAll(context: Context, courses: List<Course>) {
+    private fun cancelAll(context: Context, courses: List<Course>) {
         val registry = context.getSharedPreferences(ALARM_PREFS, Context.MODE_PRIVATE)
         val codes = registry.getStringSet(IDS, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toMutableSet()
         codes += courses.map(::requestCode)
@@ -40,7 +55,7 @@ object ReminderScheduler {
     private fun requestCode(course: Course): Int =
         "${course.date}|${course.dayOfWeek}|${course.periodStart}|${course.name}".hashCode()
 
-    fun schedule(context: Context, course: Course, minutesBefore: Int) {
+    private fun schedule(context: Context, course: Course, minutesBefore: Int) {
         val date = course.date.takeIf { it.isNotBlank() } ?: return
         val start = course.startTime.substringBefore("-").trim().takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) } ?: return
         val dateTime = runCatching { LocalDateTime.parse("$date ${if (start.length == 4) "0$start" else start}", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull() ?: return
@@ -59,12 +74,12 @@ object ReminderScheduler {
         Alarms.setExact(context, trigger, pending)
     }
 
-    fun scheduleExams(context: Context, exams: List<Exam>, minutesBefore: Int) {
+    private fun scheduleExams(context: Context, exams: List<Exam>, minutesBefore: Int) {
         cancelExams(context, exams)
         exams.forEach { scheduleExam(context, it, minutesBefore) }
     }
 
-    fun cancelExams(context: Context, exams: List<Exam>) {
+    private fun cancelExams(context: Context, exams: List<Exam>) {
         val registry = context.getSharedPreferences(EXAM_ALARM_PREFS, Context.MODE_PRIVATE)
         val codes = registry.getStringSet(IDS, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toMutableSet()
         codes += exams.map(::examRequestCode)
