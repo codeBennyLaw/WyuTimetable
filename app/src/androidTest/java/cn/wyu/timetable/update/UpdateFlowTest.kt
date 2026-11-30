@@ -202,6 +202,36 @@ class UpdateFlowTest {
         assertEquals(before, directory.list()?.toSet().orEmpty())
     }
 
+    @Test fun completedBackgroundDownloadRetainsTheSameNotificationAfterServiceStops() {
+        available()
+        clickDialog("下载更新")
+        val notifications = context.getSystemService(android.app.NotificationManager::class.java)
+        val services = context.getSystemService(android.app.ActivityManager::class.java)
+        fun posted() = notifications.activeNotifications.firstOrNull { it.id == UpdateDownloadService.NOTIFICATION_ID }
+        await { posted()?.notification?.extras?.getString(android.app.Notification.EXTRA_TITLE) == "正在下载更新" }
+        val before = requireNotNull(posted())
+        main { activity.moveTaskToBack(true) }
+        @Suppress("DEPRECATION")
+        fun serviceStopped() = services.getRunningServices(100).none {
+            it.service.className == UpdateDownloadService::class.java.name
+        }
+        await(9_000L) {
+            posted()?.notification?.extras?.getString(android.app.Notification.EXTRA_TITLE) == "更新已下载" &&
+                serviceStopped()
+        }
+        val ready = requireNotNull(posted())
+        assertEquals(before.key, ready.key)
+        assertEquals(before.notification.channelId, ready.notification.channelId)
+        assertEquals("点击返回应用安装", ready.notification.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertNotNull(ready.notification.contentIntent)
+        if (cn.wyu.timetable.reminder.LiveUpdatePlatform.isSupported()) {
+            assertEquals(true, cn.wyu.timetable.reminder.LiveUpdatePlatform.isEligible(ready.notification))
+            assertEquals("待安装", android.app.Notification::class.java.getMethod("getShortCriticalText").invoke(ready.notification))
+        }
+        main { UpdateDownloads.dismiss(context) }
+        await { posted() == null }
+    }
+
     @Test fun overlayDragMovesGlassAndControlsTogetherWithoutCancellingTheDownload() {
         available()
         clickDialog("下载更新")

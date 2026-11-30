@@ -121,18 +121,19 @@ class RefreshFeedbackMotionTest {
         }
     }
 
-    @Test fun resultDoesNotDisappearUnderAHeldFingerAndResumesTimeoutAfterRelease() {
+    @Test fun draggedResultExpiresAndLetsTheNextNoticeAppearBeforeRelease() {
         main { feedback.show("同步完成", false) }
         await { feedback.contentDescription == "同步完成" && appearanceSettled() }
-        press(rect(feedback))
-        SystemClock.sleep(2300)
-        main { assertTrue("按住时暂停自动消失", feedback.isShown); assertEquals(1f, feedback.alpha, .001f) }
-        touch(MotionEvent.ACTION_UP, touchX, touchY)
+        val bounds = rect(feedback)
+        press(bounds)
+        touch(MotionEvent.ACTION_MOVE, bounds.exactCenterX() + dp(60), bounds.exactCenterY() - dp(35))
+        await { body.translationX > dp(1) && body.translationY < -dp(1) }
+        val next = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
+        main { next.show("正在更新体测", true) }
+        await { feedback.visibility == View.GONE && next.isShown }
         awaitRest()
-        await { feedback.visibility == View.GONE }
-        main { feedback.show("正在同步教务", true) }
-        await { feedback.isShown && !feedback.isLayoutRequested }
-        main { assertEquals(0f, body.translationX, .01f); assertEquals(1f, body.scaleX, .01f) }
+        touch(MotionEvent.ACTION_UP, touchX, touchY)
+        main { assertTrue("旧手势松手不影响后续提示", next.isShown) }
     }
 
     @Test fun feedbackLiftsAndUnfoldsAtItsOwnPositionAndContinuesWhenReopened() {

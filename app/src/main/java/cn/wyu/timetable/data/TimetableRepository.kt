@@ -43,26 +43,23 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedWeekCourses(semester: String, week: Int): List<StoredCourse> =
         semesterConflictProjection(semester).week(week).map { it.course }
 
+    internal fun weekCourseProjection(semester: String): WeekCourseProjection =
+        WeekCourseProjection(semesterConflictProjection(semester), daySwaps.load()) { week, day ->
+            dateForWeekDay(semester, week, day)
+        }
+
     /** 一周桌面组件使用与日程相同的前端调课投影。 */
     fun displayedWeekCoursesWithSwaps(semester: String, week: Int): List<StoredCourse> {
-        val projection = semesterConflictProjection(semester)
-        val swaps = daySwaps.load()
-        if (swaps.pairs.isEmpty()) return projection.week(week).map { it.course }
-        val knownDates = weekDates(semester, week)
-        val dates = (1..7).mapNotNull { day ->
-            knownDates[day]?.takeIf { WeekMath.parseDate(it) != null }
-                ?: dateForWeekDay(semester, week, day).takeIf { it.isNotBlank() }
-        }.toSet()
-        if (dates.isEmpty()) return projection.week(week).map { it.course }
-        val dateCache = mutableMapOf<Pair<Int, Int>, String>()
-        return swaps.projectWeek(
-            projection.all() + projection.week(week).filter { it.course.week == 0 && it.course.date.isBlank() },
-            week, dates
-        ) { course ->
-            dateCache.getOrPut(course.week to course.dayOfWeek) {
-                if (course.week == week) knownDates[course.dayOfWeek].orEmpty().ifBlank {
-                    dateForWeekDay(semester, week, course.dayOfWeek)
-                } else dateForWeekDay(semester, course.week, course.dayOfWeek)
+        val projection = weekCourseProjection(semester)
+        val knownDates by lazy(LazyThreadSafetyMode.NONE) { weekDates(semester, week) }
+        return projection.week(week, keepScheduledIfUndated = true, dates = {
+            (1..7).mapNotNull { day ->
+                knownDates[day]?.takeIf { WeekMath.parseDate(it) != null }
+                    ?: projection.dateFor(week, day).takeIf { it.isNotBlank() }
+            }.toSet()
+        }) { day ->
+            knownDates[day].orEmpty().ifBlank {
+                projection.dateFor(week, day)
             }
         }.map { it.course }
     }

@@ -7,9 +7,7 @@ import android.content.res.ColorStateList
 import android.net.Uri
 import android.view.Gravity
 import android.widget.Toast
-import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.update.ReleaseUpdates
-import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Typeface
@@ -45,7 +43,7 @@ import java.util.concurrent.Executors
 class SettingsPage(context: Context,
     private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
         { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
-    private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
+    readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
@@ -106,16 +104,15 @@ class SettingsPage(context: Context,
     private val io = Executors.newSingleThreadExecutor()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
-    private val checkingUpdate = AtomicBoolean(false)
-    private val loadingReleaseNotes = AtomicBoolean(false)
+    private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"
         textSize = 13f
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val checkUpdatesButton = footerAction("检查更新", ::checkUpdates)
-    private val releaseNotesButton = footerAction("更新日志", ::showReleaseNotes)
+    private val checkUpdatesButton = footerAction("检查更新") { updateActions.checkUpdates(it) }
+    private val releaseNotesButton = footerAction("更新日志") { updateActions.showReleaseNotes(it) }
     private val githubMark = ImageView(context).apply {
         setImageResource(R.drawable.ic_github_mark)
         imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.on_surface_muted))
@@ -553,12 +550,12 @@ class SettingsPage(context: Context,
         }
     }
 
-    private fun footerAction(label: String, action: () -> Unit) = TextView(context).apply {
+    private fun footerAction(label: String, action: (View) -> Unit) = TextView(context).apply {
         text = label; textSize = 13f; gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         isClickable = true; isFocusable = true
         contentDescription = label
-        setOnDialogClickListener { action() }
+        setOnDialogClickListener(action)
     }
 
     private fun addFooter() {
@@ -612,76 +609,6 @@ class SettingsPage(context: Context,
             Glass.dp(context, 48)))
         column.addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = Glass.dp(context, 8) })
-    }
-
-    /** 只有点击页脚才检查。 */
-    private fun checkUpdates() {
-        val origin = DialogOrigin.current
-        if (UpdatePrompt.showDownloading(context as android.app.Activity)) return
-        if (!checkingUpdate.compareAndSet(false, true)) return
-        if (BuildConfig.DEBUG) {
-            var selected: ReleaseUpdates.Check? = null
-            GlassDialog.show(context as android.app.Activity, "检查更新",
-                message = "选择要模拟的检查结果",
-                positive = "模拟有更新", onPositive = {
-                    val next = BuildConfig.VERSION_NAME.split('.').toMutableList().apply {
-                        this[lastIndex] = (last().toInt() + 1).toString()
-                    }.joinToString(".")
-                    selected = ReleaseUpdates.Check.Available(ReleaseUpdates.Update(
-                        next, """
-                            ## 更新说明
-
-                            - **更新内容**与更新日志使用相同的 Markdown 排版。
-                            - 支持标题、列表、`行内代码`和可点击链接。
-
-                            [查看项目说明](${ReleaseUpdates.REPOSITORY})
-                        """.trimIndent(), 0L, 0L, "", java.time.Instant.now()
-                    ))
-                }, negative = "模拟无更新", onNegative = { selected = ReleaseUpdates.Check.Current },
-                onDismissed = {
-                    checkingUpdate.set(false)
-                    if (!isFinishingContext()) selected?.let { showUpdateResult(it, origin) }
-                })
-            return
-        }
-        checkUpdatesButton.isEnabled = false
-        releaseIo.execute {
-            val result = ReleaseUpdates.check(context.applicationContext)
-            post {
-                checkingUpdate.set(false)
-                checkUpdatesButton.isEnabled = true
-                if (isFinishingContext()) return@post
-                showUpdateResult(result, origin)
-            }
-        }
-    }
-
-    private fun showUpdateResult(result: ReleaseUpdates.Check, origin: DialogOrigin?) {
-        when (result) {
-            is ReleaseUpdates.Check.Available -> showUpdate(result.update, origin)
-            ReleaseUpdates.Check.Current -> updateFeedback.show("当前已是最新版本", false)
-            ReleaseUpdates.Check.Failed -> updateFeedback.show("暂时无法检查更新，请稍后重试", false, false, "暂时无法检查更新")
-        }
-    }
-
-    private fun showReleaseNotes() {
-        val origin = DialogOrigin.current
-        if (isFinishingContext()) return
-        if (!loadingReleaseNotes.compareAndSet(false, true)) return
-        releaseNotesButton.isEnabled = false
-        ReleaseNotesDialog.showLoading(context as android.app.Activity, releaseIo, origin = origin,
-            onDismissed = {
-                loadingReleaseNotes.set(false)
-                releaseNotesButton.isEnabled = true
-            }, loadPage = readReleaseNotes)
-    }
-
-    private fun showUpdate(update: ReleaseUpdates.Update, origin: DialogOrigin?) {
-        UpdatePrompt.show(context as android.app.Activity, update, origin = origin) { downloadUpdate(update) }
-    }
-
-    fun downloadUpdate(update: ReleaseUpdates.Update) {
-        UpdateDownloads.start(context, update)
     }
 
     private fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
