@@ -139,12 +139,16 @@ class AdaptiveDockLayoutTest {
             .outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         image.recycle()
         show(false)
-        await { refresh.translationY > offset && refresh.translationY < 0f }
+        await { refresh.translationY > offset && refresh.translationY < 0f && back.alpha in .15f.. .85f }
         main {
             val current = refresh.translationY
+            val returningAlpha = back.alpha
+            val returningScale = back.scaleX
             table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
                 Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, true)
             assertEquals("反向承接当前姿态", current, refresh.translationY, .1f)
+            assertEquals("本周按钮反向时延续透明度", returningAlpha, back.alpha, .001f)
+            assertEquals("本周按钮反向时延续尺寸", returningScale, back.scaleX, .001f)
         }
         show(false)
         await { refresh.translationY == 0f && back.visibility == View.GONE && field(table, "refreshOffsetAnimator") == null }
@@ -181,6 +185,15 @@ class AdaptiveDockLayoutTest {
         try {
             shell("settings put global animator_duration_scale 0")
             await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            main {
+                agenda.prepareDate(today.plusDays(2))
+                assertEquals(View.VISIBLE, holder("fabHolder").visibility)
+                assertEquals(1f, holder("fabHolder").alpha, 0f)
+                assertEquals(-dp(72).toFloat(), holder("addHolder").translationY, 0f)
+                agenda.prepareDate(today)
+                assertEquals(View.GONE, holder("fabHolder").visibility)
+                assertEquals(0f, holder("addHolder").translationY, 0f)
+            }
             lateinit var table: TimetablePage
             main { dock.onTab!!(BottomPillBar.Tab.TIMETABLE); table = field(activity, "timetablePage") as TimetablePage }
             await { resting(table) && field(table, "appliedSnapshot") != null }

@@ -16,9 +16,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -238,7 +236,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setTextColor(GlassMaterial.floatingLabelColor(context))
         setTypeface(typeface, Typeface.BOLD)
     }
-    private var fabShown = false
+    private val returnButtonMotion by lazy { DockReturnButtonMotion(fabHolder, fabPull) }
     private val refreshAction = DockRefreshButton(context, "刷新课表", refreshControl = true) { refreshFromPortal() }
     private var refreshOffsetAnimator: ValueAnimator? = null
     private var refreshOffsetTarget = 0f
@@ -585,7 +583,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow(); AppCore.syncEngine.addObserver(syncObserver)
         refreshAction.setBusy(AppCore.syncEngine.isRunning)
-        updateActionOffsets(fabShown, animate = false)
+        updateActionOffsets(returnButtonMotion.shown, animate = false)
     }
 
     override fun onDetachedFromWindow() {
@@ -608,7 +606,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         headerTapDate = null
         removeCallbacks(scrollStop)
         pager.reset()
-        setFabVisible(fabShown, animate = false)
+        setFabVisible(returnButtonMotion.shown, animate = false)
     }
 
     private fun chooseSwapDate(source: String) {
@@ -957,65 +955,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun setFabVisible(visible: Boolean, animate: Boolean = true) {
         val play = animate && isAttachedToWindow && isShown && ValueAnimator.areAnimatorsEnabled()
         updateActionOffsets(visible, play)
-        if (visible) {
-            if (play && fabShown && fabHolder.visibility == VISIBLE) return
-            fabShown = true
-            fabHolder.animate().cancel()
-            fabHolder.visibility = VISIBLE
-            if (!play) {
-                resetFabTransform()
-                return
-            }
-            fabHolder.alpha = 0f
-            fabHolder.scaleX = 0.76f
-            fabHolder.scaleY = 0.76f
-            fabHolder.translationY = Glass.dp(context, 12).toFloat()
-            fabPull.press()
-            fabPull.pull(0f, -Glass.dp(context, 14).toFloat())
-            fabHolder.animate()
-                .alpha(1f)
-                .scaleX(1.10f)
-                .scaleY(1.10f)
-                .translationY(0f)
-                .setDuration(250L)
-                .setInterpolator(OvershootInterpolator(1.35f))
-                .withEndAction {
-                    fabHolder.animate()
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .setDuration(110L)
-                        .setInterpolator(AccelerateDecelerateInterpolator())
-                        .withEndAction { fabPull.release() }
-                        .start()
-                }
-                .start()
-            return
-        }
-        if (!fabShown && fabHolder.visibility != VISIBLE) return
-        fabShown = false
-        fabHolder.animate().cancel()
-        if (!play) {
-            fabHolder.visibility = GONE
-            fabHolder.alpha = 1f
-            fabHolder.scaleX = 1f
-            fabHolder.scaleY = 1f
-            resetFabTransform()
-            return
-        }
-        fabPull.press()
-        fabPull.pull(0f, Glass.dp(context, 10).toFloat())
-        fabHolder.animate()
-            .alpha(0f)
-            .scaleX(0.72f)
-            .scaleY(0.72f)
-            .translationY(Glass.dp(context, 10).toFloat())
-            .setDuration(190L)
-            .setInterpolator(AccelerateDecelerateInterpolator())
-            .withEndAction {
-                fabHolder.visibility = GONE
-                resetFabTransform()
-            }
-            .start()
+        returnButtonMotion.setVisible(visible, play)
     }
 
     /** 与日程“+”保持相同的 72dp 让位距离、时长和曲线，移动不重新计算底栏行高。 */
@@ -1041,14 +981,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             })
             start()
         }
-    }
-
-    private fun resetFabTransform() {
-        fabHolder.alpha = 1f
-        fabHolder.scaleX = 1f
-        fabHolder.scaleY = 1f
-        fabHolder.translationY = 0f
-        fabPull.reset()
     }
 
     private fun updateLessonCount() {
