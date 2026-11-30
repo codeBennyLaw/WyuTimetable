@@ -29,11 +29,11 @@ import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.CourseColorSlots
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.DaySwapEditor.Rejection
 import cn.wyu.timetable.data.TimetableWeekSnapshot
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -612,50 +612,37 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun chooseSwapDate(source: String) {
-        val partner = AppCore.daySwaps.load().partner(source)
+        val date = LocalDate.parse(source)
+        val partner = AppCore.daySwapEditor.partner(date)
         if (partner == null) {
-            showSwapPicker(source)
+            showSwapPicker(date)
         } else {
             showDialog(GlassDialog.showList(context as Activity, "$source 已与 $partner 调换",
                 listOf("更换调换日期", "取消调换")) { choice ->
-                if (choice == 0) showSwapPicker(source)
+                if (choice == 0) showSwapPicker(date)
                 else refreshExecutor.execute {
-                    AppCore.daySwaps.save(AppCore.daySwaps.load().remove(source))
+                    AppCore.daySwapEditor.cancel(date)
                     post { refresh(); onDataChanged?.invoke() }
                 }
             })
         }
     }
 
-    private fun showSwapPicker(source: String) {
-        val picker = CalendarDatePicker(context, LocalDate.parse(source))
+    private fun showSwapPicker(source: LocalDate) {
+        val picker = CalendarDatePicker(context, source)
         showDialog(GlassDialog.show(context as Activity, "与哪一天调换课表", content = picker,
             positive = "调换", onPositive = {
-                val target = picker.selectedDate.toString()
+                val target = picker.selectedDate
                 val selectedSemester = semester
                 val selectedWeek = viewedWeek
                 refreshExecutor.execute {
-                    val monday = WeekMath.parseDate(repo.dateForWeekDay(selectedSemester, selectedWeek, 1))
-                    val calendarWeek = monday?.let {
-                        selectedWeek + ChronoUnit.WEEKS.between(it, LocalDate.parse(target).minusDays(
-                            (LocalDate.parse(target).dayOfWeek.value - 1).toLong())).toInt()
+                    val error = when (AppCore.daySwapEditor.swap(selectedSemester, selectedWeek, source, target)) {
+                        Rejection.SAME_DATE -> "请选择不同的日期"
+                        Rejection.OUTSIDE_SEMESTER -> "目标日期不在当前学期的课表范围内"
+                        Rejection.ALREADY_PAIRED -> "该日期已有调换，请先取消原有调换"
+                        Rejection.NO_COURSES -> "这两天都没有课，无法调换"
+                        null -> null
                     }
-                    val targetWeek = repo.datesByWeek(selectedSemester).entries
-                        .firstOrNull { dates -> dates.value.any { it.toString() == target } }?.key
-                        ?: calendarWeek
-                    val current = AppCore.daySwaps.load()
-                    val base = current.remove(source)
-                    val error = when {
-                        target == source -> "请选择不同的日期"
-                        targetWeek == null || targetWeek !in 1..WeekMath.MAX_WEEK -> "目标日期不在当前学期的课表范围内"
-                        base.partner(target) != null -> "该日期已有调换，请先取消原有调换"
-                        else -> {
-                            if (!repo.hasDisplayedCourseOnDates(selectedSemester, setOf(source, target)))
-                                "这两天都没有课，无法调换"
-                            else null
-                        }
-                    }
-                    if (error == null) AppCore.daySwaps.save(base.add(source, target) ?: base)
                     post {
                         if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                         else { refresh(); onDataChanged?.invoke() }
