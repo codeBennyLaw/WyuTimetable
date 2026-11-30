@@ -99,11 +99,7 @@ object WidgetData {
     /** 获取未来最近一个仍有未结束日程的日期。 */
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
                  exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList()): List<Item> {
-        val courseNames = courses.groupBy { it.semester }
-            .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
-        val tags = ExamClassification.tags(exams, courseNames)
-        val events = courses.mapNotNull(AgendaEvent::from) +
-            exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } + tasks.mapNotNull(AgendaEvent::from)
+        val events = AgendaEvent.fromRecords(courses, exams, tasks)
         val nearestDate = events.asSequence()
             .filter { it.end > nowMillis && it.date >= today.toString() }
             .map { LocalDate.parse(it.date) }

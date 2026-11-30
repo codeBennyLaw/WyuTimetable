@@ -156,7 +156,9 @@ class LiveNotificationLifetimeTest {
             lateinit var activity: MainActivity
             scenario.onActivity { activity = it }
             posted(row.name)
-            await { !field(activity, "liveQueued").let { it as java.util.concurrent.atomic.AtomicBoolean }.get() }
+            val liveRefresh = field(activity, "liveRefresh")
+            val running = field(liveRefresh, "running") as java.util.concurrent.atomic.AtomicBoolean
+            await { !running.get() }
             LiveNotificationManager.cancel(context)
             Thread.sleep(500)
             assertTrue(active().isEmpty())

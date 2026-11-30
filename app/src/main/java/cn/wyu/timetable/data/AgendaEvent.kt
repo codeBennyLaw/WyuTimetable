@@ -32,6 +32,12 @@ data class AgendaEvent(
 
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")
+
+        internal fun fromRecords(courses: List<StoredCourse>, exams: List<Exam>, tasks: List<ManualAgenda>): List<AgendaEvent> {
+            val tags = ExamClassification.tagsForCourses(exams, courses)
+            return courses.mapNotNull(::from) + exams.mapNotNull { from(it, tags[it.id]) } + tasks.mapNotNull(::from)
+        }
+
         private fun millis(date: String, time: String): Long? = runCatching {
             LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time.take(5)))
                 .atZone(zone).toInstant().toEpochMilli()

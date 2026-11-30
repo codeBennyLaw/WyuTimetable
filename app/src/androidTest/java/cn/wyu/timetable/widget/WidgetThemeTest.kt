@@ -46,24 +46,29 @@ class WidgetThemeTest {
                             if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
                     }
                     val expected = context.createConfigurationContext(expectedConfig)
+                    val (textColor, accentColor, mutedColor) = when (appMode) {
+                        "light" -> Triple(R.color.widget_on_surface_light, R.color.widget_accent_light, R.color.widget_on_surface_muted_light)
+                        "dark" -> Triple(R.color.widget_on_surface_dark, R.color.widget_accent_dark, R.color.widget_on_surface_muted_dark)
+                        else -> Triple(R.color.on_surface, R.color.accent, R.color.on_surface_muted)
+                    }
                     val palette = WidgetTheme.resolve(context)
                     val shell = RemoteViews(context.packageName, palette.containerLayout).apply(host, FrameLayout(host))
-                    assertEquals(expected.getColor(R.color.on_surface), shell.findViewById<TextView>(R.id.widget_title).currentTextColor)
-                    assertEquals(expected.getColor(R.color.accent), shell.findViewById<TextView>(R.id.widget_meta).currentTextColor)
-                    assertEquals(expected.getColor(R.color.on_surface_muted), shell.findViewById<TextView>(R.id.widget_empty).currentTextColor)
+                    assertEquals(expected.getColor(textColor), shell.findViewById<TextView>(R.id.widget_title).currentTextColor)
+                    assertEquals(expected.getColor(accentColor), shell.findViewById<TextView>(R.id.widget_meta).currentTextColor)
+                    assertEquals(expected.getColor(mutedColor), shell.findViewById<TextView>(R.id.widget_empty).currentTextColor)
                     val background = sample(shell.findViewById(R.id.widget_root), Color.WHITE)
                     assertTrue("背景不能跟随相反的桌面模式", if (night) Color.red(background) < 100 else Color.red(background) > 200)
                     assertTrue(ColorUtils.calculateContrast(shell.findViewById<TextView>(R.id.widget_title).currentTextColor, background) >= 4.5)
                     val row = RemoteViews(context.packageName, palette.courseLayout).apply(host, FrameLayout(host))
-                    listOf(R.id.widget_course_name to R.color.on_surface,
-                        R.id.widget_course_when to R.color.accent, R.id.widget_course_clock to R.color.on_surface_muted,
-                        R.id.widget_course_place to R.color.on_surface_muted).forEach { (id, color) ->
+                    listOf(R.id.widget_course_name to textColor,
+                        R.id.widget_course_when to accentColor, R.id.widget_course_clock to mutedColor,
+                        R.id.widget_course_place to mutedColor).forEach { (id, color) ->
                         assertEquals(expected.getColor(color), row.findViewById<TextView>(id).currentTextColor)
                     }
                     val card = sample(row.findViewById(R.id.widget_course_card), background)
                     assertTrue("列表卡片背景应与组件一致", if (night) Color.red(card) < 100 else Color.red(card) > 200)
                     val header = RemoteViews(context.packageName, palette.headerLayout).apply(host, FrameLayout(host)) as TextView
-                    assertEquals(expected.getColor(R.color.accent), header.currentTextColor)
+                    assertEquals(expected.getColor(accentColor), header.currentTextColor)
                 }
             }
         } finally { AppCore.prefs.themeMode = saved }

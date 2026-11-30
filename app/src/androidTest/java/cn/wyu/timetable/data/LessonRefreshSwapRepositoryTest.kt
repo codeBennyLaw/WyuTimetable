@@ -94,4 +94,52 @@ class LessonRefreshSwapRepositoryTest {
         assertEquals(source,restored.date);assertEquals(5,restored.dayOfWeek);assertFalse(restored.isSwapped)
         assertEquals("余国雄",restored.teacher);assertEquals("北主楼401",restored.location)
     }
+
+    @Test fun editingDatePairsKeepsRejectedChangesAndOriginalCoursesOutOfStorageUpdates() {
+        refresh(incoming())
+        val editor = DaySwapEditor(repo, swaps)
+        val first = LocalDate.parse(source)
+        val second = LocalDate.parse(target)
+        val occupied = second.plusDays(2)
+        swaps.save(checkNotNull(swaps.load().add(first.minusDays(1).toString(), occupied.toString())))
+        val originalPairs = swaps.load().pairs
+        val originalCourses = repo.apiRows("202601")
+
+        assertEquals(DaySwapEditor.Rejection.SAME_DATE, editor.swap("202601", 11, first, first))
+        assertEquals(DaySwapEditor.Rejection.OUTSIDE_SEMESTER, editor.swap("202601", 11, first, first.plusYears(1)))
+        assertEquals(DaySwapEditor.Rejection.ALREADY_PAIRED, editor.swap("202601", 11, first, occupied))
+        assertEquals(DaySwapEditor.Rejection.NO_COURSES,
+            editor.swap("202601", 12, second.plusDays(3), second.plusDays(4)))
+        assertEquals(originalPairs, swaps.load().pairs)
+
+        val replacement = second.plusWeeks(1)
+        assertNull(editor.swap("202601", 11, first, replacement))
+        assertEquals(replacement.toString(), editor.partner(first))
+        assertNull(editor.partner(second))
+        editor.cancel(replacement)
+        assertEquals(originalPairs.drop(1), swaps.load().pairs)
+        assertEquals(originalCourses, repo.apiRows("202601"))
+    }
+
+    @Test fun weekReadersKeepTheirUndatedFallbacksAndShareTheCrossWeekProjection() {
+        val semester = "202602"
+        val undated = StoredCourse(semester = semester, week = 1, dayOfWeek = 5,
+            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "待补日期")
+        val id = repo.insert(undated)
+        repo.insert(undated.copy(week = 0, dayOfWeek = 2, name = "每周课程"))
+        val reader = TimetableWeekReader(repo, ExamRepository(db), ManualAgendaRepository(db))
+
+        assertTrue(reader.load(semester, 1).current.isEmpty())
+        assertEquals(setOf("待补日期", "每周课程"),
+            repo.displayedWeekCoursesWithSwaps(semester, 1).map { it.name }.toSet())
+
+        repo.saveWeekDates(semester, 1, listOf(1 to "2026-11-09"))
+        val page = reader.load(semester, 2).current
+        val widget = repo.displayedWeekCoursesWithSwaps(semester, 2)
+        assertEquals(setOf("待补日期", "每周课程"), page.map { it.name }.toSet())
+        assertEquals(page.map { it.name to it.date }.toSet(), widget.map { it.name to it.date }.toSet())
+        assertEquals(target, page.single { it.name == "待补日期" }.date)
+        assertTrue(widget.single { it.name == "待补日期" }.isSwapped)
+        assertEquals("", repo.find(id)?.date)
+    }
 }

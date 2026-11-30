@@ -7,7 +7,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.icu.text.Collator
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -19,8 +18,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
-import android.view.animation.OvershootInterpolator
-import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -31,7 +28,6 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.AgendaTimeline
-import cn.wyu.timetable.data.ExamClassification
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -94,31 +90,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var countdownMode = CountdownMode.REAL
     private var emptyNextDeadline = 0L
 
-    private data class AgendaSnapshot(val events: List<AgendaEvent>)
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
-        @Volatile private var prewarmed: Future<AgendaSnapshot?>? = null
-        private val titleCollator = Collator.getInstance(Locale.CHINA).apply {
-            strength = Collator.PRIMARY
-        }
-        private val eventOrder = Comparator<AgendaEvent> { left, right ->
-            val start = left.start.compareTo(right.start)
-            if (start != 0) return@Comparator start
-            val priority = fun(event: AgendaEvent) = when {
-                event.exam -> 0
-                event.manualId != null -> 1
-                else -> 2
-            }
-            val priorityDiff = priority(left).compareTo(priority(right))
-            if (priorityDiff != 0) return@Comparator priorityDiff
-            val first = titleCollator.compare(left.title.take(1), right.title.take(1))
-            if (first != 0) return@Comparator first
-            val title = titleCollator.compare(left.title, right.title)
-            if (title != 0) return@Comparator title
-            left.end.compareTo(right.end)
-        }
+        private var prewarmed: Future<List<AgendaEvent>>? = null
 
         @Synchronized
         fun discardPrewarm() {
@@ -130,25 +106,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         @Synchronized
         fun prewarm() {
             if (prewarmed != null) return
-            prewarmed = warmExecutor.submit<AgendaSnapshot?> { loadEvents() }
+            prewarmed = warmExecutor.submit<List<AgendaEvent>> { AppCore.agendaEvents.read() }
         }
 
         @Synchronized
-        private fun takePrewarm(): Future<AgendaSnapshot?>? = prewarmed.also { prewarmed = null }
-
-        private fun loadEvents(): AgendaSnapshot? = runCatching {
-            val courses = AppCore.courses.displayedDatedCourses(includeConflicts = true)
-            val exams = AppCore.exams.all()
-            val manual = AppCore.agendaTasks.all()
-            val courseNames = courses.groupBy { it.semester }
-                .mapValues { (_, rows) -> rows.map { it.name }.toSet() }
-            val tags = ExamClassification.tags(exams, courseNames)
-            val events = cn.wyu.timetable.data.AgendaConflictOrder.promote((courses.mapNotNull(AgendaEvent::from) +
-                exams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
-                manual.mapNotNull(AgendaEvent::from))
-                .sortedWith(eventOrder))
-            AgendaSnapshot(events)
-        }.getOrNull()
+        private fun takePrewarm(): Future<List<AgendaEvent>>? = prewarmed.also { prewarmed = null }
     }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
@@ -169,7 +131,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         GlassMaterial.AnchoredPull(fab, maxStretch = 0.06f, pressSwell = 0.085f,
             damping = 0.58f, maxDragDp = 6f)
     }
-    private var fabShown = false
+    private val returnButtonMotion by lazy { DockReturnButtonMotion(fabHolder, fabPull) }
     private val today = text(14, R.color.floating_control_foreground).apply {
         text = "今天"
         gravity = Gravity.CENTER
@@ -417,7 +379,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 }
             }
         }
-        updateBottomPadding(fabShown)
+        updateBottomPadding(returnButtonMotion.shown)
     }
 
     private fun updateBottomPadding(showToday: Boolean) {
@@ -435,8 +397,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         executor.execute {
             if (token != generation.get()) return@execute
             val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
-            val loaded = warmed ?: loadEvents() ?: return@execute
-            val snapshot = loaded.events
+            val snapshot = warmed ?: runCatching { AppCore.agendaEvents.read() }.getOrNull() ?: return@execute
             val byDate = snapshot.groupBy { it.date }
             val weeks = AppCore.courses.teachingWeeks()
             post {
@@ -513,43 +474,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun showTodayButton(show: Boolean) {
-        updateActionOffsets(show)
-        if (show) {
-            if (fabShown && fabHolder.visibility == VISIBLE) return
-            fabShown = true
-            fabHolder.animate().cancel()
-            fabHolder.visibility = VISIBLE
-            fabHolder.alpha = 0f
-            fabHolder.scaleX = 0.76f
-            fabHolder.scaleY = 0.76f
-            fabHolder.translationY = Glass.dp(context, 12).toFloat()
-            fabPull.press()
-            fabPull.pull(0f, -Glass.dp(context, 14).toFloat())
-            fabHolder.animate().alpha(1f).scaleX(1.10f).scaleY(1.10f).translationY(0f)
-                .setDuration(250L).setInterpolator(OvershootInterpolator(1.35f))
-                .withEndAction {
-                    fabHolder.animate().scaleX(1f).scaleY(1f).setDuration(110L)
-                        .setInterpolator(AccelerateDecelerateInterpolator())
-                        .withEndAction { fabPull.release() }.start()
-                }.start()
-        } else {
-            if (!fabShown && fabHolder.visibility != VISIBLE) return
-            fabShown = false
-            fabHolder.animate().cancel()
-            fabPull.press()
-            fabPull.pull(0f, Glass.dp(context, 10).toFloat())
-            fabHolder.animate().alpha(0f).scaleX(0.72f).scaleY(0.72f)
-                .translationY(Glass.dp(context, 10).toFloat())
-                .setDuration(190L).setInterpolator(AccelerateDecelerateInterpolator())
-                .withEndAction {
-                    fabHolder.visibility = GONE
-                    fabHolder.alpha = 1f
-                    fabHolder.scaleX = 1f
-                    fabHolder.scaleY = 1f
-                    fabHolder.translationY = 0f
-                    fabPull.reset()
-                }.start()
-        }
+        val animate = ValueAnimator.areAnimatorsEnabled()
+        updateActionOffsets(show, animate)
+        returnButtonMotion.setVisible(show, animate)
     }
 
     private fun updateActionOffsets(showToday: Boolean, animate: Boolean = true) {
@@ -821,7 +748,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        updateActionOffsets(fabShown, animate = false)
+        updateActionOffsets(returnButtonMotion.shown, animate = false)
         running = isShown; refresh(); if (running) tick.run()
     }
     override fun onDetachedFromWindow() {

@@ -3,7 +3,6 @@ package cn.wyu.timetable.widget
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.widget.RemoteViews
 import cn.wyu.timetable.R
 
 /** 桌面组件：显示未来最近一天的课程和考试。 */
@@ -19,22 +18,9 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
         val items = WidgetDataSource.upcoming(context)
         val header = items.firstOrNull() as? WidgetData.Item.Header
         val meta = header?.label ?: "放假"
-        val agendaDate = header?.date
-        ids.forEach { id ->
-            val views = RemoteViews(context.packageName, theme.containerLayout).apply {
-                WidgetCollection.bind(context, this, id, theme, items, UpcomingWidgetService::class.java)
-                setEmptyView(R.id.widget_list, R.id.widget_empty)
-                setTextViewText(R.id.widget_empty, if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty))
-                setTextViewText(R.id.widget_title, context.getString(R.string.widget_upcoming_title))
-                setTextViewText(R.id.widget_meta, meta)
-                val open = WidgetUpdater.openApp(context, agendaDate = agendaDate)
-                setOnClickPendingIntent(R.id.widget_header, open)
-                setOnClickPendingIntent(R.id.widget_empty, open)
-                setPendingIntentTemplate(R.id.widget_list, WidgetUpdater.openApp(context, forCollection = true))
-                theme.applyContainer(this)
-            }
-            manager.updateAppWidget(id, views)
-        }
-        if (android.os.Build.VERSION.SDK_INT < 31) manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+        WidgetCollection.publish(context, manager, ids, theme, UpcomingWidgetService::class.java, items,
+            title = context.getString(R.string.widget_upcoming_title), meta = meta,
+            emptyText = if (meta == "放假") meta else context.getString(R.string.widget_upcoming_empty),
+            agendaDate = header?.date)
     }
 }

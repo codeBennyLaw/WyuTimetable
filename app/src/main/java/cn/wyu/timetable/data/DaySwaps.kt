@@ -2,8 +2,10 @@ package cn.wyu.timetable.data
 
 import android.content.Context
 import cn.wyu.timetable.conflict.ProjectedCourse
+import cn.wyu.timetable.net.WeekMath
 import org.json.JSONArray
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** User-selected date pairs, independent of the portal's course rows. */
 class DaySwapPlan(val pairs: List<Pair<String, String>> = emptyList()) {
@@ -56,5 +58,36 @@ class DaySwapStore(context: Context, name: String = "day_swaps") {
         val array = JSONArray()
         plan.pairs.forEach { (a, b) -> array.put(JSONArray().put(a).put(b)) }
         check(prefs.edit().putString("pairs", array.toString()).commit()) { "调课数据保存失败" }
+    }
+}
+
+/** 校验日期调换并保存配对，课程原始记录由课表仓库维护。 */
+internal class DaySwapEditor(private val courses: TimetableRepository, private val store: DaySwapStore) {
+    enum class Rejection { SAME_DATE, OUTSIDE_SEMESTER, ALREADY_PAIRED, NO_COURSES }
+
+    fun partner(date: LocalDate): String? = store.load().partner(date.toString())
+
+    @Synchronized
+    fun cancel(date: LocalDate) {
+        store.save(store.load().remove(date.toString()))
+    }
+
+    @Synchronized
+    fun swap(semester: String, referenceWeek: Int, source: LocalDate, target: LocalDate): Rejection? {
+        if (source == target) return Rejection.SAME_DATE
+        val week = courses.datesByWeek(semester).entries.firstOrNull { target in it.value }?.key
+            ?: WeekMath.parseDate(courses.dateForWeekDay(semester, referenceWeek, 1))?.let { monday ->
+                val targetMonday = target.minusDays((target.dayOfWeek.value - 1).toLong())
+                referenceWeek + ChronoUnit.WEEKS.between(monday, targetMonday).toInt()
+            }
+        if (week == null || week !in 1..WeekMath.MAX_WEEK) return Rejection.OUTSIDE_SEMESTER
+        val sourceDate = source.toString()
+        val targetDate = target.toString()
+        val plan = store.load().remove(sourceDate)
+        if (plan.partner(targetDate) != null) return Rejection.ALREADY_PAIRED
+        if (!courses.hasDisplayedCourseOnDates(semester, setOf(sourceDate, targetDate))) return Rejection.NO_COURSES
+
+        store.save(checkNotNull(plan.add(sourceDate, targetDate)))
+        return null
     }
 }
