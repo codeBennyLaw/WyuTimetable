@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import androidx.core.view.updatePadding
 import cn.wyu.timetable.TimetableGridView
 import kotlin.math.abs
 
@@ -55,6 +56,14 @@ class WeekPager(context: Context) : ViewGroup(context) {
 
     init {
         pages.forEach { addView(it) }
+    }
+
+    /** 将底栏避让空间并入每周网格，让列线随分页一起移动。 */
+    internal fun setVerticalSpace(minimumHeight: Int, bottomSpace: Int) {
+        pages.forEach { page ->
+            if (page.minimumHeight != minimumHeight) page.minimumHeight = minimumHeight
+            if (page.paddingBottom != bottomSpace) page.updatePadding(bottom = bottomSpace)
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
