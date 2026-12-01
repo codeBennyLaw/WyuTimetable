@@ -5,7 +5,10 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -27,6 +30,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     // 正文内 16dp 和相邻留白 10dp 共用一条软过渡，上下两端镜像绘制。
     private val transitionInset = Glass.dp(context, 16)
     private val edgeOverhang = Glass.dp(context, 10)
+    private val fallbackMask = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    }
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
     private var bodyRevision = 0L
@@ -112,7 +118,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             scrollFrame = frameSerial
             viewport.computeScroll()
         }
-        val range = (content.height + viewport.paddingTop + viewport.paddingBottom - viewport.height).coerceAtLeast(0)
+        val range = scrollRange(viewport, content)
         val inset = min(transitionInset, viewport.height / 4)
         val distance = transitionInset.coerceAtLeast(1).toFloat()
         val topProgress = (viewport.scrollY / distance).coerceIn(0f, 1f)
@@ -137,12 +143,35 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         if (child === liveBodyFrame) return false
         // 正文已连同其滚动变换一起绘制，不能再单独重画或推进一次滚动位置。
         if (child === frostedBody) return bodyNeedsFrame
-        if (child !== body) return super.drawChild(canvas, child, drawingTime)
-        // 软件绘制及旧系统没有实时模糊，仍将正文限制在正常的滚动视口内。
+        val viewport = body
+        if (child !== viewport || viewport == null) return super.drawChild(canvas, child, drawingTime)
+        // 软件绘制及旧系统保留正文自己的渐隐，避免在视口边缘留下截断的内容。
         val save = canvas.save()
-        canvas.clipRect(child.left, child.top, child.right, child.bottom)
-        return try { super.drawChild(canvas, child, drawingTime) }
-            finally { canvas.restoreToCount(save) }
+        canvas.clipRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
+        try {
+            val content = viewport.getChildAt(0)
+            val inset = min(transitionInset, viewport.height / 4)
+            val range = if (content == null) 0 else scrollRange(viewport, content)
+            if (range == 0 || inset == 0) return super.drawChild(canvas, child, drawingTime)
+            canvas.saveLayer(viewport.left.toFloat(), viewport.top.toFloat(),
+                viewport.right.toFloat(), viewport.bottom.toFloat(), null)
+            val drawn = super.drawChild(canvas, child, drawingTime)
+            // 正常 drawChild 刷新系统滚动位置后，再按同一位置为两端渐隐。
+            val topInset = viewport.scrollY.coerceIn(0, inset)
+            val bottomInset = (range - viewport.scrollY).coerceIn(0, inset)
+            fadeFallback(canvas, viewport, viewport.top, viewport.top + topInset, Color.TRANSPARENT, Color.BLACK)
+            fadeFallback(canvas, viewport, viewport.bottom - bottomInset, viewport.bottom, Color.BLACK, Color.TRANSPARENT)
+            return drawn
+        } finally { canvas.restoreToCount(save) }
+    }
+
+    private fun scrollRange(viewport: ScrollView, content: View): Int =
+        (content.height + viewport.paddingTop + viewport.paddingBottom - viewport.height).coerceAtLeast(0)
+
+    private fun fadeFallback(canvas: Canvas, viewport: View, top: Int, bottom: Int, from: Int, to: Int) {
+        if (top >= bottom) return
+        fallbackMask.shader = LinearGradient(0f, top.toFloat(), 0f, bottom.toFloat(), from, to, Shader.TileMode.CLAMP)
+        canvas.drawRect(viewport.left.toFloat(), top.toFloat(), viewport.right.toFloat(), bottom.toFloat(), fallbackMask)
     }
 
     override fun onAttachedToWindow() {
@@ -232,7 +261,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 if (end <= start || width <= 0) return
                 val sourceHeight = sourceBottom - sourceTop
                 val next = listOf(width, start, end, sourceTop, sourceBottom)
-                if (geometry != next) {
+                if (geometry != next || !node.hasDisplayList()) {
                     geometry = next
                     node.setPosition(0, sourceTop, width, sourceBottom)
                     node.setRenderEffect(effect(start - sourceTop, end - sourceTop, sourceHeight, reverse))

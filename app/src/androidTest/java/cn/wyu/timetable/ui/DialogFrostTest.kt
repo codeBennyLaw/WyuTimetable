@@ -1062,6 +1062,24 @@ class DialogFrostTest {
                 assertEquals("正文之外没有整条泛白", base, bitmap.getPixel(pos[0] + Glass.dp(activity, 8), pos[1] + y))
             }
         } finally { bitmap.recycle() }
+
+        main {
+            // Bitmap 的软件画布会绕过实时模糊，仍应把正文平滑过渡到面板底色。
+            val fallback = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
+            try {
+                column.draw(Canvas(fallback))
+                val center = column.width / 2
+                for ((edge, inward) in listOf(scroll.top to 1, scroll.bottom - 1 to -1)) {
+                    val profile = listOf(20, 12, 7, 3, 0).map { dp ->
+                        Color.red(fallback.getPixel(center, edge + inward * Glass.dp(activity, dp)))
+                    }
+                    assertEquals("软件绘制的中央内容清晰", 255, profile.first())
+                    assertTrue("软件绘制逐步淡出 $inward：$profile",
+                        profile.zipWithNext().all { (inner, outer) -> inner > outer })
+                    assertTrue("软件绘制的外沿接近面板底色", abs(profile.last() - Color.red(base)) <= 4)
+                }
+            } finally { fallback.recycle() }
+        }
     }
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
