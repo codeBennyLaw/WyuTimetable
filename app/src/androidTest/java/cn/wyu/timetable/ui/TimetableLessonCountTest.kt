@@ -256,6 +256,11 @@ class TimetableLessonCountTest {
                 main {
                     val date = field(page, "dateLine") as TextView
                     val chip = field(page, "semesterChip") as TextView
+                    val hint = field(page, "weekdayHint") as View
+                    val weekdayHost = field(page, "weekdayHost") as ViewGroup
+                    val weekday = (0 until weekdayHost.childCount).map(weekdayHost::getChildAt)
+                        .single { it.getGlobalVisibleRect(Rect()) }
+                    val scroll = field(page, "gridScroll") as View
                     fun bounds(view: View) = Rect().also { assertTrue(view.getGlobalVisibleRect(it)) }
                     val rect = bounds(count)
                     assertEquals("统计不能被裁切", count.width, rect.width())
@@ -263,6 +268,17 @@ class TimetableLessonCountTest {
                     assertFalse("不盖住日期", Rect.intersects(bounds(date), rect))
                     assertFalse("不盖住学期", Rect.intersects(bounds(chip), rect))
                     if (font == 100) assertEquals(bounds(date).top, rect.top)
+
+                    val hintBounds = bounds(hint)
+                    val weekdayBounds = bounds(weekday)
+                    assertEquals("表头按实际字号完整显示", weekday.height, weekdayBounds.height())
+                    assertEquals("提示与表头紧密衔接", hintBounds.bottom, weekdayBounds.top)
+                    assertEquals("表头与网格紧密衔接", weekdayBounds.bottom, bounds(scroll).top)
+                    scroll.scrollTo(0, pager.height)
+                    assertTrue("网格已滚动", scroll.scrollY > 0)
+                    assertEquals("提示位置固定", hintBounds, bounds(hint))
+                    assertEquals("表头位置固定", weekdayBounds, bounds(weekday))
+                    scroll.scrollTo(0, 0)
                 }
                 val committed = java.util.concurrent.CountDownLatch(1)
                 main { page.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }; page.invalidate() }
