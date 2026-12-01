@@ -32,7 +32,7 @@ internal object LiveCountdownTicker {
             synchronized(LiveNotificationManager) {
                 val current = synchronized(this) { token === generation }
                 if (!current) return@postAtTime
-                runCatching { LiveNotificationManager.refresh(context) }
+                runCatching { LiveNotificationManager.tick(context) }
                     .onFailure { Log.e("WyuLiveUpdate", "倒计时刷新失败", it) }
             }
             schedule(context, generation)

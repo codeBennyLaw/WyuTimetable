@@ -17,7 +17,6 @@ import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.reminder.vendor.VendorCompatibility
 import cn.wyu.timetable.reminder.vendor.VendorDetector
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -45,6 +44,20 @@ object LiveNotificationManager {
         val exam: Boolean get() = phase == Phase.EXAM
         val identity: String get() = "$event:${phase.name}"
     }
+
+    private data class ReminderTiming(val lead: Int, val duration: Int) {
+        fun window(start: Long) = LiveNotificationWindow.forClass(start, lead, duration)
+    }
+
+    private data class LiveSettings(
+        val classStart: ReminderTiming?, val classEndEnabled: Boolean, val exam: ReminderTiming?
+    )
+
+    private data class LivePlan(
+        val settings: LiveSettings, val createdAt: Long, val nextDay: Long, val entries: List<LiveEntry>
+    )
+
+    private var countdownPlan: LivePlan? = null
 
     internal fun courseEvent(course: StoredCourse): String = "course:${course.id}:${startEpochMillis(course)}"
     internal fun examEvent(exam: Exam): String = "exam:${exam.id}:${examStart(exam)}"
@@ -137,50 +150,77 @@ object LiveNotificationManager {
                 channel.group?.let { manager.getNotificationChannelGroup(it)?.isBlocked } == true)
     }
 
-    @Synchronized fun refresh(context: Context) {
+    /** 数据、设置、时间或恢复闹钟触发重新读取本地提醒计划。 */
+    @Synchronized fun refresh(context: Context) = refresh(context, reusePlan = false)
+
+    /** 秒级更新复用已解析的课程和考试时间。 */
+    @Synchronized internal fun tick(context: Context) = refresh(context, reusePlan = true)
+
+    private fun refresh(context: Context, reusePlan: Boolean) {
         AppCore.init(context)
-        if ((!AppCore.prefs.liveNotificationEnabled && !AppCore.prefs.liveEndNotificationEnabled &&
-            !AppCore.prefs.liveExamNotificationEnabled) ||
+        val prefs = AppCore.prefs
+        val settings = LiveSettings(
+            classStart = if (prefs.liveNotificationEnabled) ReminderTiming(prefs.liveLeadMinutes, prefs.liveDurationMinutes) else null,
+            classEndEnabled = prefs.liveEndNotificationEnabled,
+            exam = if (prefs.liveExamNotificationEnabled) ReminderTiming(prefs.liveExamLeadMinutes, prefs.liveExamDurationMinutes) else null
+        )
+        if ((settings.classStart == null && !settings.classEndEnabled && settings.exam == null) ||
             !context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
             cancel(context)
             return
         }
-        ensureChannel(context)
-        val prefs = AppCore.prefs
-        val courses = AppCore.courses.displayedDatedCourses(LocalDate.now(zone))
         val now = System.currentTimeMillis()
+        val plan = countdownPlan?.takeIf {
+            reusePlan && it.settings == settings && now >= it.createdAt && now < it.nextDay
+        } ?: run {
+            ensureChannel(context)
+            loadPlan(settings, now).also { countdownPlan = it }
+        }
+        publishCountdowns(context, plan, System.currentTimeMillis())
+    }
+
+    private fun loadPlan(settings: LiveSettings, now: Long): LivePlan {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val entries = buildList {
+            val courses = if (settings.classStart != null || settings.classEndEnabled)
+                AppCore.courses.displayedDatedCourses(today) else emptyList()
             courses.forEach { course ->
                 val start = startEpochMillis(course) ?: return@forEach
                 val event = courseEvent(course)
-                if (prefs.liveNotificationEnabled) {
-                    val window = LiveNotificationWindow.forClass(start, prefs.liveLeadMinutes, prefs.liveDurationMinutes)
+                settings.classStart?.let { timing ->
+                    val window = timing.window(start)
                     if (window.closesAt > now) add(LiveEntry(event, course.name, course.location,
                         course.startTime.take(5), start, start, Phase.START, window))
                 }
-                if (prefs.liveEndNotificationEnabled) {
+                if (settings.classEndEnabled) {
                     val end = endEpochMillis(course) ?: return@forEach
                     if (end > start && end > now) add(LiveEntry(event, course.name, course.location,
                         course.endTime.take(5), start, end, Phase.END, LiveNotificationWindow.Window(start, end)))
                 }
             }
-            if (prefs.liveExamNotificationEnabled) AppCore.exams.all().forEach { exam ->
-                val start = examStart(exam) ?: return@forEach
-                val window = LiveNotificationWindow.forClass(start,
-                    prefs.liveExamLeadMinutes, prefs.liveExamDurationMinutes)
-                if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
-                    exam.startTime.take(5), start, start, Phase.EXAM, window))
+            settings.exam?.let { timing ->
+                AppCore.exams.all().forEach { exam ->
+                    val start = examStart(exam) ?: return@forEach
+                    val window = timing.window(start)
+                    if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
+                        exam.startTime.take(5), start, start, Phase.EXAM, window))
+                }
             }
         }
+        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries)
+    }
+
+    private fun publishCountdowns(context: Context, plan: LivePlan, now: Long) {
         val previous = LiveNotificationSession.all(context)
         val sessions = mutableListOf<LiveNotificationSession.Session>()
         val foreground = mutableListOf<Pair<Int, Notification>>()
         val visible = mutableListOf<LiveEntry>()
         val boundaries = mutableListOf<Long>()
-        entries.forEach { entry ->
+        plan.entries.forEach { entry ->
+            if (entry.window.closesAt <= now) return@forEach
             if (entry.window.opensAt > now) boundaries += entry.window.opensAt
             // 课前的提前到期交给系统超时，开课时再用边界闹钟切换下课提醒。
-            boundaries += if (entry.phase == Phase.START && prefs.liveEndNotificationEnabled)
+            boundaries += if (entry.phase == Phase.START && plan.settings.classEndEnabled)
                 entry.start else entry.window.closesAt
             if (!entry.window.isVisible(now)) return@forEach
             val mutedUntil = LiveDismissReceiver.dismissedUntil(context, entry.event, entry.start, now)
@@ -405,6 +445,7 @@ object LiveNotificationManager {
     }
 
     @Synchronized fun cancel(context: Context) {
+        countdownPlan = null
         clearNotification(context)
         LiveTickReceiver.cancel(context)
     }
