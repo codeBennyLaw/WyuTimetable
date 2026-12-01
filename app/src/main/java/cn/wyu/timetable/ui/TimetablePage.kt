@@ -23,6 +23,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.text.buildSpannedString
+import androidx.core.text.scale
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.CourseColorSlots
@@ -667,8 +669,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val isCurrentWeek = viewedWeek == snapshot.currentWeek
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
         setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
-        weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
-        else "第 $viewedWeek 周 （非本周）"
+        updateWeekLine(today, isCurrentWeek)
         val shown = snapshot.firstDate
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
         updateLessonCount()
@@ -855,6 +856,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun weekdayName(day: Int): String =
         listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.coerceIn(1, 7) - 1]
 
+    private fun updateWeekLine(today: LocalDate, isCurrentWeek: Boolean) {
+        weekLine.text = buildSpannedString {
+            append("第 $viewedWeek 周 ")
+            if (isCurrentWeek) append(weekdayName(today.dayOfWeek.value))
+            else scale(0.65f) { append("（非本周）") }
+        }
+    }
+
     private fun returnToCurrentWeek() {
         val selectedSemester = semester
         val fromWeek = viewedWeek
@@ -901,8 +910,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             displayedWeek = week
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
             val isCurrentWeek = viewedWeek == currentTeachingWeek
-            weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
-            else "第 $viewedWeek 周 （非本周）"
+            updateWeekLine(today, isCurrentWeek)
             val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
             updateLessonCount()
