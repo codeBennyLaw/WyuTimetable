@@ -139,32 +139,18 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         )
     }
 
-    // 背景由 Activity 统一绘制，页面保持透明。
+    // 表头、网格与切换快照共用视口，顶部固定栏由外层布局独立测量。
+    private val timetableViewport = FrameLayout(context)
     private val column = GlassSceneColumn(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
     }
     private val initialReveal = InitialContentReveal(column)
     private val refreshTransition = ReadingContentTransition(column)
-    private val gridScroll = AppScrollView(context).apply {
-        isFillViewport = false
-        clipToPadding = false
-        clipChildren = false
-    }
-    private val gridContent = LinearLayout(context).apply {
+    private val gridScroll = AppScrollView(context)
+    private val fixedHeader = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
-    }
-    private val headerSpacer = View(context)
-    private val headerOverlay = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
-        // 顶部保持层级，但不绘制阴影遮挡状态栏。
-        elevation = 0f
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val weekLine = TextView(context).apply {
         textSize = 21f
@@ -280,11 +266,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
     init {
-        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        gridScroll.addView(gridContent, android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
-        ))
+        val pageContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        addView(pageContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pageContent.addView(fixedHeader, LinearLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pageContent.addView(timetableViewport, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        timetableViewport.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -307,32 +294,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val headerShell = FrameLayout(context).apply {
-            clipChildren = false
-            addView(header, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        }
-        headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
+        fixedHeader.addView(header, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        headerOverlay.addView(weekdayHint, LinearLayout.LayoutParams(
+        fixedHeader.addView(weekdayHint, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        headerOverlay.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        column.addView(headerSpacer, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(headerOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP
-        })
-        headerOverlay.addOnLayoutChangeListener { view, _, _, _, bottom, _, _, _, _ ->
-            val spacerHeight = bottom - view.top
-            val spacerParams = headerSpacer.layoutParams as? LinearLayout.LayoutParams
-            if (spacerParams != null && spacerParams.height != spacerHeight) {
-                spacerParams.height = spacerHeight
-                headerSpacer.layoutParams = spacerParams
-            }
-        }
         weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
             LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
-        weekdayHost.elevation = Glass.dp(context, 8).toFloat()
         column.addView(weekdayHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -347,7 +314,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.currentGrid.showWeekHeader = false
         pager.nextGrid.showWeekHeader = false
         // 课表在独立滚动容器中使用自然高度。
-        gridContent.addView(pager, LinearLayout.LayoutParams(
+        gridScroll.addView(pager, LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT))
         // 横向或纵向滚动时降低底栏效果。
@@ -439,7 +406,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
         }
-        headerOverlay.setBackgroundColor(color(R.color.app_bg))
+        fixedHeader.setBackgroundColor(color(R.color.app_bg))
         weekdayHost.setBackgroundColor(color(R.color.app_bg))
         pager.retheme(color)
         weekdayHeaders.forEach { it.retheme(color) }
@@ -742,10 +709,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             setImageBitmap(bitmap)
             scaleType = ImageView.ScaleType.FIT_XY
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            addView(this, indexOfChild(column) + 1, LayoutParams(column.width, column.height).apply {
-                leftMargin = column.left
-                topMargin = column.top
-            })
+            timetableViewport.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             switchOverlay = this
         }
     }
@@ -791,7 +755,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
-        switchOverlay?.let { removeView(it); it.setImageDrawable(null) }
+        switchOverlay?.let { timetableViewport.removeView(it); it.setImageDrawable(null) }
         switchOverlay = null
         column.alpha = 1f
         column.translationX = 0f
