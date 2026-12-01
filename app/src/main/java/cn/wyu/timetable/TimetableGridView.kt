@@ -467,6 +467,8 @@ class TimetableGridView(context: Context) : View(context) {
             canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
         }
         canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
+        val lastSectionBottom = headerHeight + SECTION_COUNT * rowHeight
+        canvas.drawLine(0f, lastSectionBottom, width.toFloat(), lastSectionBottom, gridPaint)
         if (cardProgress < 0.5f) {
             val outgoingRotation = (cardProgress * 180f).coerceAtMost(89.5f)
             outgoingHits.forEach { drawCard(canvas, it, rotationY = outgoingRotation) }
