@@ -299,9 +299,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         fixedHeader.addView(weekdayHint, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
-            LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
         column.addView(weekdayHost, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             positionWeekdayHeaders(pager.currentOffset)
         }

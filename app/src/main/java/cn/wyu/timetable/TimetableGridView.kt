@@ -332,7 +332,7 @@ class TimetableGridView(context: Context) : View(context) {
         val width = when (MeasureSpec.getMode(widthMeasureSpec)) {
             MeasureSpec.EXACTLY, MeasureSpec.AT_MOST -> MeasureSpec.getSize(widthMeasureSpec)
             else -> screenWidth
-        }.coerceAtLeast((240 * density).toInt())
+        }.coerceAtLeast(1)
         labelWidth = maxOf(40 * density, slotTimePaint.measureText("00:00") + 12 * density,
             headerPaint.measureText("节次") + 8 * density).coerceAtMost(width * 0.20f)
         dayWidth = (width - labelWidth) / 7f
@@ -442,7 +442,8 @@ class TimetableGridView(context: Context) : View(context) {
                 val x = labelWidth + day * dayWidth
                 canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
             }
-            canvas.drawLine(0f, height.toFloat(), width.toFloat(), height.toFloat(), gridPaint)
+            val dividerY = height - gridPaint.strokeWidth / 2f
+            canvas.drawLine(0f, dividerY, width.toFloat(), dividerY, gridPaint)
             return
         }
         for (section in 1..SECTION_COUNT) {
@@ -456,7 +457,7 @@ class TimetableGridView(context: Context) : View(context) {
                 drawCentered(canvas, if (section == 5) "午间" else "晚间",
                     labelWidth / 2, top, sessionLabelPaint)
                 canvas.drawLine(labelWidth, top, width.toFloat(), top, sessionBoundaryPaint)
-            } else {
+            } else if (section > 1) {
                 // 每两节课之间保留原有的节次分组线。
                 canvas.drawLine(0f, top, width.toFloat(), top,
                     if (section % 2 == 1 && section > 1) pairPaint else gridPaint)
@@ -466,7 +467,7 @@ class TimetableGridView(context: Context) : View(context) {
             val x = labelWidth + day * dayWidth
             canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
         }
-        canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
+        if (showWeekHeader) canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
         val lastSectionBottom = headerHeight + SECTION_COUNT * rowHeight
         canvas.drawLine(0f, lastSectionBottom, width.toFloat(), lastSectionBottom, gridPaint)
         if (cardProgress < 0.5f) {
