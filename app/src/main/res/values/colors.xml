@@ -14,6 +14,7 @@
     <color name="countdown_next">#B3343D</color>
     <color name="countdown_holiday">#9A6500</color>
     <color name="grid_line">#C5D0DA</color>
+    <color name="timetable_header_hint">#356C68</color>
     <color name="today_highlight">#33176B87</color>
     <color name="course_1">#21688C</color>
     <color name="course_2">#1F6C52</color>
