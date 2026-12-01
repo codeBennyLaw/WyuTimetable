@@ -314,6 +314,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        headerOverlay.addView(weekdayHint, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         headerOverlay.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
         column.addView(headerSpacer, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -331,8 +333,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
             LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
         weekdayHost.elevation = Glass.dp(context, 8).toFloat()
-        column.addView(weekdayHint, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         column.addView(weekdayHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
