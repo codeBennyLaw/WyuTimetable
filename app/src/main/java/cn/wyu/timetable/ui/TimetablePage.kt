@@ -120,6 +120,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipChildren = true
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
     }
+    private val weekdayHint = TextView(context).apply {
+        text = "点日期看日程 · 长按日期调换课表"
+        textSize = 10.5f
+        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        setPaddingRelative(Glass.dp(context, 30), 0, Glass.dp(context, 30), Glass.dp(context, 6))
+    }
     private var weekdayHeaders = arrayOf(
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
@@ -325,6 +331,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
             LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
         weekdayHost.elevation = Glass.dp(context, 8).toFloat()
+        column.addView(weekdayHint, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         column.addView(weekdayHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -443,6 +451,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
+        weekdayHint.setTextColor(color(R.color.on_surface_muted))
         lessonCount.setTextColor(color(R.color.on_surface_muted))
         previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
