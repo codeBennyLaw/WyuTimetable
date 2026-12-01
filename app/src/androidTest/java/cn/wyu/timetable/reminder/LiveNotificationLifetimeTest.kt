@@ -536,6 +536,28 @@ class LiveNotificationLifetimeTest {
         assertEquals(examNotification.key, posted(other.name).key)
     }
 
+    @Test fun secondTicksReuseThePlanAndDataRefreshPicksUpStoredEdits() {
+        enableMultiple()
+        val course = course("提醒计划课程", 5)
+        val exam = exam("提醒计划考试", 10)
+        LiveNotificationManager.refresh(context)
+        val courseKey = posted(course.name).key
+        val examKey = posted(exam.name).key
+
+        synchronized(LiveNotificationManager) {
+            // 直接改数据库，模拟数据变更回调到达前的一次秒级更新。
+            AppCore.courses.update(course.copy(name = "已编辑的提醒课程"))
+            AppCore.exams.replace(semester, listOf(exam.copy(name = "已编辑的提醒考试")))
+            LiveNotificationManager.tick(context)
+            assertEquals(courseKey, posted(course.name).key)
+            assertEquals(examKey, posted(exam.name).key)
+            LiveNotificationManager.refresh(context)
+        }
+
+        assertEquals(courseKey, posted("已编辑的提醒课程").key)
+        assertEquals(examKey, posted("已编辑的提醒考试").key)
+    }
+
     @Test fun visibleDigitsTickIndependentlyForClassStartEndAndExamWithoutChangingKeys() {
         enableMultiple()
         val current = course("操作系统数字倒计时", -30, 5)
