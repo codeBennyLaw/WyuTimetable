@@ -417,6 +417,13 @@ class TimetableGridView(context: Context) : View(context) {
             canvas.drawRect(left, 0f, left + dayWidth, height.toFloat(), highlightPaint)
         }
         if (showWeekHeader || headerOnly) {
+            val titleSize = headerPaint.textSize
+            val dateSize = datePaint.textSize
+            val spacing = 6f * density
+            val titleWidth = (minOf(labelWidth, dayWidth) - spacing).coerceAtLeast(1f)
+            val dateWidth = (dayWidth - spacing).coerceAtLeast(1f)
+            headerPaint.textSize *= (titleWidth / headerPaint.measureText("周日")).coerceAtMost(1f)
+            datePaint.textSize *= (dateWidth / datePaint.measureText("00/00")).coerceAtMost(1f)
             drawCentered(canvas, "节次", labelWidth / 2, headerHeight / 2, headerPaint)
             days.forEachIndexed { index, day ->
                 val centerX = labelWidth + index * dayWidth + dayWidth / 2
@@ -436,6 +443,8 @@ class TimetableGridView(context: Context) : View(context) {
                     }
                 }
             }
+            headerPaint.textSize = titleSize
+            datePaint.textSize = dateSize
         }
         if (headerOnly) {
             for (day in 0..7) {
