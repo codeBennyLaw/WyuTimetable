@@ -125,7 +125,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val weekdayHint = TextView(context).apply {
         text = "点日期看日程 · 长按日期调换课表"
         textSize = 10.5f
-        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        gravity = Gravity.CENTER_HORIZONTAL
+        setTextColor(ContextCompat.getColor(context, R.color.timetable_header_hint))
         setPaddingRelative(Glass.dp(context, 30), 0, Glass.dp(context, 30), Glass.dp(context, 6))
     }
     private var weekdayHeaders = arrayOf(
@@ -414,7 +415,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
-        weekdayHint.setTextColor(color(R.color.on_surface_muted))
+        weekdayHint.setTextColor(color(R.color.timetable_header_hint))
         lessonCount.setTextColor(color(R.color.on_surface_muted))
         previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
