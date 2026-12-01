@@ -15,7 +15,6 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
-import android.view.ViewTreeObserver
 import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -38,10 +37,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var bodyRevision = 0L
     internal var samplingRevision = 0L
         private set
-    private var frameSerial = 0L
-    private var scrollFrame = -1L
-    // 在后代按钮的采样监听之前注册，不增加独立的帧循环或空闲刷新。
-    private val beginFrame = ViewTreeObserver.OnPreDrawListener { frameSerial++; true }
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
     // 否则正文尚未进入上下遮罩，就已经在 ScrollView 边界被裁掉。
     private val liveBodyFrame = object : View(context) {
@@ -94,49 +89,48 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     override fun dispatchDraw(canvas: Canvas) {
-        drawUnderlay(canvas, includeBody = true)
+        frostedBody = drawUnderlay(canvas)
         // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
         try { super.dispatchDraw(canvas) } finally { frostedBody = null }
     }
 
     /** 底部按钮复用正文的真实模糊和渐变；正文按钮自身所在分支仍由前缀绘制排除。 */
     internal fun drawSamplingUnderlay(canvas: Canvas, target: View): View? {
+        val viewport = body ?: return null
         var current: View? = target
-        while (current != null && current !== body) current = current.parent as? View
-        drawUnderlay(canvas, includeBody = current == null)
-        return frostedBody.also { frostedBody = null }
+        while (current != null && current !== viewport) current = current.parent as? View
+        if (current != null || Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated ||
+            renderer == null) return null
+        // 按钮采样只引用面板画面，避免在预绘制阶段提前更新滚动或重录正文。
+        renderer.sample(canvas)
+        return viewport
     }
 
-    private fun drawUnderlay(canvas: Canvas, includeBody: Boolean) {
-        val viewport = body ?: return
-        val content = viewport.getChildAt(0) ?: return
-        if (!includeBody || Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated ||
-            viewport.height <= 0 || width <= 0 || height <= 0) return
+    private fun drawUnderlay(canvas: Canvas): ScrollView? {
+        val viewport = body ?: return null
+        val content = viewport.getChildAt(0) ?: return null
+        val frost = renderer ?: return null
+        if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated ||
+            viewport.height <= 0 || width <= 0 || height <= 0) return null
 
         // 惯性位置在录制前更新，模糊范围与正文使用同一帧的位置。
-        if (scrollFrame != frameSerial) {
-            scrollFrame = frameSerial
-            viewport.computeScroll()
-        }
+        viewport.computeScroll()
+        val scrollY = viewport.scrollY
         val range = scrollRange(viewport, content)
         val inset = min(transitionInset, viewport.height / 4)
         val distance = transitionInset.coerceAtLeast(1).toFloat()
-        val topProgress = (viewport.scrollY / distance).coerceIn(0f, 1f)
-        val bottomProgress = ((range - viewport.scrollY) / distance).coerceIn(0f, 1f)
+        val topProgress = (scrollY / distance).coerceIn(0f, 1f)
+        val bottomProgress = ((range - scrollY) / distance).coerceIn(0f, 1f)
         val clearTop = viewport.top + (inset * topProgress).toInt()
         val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
         val edgeTop = (viewport.top - (edgeOverhang * topProgress).toInt()).coerceAtLeast(0)
         val edgeBottom = (viewport.bottom + (edgeOverhang * bottomProgress).toInt()).coerceAtMost(height)
-        val save = canvas.save()
-        canvas.clipPath(outline)
-        renderer?.draw(canvas, width, height, clearTop, clearBottom, edgeTop, edgeBottom,
-            frameSerial, bodyRevision) { recording ->
-            liveBodyFrame.layout(0, 0, width, height)
+        frost.draw(canvas, width, height, clearTop, clearBottom, edgeTop, edgeBottom,
+            outline, scrollY, bodyRevision) { recording ->
             liveBodyFrame.invalidate()
             bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
         }
-        canvas.restoreToCount(save)
-        frostedBody = viewport
+        return viewport
     }
 
     override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
@@ -174,13 +168,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         canvas.drawRect(viewport.left.toFloat(), top.toFloat(), viewport.right.toFloat(), bottom.toFloat(), fallbackMask)
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        viewTreeObserver.addOnPreDrawListener(beginFrame)
-    }
-
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        liveBodyFrame.layout(0, 0, width, height)
         outline.rewind()
         val corner = Glass.dp(context, 28).toFloat()
         outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), corner, corner, Path.Direction.CW)
@@ -206,7 +196,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     }
 
     override fun onDetachedFromWindow() {
-        viewTreeObserver.removeOnPreDrawListener(beginFrame)
         if (Build.VERSION.SDK_INT >= 31) renderer?.release()
         super.onDetachedFromWindow()
     }
@@ -220,36 +209,46 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private val bottom = Edge("DialogBottomFrost", radius)
 
         private val source = RenderNode("DialogLiveScroll")
-        private var recordedFrame: Long? = null
+        private val composed = RenderNode("DialogFrostedBody")
         private var recordedRevision = -1L
+        private var recordedScrollY = 0
         private var recordedWidth = 0
         private var recordedHeight = 0
 
         fun draw(canvas: Canvas, width: Int, height: Int,
             clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
-            frameTime: Long, revision: Long, drawBody: (Canvas) -> Unit) {
+            outline: Path, scrollY: Int, revision: Long, drawBody: (Canvas) -> Unit) {
             // 仅移动、缩放整个弹窗不会改变正文的局部画面；输入和滚动失效才重录。
-            if ((recordedFrame != frameTime && recordedRevision != revision) || recordedWidth != width ||
+            if (recordedRevision != revision || recordedScrollY != scrollY || recordedWidth != width ||
                 recordedHeight != height || !source.hasDisplayList()) {
                 source.setPosition(0, 0, width, height)
                 val recording = source.beginRecording(width, height)
                 try { drawBody(recording) } finally { source.endRecording() }
-                recordedFrame = frameTime
                 recordedRevision = revision
+                recordedScrollY = scrollY
                 recordedWidth = width
                 recordedHeight = height
             }
-            val save = canvas.save()
-            canvas.clipRect(0, clearTop, width, clearBottom)
-            canvas.drawRenderNode(source)
-            canvas.restoreToCount(save)
-            top.draw(canvas, source, width, edgeTop, clearTop,
-                0, min(height, clearTop + overscan), reverse = true)
-            bottom.draw(canvas, source, width, clearBottom, edgeBottom,
-                (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
+            composed.setPosition(0, 0, width, height)
+            val recording = composed.beginRecording(width, height)
+            try {
+                recording.clipPath(outline)
+                val save = recording.save()
+                recording.clipRect(0, clearTop, width, clearBottom)
+                recording.drawRenderNode(source)
+                recording.restoreToCount(save)
+                top.draw(recording, source, width, edgeTop, clearTop,
+                    0, min(height, clearTop + overscan), reverse = true)
+                bottom.draw(recording, source, width, clearBottom, edgeBottom,
+                    (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
+            } finally { composed.endRecording() }
+            sample(canvas)
         }
 
-        fun release() { source.discardDisplayList(); recordedFrame = null; top.release(); bottom.release() }
+        // 采样显示列表保存节点引用，面板本帧录制后即可得到更新后的内容。
+        fun sample(canvas: Canvas) { canvas.drawRenderNode(composed) }
+
+        fun release() { composed.discardDisplayList(); source.discardDisplayList(); top.release(); bottom.release() }
 
         private class Edge(name: String, private val radius: Float) {
             private val node = RenderNode(name)
