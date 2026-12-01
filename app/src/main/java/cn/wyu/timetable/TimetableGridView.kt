@@ -348,7 +348,8 @@ class TimetableGridView(context: Context) : View(context) {
         } else {
             ((available - headerHeight) / SECTION_COUNT).coerceAtLeast(46 * density * textLayoutScale)
         }) * CARD_HEIGHT_SCALE
-        setMeasuredDimension(width, (headerHeight + rowHeight * SECTION_COUNT).toInt())
+        val rowsHeight = (headerHeight + rowHeight * SECTION_COUNT).toInt()
+        setMeasuredDimension(width, maxOf(rowsHeight + paddingBottom, suggestedMinimumHeight))
         if (labelWidth != oldLabelWidth || dayWidth != oldDayWidth || rowHeight != oldRowHeight || headerHeight != oldHeaderHeight) {
             rebuildCardHits()
             outgoingHits = outgoingCards.mapNotNull(::cardHit)

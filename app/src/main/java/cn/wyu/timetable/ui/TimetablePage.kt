@@ -343,7 +343,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         gridScroll.overScrollMode = View.OVER_SCROLL_ALWAYS
         gridScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
-        pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
         pager.previousGrid.showWeekHeader = false
         pager.currentGrid.showWeekHeader = false
         pager.nextGrid.showWeekHeader = false
@@ -409,16 +408,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun ensureVerticalDragRange() {
-        if (gridScroll.height == 0 || pager.height == 0) return
-        val available = gridScroll.height
-        val minimum = available + Glass.dp(context, 24)
-        if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
-        val basePadding = dockPlacement?.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4)) ?: Glass.dp(context, 146)
-        val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
-        val desired = basePadding + extra
-        if (gridContent.paddingBottom != desired) {
-            gridContent.setPadding(0, 0, 0, desired)
-        }
+        if (gridScroll.height == 0) return
+        val minimum = gridScroll.height + Glass.dp(context, 24)
+        val bottomSpace = dockPlacement?.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4))
+            ?: Glass.dp(context, 146)
+        pager.setVerticalSpace(minimum, bottomSpace)
     }
 
     private var dockPlacement: DockPlacement? = null
@@ -884,12 +878,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 gravity = Gravity.BOTTOM or Gravity.END
                 setMargins(left, 0, right, placement.actionBottomMargin)
             }
-        }
-        // 在滚动内容中预留底栏区域。
-        if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
-        val bottom = placement.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4))
-        if (gridContent.paddingBottom != bottom) {
-            gridContent.setPadding(0, 0, 0, bottom)
         }
         gridScroll.post { ensureVerticalDragRange() }
     }
