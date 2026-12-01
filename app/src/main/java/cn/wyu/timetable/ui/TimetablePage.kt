@@ -289,11 +289,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             addView(dateLine)
             addView(lessonCountHost)
         })
-        // 两侧分别约束宽度，大字体下换行展示，避免学期标题被周次挤出。
+        // 为周次和日期统计多留一些空间，学期入口仍可按可用宽度换行。
         header.addView(titles, LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 3f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f))
         fixedHeader.addView(header, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         fixedHeader.addView(weekdayHint, LinearLayout.LayoutParams(
