@@ -3,6 +3,7 @@ package cn.wyu.timetable.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteTransactionListener
 import java.util.concurrent.atomic.AtomicLong
 
 /** 手写 SQLite 表结构，统一保存课表、账户、Cookie 和偏好。 */
@@ -10,6 +11,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     internal val courseRevision = AtomicLong()
     private val courseWritePending = ThreadLocal<Boolean>()
+    private class TransactionChanges { var prefsChanged = false; var committing = false }
+    private val transactionChanges = ThreadLocal<TransactionChanges>()
 
     internal fun coursesChanged() {
         if (writableDatabase.inTransaction()) courseWritePending.set(true)
@@ -111,7 +114,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         check(writableDatabase.insertWithOnConflict("app_prefs", null, android.content.ContentValues().apply {
             put("key", key); put("value", value)
         }, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { "设置保存失败" }
-    })
+        transactionChanges.get()?.prefsChanged = true
+    }, inTransaction = { transactionChanges.get() != null })
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -166,7 +170,16 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
         val outermost = !db.inTransaction()
-        db.beginTransaction()
+        val changes = if (outermost) TransactionChanges() else null
+        if (changes == null) db.beginTransaction()
+        else {
+            db.beginTransactionWithListener(object : SQLiteTransactionListener {
+                override fun onBegin() = Unit
+                override fun onCommit() { changes.committing = true }
+                override fun onRollback() = Unit
+            })
+            transactionChanges.set(changes)
+        }
         return try {
             val result = block(db)
             db.setTransactionSuccessful()
@@ -174,7 +187,9 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         } finally {
             try {
                 db.endTransaction()
+                if (changes?.committing == true && changes.prefsChanged) preferenceCache.invalidate()
             } finally {
+                if (outermost) transactionChanges.remove()
                 if (outermost && courseWritePending.get() == true) {
                     courseWritePending.remove()
                     courseRevision.incrementAndGet()
