@@ -21,7 +21,16 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 9
+        const val DATABASE_VERSION = 10
+        internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1), '')"
+    }
+
+    internal fun currentOwner(): String = readableDatabase.rawQuery("SELECT $CURRENT_OWNER", null).use {
+        check(it.moveToFirst()); it.getString(0)
+    }
+
+    internal fun requireOwner(owner: String) {
+        check(owner.isNotBlank() && currentOwner() == owner) { "账号已变化，请重新刷新" }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -51,33 +60,15 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 identity_key TEXT NOT NULL DEFAULT '',
                 content_hash TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL DEFAULT 0,
-                updated_at INTEGER NOT NULL DEFAULT 0
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                owner TEXT
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX idx_courses_sem_week ON courses(semester, week)")
         db.execSQL("CREATE INDEX idx_courses_date ON courses(date)")
-        db.execSQL("""
-            CREATE UNIQUE INDEX idx_courses_identity ON courses(semester, identity_key)
-            WHERE origin = 'api' AND identity_key != ''
-        """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE week_dates(
-                semester TEXT NOT NULL,
-                week INTEGER NOT NULL,
-                day INTEGER NOT NULL,
-                date TEXT NOT NULL,
-                PRIMARY KEY(semester, week, day)
-            )
-        """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE semesters(
-                code TEXT PRIMARY KEY,
-                label TEXT NOT NULL DEFAULT '',
-                has_data INTEGER NOT NULL DEFAULT 0,
-                course_count INTEGER NOT NULL DEFAULT 0,
-                last_sync_at INTEGER NOT NULL DEFAULT 0
-            )
-        """.trimIndent())
+        createOwnedCourseIndex(db)
+        createWeekDates(db)
+        createSemesters(db)
         db.execSQL("""
             CREATE TABLE account(
                 id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -132,12 +123,49 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE courses ADD COLUMN course_sequence TEXT NOT NULL DEFAULT ''")
         }
-        if (oldVersion < 5) createExams(db)
+        if (oldVersion < 5) createExams(db, owned = false)
         if (oldVersion < 6) createAgendaTasks(db)
         // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
         if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
         if (oldVersion < 8) db.execSQL("ALTER TABLE courses ADD COLUMN is_attendance_exempt INTEGER")
         if (oldVersion < 9) createAcademicReadCache(db)
+        if (oldVersion < 10) migrateAcademicOwners(db)
+    }
+
+    private fun createOwnedCourseIndex(db: SQLiteDatabase) = db.execSQL("""
+        CREATE UNIQUE INDEX idx_courses_identity ON courses(owner, semester, identity_key)
+        WHERE origin = 'api' AND identity_key != ''
+    """.trimIndent())
+
+    private fun createWeekDates(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE week_dates(
+        owner TEXT, semester TEXT NOT NULL, week INTEGER NOT NULL, day INTEGER NOT NULL, date TEXT NOT NULL,
+        PRIMARY KEY(owner, semester, week, day))""")
+
+    private fun createSemesters(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE semesters(
+        owner TEXT, code TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', has_data INTEGER NOT NULL DEFAULT 0,
+        course_count INTEGER NOT NULL DEFAULT 0, last_sync_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(owner, code))""")
+
+    /** 旧版来源没有可验证的归属。原行保留，NULL 归属不会进入任何账号的查询。 */
+    private fun migrateAcademicOwners(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE courses ADD COLUMN owner TEXT")
+        db.execSQL("DROP INDEX idx_courses_identity")
+        createOwnedCourseIndex(db)
+        db.execSQL("ALTER TABLE exams RENAME TO exams_v9")
+        db.execSQL("DROP INDEX idx_exams_date")
+        createExams(db)
+        db.execSQL("""INSERT INTO exams(id,semester,name,kind,date,start_time,end_time,location,seat,raw)
+            SELECT id,semester,name,kind,date,start_time,end_time,location,seat,raw FROM exams_v9""")
+        db.execSQL("DROP TABLE exams_v9")
+        db.execSQL("ALTER TABLE week_dates RENAME TO week_dates_v9")
+        createWeekDates(db)
+        db.execSQL("INSERT INTO week_dates(semester,week,day,date) SELECT semester,week,day,date FROM week_dates_v9")
+        db.execSQL("DROP TABLE week_dates_v9")
+        db.execSQL("ALTER TABLE semesters RENAME TO semesters_v9")
+        createSemesters(db)
+        db.execSQL("""INSERT INTO semesters(code,label,has_data,course_count,last_sync_at)
+            SELECT code,label,has_data,course_count,last_sync_at FROM semesters_v9""")
+        db.execSQL("DROP TABLE semesters_v9")
     }
 
     private fun createAcademicReadCache(db: SQLiteDatabase) {
@@ -156,13 +184,13 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         db.execSQL("CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date)")
     }
 
-    private fun createExams(db: SQLiteDatabase) {
+    private fun createExams(db: SQLiteDatabase, owned: Boolean = true) {
         db.execSQL("""CREATE TABLE exams(
-            id TEXT PRIMARY KEY, semester TEXT NOT NULL, name TEXT NOT NULL,
+            id TEXT ${if (owned) "NOT NULL" else "PRIMARY KEY"}, semester TEXT NOT NULL, name TEXT NOT NULL,
             kind TEXT NOT NULL DEFAULT '', date TEXT NOT NULL,
             start_time TEXT NOT NULL, end_time TEXT NOT NULL,
             location TEXT NOT NULL DEFAULT '', seat TEXT NOT NULL DEFAULT '',
-            raw TEXT NOT NULL DEFAULT ''
+            raw TEXT NOT NULL DEFAULT ''${if (owned) ", owner TEXT, PRIMARY KEY(owner, id)" else ""}
         )""")
         db.execSQL("CREATE INDEX idx_exams_date ON exams(date)")
     }

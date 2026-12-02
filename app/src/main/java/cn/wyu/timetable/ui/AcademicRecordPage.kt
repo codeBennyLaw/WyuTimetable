@@ -467,7 +467,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                                 (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
                                     WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
                                     .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-                            val snapshots = codes.associateWith { AppCore.apiClient().fetchExams(it) }
+                            val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(accountOwner))
+                            val snapshots = codes.associateWith(client::fetchExams)
                             AppCore.db.withTransaction { db ->
                                 val activeOwner = db.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
                                     if (it.moveToFirst()) it.getString(0) else null
@@ -492,7 +493,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     // 两个来源各自刷新与保留缓存；考试接口失败不能清空成绩，反之亦然。
                     val gradeResult = if (accountOwner != null && (force || previousGrades == null)) runCatching { network(previousGrades.orEmpty()) {
                         if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                        val body = AcademicReadClient(AppCore.engine).grades()
+                        val body = AcademicReadClient(AppCore.session.engineForOwner(accountOwner)).grades()
                         val data = AcademicContent.grades(body)
                         cache.put(accountOwner, "GRADES", body)
                         data
@@ -532,7 +533,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 val result = runCatching { network(previous.orEmpty()) {
                     if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                    val client = AcademicReadClient(AppCore.engine)
+                    val client = AcademicReadClient(AppCore.session.engineForOwner(accountOwner))
                     val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
                     val decoded = decode(body)
                     cache.put(accountOwner, kind, body)

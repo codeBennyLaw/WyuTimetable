@@ -41,6 +41,8 @@ data class Exam(
 }
 
 class ExamRepository(private val db: TimetableDb) {
+    private val owned = "owner = ${TimetableDb.CURRENT_OWNER}"
+
     fun all(): List<Exam> = query(null, null)
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
@@ -48,7 +50,7 @@ class ExamRepository(private val db: TimetableDb) {
     fun onDate(date: String): List<Exam> = query("date = ?", arrayOf(date))
 
     private fun query(where: String?, args: Array<String>?): List<Exam> =
-        db.readableDatabase.query("exams", null, where, args, null, null, "date, start_time, name")
+        db.readableDatabase.query("exams", null, where?.let { "$owned AND ($it)" } ?: owned, args, null, null, "date, start_time, name")
             .use { cursor -> buildList { while (cursor.moveToNext()) add(read(cursor)) } }
 
     private fun read(c: Cursor) = Exam(
@@ -62,9 +64,11 @@ class ExamRepository(private val db: TimetableDb) {
 
     fun replace(semester: String, snapshot: List<Exam>) = db.withTransaction { writable ->
         require(snapshot.all { it.semester == semester })
-        writable.delete("exams", "semester = ?", arrayOf(semester))
+        val owner = db.currentOwner()
+        writable.delete("exams", "$owned AND semester = ?", arrayOf(semester))
         snapshot.forEach { exam ->
             writable.insertOrThrow("exams", null, ContentValues().apply {
+                put("owner", owner)
                 put("id", exam.id); put("semester", exam.semester); put("name", exam.name)
                 put("kind", exam.kind); put("date", exam.date)
                 put("start_time", exam.startTime); put("end_time", exam.endTime)

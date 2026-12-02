@@ -51,6 +51,7 @@ class SettingsPage(context: Context,
 
     var onSwitchToTimetable: (() -> Unit)? = null
     var onDataChanged: (() -> Unit)? = null
+    internal var onAccountChanged: (() -> Unit)? = null
     var requestNotificationPermission: ((onGranted: () -> Unit) -> Unit)? = null
     var onNotificationTest: ((live: Boolean) -> Unit)? = null
 
@@ -199,6 +200,7 @@ class SettingsPage(context: Context,
         visibility = View.GONE
     }
     private var pendingCaptcha: CaptchaState? = null
+    private var loginGeneration = 0
 
     init {
         background = null
@@ -326,11 +328,14 @@ class SettingsPage(context: Context,
         loginButton.setOnDialogClickListener { startLogin() }
         logoutButton.setOnClickListener {
             AppCore.session.logout()
+            loginGeneration++
+            loginButton.isEnabled = true
             pendingCaptcha = null
             captchaRow.visibility = View.GONE
             logoutButton.visibility = View.GONE
             status.text = "未登录"
             loginFeedback.show("已退出登录", false)
+            onAccountChanged?.invoke()
             rebuildSemesters()
             onDataChanged?.invoke()
         }
@@ -788,12 +793,13 @@ class SettingsPage(context: Context,
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
         val state = pendingCaptcha
+        val generation = ++loginGeneration
         loginButton.isEnabled = false
         loginFeedback.show("登录中…", true)
         io.execute {
             val outcome = runCatching { login(user, pass, captcha, state) }.getOrElse { LoginOutcome.failure(it) }
             main.post {
-                if (isFinishingContext()) return@post
+                if (isFinishingContext() || generation != loginGeneration) return@post
                 loginButton.isEnabled = true
                 when (outcome) {
                     is LoginOutcome.Success -> {
@@ -804,6 +810,7 @@ class SettingsPage(context: Context,
                         status.text = "已登录：${outcome.displayName.ifBlank { user }}"
                         loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
+                        onAccountChanged?.invoke()
                         // 首先交付当前课表，再预取各子标签数据。
                         val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
                             java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
