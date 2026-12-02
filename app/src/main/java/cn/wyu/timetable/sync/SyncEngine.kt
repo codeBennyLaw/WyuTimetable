@@ -82,7 +82,7 @@ class SyncEngine {
         val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
         val failures = mutableListOf<String>()
         try {
-            run(code, label, false, progress = ::postProgress)
+            run(code, label, progress = ::postProgress)
         } catch (error: HttpEngine.SessionExpired) { throw error }
         catch (_: Exception) { failures += "课表" }
         postProgress("正在获取考试、成绩与体测…")
@@ -108,7 +108,7 @@ class SyncEngine {
             AppCore.prefs.putString("ignoredExams:$semester", "")
         }
         changes.update(refreshSchedule = { snapshot ->
-            run(snapshot.semester, snapshot.label, true, progress = ::postProgress)
+            run(snapshot.semester, snapshot.label, progress = ::postProgress)
             refreshSemesterExams(snapshot.semester)
             markExamsApplied(snapshot.semester)
             AppCore.prefs.putString("scheduleCheckedDate", today)
@@ -136,10 +136,10 @@ class SyncEngine {
     }
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
-    fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
+    fun syncSemester(code: String, label: String,
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
-            val message = run(code, label, replaceLocal, progress = ::postProgress)
+            val message = run(code, label, progress = ::postProgress)
             if (refreshExams) refreshSemesterExams(code)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
@@ -155,7 +155,7 @@ class SyncEngine {
     }
 
     /** 只同步指定学期，网络和数据库操作共用一个工作线程。 */
-    fun syncAllSemesters(semesters: List<SemesterInfo>, replaceLocal: Boolean = false,
+    fun syncAllSemesters(semesters: List<SemesterInfo>,
         refreshExams: Boolean = false): Boolean {
         val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
         if (targets.isEmpty()) return false
@@ -169,7 +169,7 @@ class SyncEngine {
                 },
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
-                val message = run(target.code, target.label, replaceLocal, client) { stage ->
+                val message = run(target.code, target.label, client) { stage ->
                     postProgress(prefix + stage)
                 }
                 if (refreshExams) refreshSemesterExams(target.code)
@@ -238,7 +238,7 @@ class SyncEngine {
                 row.isAttendanceExempt.toString())
         }.sortedBy { it.joinToString("\u0001") }
 
-    private fun run(code: String, label: String, replaceLocal: Boolean,
+    private fun run(code: String, label: String,
         client: AcademicApiClient = AppCore.apiClient(), progress: (String) -> Unit): String {
         val before = scheduleSnapshot(code)
         val previousSync = AppCore.courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
@@ -270,11 +270,10 @@ class SyncEngine {
         }
         AppCore.db.withTransaction { _ ->
             seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            applyBulk(code, base, replaceLocal, calendar)
+            applyBulk(code, base, calendar)
         }
         val snapshotChanged = before != scheduleSnapshot(code)
-        // 全量替换会重新分配行 ID，即使内容未变也要刷新卡片引用。
-        if (snapshotChanged || replaceLocal) notifyHook { afterSnapshot?.invoke(code) }
+        if (snapshotChanged) notifyHook { afterSnapshot?.invoke(code) }
         progress("课表已显示，正在补全课程信息…")
         // 上课任务带本人实际的选中方式，优先用它判断是否重修。
         progress("正在获取上课任务…")
@@ -309,10 +308,7 @@ class SyncEngine {
         val enriched = base.map { it.withPlan(plan).withGrade(grades).withTask(tasks) }
         progress("正在写入课表…")
         // 后续只更新接口课程，不重复删除本地增删改记录。
-        val written = AppCore.db.withTransaction { _ ->
-            val rows = applyBulk(code, enriched, false, calendar)
-            rows
-        }
+        val written = applyBulk(code, enriched, calendar)
         val count = AppCore.courses.countVisible(code)
         val changed = before != scheduleSnapshot(code)
         AppCore.courses.upsertSemester(SemesterInfo(code, label, true, count,
@@ -321,14 +317,13 @@ class SyncEngine {
     }
 
     /** 在一个事务中写入整个学期，并展开为逐周课程。 */
-    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean, calendar: PortalWeekCalendar): Int {
+    private fun applyBulk(semester: String, bulk: List<BulkCourse>, calendar: PortalWeekCalendar): Int {
         val repo = AppCore.courses
         require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
         require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
         val incoming = PortalCourseExpansion.expand(semester, bulk, calendar)
         AppCore.db.withTransaction { _ ->
-            if (replaceLocal) repo.deleteSemesterCourses(semester)
-        // 在同一事务内读取，避免覆盖并发编辑。
+            // 在同一事务内读取，避免覆盖并发编辑。
             val existing = repo.apiRows(semester)
             val plan = SyncMerger.merge(existing, incoming)
             plan.insert.forEach { repo.insert(it) }

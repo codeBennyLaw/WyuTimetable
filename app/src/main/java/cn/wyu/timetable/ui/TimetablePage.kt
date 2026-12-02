@@ -261,7 +261,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
-        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, replaceLocal = true, refreshExams = true)) {
+        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, refreshExams = true)) {
             refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
         } else {
             manualRefreshSemester = null
