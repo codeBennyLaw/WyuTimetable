@@ -21,7 +21,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 10
+        const val DATABASE_VERSION = 11
         internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1), '')"
     }
 
@@ -79,18 +79,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 last_login_at INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE http_cookies(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                domain TEXT NOT NULL,
-                name TEXT NOT NULL,
-                value TEXT NOT NULL,
-                path TEXT NOT NULL DEFAULT '/',
-                expires_at INTEGER NOT NULL DEFAULT 0,
-                secure INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(domain, name, path)
-            )
-        """.trimIndent())
+        createCookies(db)
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
         createAgendaTasks(db)
@@ -130,6 +119,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 8) db.execSQL("ALTER TABLE courses ADD COLUMN is_attendance_exempt INTEGER")
         if (oldVersion < 9) createAcademicReadCache(db)
         if (oldVersion < 10) migrateAcademicOwners(db)
+        if (oldVersion < 11) migrateCookieOwners(db)
     }
 
     private fun createOwnedCourseIndex(db: SQLiteDatabase) = db.execSQL("""
@@ -145,6 +135,19 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         owner TEXT, code TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', has_data INTEGER NOT NULL DEFAULT 0,
         course_count INTEGER NOT NULL DEFAULT 0, last_sync_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner, code))""")
+
+    private fun createCookies(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE http_cookies(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
+        path TEXT NOT NULL DEFAULT '/', expires_at INTEGER NOT NULL DEFAULT 0, secure INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, UNIQUE(owner, domain, name, path))""")
+
+    private fun migrateCookieOwners(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE http_cookies RENAME TO http_cookies_legacy")
+        createCookies(db)
+        db.execSQL("""INSERT INTO http_cookies(id,domain,name,value,path,expires_at,secure)
+            SELECT id,domain,name,value,path,expires_at,secure FROM http_cookies_legacy""")
+        db.execSQL("DROP TABLE http_cookies_legacy")
+    }
 
     /** 旧版来源没有可验证的归属。原行保留，NULL 归属不会进入任何账号的查询。 */
     private fun migrateAcademicOwners(db: SQLiteDatabase) {

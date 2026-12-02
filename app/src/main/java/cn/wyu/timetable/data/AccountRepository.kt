@@ -44,8 +44,10 @@ class AccountRepository(private val db: TimetableDb) {
     }
 
     internal fun establishSession(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?,
-        cookies: List<CookieJar.Entry>) = db.withTransaction {
-        val previous = get()?.takeIf { it.username == username }
+        cookies: List<CookieJar.Entry>) = db.withTransaction { writable ->
+        val stored = get()
+        if (stored != null && stored.username != username) writable.delete("http_cookies", "owner = ?", arrayOf(stored.username))
+        val previous = stored?.takeIf { it.username == username }
         save(username, displayName, cipher ?: previous?.passwordCipher, iv ?: previous?.passwordIv)
         saveCookies(cookies)
     }
@@ -57,13 +59,14 @@ class AccountRepository(private val db: TimetableDb) {
     }
 
     fun clearAll() = db.withTransaction { writable ->
+        writable.delete("http_cookies", "owner = ?", arrayOf(db.currentOwner()))
         writable.delete("account", null, null)
-        writable.delete("http_cookies", null, null)
         db.coursesChanged()
     }
 
     fun loadCookies(): List<CookieJar.Entry> =
-        db.readableDatabase.query("http_cookies", null, null, null, null, null, null).use { cursor ->
+        db.readableDatabase.query("http_cookies", null, "owner = ${TimetableDb.CURRENT_OWNER} AND owner != ''",
+            null, null, null, null).use { cursor ->
             val out = mutableListOf<CookieJar.Entry>()
             while (cursor.moveToNext()) out += CookieJar.Entry(
                 domain = cursor.getString(cursor.getColumnIndexOrThrow("domain")),
@@ -76,11 +79,14 @@ class AccountRepository(private val db: TimetableDb) {
             out
         }
 
-    fun saveCookies(entries: List<CookieJar.Entry>) {
+    private fun saveCookies(entries: List<CookieJar.Entry>) {
         db.withTransaction { w ->
-            w.delete("http_cookies", null, null)
+            val owner = db.currentOwner()
+            check(owner.isNotEmpty()) { "登录账号已变化" }
+            w.delete("http_cookies", "owner = ?", arrayOf(owner))
             entries.forEach { entry ->
                 w.insertOrThrow("http_cookies", null, ContentValues().apply {
+                    put("owner", owner)
                     put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
                     put("path", entry.path); put("expires_at", entry.expiresAt)
                     put("secure", if (entry.secure) 1 else 0)
