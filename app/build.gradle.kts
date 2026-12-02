@@ -28,8 +28,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 67
-        versionName = "4.1.7"
+        versionCode = 68
+        versionName = "4.1.8"
         buildConfigField("String", "GITEE_RELEASE_TOKEN", "\"$escapedGiteeReleaseToken\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -25,7 +25,7 @@ import java.util.Collections
 class PageFramePacingTest {
     private data class Pose(val progress: Float, val alpha: Float, val width: Float, val height: Float, val closing: Boolean)
     private data class Frame(val vsync: Long, val poses: List<Pose>)
-    private data class Timing(val vsync: Long, val intended: Long, val total: Long, val layout: Long, val draw: Long, val gpu: Long)
+    private data class Timing(val vsync: Long, val intended: Long, val frame: FrameTiming, val layout: Long, val draw: Long, val gpu: Long)
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
     @Test fun recordTheEndpointFramesOfRealCachedPageTransitions() {
@@ -34,6 +34,8 @@ class PageFramePacingTest {
         val worker = HandlerThread("PageFrameProbe").apply { start() }
         val frames = mutableListOf<Frame>()
         val timings = Collections.synchronizedList(mutableListOf<Timing>())
+        val refreshRate = activity.window.decorView.display?.refreshRate?.takeIf { it > 0f } ?: 60f
+        val displayBudget = (1_000_000_000 / refreshRate).toLong()
         var vsync = 0L
         val clock = object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
@@ -43,7 +45,7 @@ class PageFramePacingTest {
         }
         val callback = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
             timings += Timing(metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP), metrics.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
-                metrics.getMetric(FrameMetrics.TOTAL_DURATION), metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION),
+                FrameTiming.from(metrics, displayBudget), metrics.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION),
                 metrics.getMetric(FrameMetrics.DRAW_DURATION), metrics.getMetric(FrameMetrics.GPU_DURATION))
         }
         lateinit var transitions: PageTransitions
@@ -104,8 +106,10 @@ class PageFramePacingTest {
                 JSONObject().put("progress", pose.progress).put("alpha", pose.alpha).put("closing", pose.closing)
                     .put("width", pose.width).put("height", pose.height)
             }))
-        })).put("timings", JSONArray(timings.map { timing ->
-            JSONObject().put("vsync", timing.vsync).put("intended", timing.intended).put("total", timing.total).put("layout", timing.layout)
+        })).put("refreshRate", refreshRate.toDouble()).put("summary", frameTimingSummary(timings.map { it.frame }))
+            .put("timings", JSONArray(timings.map { timing ->
+            JSONObject().put("vsync", timing.vsync).put("intended", timing.intended).put("total", timing.frame.total)
+                .put("budget", timing.frame.budget).put("layout", timing.layout)
                 .put("draw", timing.draw).put("gpu", timing.gpu)
         }))
         val file = java.io.File(instrumentation.targetContext.cacheDir, "page-frame-pacing.json")
