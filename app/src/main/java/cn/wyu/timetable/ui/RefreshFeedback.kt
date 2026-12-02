@@ -84,10 +84,13 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         AnchoredTouch.handoff(body)
         appearanceMotion.hide()
     }
-    internal fun dismissProgress() {
+    internal fun dismissProgress(after: () -> Unit) {
         val activity = context as? cn.wyu.timetable.MainActivity
-        if (activity != null) activity.dismissRefreshProgress(this)
-        else if (visibility == VISIBLE && progress.visibility == VISIBLE) dismissForReplacement()
+        if (activity != null) activity.dismissRefreshProgress(this, after)
+        else {
+            if (visibility == VISIBLE && progress.visibility == VISIBLE) hideImmediately()
+            after()
+        }
     }
     /** 有后续提示时，无限期的进度提示展示一段时间后让位；结果沿用原来的停留时长。 */
     internal fun yieldToNext() {

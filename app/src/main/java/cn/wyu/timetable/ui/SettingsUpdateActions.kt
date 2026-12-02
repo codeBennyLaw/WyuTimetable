@@ -43,11 +43,12 @@ internal class SettingsUpdateActions(
         host.postDelayed(checkingFeedback, 350L)
         fun finish(result: ReleaseUpdates.Check) {
             host.removeCallbacks(checkingFeedback)
-            checkingUpdate = false
-            button.isEnabled = true
-            if (closing) return
-            if (result is ReleaseUpdates.Check.Available) feedback().dismissProgress()
-            showResult(result, origin)
+            fun show() {
+                checkingUpdate = false
+                button.isEnabled = true
+                if (!closing) showResult(result, origin)
+            }
+            if (!closing && result is ReleaseUpdates.Check.Available) feedback().dismissProgress(::show) else show()
         }
         try {
             io.execute {
