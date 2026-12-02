@@ -2,6 +2,7 @@ package cn.wyu.timetable.conflict
 
 import cn.wyu.timetable.data.StoredCourse
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /** 可循环的教学时段，不依赖行号、日期、地点和时间修改。 */
 data class ConflictGroup(val key: String, val candidates: List<String>)
@@ -19,6 +20,10 @@ class SemesterConflictProjection(
     stableVariant: (StoredCourse) -> String = { "" }
 ) {
     private val rows = input.filter { it.userState != StoredCourse.STATE_DELETED }
+    private val timelessRows = rows.filter { it.week == 0 && it.date.isBlank() }
+    private val datedRowsByWeek = rows.filterNot { it.week == 0 && it.date.isBlank() }.groupBy { it.week }
+    private val projectedWeeks = ConcurrentHashMap<Int, List<ProjectedCourse>>()
+    private val allCourses by lazy { datedRowsByWeek.keys.ifEmpty { setOf(0) }.flatMap(::week).distinctBy { it.course } }
     private val candidateByRow = rows.associateWith { row -> candidateKey(row, stableVariant(row)) }
     private val groupByCandidate: Map<String, ConflictGroup>
     val groups: List<ConflictGroup>
@@ -64,14 +69,12 @@ class SemesterConflictProjection(
         groupByCandidate = groups.flatMap { group -> group.candidates.map { it to group } }.toMap()
     }
 
-    fun week(week: Int): List<ProjectedCourse> = project(rows.filter { it.week == week || it.week == 0 && it.date.isBlank() })
-
-    fun all(): List<ProjectedCourse> {
-    // 周次为 0 的课程不能屏蔽其他周的具体课程。
-        val weeks = rows.filterNot { it.week == 0 && it.date.isBlank() }
-            .map { it.week }.toSet().ifEmpty { setOf(0) }
-        return weeks.flatMap { week(it) }.distinctBy { it.course }
+    fun week(week: Int): List<ProjectedCourse> = projectedWeeks.getOrPut(week) {
+        project(datedRowsByWeek[week].orEmpty() + timelessRows)
     }
+
+    // 周次为 0 的课程不能屏蔽其他周的具体课程。
+    fun all(): List<ProjectedCourse> = allCourses
 
 /** 优先选择当前周实际存在的候选课程。 */
     fun nextSelection(groupKey: String, week: Int, current: StoredCourse): String? {
