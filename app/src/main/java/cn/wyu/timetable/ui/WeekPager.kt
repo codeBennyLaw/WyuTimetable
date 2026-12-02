@@ -55,7 +55,10 @@ class WeekPager(context: Context) : ViewGroup(context) {
     val nextGrid: TimetableGridView get() = pages[2]
 
     init {
-        pages.forEach { addView(it) }
+        pages.forEachIndexed { index, page ->
+            page.setAccessibilityCurrent(index == 1)
+            addView(page)
+        }
     }
 
     /** 将底栏避让空间并入每周网格，让列线随分页一起移动。 */
@@ -116,6 +119,7 @@ class WeekPager(context: Context) : ViewGroup(context) {
         pages[1].visibility = View.VISIBLE
         pages[0].visibility = View.INVISIBLE
         pages[2].visibility = View.INVISIBLE
+        pages.forEachIndexed { index, page -> page.setAccessibilityCurrent(index == 1) }
         awaitingNeighbours = true
         onPagesReordered?.invoke(delta)
     }

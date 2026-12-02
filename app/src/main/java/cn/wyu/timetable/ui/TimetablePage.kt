@@ -301,8 +301,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         fixedHeader.addView(weekdayHint, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
-            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)) }
+        weekdayHeaders.forEachIndexed { index, grid ->
+            grid.setAccessibilityCurrent(index == 1)
+            grid.onHeaderClick = { day -> openHeaderAgenda(headerDates[1][day]?.let(WeekMath::parseDate)) }
+            grid.onHeaderLongClick = { day -> openHeaderSwap(day, headerDates[1][day]) }
+            weekdayHost.addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
         column.addView(weekdayHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -332,6 +336,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             headerDates = if (delta > 0) arrayOf(headerDates[1], headerDates[2], emptyMap())
             else arrayOf(emptyMap(), headerDates[0], headerDates[1])
             weekdayHeaders.forEachIndexed { index, header ->
+                header.setAccessibilityCurrent(index == 1)
                 header.setWeekDates(headerDates[index])
                 if (index != 1) header.visibility = View.INVISIBLE
             }
@@ -507,18 +512,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val day = weekdayHeaders[1].headerDayAt(event.x)
                 val date = day?.let { headerDates[1][it] }
                 headerTapDate = if (!pager.isMoving) date?.let(WeekMath::parseDate) else null
-                if (date != null && WeekMath.parseDate(date) != null && !pager.isMoving) {
-                    val action = Runnable { if (!pager.isMoving) {
-                        headerLongPressed = true
-                        headerTapDate = null
-                        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        val header = weekdayHeaders[1]
-                        val origin = DialogOrigin(header) {
-                            if (header === weekdayHeaders[1] && headerDates[1][day] == date)
-                                day?.let(header::headerDayBounds) else null
-                        }.withRoundness(0f)
-                        DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
-                    } }
+                if (day != null && headerTapDate != null) {
+                    val action = Runnable {
+                        if (openHeaderSwap(day, date)) {
+                            headerLongPressed = true
+                            headerTapDate = null
+                        }
+                    }
                     headerLongPress = action
                     weekdayHost.postDelayed(action, ViewConfiguration.getLongPressTimeout().toLong())
                 }
@@ -539,13 +539,30 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             headerTapDate = null
             if (date != null && !pager.isMoving) {
                 pager.handleHeaderTouch(event)
-                weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                onOpenAgenda?.invoke(date)
-                return true
+                return openHeaderAgenda(date)
             }
         }
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) headerTapDate = null
         return pager.handleHeaderTouch(event)
+    }
+
+    private fun openHeaderAgenda(date: LocalDate?): Boolean {
+        val open = onOpenAgenda ?: return false
+        if (date == null || pager.isMoving) return false
+        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        open(date)
+        return true
+    }
+
+    private fun openHeaderSwap(day: Int, date: String?): Boolean {
+        if (date == null || WeekMath.parseDate(date) == null || headerDates[1][day] != date || pager.isMoving) return false
+        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val header = weekdayHeaders[1]
+        val origin = DialogOrigin(header) {
+            if (header === weekdayHeaders[1] && headerDates[1][day] == date) header.headerDayBounds(day) else null
+        }.withRoundness(0f)
+        DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
+        return true
     }
 
     private fun clearHeaderLongPress() {

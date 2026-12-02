@@ -1,6 +1,8 @@
 package cn.wyu.timetable.ui
 
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -66,6 +68,53 @@ class HeaderAgendaNavigationTest {
     @Test fun firstHeaderJumpShowsTheRequestedDateAndAgendaControls() {
         tapHeader(2)
         assertAgenda(2)
+    }
+
+    @Test fun accessibilityExposesTheCurrentWeekDatesAndOpensTheSelectedAgenda() {
+        await { (field(timetable, "headerDates") as Array<*>)[1].let { (it as Map<*, *>).size == 7 } }
+        main {
+            val headers = (field(timetable, "weekdayHeaders") as Array<*>).filterIsInstance<TimetableGridView>()
+            val provider = requireNotNull(headers[1].accessibilityNodeProvider)
+            assertEquals(7, provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID)!!.childCount)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, headers[0].importantForAccessibility)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, headers[2].importantForAccessibility)
+            val tuesday = provider.createAccessibilityNodeInfo(2)!!
+            val date = monday.plusDays(1)
+            assertEquals("星期二，${date.year}年${date.monthValue}月${date.dayOfMonth}日", tuesday.contentDescription)
+            assertTrue(tuesday.isHeading)
+            assertTrue(tuesday.actionList.any { it.label == "调换课表" })
+            assertTrue(provider.performAction(2, AccessibilityNodeInfo.ACTION_CLICK, null))
+        }
+        assertAgenda(2)
+    }
+
+    @Test fun accessibilityCourseCardAnnouncesTimeAndUsesTheActualCardActions() {
+        main {
+            val course = Course(dayOfWeek = 1, periodStart = 1, periodEnd = 2, name = "无障碍测试课程",
+                teacher = "测试老师", location = "教学楼101", startTime = "08:15", endTime = "09:50",
+                conflictGroup = "test-conflict", conflictCount = 2)
+            val grid = TimetableGridView(activity).apply {
+                showWeekHeader = false
+                setWeekDates(mapOf(1 to monday.toString()))
+                setCourses(listOf(course))
+                measure(View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY))
+                layout(0, 0, 960, 1500)
+            }
+            val provider = requireNotNull(grid.accessibilityNodeProvider)
+            assertEquals(1, provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID)!!.childCount)
+            val card = provider.createAccessibilityNodeInfo(8)!!
+            assertTrue(card.contentDescription.contains("无障碍测试课程"))
+            assertTrue(card.contentDescription.contains("08:15 至 09:50"))
+            assertTrue(card.contentDescription.contains("教学楼101"))
+            val actions = mutableListOf<String>()
+            grid.onCourseClick = { actions += it.name }
+            grid.onConflictClick = { actions += it.conflictGroup }
+            assertTrue(provider.performAction(8, AccessibilityNodeInfo.ACTION_CLICK, null))
+            val conflict = card.actionList.single { it.label == "切换冲突课程" }
+            assertTrue(provider.performAction(8, conflict.id, null))
+            assertEquals(listOf(course.name, course.conflictGroup), actions)
+        }
     }
 
     @Test fun cachedAgendaCanBeOpenedFromDifferentHeaderDatesAtEveryAnimationSpeed() {
