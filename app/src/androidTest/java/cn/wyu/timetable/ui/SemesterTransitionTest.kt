@@ -210,19 +210,26 @@ class SemesterTransitionTest {
         }
         await { field(page, "currentTeachingWeek") == 2 }
         chooseWeek(3); awaitWeek(3)
+        var beforeJumpGeneration = -1L
         val changes = mutableListOf<String>()
         val watcher = object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changes += s.toString() }
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         }
-        main { (field(page, "dateLine") as TextView).addTextChangedListener(watcher); (field(page, "fab") as View).performClick() }
+        main {
+            beforeJumpGeneration = (field(page, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong).get()
+            (field(page, "dateLine") as TextView).addTextChangedListener(watcher)
+            (field(page, "fab") as View).performClick()
+        }
         try {
             awaitWeek(2)
             main {
                 val expected = "${today.year}/${today.monthValue}/${today.dayOfMonth}"
                 assertTrue("日期确实完成切换", changes.isNotEmpty())
                 assertTrue("切回本周的每次日期更新都直接使用当天：$changes", changes.all { it == expected })
+                assertEquals("动画结束后沿用目标周快照", beforeJumpGeneration,
+                    (field(page, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong).get())
             }
         } finally { main { (field(page, "dateLine") as TextView).removeTextChangedListener(watcher) } }
     }

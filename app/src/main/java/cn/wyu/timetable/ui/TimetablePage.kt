@@ -109,6 +109,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private data class PendingSnapshot(val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
         val animateConflict: Boolean, val animateUpdate: Boolean)
     private var pendingSnapshot: PendingSnapshot? = null
+    private data class PreparedJump(val semester: String, val generation: Long, val snapshot: TimetableWeekSnapshot)
+    private var preparedJump: PreparedJump? = null
     private var appliedSnapshot: TimetableWeekSnapshot? = null
     private var currentTeachingWeek: Int? = null
     /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
@@ -356,7 +358,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         )
         // 分页动画完成前刷新数据不能重置位置。
         pager.onWeekSettled = { delta -> setViewed(viewedWeek + delta, recenter = false) }
-        pager.onJumpCancelled = { refresh(recenter = false) }
+        pager.onJumpCancelled = { preparedJump = null; refresh(recenter = false) }
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -677,12 +679,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
-        val sharedColorSlots = CourseColorSlots.assign(
-            (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
-            CourseColorSlots.DEFAULT_PALETTE_SIZE,
-            colorSlotsBySemester[semester].orEmpty()
-        )
-        colorSlotsBySemester[semester] = sharedColorSlots
+        val sharedColorSlots = colorSlots(snapshot)
         pager.currentGrid.setCourses(
             snapshot.current, animateConflict = animateConflict, colorScope = semester,
             sharedColorSlots = sharedColorSlots
@@ -723,6 +720,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }
     }
+
+    private fun colorSlots(snapshot: TimetableWeekSnapshot): Map<String, Int> = CourseColorSlots.assign(
+        (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
+        CourseColorSlots.DEFAULT_PALETTE_SIZE,
+        colorSlotsBySemester[semester].orEmpty()
+    ).also { colorSlotsBySemester[semester] = it }
 
     private fun weekContentChanged(before: TimetableWeekSnapshot, after: TimetableWeekSnapshot): Boolean {
         if (before.currentDates != after.currentDates || before.firstDate != after.firstDate ||
@@ -905,22 +908,27 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun returnToCurrentWeek() {
         val selectedSemester = semester
         val fromWeek = viewedWeek
+        if (selectedSemester.isBlank() || pager.isMoving) return
+        val generation = refreshGeneration.get()
         refreshExecutor.execute {
+            if (generation != refreshGeneration.get()) return@execute
             val target = weekReader.currentWeek(selectedSemester) ?: return@execute
             if (target == fromWeek) {
                 post { if (semester == selectedSemester) pager.reset() }
                 return@execute
             }
-            val snapshot = weekReader.load(selectedSemester, target)
+            val snapshot = weekReader.load(selectedSemester, target, knownCurrentWeek = target)
             val cards = snapshot.current
             val dates = snapshot.currentDates
             post {
-                if (semester != selectedSemester || viewedWeek != fromWeek) return@post
+                if (generation != refreshGeneration.get() || semester != selectedSemester || viewedWeek != fromWeek ||
+                    pager.isMoving) return@post
                 currentTeachingWeek = snapshot.currentWeek
                 val delta = target - fromWeek
                 pager.animateJump(delta) {
+                    preparedJump = PreparedJump(selectedSemester, generation, snapshot)
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
-                    targetGrid.setCourses(cards, colorScope = selectedSemester)
+                    targetGrid.setCourses(cards, colorScope = selectedSemester, sharedColorSlots = colorSlots(snapshot))
                     targetGrid.setWeekDates(dates)
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
@@ -941,6 +949,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         viewedWeek = week
         animatePickedWeek = animateSelection
         prefs.setLastWeek(semester, week)
+        val jump = preparedJump
+        preparedJump = null
+        if (!recenter && jump != null && jump.semester == semester && jump.snapshot.week == week &&
+            jump.generation == refreshGeneration.get()) {
+            pendingSnapshot = null
+            applySnapshot(jump.snapshot, recenter = false, animateConflict = false)
+            return
+        }
         if (recenter) {
             pendingSnapshot = null
             refreshGeneration.incrementAndGet()
