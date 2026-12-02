@@ -77,6 +77,7 @@ class SettingsPage(context: Context,
         return false
     }
     private val themePalette = ThemePalette(context)
+    private val themeButtons = linkedMapOf<String, Button>()
     private val cards = mutableListOf<LinearLayout>()
     private val expandedSections = restoredState?.getBundle("sections") ?: android.os.Bundle()
     private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
@@ -303,9 +304,12 @@ class SettingsPage(context: Context,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
+                    themeButtons[mode] = this
+                    compoundDrawablePadding = Glass.dp(context, 3)
                     setOnClickListener {
                         if (AppCore.prefs.themeMode != mode) {
                             AppCore.prefs.themeMode = mode
+                            updateThemeSelection(mode)
                             onThemeChanged?.invoke(mode)
                         }
                     }
@@ -314,6 +318,7 @@ class SettingsPage(context: Context,
                     if (index > 0) marginStart = Glass.dp(context, 8)
                 })
             }
+            updateThemeSelection(AppCore.prefs.themeMode)
             card.addView(row)
             card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = Glass.dp(context, 16)
@@ -447,6 +452,20 @@ class SettingsPage(context: Context,
     private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
         animationSpeedSlider.progress * PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
 
+    private fun updateThemeSelection(mode: String) {
+        val selectedMode = mode.takeIf(themeButtons::containsKey) ?: PrefsRepository.THEME_SYSTEM
+        val size = Glass.dp(context, 12)
+        themeButtons.forEach { (key, button) ->
+            val selected = key == selectedMode
+            button.isSelected = selected
+            androidx.core.view.ViewCompat.setStateDescription(button, if (selected) "当前主题" else null)
+            val indicator = if (selected) requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_theme_selected))
+                else android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            indicator.setBounds(0, 0, size, size)
+            button.setCompoundDrawablesRelative(indicator, null, null, null)
+        }
+    }
+
     private fun updateAnimationSpeedLabel() {
         val description = "动画速度：${selectedAnimationDuration()}ms"
         animationSpeedLabel.text = description
@@ -568,6 +587,7 @@ class SettingsPage(context: Context,
             drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
         }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
+        themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
