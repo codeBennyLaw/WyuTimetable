@@ -1759,7 +1759,7 @@ class MoreNavigationTest {
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
-    @Test fun creditTotalIsUnknownWhenTheFirstReadFailsWithoutACache() {
+    @Test fun creditTotalChangesFromUnknownToZeroWhenAnEmptySnapshotArrives() {
         seedReadCache()
         val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
         val previous = cooldown.getLong(AppCore.engine)
@@ -1769,6 +1769,15 @@ class MoreNavigationTest {
             select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
             await { settled(page) && field(page, "loading") == false && texts(page).any { "重新登录" in it } }
             main { assertEquals("累计学分  —", (field(page, "summary") as TextView).text.toString()) }
+            main {
+                AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
+                AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("CREDITS")))
+            }
+            await { field(page, "loading") == false && "暂无学分记录" in texts(page) }
+            main {
+                assertEquals(0, dataAdapter(page).count)
+                assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString())
+            }
         } finally { cooldown.setLong(AppCore.engine, previous) }
     }
 
