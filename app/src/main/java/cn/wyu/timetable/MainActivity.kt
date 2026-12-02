@@ -188,6 +188,8 @@ class MainActivity : AppCompatActivity() {
         feedbackQueue.show(feedback, message)
     }
 
+    internal fun dismissRefreshProgress(feedback: cn.wyu.timetable.ui.RefreshFeedback) = feedbackQueue.dismissProgress(feedback)
+
     internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         if (feedback.parent !== rootView) {

@@ -51,6 +51,15 @@ internal class FeedbackQueue {
         advanceWhenReady()
     }
 
+    fun dismissProgress(view: RefreshFeedback) {
+        pending.removeAll { it.view === view && it.message.busy }
+        val current = active ?: return
+        if (current.view === view && current.message.busy && !leaving) {
+            leaving = true
+            view.dismissForReplacement()
+        }
+    }
+
     fun clear() {
         val current = active
         active = null; pending.clear(); leaving = false
