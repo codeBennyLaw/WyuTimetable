@@ -3,6 +3,7 @@ package cn.wyu.timetable.data
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.PasswordVault
 import cn.wyu.timetable.auth.SessionManager
 import cn.wyu.timetable.net.HttpEngine
 import org.junit.Assert.*
@@ -12,6 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -21,11 +23,11 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(AndroidJUnit4::class)
 class SessionIsolationTest {
     @Test fun delayedCasLoginCannotRestoreLogoutOrReplaceANewerAccount() {
-        for (switchAccount in listOf(false, true)) withAccount { account ->
+        for (switchAccount in listOf(false, true)) withAccount { account, vault ->
             val requestStarted = CountDownLatch(1)
             val release = CountDownLatch(1)
             val factory = AtomicInteger()
-            val manager = SessionManager(account, engineFor = { jar ->
+            val manager = SessionManager(account, vault, engineFor = { jar ->
                 val transport = factory.incrementAndGet()
                 HttpEngine(jar) { url ->
                     when {
@@ -56,9 +58,9 @@ class SessionIsolationTest {
         }
     }
 
-    @Test fun portalCaptchaUsesTheOriginalStagedCookieAndStaleCaptchaIsRejected() = withAccount { account ->
+    @Test fun portalCaptchaUsesTheOriginalStagedCookieAndStaleCaptchaIsRejected() = withAccount { account, vault ->
         var submitCookie: String? = null
-        val manager = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+        val manager = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
             when (url.path) {
                 "/authserver/login" -> Response(url, 200, "unsupported form")
                 "/yzm" -> Response(url, 200, "captcha", mapOf("Set-Cookie" to listOf("captcha=staged; Path=/")))
@@ -83,11 +85,37 @@ class SessionIsolationTest {
         assertTrue(manager.login("fixture", "fixture-password", "1234", challenge.state) is LoginOutcome.Failed)
     }
 
-    private fun withAccount(test: (AccountRepository) -> Unit) {
+    @Test fun expiredSessionRenewsSilentlyWithASeparateTransport() = withAccount { account, vault ->
+        val sealed = checkNotNull(vault.encrypt("renewal-fixture"))
+        account.save("fixture", "旧名称", sealed.cipher, sealed.iv)
+        val engines = AtomicInteger()
+        val manager = SessionManager(account, vault, engineFor = { jar ->
+            val transport = engines.incrementAndGet()
+            HttpEngine(jar) { url -> when {
+                url.path.endsWith("welcome.page") && transport == 1 -> Response(url, 401)
+                url.host.startsWith("authserver") -> Response(url, 302, headers =
+                    mapOf("Location" to listOf("https://jxgl.wyu.edu.cn/new/welcome.page?ui=new")))
+                url.path.endsWith("welcome.page") -> Response(url, 200, "userName: '续期成功'",
+                    mapOf("Set-Cookie" to listOf("session=renewed; Path=/")))
+                else -> Response(url, 200)
+            } }
+        })
+        val before = manager.engine
+        manager.onReLoginNeeded = { fail("静默续期不弹出登录") }
+        assertTrue(manager.ensureSession(silent = true))
+        assertNotSame(before, manager.engine)
+        assertEquals("fixture", account.get()?.username)
+        assertEquals("renewed", account.loadCookies().single().value)
+    }
+
+    private fun withAccount(test: (AccountRepository, PasswordVault) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "session-isolation-${UUID.randomUUID()}.db"
-        try { TimetableDb(context, name).use { test(AccountRepository(it)) } }
-        finally { context.deleteDatabase(name) }
+        try { TimetableDb(context, name).use { test(AccountRepository(it), PasswordVault(name)) } }
+        finally {
+            context.deleteDatabase(name)
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(name) }
+        }
     }
 
     private open class Response(url: URL, private val status: Int, private val body: String = "",
