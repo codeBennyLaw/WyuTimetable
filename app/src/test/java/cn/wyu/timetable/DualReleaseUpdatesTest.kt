@@ -50,6 +50,15 @@ class DualReleaseUpdatesTest {
         })
     }
 
+    @Test fun onlyTheTwoRepositoryApiPathsReceiveTheirOwnToken() {
+        assertEquals(Source.GITHUB, Updates.credentialSource(
+            "https://api.github.com/repos/codeBennyLaw/WyuTimetable/releases/latest"))
+        assertEquals(Source.GITEE, Updates.credentialSource(
+            "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable/releases/5/attach_files/8/download"))
+        assertNull(Updates.credentialSource("https://api.github.com/repos/example/elsewhere/releases/latest"))
+        assertNull(Updates.credentialSource("https://release-assets.githubusercontent.com/asset.apk"))
+    }
+
     @Test fun giteeUsesAttachmentIdentityAndDoesNotRequireAnUnpublishedDigest() {
         val update = release(Source.GITEE)
         assertEquals(16L, update.releaseId)

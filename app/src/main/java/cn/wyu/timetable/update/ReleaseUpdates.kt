@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import cn.wyu.timetable.BuildConfig
-import cn.wyu.timetable.AppCore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -17,7 +16,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-/** 私有双源分别使用本机配置的密钥，重定向不携带认证。 */
+/** 两个私有发行版来源分别鉴权，重定向仅允许 HTTPS 且不携带认证。 */
 object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
@@ -61,13 +60,9 @@ object ReleaseUpdates {
         else -> null
     }
 
-    internal fun credentialsChanged() {
-        latest.clear()
-        notesRepository.clear()
-    }
-
     /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
     fun releaseNotes(page: Int = 1): NotesPage {
+        check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
         return notesRepository.load(page)
     }
 
@@ -298,11 +293,12 @@ object ReleaseUpdates {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                if (AppCore.initialized) credentialSource(address)?.let { source ->
-                    UpdateCredentials(AppCore.context).read(source)?.let {
-                        connection.setRequestProperty("Authorization", "Bearer $it")
-                    }
+                val token = when (credentialSource(address)) {
+                    Source.GITHUB -> BuildConfig.GITHUB_RELEASE_TOKEN
+                    Source.GITEE -> BuildConfig.GITEE_RELEASE_TOKEN
+                    null -> ""
                 }
+                if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
             }
             val status = try {
