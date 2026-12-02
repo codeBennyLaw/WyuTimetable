@@ -62,6 +62,13 @@ class HttpEngine(private val jar: CookieJar,
 
     private val lock = Any()
     private var lastRequestAt = 0L
+    @Volatile private var retired = false
+
+    internal fun retire() { retired = true; jar.clear() }
+
+    private fun requireActive() {
+        if (retired) throw SessionExpired("登录会话已变化")
+    }
 
     @Volatile
     var cooldownUntil = 0L
@@ -76,6 +83,7 @@ class HttpEngine(private val jar: CookieJar,
         referer: String? = null,
         contentType: String? = "application/x-www-form-urlencoded; charset=UTF-8"
     ): HttpResponse {
+        requireActive()
         if (coolingDown()) throw WafBlocked("教务系统暂时拒绝请求，请约 5 分钟后再试")
         val parsed = runCatching { URI(url) }.getOrNull()
             ?: throw UntrustedUrl("不受信任的请求地址")
@@ -110,9 +118,11 @@ class HttpEngine(private val jar: CookieJar,
             }
             val status = active.responseCode
             val headers = active.headerFields.filterKeys { it != null }
-            active.headerFields?.get("Set-Cookie")?.let { jar.absorb(URL(url), it) }
             val stream = if (status in 200..299) active.inputStream else active.errorStream
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            requireActive()
+            headers.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                .forEach { jar.absorb(URL(url), it.value) }
             val body = bytes.toString(Charsets.UTF_8)
             if (maintenanceTitle.containsMatchIn(body) ||
                 (body.trimStart().startsWith("<") && maintenanceMessages.any { body.contains(it) }))

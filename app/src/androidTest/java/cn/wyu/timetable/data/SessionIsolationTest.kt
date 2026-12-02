@@ -1,0 +1,104 @@
+package cn.wyu.timetable.data
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.SessionManager
+import cn.wyu.timetable.net.HttpEngine
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(AndroidJUnit4::class)
+class SessionIsolationTest {
+    @Test fun delayedCasLoginCannotRestoreLogoutOrReplaceANewerAccount() {
+        for (switchAccount in listOf(false, true)) withAccount { account ->
+            val requestStarted = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val factory = AtomicInteger()
+            val manager = SessionManager(account, engineFor = { jar ->
+                val transport = factory.incrementAndGet()
+                HttpEngine(jar) { url ->
+                    when {
+                        url.host.startsWith("authserver") -> Response(url, 302, headers =
+                            mapOf("Location" to listOf("https://jxgl.wyu.edu.cn/new/welcome.page?ui=new")))
+                        url.path.endsWith("welcome.page") && transport == 2 -> {
+                            requestStarted.countDown()
+                            check(release.await(10, SECONDS))
+                            Response(url, 200, "userName: 'A'", mapOf("set-cookie" to listOf("session=A; Path=/")))
+                        }
+                        url.path.endsWith("welcome.page") ->
+                            Response(url, 200, "userName: 'B'", mapOf("Set-Cookie" to listOf("session=B; Path=/")))
+                        else -> Response(url, 200)
+                    }
+                }
+            })
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                val pending = worker.submit<LoginOutcome> { manager.login("A", "fixture-a") }
+                assertTrue(requestStarted.await(10, SECONDS))
+                if (switchAccount) assertTrue(manager.login("B", "fixture-b") is LoginOutcome.Success)
+                else manager.logout()
+                release.countDown()
+                assertTrue(pending.get(10, SECONDS) is LoginOutcome.Failed)
+                assertEquals(if (switchAccount) "B" else null, account.get()?.username)
+                assertEquals(if (switchAccount) listOf("B") else emptyList<String>(), account.loadCookies().map { it.value })
+            } finally { release.countDown(); worker.shutdownNow() }
+        }
+    }
+
+    @Test fun portalCaptchaUsesTheOriginalStagedCookieAndStaleCaptchaIsRejected() = withAccount { account ->
+        var submitCookie: String? = null
+        val manager = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+            when (url.path) {
+                "/authserver/login" -> Response(url, 200, "unsupported form")
+                "/yzm" -> Response(url, 200, "captcha", mapOf("Set-Cookie" to listOf("captcha=staged; Path=/")))
+                "/new/login" -> object : Response(url, 200, "{\"code\":0}") {
+                    override fun getResponseCode(): Int {
+                        submitCookie = getRequestProperty("Cookie")
+                        return super.getResponseCode()
+                    }
+                }
+                "/new/welcome.page" -> Response(url, 200, "userName: 'fixture'")
+                else -> Response(url, 200)
+            }
+        } })
+        val challenge = manager.login("fixture", "fixture-password") as LoginOutcome.NeedCaptcha
+        assertNull(account.get())
+        assertTrue(account.loadCookies().isEmpty())
+        assertTrue(manager.login("other", "fixture-password", "1234", challenge.state) is LoginOutcome.Failed)
+        assertTrue(manager.login("fixture", "fixture-password", "1234", challenge.state) is LoginOutcome.Success)
+        assertEquals("captcha=staged", submitCookie)
+        assertTrue(manager.ensureSession(silent = true))
+        manager.logout()
+        assertTrue(manager.login("fixture", "fixture-password", "1234", challenge.state) is LoginOutcome.Failed)
+    }
+
+    private fun withAccount(test: (AccountRepository) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "session-isolation-${UUID.randomUUID()}.db"
+        try { TimetableDb(context, name).use { test(AccountRepository(it)) } }
+        finally { context.deleteDatabase(name) }
+    }
+
+    private open class Response(url: URL, private val status: Int, private val body: String = "",
+        private val headers: Map<String, List<String>> = emptyMap()) : HttpURLConnection(url) {
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
+        override fun getResponseCode() = status
+        override fun getHeaderFields() = headers
+        override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
+        override fun getErrorStream() = ByteArrayInputStream(body.toByteArray())
+        override fun getOutputStream() = ByteArrayOutputStream()
+    }
+}

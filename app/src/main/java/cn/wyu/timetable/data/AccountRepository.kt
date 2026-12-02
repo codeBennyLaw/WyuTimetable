@@ -38,8 +38,15 @@ class AccountRepository(private val db: TimetableDb) {
             put("password_iv", iv)
             put("last_login_at", System.currentTimeMillis())
         }
-        if (existing == null) db.writableDatabase.insert("account", null, values)
+        if (existing == null) db.writableDatabase.insertOrThrow("account", null, values)
         else db.writableDatabase.update("account", values, "id = 1", null)
+    }
+
+    internal fun establishSession(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?,
+        cookies: List<CookieJar.Entry>) = db.withTransaction {
+        val previous = get()?.takeIf { it.username == username }
+        save(username, displayName, cipher ?: previous?.passwordCipher, iv ?: previous?.passwordIv)
+        saveCookies(cookies)
     }
 
     fun clearPassword() {
@@ -72,7 +79,7 @@ class AccountRepository(private val db: TimetableDb) {
         db.withTransaction { w ->
             w.delete("http_cookies", null, null)
             entries.forEach { entry ->
-                w.insert("http_cookies", null, ContentValues().apply {
+                w.insertOrThrow("http_cookies", null, ContentValues().apply {
                     put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
                     put("path", entry.path); put("expires_at", entry.expiresAt)
                     put("secure", if (entry.secure) 1 else 0)
