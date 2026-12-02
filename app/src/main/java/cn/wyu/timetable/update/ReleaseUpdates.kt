@@ -16,7 +16,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-/** 两个私有发行版来源分别鉴权。下载重定向不携带令牌。 */
+/** 双源发行版读取，重定向仅允许 HTTPS。 */
 object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
@@ -56,7 +56,6 @@ object ReleaseUpdates {
 
     /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
     fun releaseNotes(page: Int = 1): NotesPage {
-        check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
         return notesRepository.load(page)
     }
 
@@ -284,15 +283,9 @@ object ReleaseUpdates {
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "WyuTimetable/${BuildConfig.VERSION_NAME}")
             if (index == 0) {
-                val token = when {
-                    url.host == "api.github.com" -> {
-                        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                        BuildConfig.GITHUB_RELEASE_TOKEN
-                    }
-                    address.startsWith("$GITEE_API/") -> BuildConfig.GITEE_RELEASE_TOKEN
-                    else -> ""
+                if (url.host == "api.github.com") {
+                    connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
             }
             val status = try {
