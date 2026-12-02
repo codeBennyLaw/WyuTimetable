@@ -108,6 +108,32 @@ class SessionIsolationTest {
         assertEquals("renewed", account.loadCookies().single().value)
     }
 
+    @Test fun versionTenCookiesRemainInTheDatabaseWithoutRestoringAnUnownedSession() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "legacy-session-${UUID.randomUUID()}.db"
+        try {
+            TimetableDb(context, name).use { db ->
+                AccountRepository(db).save("fixture-b", "样例", null, null)
+                val sqlite = db.writableDatabase
+                sqlite.execSQL("DROP TABLE http_cookies")
+                sqlite.execSQL("""CREATE TABLE http_cookies(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    domain TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, path TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL, secure INTEGER NOT NULL, UNIQUE(domain,name,path))""")
+                sqlite.execSQL("INSERT INTO http_cookies(domain,name,value,path,expires_at,secure) VALUES('jxgl.wyu.edu.cn','session','legacy-fixture','/',0,1)")
+                sqlite.version = 10
+            }
+            TimetableDb(context, name).use { db ->
+                val account = AccountRepository(db)
+                assertTrue(account.loadCookies().isEmpty())
+                account.clearAll()
+                db.readableDatabase.rawQuery("SELECT COUNT(*) FROM http_cookies WHERE owner IS NULL", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(1, it.getInt(0))
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     private fun withAccount(test: (AccountRepository, PasswordVault) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "session-isolation-${UUID.randomUUID()}.db"
