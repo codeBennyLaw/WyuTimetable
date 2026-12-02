@@ -12,6 +12,9 @@ internal data class FitnessCardContent(val title: String, val total: String, val
 
 /** 重排原始项目，规范明确的分秒写法，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
+    private val totalNames = listOf("标准总分", "总成绩", "总分", "总评成绩")
+    private val genericGradeNames = setOf("等级", "总等级", "总评", "综合评价")
+    private val gradeSuffix = Regex("(?:等级|评价|评定)$")
     private data class SortKey(val year: Int, val semester: Int, val date: LocalDate)
 
     /** 按学年、学期和同学期的测试日期排列；缺少学期的学年记录仍正常展示。 */
@@ -21,16 +24,33 @@ internal object FitnessPresentation {
         record to SortKey(year ?: Int.MAX_VALUE, semester ?: Int.MAX_VALUE, date ?: LocalDate.MAX)
     }.sortedWith(compareBy({ it.second.year }, { it.second.semester }, { it.second.date })).map { it.first }
 
+    fun totalField(record: FitnessRecord): Pair<String, String>? = totalNames.firstNotNullOfOrNull { name ->
+        record.fields.firstOrNull { it.first == name && it.second.isNotBlank() }
+    }
+
+    private fun gradeGroup(name: String): String? {
+        if (!gradeSuffix.containsMatchIn(name)) return null
+        return totalNames.firstOrNull { name.startsWith(it) } ?: "总评成绩".takeIf { name.startsWith("总评") }
+    }
+
     fun of(record: FitnessRecord): FitnessCardContent {
         val visible = personalFields(record)
-        val total = listOf("标准总分", "总成绩", "总分", "总评成绩").firstNotNullOfOrNull { name -> visible.firstOrNull { it.first == name } }
-        val grade = visible.firstOrNull { (name, _) ->
-            name in listOf("等级", "总等级", "总评等级", "总评", "综合评价") ||
-                Regex("(?:总分|总评|总成绩).*(?:等级|评价|评定)").containsMatchIn(name)
+        val total = totalField(record)
+        val grades = visible.filter { (name, value) -> value.isNotBlank() && (name in genericGradeNames || gradeGroup(name) != null) }
+        val matchingGrades = grades.filter { gradeGroup(it.first) == total?.first && it.first !in genericGradeNames }
+        val oneTotal = visible.filter { it.first in totalNames && it.second.isNotBlank() }.map { it.first }.distinct().size == 1
+        val fallbackGrades = when {
+            total == null -> grades
+            oneTotal -> grades.filter { it.first in genericGradeNames || it.first == "总评等级" }
+            else -> emptyList()
         }
-        val notes = visible.filter { it.first.contains("学年") || it.first.contains("学期") ||
-            it.first.contains("日期") || it.first.contains("标志") || it.first.contains("备注") || it.first.contains("年级") }
-        val excluded = (notes + listOfNotNull(total, grade)).toSet()
+        val grade = matchingGrades.firstOrNull { it.second.any(Char::isLetter) } ?: matchingGrades.firstOrNull()
+            ?: fallbackGrades.distinctBy { it.second }.singleOrNull()
+        val notes = visible.filter { (name, _) ->
+            name in totalNames || name.contains("学年") || name.contains("学期") || name.contains("日期") ||
+                name.contains("标志") || name.contains("备注") || name.contains("年级")
+        } + grades
+        val excluded = notes.toSet()
         val suffixes = listOf("标准分", "评分", "得分", "等级", "成绩")
         val grouped = visible.filter { it !in excluded }.groupBy { (name, _) ->
             suffixes.firstOrNull { name.endsWith(it) }?.let { name.removeSuffix(it) }?.ifBlank { name } ?: name
@@ -51,7 +71,8 @@ internal object FitnessPresentation {
         val title = term?.let { "${it.groupValues[1]}-${it.groupValues[2]}学年第${if (it.groupValues[3] == "1") "一" else "二"}学期" } ?: record.title
         return FitnessCardContent(title, total?.second ?: "—", total?.first ?: "总成绩未提供", grade?.second.orEmpty(),
             indoor, outdoor,
-            (notes.filter { it.second != record.title }.map { "${it.first} ${it.second}" } +
+            (notes.filter { it != total && it != grade && it.second != record.title &&
+                (total == null || grade == null || gradeGroup(it.first) != total.first) }.map { "${it.first} ${it.second}" } +
                 extra.map { listOf(it.name, it.value, it.details).filter(String::isNotBlank).joinToString(" ") }).joinToString(" · "))
     }
 

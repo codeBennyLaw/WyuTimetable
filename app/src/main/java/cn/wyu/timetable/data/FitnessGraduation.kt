@@ -29,7 +29,7 @@ internal object FitnessGraduation {
             if (academicYear == null || firstYear == null) { unidentified = true; continue }
             val year = academicYear - firstYear + 1
             if (year !in 1..4) continue
-            val total = FitnessPresentation.of(record).total.trim().removeSuffix("分").trim().toBigDecimalOrNull()
+            val total = FitnessPresentation.totalField(record)?.second?.trim()?.removeSuffix("分")?.trim()?.toBigDecimalOrNull()
                 ?.takeIf { it >= BigDecimal.ZERO }
             if (total != null) scores.getOrPut(year) { mutableSetOf() }.add(total.stripTrailingZeros())
         }
