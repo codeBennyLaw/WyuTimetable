@@ -125,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         notificationPermissionGranted = null
         if (granted) resume?.invoke()
         else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
+        settingsPage?.refreshLiveCapability()
     }
 
     private val reminderRefresh = CoalescedRefresh {
