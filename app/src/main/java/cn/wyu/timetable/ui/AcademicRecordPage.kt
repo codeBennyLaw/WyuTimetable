@@ -729,7 +729,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun creditCard(credit: CreditRecord): AcademicCardContent {
         val color = when {
-            listOf("不通过", "未通过", "退回", "驳回", "拒绝").any(credit.status::contains) -> R.color.countdown_next
+            credit.isRejected -> R.color.countdown_next
             credit.isApproved -> R.color.countdown_live
             else -> R.color.countdown_holiday
         }
@@ -740,8 +740,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
             credit.reviewedDate.takeIf(String::isNotBlank)?.let { "审核日期 $it" }, credit.notes.takeIf(String::isNotBlank)).joinToString("\n")
+        val amount = credit.countedAmount
+        val hero = amount ?: when {
+            credit.isRejected -> ""
+            credit.isApproved -> "学分未提供"
+            else -> "待认定"
+        }
         return AcademicCardContent(credit.title, if (credit.isApproved) "" else credit.status.ifBlank { "审核状态未提供" },
-            credit.recognized.ifBlank { "待认定" }, "学分", color, fields, notes)
+            hero, if (amount != null) "学分" else "", color, fields, notes)
     }
 
     private fun gradeCard(row: Row): AcademicCardContent {
