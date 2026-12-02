@@ -16,6 +16,7 @@ import cn.wyu.timetable.R
 /** 设置分区共用构建与折叠逻辑；页面负责分区内容和事件。 */
 internal object SettingsCards {
     fun create(host: View, title: String, expanded: Boolean? = null,
+        onExpansionChanged: (Boolean) -> Unit = {},
         fill: (LinearLayout) -> Unit): LinearLayout {
         val context = host.context
         val container = LinearLayout(context).apply {
@@ -49,7 +50,8 @@ internal object SettingsCards {
                 contentDescription = "$title，${if (expanded) "已展开" else "已收起"}"
                 setOnClickListener {
                     expandedState = !expandedState
-                    animator = animateContent(host, content, chevron, expandedState, animator)
+                    onExpansionChanged(expandedState)
+                    animator = animateContent(content, chevron, expandedState, animator)
                     chevron.contentDescription = if (expandedState) "收起" else "展开"
                     contentDescription = "$title，${if (expandedState) "已展开" else "已收起"}"
                 }
@@ -68,41 +70,53 @@ internal object SettingsCards {
         return container
     }
 
-    private fun animateContent(host: View, content: View, chevron: ImageView, expanded: Boolean,
-        previous: ValueAnimator?): ValueAnimator {
+    private fun animateContent(content: View, chevron: ImageView, expanded: Boolean,
+        previous: ValueAnimator?): ValueAnimator? {
+        val currentHeight = when {
+            content.visibility != View.VISIBLE -> 0
+            content.layoutParams.height >= 0 -> content.layoutParams.height
+            else -> content.height
+        }
+        val startAlpha = if (currentHeight == 0) 0f else content.alpha
+        val startScale = if (currentHeight == 0) .96f else content.scaleY
         previous?.cancel()
         chevron.animate().cancel()
-        if (expanded) content.visibility = View.VISIBLE
-        val currentHeight = if (content.layoutParams.height >= 0) content.height else {
-            if (content.visibility == View.VISIBLE) content.height else 0
+        fun settle() {
+            content.visibility = if (expanded) View.VISIBLE else View.GONE
+            content.layoutParams = content.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+            content.alpha = 1f; content.scaleY = 1f
         }
-        val parent = content.parent as? ViewGroup
-        val width = (parent?.width ?: host.width) - (parent?.paddingLeft ?: host.paddingLeft) -
-            (parent?.paddingRight ?: host.paddingRight)
-        content.measure(View.MeasureSpec.makeMeasureSpec(width.coerceAtLeast(0), View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-        val targetHeight = content.measuredHeight
-        val startHeight = currentHeight.takeIf { it > 0 } ?: if (expanded) 0 else targetHeight
-        content.alpha = if (expanded) 0f else 1f
-        content.scaleY = if (expanded) .96f else 1f
-        val animator = ValueAnimator.ofInt(startHeight, if (expanded) targetHeight else 0).apply {
+        val parent = content.parent as ViewGroup
+        val width = parent.width - parent.paddingLeft - parent.paddingRight
+        if (!ValueAnimator.areAnimatorsEnabled() || width <= 0) {
+            settle()
+            chevron.rotation = if (expanded) 180f else 0f
+            return null
+        }
+        content.visibility = View.VISIBLE
+        content.alpha = startAlpha
+        content.scaleY = startScale
+        val endHeight = if (expanded) {
+            content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            content.measuredHeight
+        } else 0
+        val endAlpha = if (expanded) 1f else 0f
+        val endScale = if (expanded) 1f else .96f
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 240L
             interpolator = DecelerateInterpolator(1.35f)
             addUpdateListener {
-                val height = it.animatedValue as Int
-                content.layoutParams = content.layoutParams.apply { this.height = height }
-                val progress = if (targetHeight == 0) 1f else height.toFloat() / targetHeight
-                content.alpha = progress
-                content.scaleY = .96f + .04f * progress
+                val progress = it.animatedValue as Float
+                val nextHeight = (currentHeight + (endHeight - currentHeight) * progress).toInt()
+                if (content.layoutParams.height != nextHeight) content.layoutParams = content.layoutParams.apply { height = nextHeight }
+                content.alpha = startAlpha + (endAlpha - startAlpha) * progress
+                content.scaleY = startScale + (endScale - startScale) * progress
             }
             addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    if (!expanded) content.visibility = View.GONE
-                    content.layoutParams = content.layoutParams.apply {
-                        height = if (expanded) ViewGroup.LayoutParams.WRAP_CONTENT else 0
-                    }
-                    content.alpha = 1f; content.scaleY = 1f
-                }
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) { if (!cancelled) settle() }
             })
         }
         animator.start()

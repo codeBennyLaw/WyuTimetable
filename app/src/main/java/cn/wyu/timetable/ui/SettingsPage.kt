@@ -43,6 +43,7 @@ import java.util.concurrent.Executors
 class SettingsPage(context: Context,
     private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
         { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
+    restoredState: android.os.Bundle? = null,
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -72,6 +73,9 @@ class SettingsPage(context: Context,
     }
     private val themePalette = ThemePalette(context)
     private val cards = mutableListOf<LinearLayout>()
+    private val expandedSections = restoredState?.getBundle("sections") ?: android.os.Bundle()
+    private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
+        ?.let { it.getInt("anchor") to it.getInt("offset") }
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
     private val fontSizeLabel = TextView(context).apply { textSize = 13f }
     private val fontSizePreview = TextView(context).apply {
@@ -233,10 +237,10 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 6)
             })
         }
-        collapsibleCard("学期课表", expandedByDefault = true) { content ->
+        collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
         }
-        collapsibleCard("系统通知", expandedByDefault = false) { content ->
+        collapsibleCard("notifications", "系统通知", expandedByDefault = false) { content ->
             content.addView(reminderEnabled)
             content.addView(reminderLabel)
             content.addView(reminderSlider)
@@ -245,7 +249,7 @@ class SettingsPage(context: Context,
             content.addView(examReminderSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(false) }?.let(content::addView)
         }
-        collapsibleCard("胶囊提示", expandedByDefault = false) { content ->
+        collapsibleCard("capsules", "胶囊提示", expandedByDefault = false) { content ->
             content.addView(liveEnabled)
             content.addView(liveCapability)
             content.addView(promotedSettingsButton)
@@ -272,7 +276,7 @@ class SettingsPage(context: Context,
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        collapsibleCard("个性化", expandedByDefault = false) { card ->
+        collapsibleCard("appearance", "个性化", expandedByDefault = false) { card ->
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
@@ -526,15 +530,25 @@ class SettingsPage(context: Context,
         return super.onInterceptTouchEvent(event)
     }
 
-    fun scrollAnchor(): Pair<Int, Int> {
-        val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
-        return index to (scrollY - cards[index].top)
+    internal fun saveState() = android.os.Bundle().apply {
+        putBundle("sections", android.os.Bundle(expandedSections))
+        val (index, offset) = pendingScrollAnchor ?: run {
+            val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
+            index to (scrollY - cards[index].top)
+        }
+        putInt("anchor", index)
+        putInt("offset", offset)
     }
 
-    fun restoreScrollAnchor(index: Int, offset: Int) {
+    private fun restoreScrollAnchor() {
+        val anchor = pendingScrollAnchor ?: return
         column.doOnLayout {
             // 等父滚动容器完成布局及焦点定位后，再恢复原卡片的位置。
-            post { cards.getOrNull(index)?.let { scrollTo(0, it.top + offset) } }
+            post {
+                if (pendingScrollAnchor != anchor) return@post
+                pendingScrollAnchor = null
+                cards.getOrNull(anchor.first)?.let { scrollTo(0, it.top + anchor.second) }
+            }
         }
     }
 
@@ -658,9 +672,10 @@ class SettingsPage(context: Context,
     private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout =
         addCard(SettingsCards.create(this, title, fill = fill))
 
-    private fun collapsibleCard(title: String, expandedByDefault: Boolean,
+    private fun collapsibleCard(key: String, title: String, expandedByDefault: Boolean,
         fill: (LinearLayout) -> Unit): LinearLayout =
-        addCard(SettingsCards.create(this, title, expandedByDefault, fill))
+        addCard(SettingsCards.create(this, title, expandedSections.getBoolean(key, expandedByDefault),
+            onExpansionChanged = { expandedSections.putBoolean(key, it) }, fill = fill))
 
     private fun addCard(container: LinearLayout): LinearLayout {
         cards += container
@@ -887,6 +902,7 @@ class SettingsPage(context: Context,
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
                 renderSemesters(list, signedIn)
+                restoreScrollAnchor()
                 initialReveal.reveal()
             }
         }

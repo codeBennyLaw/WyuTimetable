@@ -14,6 +14,8 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
@@ -75,6 +77,47 @@ class MoreRefinementsTest {
         main { descendants(settings).single { it.contentDescription == "学期课表，已收起" }.performClick() }
         await { (field(settings, "semesterBox") as View).let { it.isShown && (it.parent as View).layoutParams.height == ViewGroup.LayoutParams.WRAP_CONTENT && it.height > 0 } }
         capture("next-settings-light")
+    }
+
+    @Test fun settingsRestoreExpandedSectionsTogetherWithTheScrollAnchor() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        await { settled(settings) }
+        fun heading(page: SettingsPage, name: String) = descendants(page).single { it.contentDescription == name }
+        main {
+            heading(settings, "学期课表，已展开").performClick()
+            heading(settings, "系统通知，已收起").performClick()
+            heading(settings, "胶囊提示，已收起").performClick()
+            heading(settings, "个性化，已收起").performClick()
+        }
+        val appearance = heading(settings, "个性化，已展开")
+        await { appearance.top >= 0 && ((appearance.parent as ViewGroup).getChildAt(1)).layoutParams.height == -2 }
+        var anchor = 0
+        var offset = 0
+        main {
+            val target = (heading(settings, "胶囊提示，已展开").parent as View)
+            settings.scrollTo(0, target.top + Glass.dp(activity, 15))
+            val state = settings.saveState()
+            anchor = state.getInt("anchor"); offset = state.getInt("offset")
+        }
+        val original = activity
+        main { original.recreate() }
+        lateinit var restored: SettingsPage
+        await {
+            val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== original } ?: return@await false
+            activity = resumed
+            restored = field(activity, "settingsPage") as? SettingsPage ?: return@await false
+            settled(restored) && restored.scrollY > 0 && field(restored, "pendingScrollAnchor") == null
+        }
+        main {
+            assertTrue(heading(restored, "学期课表，已收起").isShown)
+            assertTrue(heading(restored, "系统通知，已展开").isShown)
+            assertTrue(heading(restored, "胶囊提示，已展开").isShown)
+            assertTrue(heading(restored, "个性化，已展开").isShown)
+            val state = restored.saveState()
+            assertEquals(anchor, state.getInt("anchor")); assertEquals(offset, state.getInt("offset"))
+        }
     }
 
     @Test fun timetableRefreshSharesTheDockBaselineAndUsesTransientFeedbackWithoutOpeningADialog() {

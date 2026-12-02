@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity() {
     private var agendaPage: AgendaPage? = null
     private var morePage: MorePage? = null
     private var moreState: Bundle? = null
+    private var settingsState: Bundle? = null
     private var settingsPage: SettingsPage? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
@@ -253,6 +254,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         AppCore.syncEngine.addObserver(startupSyncObserver)
         moreState = savedInstanceState?.getBundle("moreState")
+        settingsState = savedInstanceState?.getBundle("settingsState")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // 通知、组件等非桌面入口的默认返回可能 finish 主窗口；统一保留任务交给系统收回。
@@ -267,10 +269,6 @@ class MainActivity : AppCompatActivity() {
         runCatching { buildUi() }.onFailure { showStartupError(it) }
         if (savedInstanceState?.getString(KEY_TAB) == TAB_SETTINGS) show(BottomPillBar.Tab.SETTINGS)
         if (savedInstanceState?.getString(KEY_TAB) == TAB_AGENDA) show(BottomPillBar.Tab.AGENDA)
-        if (savedInstanceState?.containsKey(KEY_SETTINGS_ANCHOR) == true) {
-            settingsPage?.restoreScrollAnchor(savedInstanceState.getInt(KEY_SETTINGS_ANCHOR),
-                savedInstanceState.getInt(KEY_SETTINGS_OFFSET))
-        }
         handleLaunchIntent(intent)
     }
 
@@ -426,10 +424,7 @@ class MainActivity : AppCompatActivity() {
         })
         val childState = morePage?.let { page -> Bundle().also(page::saveState) } ?: moreState
         childState?.let { outState.putBundle("moreState", it) }
-        settingsPage?.scrollAnchor()?.let { (index, offset) ->
-            outState.putInt(KEY_SETTINGS_ANCHOR, index)
-            outState.putInt(KEY_SETTINGS_OFFSET, offset)
-        }
+        (settingsPage?.saveState() ?: settingsState)?.let { outState.putBundle("settingsState", it) }
     }
 
     private fun lockPortrait() {
@@ -672,7 +667,8 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 val wasCreated = settingsPage == null
-                val page = settingsPage ?: SettingsPage(this).also {
+                val page = settingsPage ?: SettingsPage(this, restoredState = settingsState).also {
+                    settingsState = null
                     it.onSwitchToTimetable = {
                         show(BottomPillBar.Tab.TIMETABLE)
                         timetablePage?.selectSemester(AppCore.prefs.selectedSemester)
@@ -908,8 +904,6 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         const val KEY_TAB = "selected_tab"
         const val KEY_SHORTCUT_REQUEST = "handled_shortcut_request"
-        const val KEY_SETTINGS_ANCHOR = "settings_scroll_anchor"
-        const val KEY_SETTINGS_OFFSET = "settings_scroll_offset"
         const val TAB_SETTINGS = "settings"
         const val TAB_AGENDA = "agenda"
         const val TAB_TIMETABLE = "timetable"
