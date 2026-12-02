@@ -238,7 +238,9 @@ class AcademicApiClient(private val engine: HttpEngine) {
     /** 获取包含学期选择器的课表页面源码。 */
     fun fetchTimetablePageHtml(semesterCode: String): String = synchronized(timetableContextLock) {
         val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=1"
-        return engine.request("GET", page, referer = PAGE_REFERER).body
+        val response = engine.request("GET", page, referer = PAGE_REFERER)
+        if (response.status !in 200..299) throw ApiException("读取学期列表失败，已保留本地数据")
+        response.body
     }
 
     private fun parseEnvelopeOrArray(body: String): JSONArray {

@@ -59,6 +59,7 @@ class SettingsPage(context: Context,
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
     @Volatile private var syncDialogOrigin: DialogOrigin? = null
+    private var pendingLoginSync: Pair<String, DialogOrigin?>? = null
 
     internal fun takeSyncDialogOrigin(): DialogOrigin? = syncDialogOrigin.also { syncDialogOrigin = null }
 
@@ -413,7 +414,11 @@ class SettingsPage(context: Context,
                 captchaRow.visibility = View.GONE
             }
             override fun onRunningChanged(running: Boolean) {
-                if (!running) syncDialogOrigin = null
+                if (running) return
+                syncDialogOrigin = null
+                val (user, origin) = pendingLoginSync ?: return
+                pendingLoginSync = null
+                if (AppCore.account.get()?.username == user) startLoginSync(user, origin)
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
                 when {
@@ -826,16 +831,7 @@ class SettingsPage(context: Context,
                         loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
                         onAccountChanged?.invoke()
-                        // 首先交付当前课表，再预取各子标签数据。
-                        val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
-                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
-                        ).first()
-                        showSyncFeedback("正在同步教务", true)
-                        if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
-                                current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
-                            ) }) {
-                            showSyncFeedback("同步进行中", true)
-                        }
+                        startLoginSync(user, origin)
                         onDataChanged?.invoke()
                     }
                     is LoginOutcome.NeedCaptcha -> {
@@ -852,6 +848,16 @@ class SettingsPage(context: Context,
                     }
                 }
             }
+        }
+    }
+
+    private fun startLoginSync(user: String, origin: DialogOrigin?) {
+        if (startSync(origin) { AppCore.syncEngine.syncLoginInformation(user) }) {
+            pendingLoginSync = null
+            showSyncFeedback("正在同步教务", true)
+        } else {
+            pendingLoginSync = user to origin
+            showSyncFeedback("同步进行中", true)
         }
     }
 

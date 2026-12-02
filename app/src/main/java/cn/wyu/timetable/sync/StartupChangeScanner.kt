@@ -28,7 +28,7 @@ internal object StartupChangeScanner {
                 onResult(empty, ScanStatus.FAILED)
                 return@Thread
             }
-            if (AppCore.syncEngine.restoreLegacyTimetables(owner, today)) {
+            if (AppCore.syncEngine.syncInitialTimetables(owner, LocalDate.parse(today))) {
                 onResult(empty, ScanStatus.BUSY)
                 return@Thread
             }
