@@ -151,9 +151,12 @@ class LoginFeedbackTest {
             AppCore.courses.upsertSemester(SemesterInfo(code, "布局验收学期", true, 0, 0))
             settings.rebuildSemesters()
         }
-        await { descendants(settings).filterIsInstance<TextView>().any { it.text == "布局验收学期" && it.width > 0 } }
         val box = field(settings, "semesterBox") as View
         val card = box.parent.parent as View
+        await {
+            !box.isLayoutRequested && !card.isLayoutRequested && descendants(box).filterIsInstance<TextView>()
+                .any { it.text == "布局验收学期" && it.isLaidOut && it.width > 0 }
+        }
         val before = Rect(); var cardHeight = 0; var scroll = 0
         main { box.getGlobalVisibleRect(before); cardHeight = card.height; scroll = settings.scrollY }
         val sync = (field(settings, "syncFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
