@@ -28,6 +28,10 @@ internal object StartupChangeScanner {
                 onResult(empty, ScanStatus.FAILED)
                 return@Thread
             }
+            if (AppCore.syncEngine.restoreLegacyTimetables(owner, today)) {
+                onResult(empty, ScanStatus.BUSY)
+                return@Thread
+            }
             var status = ScanStatus.SUCCESS
             fun failed() { if (status == ScanStatus.SUCCESS) status = ScanStatus.FAILED }
             fun <T> checkSource(default: T, check: () -> T): T {
