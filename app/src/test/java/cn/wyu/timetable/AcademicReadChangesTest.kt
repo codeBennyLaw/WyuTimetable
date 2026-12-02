@@ -37,4 +37,12 @@ class AcademicReadChangesTest {
         for (body in listOf("""{"total":1,"rows":[]}""", "<html>login</html>"))
             assertTrue(runCatching { AcademicReadChanges.between("GRADES", grades(), body) }.isFailure)
     }
+
+    @Test fun fitnessSemesterCodeChangesThatAffectCardOrderTriggerAnUpdate() {
+        val before = """{"total":1,"rows":[{"xnmc":"2025-2026学年","zcj":80,"xnxqdm":"202501"}]}"""
+        val after = before.replace("202501", "202502")
+        val change = AcademicReadChanges.between("FITNESS", before, after).single()
+        assertTrue(change.contains("2025-2026学年第一学期"))
+        assertTrue(change.contains("2025-2026学年第二学期"))
+    }
 }

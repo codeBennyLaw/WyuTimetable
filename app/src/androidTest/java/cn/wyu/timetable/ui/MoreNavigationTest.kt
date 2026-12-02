@@ -257,6 +257,42 @@ class MoreNavigationTest {
         screenshot("more400-fitness-dark")
     }
 
+    @Test fun fitnessReusesTheLoadedCardsAndAppliesBackgroundSyncBeforeReturning() {
+        seedReadCache()
+        select(MoreTab.FITNESS)
+        val page = records(MoreTab.FITNESS)
+        val summary = field(page, "summary") as TextView
+        val motion = field(page, "contentTransition") as ReadingContentTransition
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 1 }
+        val originalToken = field(page, "token") as Int
+        val originalRow = dataAdapter(page).getItem(0)
+        val originalGraduation = field(page, "fitnessGraduation")
+        select(MoreTab.AGENDA); await { settled(more.agenda) }
+        select(MoreTab.FITNESS); await { settled(page) }
+        main {
+            assertEquals(originalToken, field(page, "token"))
+            assertSame(originalRow, dataAdapter(page).getItem(0))
+            assertNotNull(originalGraduation)
+            assertSame(originalGraduation, field(page, "fitnessGraduation"))
+        }
+
+        select(MoreTab.AGENDA); await { settled(more.agenda) && !page.isShown }
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", """{"total":1,
+                "rows":[{"xnmc":"2026学年","bzzf":96,"zcj":65,"dj":"及格","bzzfdjmc":"优秀","fhl":4200}]}""")
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("FITNESS")))
+        }
+        await { !motion.isRunning && field(page, "loading") == false && summary.text.startsWith("已获折算分  16 分") }
+        select(MoreTab.FITNESS)
+        await { settled(page) && texts(page).contains("96") }
+        main {
+            assertEquals(originalToken + 1, field(page, "token"))
+            val card = descendants(page).filterIsInstance<FitnessCardView>().single()
+            assertEquals("优秀", (field(card, "grade") as TextView).text.toString())
+            assertFalse(motion.isRunning)
+        }
+    }
+
     @Test fun recreationOnSettingsRestoresTheHiddenMoreTabAndAgendaDateWhenOpenedLater() {
         seedReadCache()
         val preview = LocalDate.of(2030, 4, 18)
@@ -1779,11 +1815,11 @@ class MoreNavigationTest {
             instrumentation.uiAutomation.waitForIdle(100, 3_000)
             screenshot("fitness-graduation-${if (night) "dark" else "light"}")
         }
-        save(listOf(60, 70, 80, 90)); main { page.resume() }
+        save(listOf(60, 70, 80, 90)); main { more.refreshRecord(MoreTab.FITNESS) }
         await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  80 分" }
-        save(emptyList()); main { page.resume() }
+        save(emptyList()); main { more.refreshRecord(MoreTab.FITNESS) }
         await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  —\n暂无体测成绩" }
-        save(listOf(90)); main { page.resume() }
+        save(listOf(90)); main { more.refreshRecord(MoreTab.FITNESS) }
         await { field(page, "loading") == false && (field(page, "summary") as TextView).text.startsWith("已获折算分  15 分") }
         main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
         await { field(page, "loading") == false && (field(page, "summary") as TextView).text.toString() == "毕业体测分  —" }
