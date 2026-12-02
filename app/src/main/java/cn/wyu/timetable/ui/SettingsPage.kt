@@ -201,6 +201,7 @@ class SettingsPage(context: Context,
     }
     private var pendingCaptcha: CaptchaState? = null
     private var loginGeneration = 0
+    private lateinit var syncListener: SyncEngine.Listener
 
     init {
         background = null
@@ -392,7 +393,7 @@ class SettingsPage(context: Context,
         bindNotificationToggle(liveEnabled) { AppCore.prefs.liveNotificationEnabled = it }
         bindNotificationToggle(liveEndEnabled, refreshSliders = false) { AppCore.prefs.liveEndNotificationEnabled = it }
         bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
-        AppCore.syncEngine.listener = object : SyncEngine.Listener {
+        syncListener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
                 showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
@@ -425,6 +426,7 @@ class SettingsPage(context: Context,
                 if (summary.succeeded.isNotEmpty()) onDataChanged?.invoke()
             }
         }
+        AppCore.syncEngine.listener = syncListener
         refreshAccountState()
         Widgets.glassButtons(column)
     }
@@ -471,7 +473,20 @@ class SettingsPage(context: Context,
     override fun onDetachedFromWindow() {
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
+        if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         super.onDetachedFromWindow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        AppCore.syncEngine.listener = syncListener
+    }
+
+    internal fun dispose() {
+        if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
+        main.removeCallbacksAndMessages(null)
+        io.shutdown()
+        releaseIo.shutdownNow()
     }
 
     private fun applyFontSize() {

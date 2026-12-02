@@ -584,6 +584,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    internal fun dispose() {
+        refreshGeneration.incrementAndGet()
+        refreshExecutor.shutdown()
+        conflictExecutor.shutdown()
+    }
+
     fun onHostResume() { hostActive = true }
 
     fun onHostPause() {

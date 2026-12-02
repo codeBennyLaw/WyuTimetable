@@ -19,6 +19,7 @@ import cn.wyu.timetable.net.HttpEngine
 /** 进程级服务，首次启动时初始化。 */
 object AppCore {
     private lateinit var appContext: Context
+    internal val context: Context get() = appContext
 
     val db: TimetableDb by lazy { TimetableDb(appContext) }
     val prefs: PrefsRepository by lazy { PrefsRepository(db) }
