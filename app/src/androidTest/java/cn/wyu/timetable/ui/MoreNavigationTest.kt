@@ -1561,6 +1561,7 @@ class MoreNavigationTest {
         await { !more.isShown }
         publish("后台学分记录", 3)
         await { summary.text.toString() == "累计学分  3" && field(page, "loading") == false }
+        val hiddenUpdateToken = field(page, "token")
         main {
             assertFalse("隐藏期间已经更新且未启动动画", motion.isRunning)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
@@ -1568,6 +1569,7 @@ class MoreNavigationTest {
             assertEquals(1f, list(page).alpha, 0f)
         }
         await { settled(more) && settled(page) && "后台学分记录" in texts(page) && field(page, "loading") == false }
+        main { assertEquals("切回时使用后台更新的结果，无需重读", hiddenUpdateToken, field(page, "token")) }
         publish("后台学分记录", 3)
         await { field(page, "loading") == false }
         main { assertFalse("同一份缓存不重播内容过渡", motion.isRunning) }
@@ -1627,11 +1629,17 @@ class MoreNavigationTest {
             assertTrue(texts(page).none { it.startsWith("申报学分") || it == "认定学分" })
             val approved = descendants(page).filterIsInstance<AcademicCardView>().first()
             assertEquals(View.GONE, (field(approved, "badges") as View).visibility)
-            AppCore.prefs.selectedSemester = "203002"; page.resume()
+            AppCore.prefs.selectedSemester = "203002"
         }
-        await { field(page, "loading") == false }
+        val loadedToken = field(page, "token")
+        val loadedCard = dataAdapter(page).getItem(0)
+        select(MoreTab.AGENDA); await { settled(more.agenda) && !page.isShown }
+        select(MoreTab.CREDITS); await { settled(page) && field(page, "loading") == false }
         main {
             assertEquals("更改课表学期也不隐藏其他学期学分", 2, dataAdapter(page).count)
+            assertEquals("切回学分页无需重读数据库", loadedToken, field(page, "token"))
+            assertSame(loadedCard, dataAdapter(page).getItem(0))
+            assertEquals("1.25", field(page, "cachedCreditTotal"))
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[
                 {"sbxfdm":"credit-fixture-b","xmmc":"已更新的实践项目","sqxf":1,"rdxf":0.5,"shztmc":"审核通过"}]}""")
             page.invalidateData()
