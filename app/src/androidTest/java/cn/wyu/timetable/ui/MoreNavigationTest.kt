@@ -189,9 +189,25 @@ class MoreNavigationTest {
         screenshot("more400-grades")
         chooseGradeSemester(page, "202502")
         await { dataAdapter(page).count == 62 }
+        var loadedToken = 0
+        var cachedRow: Any? = null
+        main {
+            loadedToken = field(page, "token") as Int
+            cachedRow = dataAdapter(page).getItem(1)
+        }
         select(MoreTab.AGENDA); await { settled(more.agenda) }
         select(MoreTab.EXAMS); await { activePage()?.let(::settled) == true }
-        main { assertEquals(62, dataAdapter(page).count) }
+        main {
+            assertEquals(62, dataAdapter(page).count)
+            assertEquals("切回考试无需重读数据库", loadedToken, field(page, "token"))
+            assertSame(cachedRow, dataAdapter(page).getItem(1))
+            page.invalidateData()
+        }
+        await { field(page, "loading") == false }
+        main {
+            assertEquals(loadedToken + 1, field(page, "token"))
+            assertSame("显式重读也复用内容相同的行", cachedRow, dataAdapter(page).getItem(1))
+        }
         chooseGradeSemester(page, "")
         await { dataAdapter(page).count == 123 }
     }
@@ -648,7 +664,7 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 62 && field(page, "loading") == false }
-        main { AppCore.prefs.selectedSemester = "202701"; page.resume() }
+        main { page.restoreState(android.os.Bundle().apply { putString("moreFilter:EXAMS", "202701") }) }
         await { dataAdapter(page).count == 0 && field(page, "loading") == false }
         main { assertTrue((field(page, "status") as TextView).text.contains("暂无考试")) }
     }
@@ -851,7 +867,7 @@ class MoreNavigationTest {
         var added = false
         var id = 0L
         val otherSemester = "202502"
-        var previous = emptyList<cn.wyu.timetable.data.Exam>()
+        var previous: List<cn.wyu.timetable.data.Exam>? = null
         fun at(time: String) = java.time.LocalDateTime.parse("2026-11-13T$time").atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
         var now = at("08:00")
         try {
@@ -875,27 +891,30 @@ class MoreNavigationTest {
                 }
                 return null
             }
+            var loadedToken = 0
             main {
+                loadedToken = field(page, "token") as Int
                 assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase())
                 assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase("跨学期考试"))
-                now = at("09:30"); page.invalidateData()
+                now = at("09:30"); page.refreshClock()
             }
             await { field(page, "loading") == false }
             main {
                 assertEquals("数据没变也要随时钟进入正在考试", cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase())
                 assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase("跨学期考试"))
-                now = at("11:01"); page.invalidateData()
+                now = at("11:01"); page.refreshClock()
             }
             await { field(page, "loading") == false }
             main {
                 assertEquals("时钟越过结束时间后应显示已结束", cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED, phase())
                 assertNull("跨学期考试结束后回到所属学期", phase("跨学期考试"))
+                assertEquals("开场和结束都使用缓存中的考试时间", loadedToken, field(page, "token"))
             }
         } finally {
             main {
                 if (added) { page.pause(); (page.parent as? ViewGroup)?.removeView(page) }
                 if (id != 0L) AppCore.agendaTasks.delete(id)
-                AppCore.exams.replace(otherSemester, previous)
+                previous?.let { AppCore.exams.replace(otherSemester, it) }
             }
             executor.shutdownNow()
         }
