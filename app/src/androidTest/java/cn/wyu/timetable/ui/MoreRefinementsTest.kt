@@ -57,20 +57,28 @@ class MoreRefinementsTest {
     @Test fun settingsSemesterSectionIsExpandedByDefaultAndItsOnlyActionSharesTheTitleRow() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage
-        await { settled(settings) }
-        main {
-            settings.javaClass.getDeclaredMethod("renderSemesters", List::class.java).apply { isAccessible = true }.invoke(settings,
-                listOf(SemesterInfo("202601", "2026-2027学年第一学期", true, 8, 0)))
-        }
+        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        await { settled(settings) && semesterBox.childCount > 0 }
+        val render = settings.javaClass.getDeclaredMethod("renderSemesters", List::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val current = SemesterInfo("202601", "2026-2027学年第一学期", true, 8, 0)
+        val previous = SemesterInfo("202502", "2025-2026学年第二学期", true, 4, 0)
+        main { render.invoke(settings, listOf(current, previous), true) }
         await { descendants(settings).filterIsInstance<TextView>().any { it.text == "课表" && it.width > 0 } }
         main {
             assertTrue(descendants(settings).none { it.contentDescription == "学期课表，已收起" })
             val header = descendants(settings).single { it.contentDescription == "学期课表，已展开" }
-            val button = texts(settings).single { it.text == "课表" }
+            val button = texts(settings).single { it.contentDescription == "课表：${current.label}" }
             val title = texts(settings).single { it.text == "2026-2027学年第一学期" }
             val a = IntArray(2); val b = IntArray(2); title.getLocationOnScreen(a); button.getLocationOnScreen(b)
             assertTrue(a[0] + title.width <= b[0]); assertTrue(a[1] < b[1] + button.height && b[1] < a[1] + title.height)
-            assertTrue(texts(field(settings, "semesterBox") as View).none { it.text.contains("刷新") || it.text == "查看课表" })
+            assertTrue(texts(semesterBox).none { it.text.contains("刷新") || it.text == "查看课表" })
+            val originalRows = (0 until semesterBox.childCount).map(semesterBox::getChildAt)
+            render.invoke(settings, listOf(current.copy(courseCount = 9), previous), true)
+            originalRows.forEachIndexed { index, original -> assertSame(original, semesterBox.getChildAt(index)) }
+            assertSame(button, texts(settings).single { it.contentDescription == "课表：${current.label}" })
+            assertTrue(texts(semesterBox).any { it.text == "共 9 门" })
+            assertTrue(texts(semesterBox).any { it.text == "共 4 门" })
             header.performClick()
         }
         await { !(field(settings, "semesterBox") as View).isShown }
