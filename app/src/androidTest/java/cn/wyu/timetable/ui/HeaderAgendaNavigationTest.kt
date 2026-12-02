@@ -241,6 +241,56 @@ class HeaderAgendaNavigationTest {
         } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
     }
 
+    @Test fun agendaKeepsItsCacheOnReturnAndAppliesOnlyEditedDates() {
+        main { rootTab(BottomPillBar.Tab.AGENDA) }
+        val more = field(activity, "morePage") as MorePage
+        val agenda = more.agenda
+        val from = today.toString()
+        val to = today.plusDays(1).toString()
+        val other = today.plusDays(2).toString()
+        val tasks = AppCore.agendaTasks
+        val moved = ManualAgenda(title = "改期样例", date = from, startTime = "09:00", endTime = "10:00")
+        val untouched = moved.copy(title = "其他日期缓存", date = other)
+        var movedId = 0L
+        var otherId = 0L
+        fun titles(date: String): List<String> {
+            val buckets = field(agenda, "eventsByDate") as Map<*, *>
+            return (buckets[date] as? List<*>).orEmpty().filterIsInstance<cn.wyu.timetable.data.AgendaEvent>().map { it.title }
+        }
+        try {
+            main {
+                movedId = tasks.save(moved)
+                otherId = tasks.save(untouched)
+                agenda.refresh()
+            }
+            await { moved.title in titles(from) && untouched.title in titles(other) }
+            main {
+                tasks.save(moved.copy(id = movedId, date = to))
+                tasks.save(untouched.copy(id = otherId, title = "未通知的其他日期改动"))
+                agenda.refresh(setOf(from, to))
+            }
+            await { moved.title !in titles(from) && moved.title in titles(to) }
+            val generation = field(agenda, "generation") as java.util.concurrent.atomic.AtomicLong
+            val before = generation.get()
+            main { rootTab(BottomPillBar.Tab.SETTINGS) }
+            await { !agenda.isShown }
+            main { rootTab(BottomPillBar.Tab.AGENDA) }
+            await { settled(agenda) }
+            main {
+                assertEquals("切回日程沿用缓存", before, generation.get())
+                assertTrue(untouched.title in titles(other))
+                tasks.delete(movedId)
+                agenda.refresh(setOf(to))
+            }
+            await { moved.title !in titles(to) && untouched.title in titles(other) }
+        } finally {
+            main {
+                if (movedId != 0L) tasks.delete(movedId)
+                if (otherId != 0L) tasks.delete(otherId)
+            }
+        }
+    }
+
     private fun tapHeader(day: Int) {
         await { settled(timetable) && activity.hasWindowFocus() }
         var x = 0f; var y = 0f
