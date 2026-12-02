@@ -85,6 +85,11 @@ class LoginFeedbackTest {
         }
     }
 
+    @Test fun emptySemesterListAsksToSignIn() {
+        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        await { (semesterBox.getChildAt(0) as? TextView)?.text == "请先登录再展示课表" }
+    }
+
     @Test fun progressAndFailureStayGlobalWhenLeavingSettings() {
         val gate = CountDownLatch(1).also { gates += it }
         outcome = { check(gate.await(10, TimeUnit.SECONDS)); LoginOutcome.failure(HttpEngine.ConnectionUnavailable()) }
