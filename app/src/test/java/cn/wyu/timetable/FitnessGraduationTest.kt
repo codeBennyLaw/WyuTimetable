@@ -1,6 +1,7 @@
 package cn.wyu.timetable
 
 import cn.wyu.timetable.data.FitnessGraduation
+import cn.wyu.timetable.data.FitnessPresentation
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.FitnessAcademicYear
 import cn.wyu.timetable.net.FitnessRecord
@@ -61,6 +62,17 @@ class FitnessGraduationTest {
         assertEquals(2024, FitnessAcademicYear.year("202401"))
         val result = FitnessGraduation.calculate(listOf(record(3, "90"), record(1, "60"), record(5, "100")))
         assertEquals("25", result.score); assertEquals(listOf(2, 4), result.missing)
+    }
+
+    @Test fun sortingAndGraduationShareSemesterMetadataAndKeepMissingYears() {
+        val third = FitnessRecord("教务体测记录", listOf("总成绩" to "90", "学期代码" to "202601"))
+        val freshman = FitnessRecord("旧体测记录", listOf("总成绩" to "60"), semesterCode = "202402")
+        val records = listOf(third, freshman)
+        assertEquals(listOf(freshman, third), FitnessPresentation.sorted(records))
+        val result = FitnessGraduation.calculate(records)
+        assertEquals("25", result.score)
+        assertEquals(listOf(2, 4), result.missing)
+        assertFalse(result.unidentified)
     }
 
     @Test fun cacheIgnoresOldEnrollmentMetadataAndDailyComparisonCoversTheComputedScore() {
