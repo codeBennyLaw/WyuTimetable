@@ -1,7 +1,39 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val releaseStore = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_FILE")
+val releaseStorePassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = listOf(releaseStore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all { it.isPresent }
+// 4.1.8 正式 APK 的公开签名证书 SHA-256。变更须单独验证覆盖安装。
+val expectedReleaseCert = "cfe0220257b4e3b197dc0833e004e92460245ba9e45b8d1bc92cc54d42f5c411"
+val verifyReleaseCertificate by tasks.registering {
+    doLast {
+        check(hasReleaseSigning) {
+            "Release 签名配置缺失，请设置 WYUTIMETABLE_RELEASE_STORE_FILE、WYUTIMETABLE_RELEASE_STORE_PASSWORD、" +
+                "WYUTIMETABLE_RELEASE_KEY_ALIAS 与 WYUTIMETABLE_RELEASE_KEY_PASSWORD"
+        }
+        val store = rootProject.file(releaseStore.get())
+        check(store.isFile) { "Release 签名库不存在" }
+        val certificate = try {
+            val keys = KeyStore.getInstance(store, releaseStorePassword.get().toCharArray())
+            val alias = releaseKeyAlias.get()
+            if (!keys.isKeyEntry(alias)) null else keys.getCertificate(alias)
+        } catch (_: Exception) { throw GradleException("无法打开 Release 签名库，请核对配置") }
+        check(certificate != null) { "Release 签名库中找不到配置的签名密钥" }
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it) }
+        check(fingerprint == expectedReleaseCert) { "Release 证书指纹与 4.1.8 不匹配，无法覆盖安装" }
+    }
+}
+tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyReleaseCertificate) }
 
 android {
     namespace = "cn.wyu.timetable"
@@ -18,20 +50,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // 调试和发布共用签名，便于直接覆盖安装。
     signingConfigs {
-        create("shared") {
-            val candidates = listOf(
-                File(System.getenv("ANDROID_SDK_HOME") ?: "", ".android/debug.keystore"),
-                File(System.getProperty("user.home"), ".android/debug.keystore"),
-                File("D:/Android_SDK/.android/debug.keystore")
-            )
-            val store = candidates.firstOrNull { it.exists() }
-            if (store != null) {
-                storeFile = store
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = rootProject.file(releaseStore.get())
+                storePassword = releaseStorePassword.get()
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = releaseKeyPassword.get()
             }
         }
     }
@@ -43,14 +68,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (signingConfigs.getByName("shared").storeFile != null) {
-                signingConfig = signingConfigs.getByName("shared")
-            }
-        }
-        debug {
-            if (signingConfigs.getByName("shared").storeFile != null) {
-                signingConfig = signingConfigs.getByName("shared")
-            }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
