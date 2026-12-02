@@ -1,10 +1,28 @@
 package cn.wyu.timetable
 
+import cn.wyu.timetable.ui.OriginAppearance
 import cn.wyu.timetable.ui.OriginMotionCurve
 import org.junit.Assert.*
 import org.junit.Test
 
 class OriginMotionCurveTest {
+    @Test fun dialogStretchHasTwoSoftPulsesAndRestsAtBothEnds() {
+        val stretch = OriginAppearance::dialogStretch
+        assertEquals(0f, stretch(0f), 0f)
+        assertEquals(0f, stretch(1f), 0f)
+        assertTrue(stretch(.64f) < -.03f)
+        assertTrue(stretch(.96f) > .04f)
+        for (step in 0..1000) {
+            val progress = step / 1000f
+            assertTrue(stretch(progress) in -.032f.. .042f)
+            assertEquals(stretch(progress), stretch(progress + .0001f), .0002f)
+        }
+        for (join in listOf(.35f, .64f, .86f, .96f, 1f)) {
+            assertEquals(stretch(join), stretch(join - .001f), .0001f)
+            assertEquals(stretch(join), stretch(join + .001f), .0001f)
+        }
+    }
+
     @Test fun visibleTravelUsesTheWholeDurationInsteadOfRushingThenWaiting() {
         for (reverse in listOf(false, true)) {
             val motion = OriginMotionCurve(floatArrayOf(if (reverse) 1000f else 0f))

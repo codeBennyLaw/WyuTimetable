@@ -186,6 +186,46 @@ class OriginShapeTest {
         } finally { main { (host.parent as ViewGroup).removeView(host) } }
     }
 
+    @Test fun elasticWindowKeepsItsCurrentShapeWhenTheGestureReverses() {
+        val host = FrameLayout(activity)
+        val entry = View(activity)
+        val panel = View(activity)
+        main {
+            activity.addContentView(host, FrameLayout.LayoutParams(-1, -1))
+            host.addView(entry, FrameLayout.LayoutParams(48, 48).apply { leftMargin = 20; topMargin = 90 })
+            host.addView(panel, FrameLayout.LayoutParams(240, 320, android.view.Gravity.CENTER))
+        }
+        await { entry.isShown && entry.width > 0 && panel.width > 0 }
+        try {
+            main {
+                val origin = DialogOrigin(entry)
+                val motion = DialogOriginMotion(panel, origin, elastic = true)
+                motion.showImmediately()
+                val expanded = panel.surfaceBounds()
+                val source = origin.boundsIn(host)!!
+                fun ratioAt(gesture: Float): Float {
+                    motion.updateBack(gesture)
+                    val bounds = panel.surfaceBounds()
+                    val travel = .8f * gesture
+                    assertEquals(expanded.centerX() + (source.centerX() - expanded.centerX()) * travel, bounds.centerX(), 1f)
+                    assertEquals(expanded.centerY() + (source.centerY() - expanded.centerY()) * travel, bounds.centerY(), 1f)
+                    return panel.scaleX / panel.scaleY
+                }
+                motion.beginBack()
+                val recoil = ratioAt(.05f)
+                val stretch = ratioAt(.45f)
+                assertTrue(recoil > 1.075f)
+                assertTrue(stretch < .95f)
+                assertEquals(recoil, ratioAt(.05f), .0001f)
+                motion.cancelBack()
+                assertEquals(recoil, panel.scaleX / panel.scaleY, .0001f)
+                motion.showImmediately()
+                assertEquals(1f, panel.scaleX, 0f)
+                assertEquals(1f, panel.scaleY, 0f)
+            }
+        } finally { main { (host.parent as ViewGroup).removeView(host) } }
+    }
+
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)
     private fun main(action:()->Unit)=instrumentation.runOnMainSync(action)
     private fun await(condition:()->Boolean) { val end=SystemClock.uptimeMillis()+8000; while(SystemClock.uptimeMillis()<end) {
