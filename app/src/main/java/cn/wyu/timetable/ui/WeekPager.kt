@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import androidx.core.view.updatePadding
 import cn.wyu.timetable.TimetableGridView
 import kotlin.math.abs
 
@@ -54,7 +55,18 @@ class WeekPager(context: Context) : ViewGroup(context) {
     val nextGrid: TimetableGridView get() = pages[2]
 
     init {
-        pages.forEach { addView(it) }
+        pages.forEachIndexed { index, page ->
+            page.setAccessibilityCurrent(index == 1)
+            addView(page)
+        }
+    }
+
+    /** 将底栏避让空间并入每周网格，让列线随分页一起移动。 */
+    internal fun setVerticalSpace(minimumHeight: Int, bottomSpace: Int) {
+        pages.forEach { page ->
+            if (page.minimumHeight != minimumHeight) page.minimumHeight = minimumHeight
+            if (page.paddingBottom != bottomSpace) page.updatePadding(bottom = bottomSpace)
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -107,6 +119,7 @@ class WeekPager(context: Context) : ViewGroup(context) {
         pages[1].visibility = View.VISIBLE
         pages[0].visibility = View.INVISIBLE
         pages[2].visibility = View.INVISIBLE
+        pages.forEachIndexed { index, page -> page.setAccessibilityCurrent(index == 1) }
         awaitingNeighbours = true
         onPagesReordered?.invoke(delta)
     }

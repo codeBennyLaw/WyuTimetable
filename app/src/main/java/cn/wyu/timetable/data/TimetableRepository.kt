@@ -36,6 +36,9 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     private val conflictPrefs = PrefsRepository(db)
 
+    private data class WeekProjectionCache(val semester: String, val revision: Long, val projection: SemesterConflictProjection)
+    @Volatile private var weekProjectionCache: WeekProjectionCache? = null
+
 /** 完整学期快照，冲突判断不依赖当前周。 */
     fun semesterConflictProjection(semester: String): SemesterConflictProjection =
         projectionFor(semesterCourses(semester))
@@ -44,9 +47,19 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         semesterConflictProjection(semester).week(week).map { it.course }
 
     internal fun weekCourseProjection(semester: String): WeekCourseProjection =
-        WeekCourseProjection(semesterConflictProjection(semester), daySwaps.load()) { week, day ->
+        WeekCourseProjection(cachedWeekProjection(semester), daySwaps.load()) { week, day ->
             dateForWeekDay(semester, week, day)
         }
+
+    private fun cachedWeekProjection(semester: String): SemesterConflictProjection {
+        // 事务内可读自己的修改；未提交的结果不能提供给其他线程。
+        if (db.readableDatabase.inTransaction()) return semesterConflictProjection(semester)
+        val revision = db.courseRevision.get()
+        weekProjectionCache?.takeIf { it.semester == semester && it.revision == revision }?.let { return it.projection }
+        val projection = semesterConflictProjection(semester)
+        if (db.courseRevision.get() == revision) weekProjectionCache = WeekProjectionCache(semester, revision, projection)
+        return projection
+    }
 
     /** 一周桌面组件使用与日程相同的前端调课投影。 */
     fun displayedWeekCoursesWithSwaps(semester: String, week: Int): List<StoredCourse> {
@@ -144,6 +157,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         } ?: return false
         val next = snapshot.nextSelection(groupKey, week, current.course) ?: return false
         conflictPrefs.putString(groupKey, next)
+        db.coursesChanged()
         return true
     }
 
@@ -181,15 +195,16 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     fun insert(course: StoredCourse): Long {
         val now = System.currentTimeMillis()
-        return db.writableDatabase.insertOrThrow("courses", null, course.toValues(now, now))
+        return db.writableDatabase.insertOrThrow("courses", null, course.toValues(now, now)).also { db.coursesChanged() }
     }
 
     fun update(course: StoredCourse) {
         val now = System.currentTimeMillis()
-        db.writableDatabase.update(
+        val updated = db.writableDatabase.update(
             "courses", course.toValues(course.createdAt, now),
             "id = ?", arrayOf(course.id.toString())
         )
+        if (updated > 0) db.coursesChanged()
     }
 
     /** 课程共同信息在同一事务内同步，日期和节次只更新所选课次。 */
@@ -230,10 +245,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         else update(course.copy(userState = StoredCourse.STATE_DELETED))
     }
 
-    fun deleteById(id: Long) = db.writableDatabase.delete("courses", "id = ?", arrayOf(id.toString()))
+    fun deleteById(id: Long) = db.writableDatabase.delete("courses", "id = ?", arrayOf(id.toString())).also {
+        if (it > 0) db.coursesChanged()
+    }
 
     fun deleteSemesterCourses(semester: String) {
-        db.writableDatabase.delete("courses", "semester = ?", arrayOf(semester))
+        if (db.writableDatabase.delete("courses", "semester = ?", arrayOf(semester)) > 0) db.coursesChanged()
     }
 
 /** 删除服务端取消课程，手动课程不受影响。 */
@@ -245,7 +262,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
-                if (id !in keepIds) dbw.delete("courses", "id = ?", arrayOf(id.toString()))
+                if (id !in keepIds) deleteById(id)
             }
         }
     }

@@ -103,9 +103,14 @@ class SyncEngine {
                 "考试已在其他刷新中更新，请重新检查"
             }
         }
+        fun markExamsApplied(semester: String) {
+            AppCore.prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, semester), today)
+            AppCore.prefs.putString("ignoredExams:$semester", "")
+        }
         changes.update(refreshSchedule = { snapshot ->
             run(snapshot.semester, snapshot.label, true, progress = ::postProgress)
             refreshSemesterExams(snapshot.semester)
+            markExamsApplied(snapshot.semester)
             AppCore.prefs.putString("scheduleCheckedDate", today)
             AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
             true
@@ -117,11 +122,8 @@ class SyncEngine {
                 }
                 AppCore.exams.replace(snapshot.semester, snapshot.exams)
             }
+            markExamsApplied(snapshot.semester)
         }, saveAcademic = { AcademicDataSync.apply(it, today) })
-        if (changes.examSnapshots.isNotEmpty()) {
-            AppCore.prefs.putString("examCheckedDate", today)
-            changes.examSnapshots.forEach { AppCore.prefs.putString("ignoredExams:${it.semester}", "") }
-        }
         notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
     }

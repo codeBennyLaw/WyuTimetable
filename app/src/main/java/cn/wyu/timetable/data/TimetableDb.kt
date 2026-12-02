@@ -3,9 +3,18 @@ package cn.wyu.timetable.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.concurrent.atomic.AtomicLong
 
 /** 手写 SQLite 表结构，统一保存课表、账户、Cookie 和偏好。 */
 class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
+
+    internal val courseRevision = AtomicLong()
+    private val courseWritePending = ThreadLocal<Boolean>()
+
+    internal fun coursesChanged() {
+        if (writableDatabase.inTransaction()) courseWritePending.set(true)
+        else courseRevision.incrementAndGet()
+    }
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
@@ -156,13 +165,21 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
+        val outermost = !db.inTransaction()
         db.beginTransaction()
         return try {
             val result = block(db)
             db.setTransactionSuccessful()
             result
         } finally {
-            db.endTransaction()
+            try {
+                db.endTransaction()
+            } finally {
+                if (outermost && courseWritePending.get() == true) {
+                    courseWritePending.remove()
+                    courseRevision.incrementAndGet()
+                }
+            }
         }
     }
 }

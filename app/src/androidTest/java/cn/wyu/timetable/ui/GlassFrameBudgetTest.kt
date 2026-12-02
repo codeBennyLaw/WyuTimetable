@@ -14,6 +14,8 @@ import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -179,7 +181,7 @@ class GlassFrameBudgetTest {
         }
     }
 
-    @Test fun systemBackHonorsCancelProtectionAndReturnsSettingsToTimetable() {
+    @Test fun systemBackHonorsCancelProtectionAndThenLeavesSettingsDirectly() {
         main {
             dialog.dismiss()
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
@@ -197,9 +199,12 @@ class GlassFrameBudgetTest {
         }
         await { !dialog.isShowing }
         back()
-        await { MainActivity::class.java.getDeclaredField("tab").apply { isAccessible = true }
-            .get(activity) == BottomPillBar.Tab.TIMETABLE }
-        main { assertFalse(activity.isFinishing) }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) == Stage.STOPPED }
+        main {
+            assertEquals(BottomPillBar.Tab.SETTINGS, MainActivity::class.java.getDeclaredField("tab")
+                .apply { isAccessible = true }.get(activity))
+            assertFalse(activity.isFinishing || activity.isDestroyed)
+        }
     }
 
     private fun sample(): Int {

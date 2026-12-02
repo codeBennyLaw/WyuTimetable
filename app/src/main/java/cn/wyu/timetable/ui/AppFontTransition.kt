@@ -48,7 +48,8 @@ class AppFontTransition(private val root: View, private val exclude: (TextView) 
             }
             if (view is TimetableGridView) {
                 val frame = view.fontSizeFrame()
-                if (view.isShown) frames += frame else frame(1f)
+                // 相邻周即使暂时不可见，也与当前页同步尺寸，避免撑高共用表头。
+                if ((view.parent as? View)?.isShown == true) frames += frame else frame(1f)
             }
             if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
         }

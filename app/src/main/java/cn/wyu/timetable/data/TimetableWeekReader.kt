@@ -58,6 +58,16 @@ internal class TimetableWeekReader(
         val previousDates = datesFor(week - 1, dateWindow.previous)
         val currentDates = datesFor(week, dateWindow.current)
         val nextDates = datesFor(week + 1, dateWindow.next)
+        val shownDates = (previousDates.values + currentDates.values + nextDates.values)
+            .filter { WeekMath.parseDate(it) != null }.toSet()
+        val markers = if (shownDates.isEmpty()) emptyMap() else {
+            val start = shownDates.min()
+            val end = shownDates.max()
+            AgendaHeaderMarkers.labels(
+                exams.forSemesterBetween(semester, start, end).mapNotNull { AgendaEvent.from(it) } +
+                    agendaTasks.between(start, end).mapNotNull { AgendaEvent.from(it) }
+            ).filterKeys { it in shownDates }
+        }
         val today = LocalDate.now(CHINA_TIME)
         val current = currentWeek(semester, today)
         return TimetableWeekSnapshot(
@@ -70,10 +80,7 @@ internal class TimetableWeekReader(
             currentDates = currentDates, nextDates = nextDates,
             currentWeek = current,
             firstDate = if (week == current) today else currentDates.values.mapNotNull(WeekMath::parseDate).minOrNull(),
-            agendaMarkers = AgendaHeaderMarkers.labels(
-                exams.forSemester(semester).mapNotNull { AgendaEvent.from(it) } +
-                    agendaTasks.all().mapNotNull { AgendaEvent.from(it) }
-            )
+            agendaMarkers = markers
         )
     }
 }

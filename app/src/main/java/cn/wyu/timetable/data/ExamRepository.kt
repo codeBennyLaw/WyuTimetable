@@ -43,6 +43,8 @@ data class Exam(
 class ExamRepository(private val db: TimetableDb) {
     fun all(): List<Exam> = query(null, null)
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
+    internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
+        query("semester = ? AND date BETWEEN ? AND ?", arrayOf(semester, start, end))
     fun onDate(date: String): List<Exam> = query("date = ?", arrayOf(date))
 
     private fun query(where: String?, args: Array<String>?): List<Exam> =

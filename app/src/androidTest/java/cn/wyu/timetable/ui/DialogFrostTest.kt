@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RenderNode
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.InputDevice
@@ -676,6 +677,7 @@ class DialogFrostTest {
         val position = IntArray(2)
         var x = 0
         var top = 0
+        var bottom = 0
         val driver = android.view.ViewTreeObserver.OnPreDrawListener {
             if (stepping) {
                 phase = !phase
@@ -690,27 +692,51 @@ class DialogFrostTest {
             column.getLocationOnScreen(position)
             x = position[0] + column.width / 2
             top = position[1] + scroll.top
+            bottom = position[1] + scroll.bottom
             stepping = true
             scroll.invalidate()
         }
         try {
-            repeat(6) { frame ->
+            repeat(10) { frame ->
                 Thread.sleep(70)
                 val image = screenshot()
                 try {
-                    // 相隔整周期的两处应显示同色：一处在模糊过渡中，一处在清晰正文中。
-                    listOf(8, 12, 16, 344, 348, 352).forEach { offset ->
-                        val edge = image.getPixel(x, top + Glass.dp(activity, offset))
-                        val bodyOffset = if (offset < 160) offset + 160 else offset - 160
-                        val body = image.getPixel(x, top + Glass.dp(activity, bodyOffset))
-                        val edgePhase = Color.red(edge) - Color.blue(edge)
-                        val bodyPhase = Color.red(body) - Color.blue(body)
-                        assertTrue("第 $frame 帧 ${offset}dp 的遮罩与正文应处于同一滚动位置: $edgePhase / $bodyPhase",
-                            edgePhase * bodyPhase > 0)
+                    // 从实际视口两端内外取样，在不同窗口高度都覆盖到边缘模糊。
+                    val body = image.getPixel(x, (top + bottom) / 2)
+                    val bodyPhase = Color.red(body) - Color.blue(body)
+                    for ((edge, inward) in listOf(top to 1, bottom to -1)) {
+                        for (offset in listOf(-2, 2, 8, 14)) {
+                            val color = image.getPixel(x, edge + inward * Glass.dp(activity, offset))
+                            val edgePhase = Color.red(color) - Color.blue(color)
+                            assertTrue("第 $frame 帧边缘 $inward/$offset dp 与正文应保持同色: $edgePhase / $bodyPhase",
+                                edgePhase * bodyPhase > 0)
+                        }
                     }
                 } finally { image.recycle() }
             }
         } finally { main { stepping = false; scroll.viewTreeObserver.removeOnPreDrawListener(driver); scroll.invalidate() } }
+    }
+
+    @Test fun buttonSamplingDoesNotAdvanceTheWindowScrollBeforeItsFirstDraw() = main {
+        val column = DialogFrostedColumn(activity).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        var scrollUpdates = 0
+        val scroll = object : ScrollView(activity) {
+            override fun computeScroll() { scrollUpdates++; super.computeScroll() }
+        }
+        scroll.addView(TextView(activity).apply { minHeight = Glass.dp(activity, 480) })
+        column.addView(scroll, ViewGroup.LayoutParams(-1, Glass.dp(activity, 160)))
+        column.follow(scroll)
+        val action = TextView(activity)
+        column.addView(action)
+        column.measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(activity, 300), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        column.layout(0, 0, column.measuredWidth, column.measuredHeight)
+        val sample = RenderNode("DialogSamplingProbe")
+        val before = scrollUpdates
+        val recording = sample.beginRecording(column.width, column.height)
+        try { column.drawSamplingUnderlay(recording, action) }
+        finally { sample.endRecording(); sample.discardDisplayList() }
+        assertEquals("按钮采样不能推进滚动状态", before, scrollUpdates)
     }
 
     @Test fun nativeCourseEditorHandlesPullingPastBothEndsAndReversing() {
@@ -844,7 +870,11 @@ class DialogFrostTest {
                 column = views.filterIsInstance<DialogFrostedColumn>().single()
                 column.setBackgroundColor(Color.rgb(70, 70, 70))
             }
-            Thread.sleep(500)
+            awaitSettled {
+                val surface = column.parent as View
+                scroll.height > 0 && surface.alpha == 1f && surface.scaleX == 1f && surface.scaleY == 1f &&
+                    surface.translationX == 0f && surface.translationY == 0f
+            }
             for (pullTop in listOf(true, false)) {
                 val position = IntArray(2)
                 val panel = IntArray(2)
@@ -875,7 +905,13 @@ class DialogFrostTest {
                     Thread.sleep(200)
                     val after = screenshot()
                     try {
-                        val y = position[1] + if (pullTop) scroll.height + Glass.dp(context, 3) else -Glass.dp(context, 3)
+                        var boundary = 0
+                        main {
+                            column.getLocationOnScreen(panel)
+                            boundary = panel[1] + if (pullTop) scroll.bottom else scroll.top
+                        }
+                        // 比较贴近视口外侧的像素，拉伸距离变动时外沿可以自然减弱。
+                        val y = boundary + Glass.dp(context, 1) * if (pullTop) 1 else -1
                         val start = panel[0] + (column.width * if (pullTop) .1f else .65f).toInt()
                         val end = panel[0] + (column.width * if (pullTop) .33f else .88f).toInt()
                         val pixels = (start until end).map { before.getPixel(it, y) }
@@ -1062,6 +1098,24 @@ class DialogFrostTest {
                 assertEquals("正文之外没有整条泛白", base, bitmap.getPixel(pos[0] + Glass.dp(activity, 8), pos[1] + y))
             }
         } finally { bitmap.recycle() }
+
+        main {
+            // Bitmap 的软件画布会绕过实时模糊，仍应把正文平滑过渡到面板底色。
+            val fallback = Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888)
+            try {
+                column.draw(Canvas(fallback))
+                val center = column.width / 2
+                for ((edge, inward) in listOf(scroll.top to 1, scroll.bottom - 1 to -1)) {
+                    val profile = listOf(20, 12, 7, 3, 0).map { dp ->
+                        Color.red(fallback.getPixel(center, edge + inward * Glass.dp(activity, dp)))
+                    }
+                    assertEquals("软件绘制的中央内容清晰", 255, profile.first())
+                    assertTrue("软件绘制逐步淡出 $inward：$profile",
+                        profile.zipWithNext().all { (inner, outer) -> inner > outer })
+                    assertTrue("软件绘制的外沿接近面板底色", abs(profile.last() - Color.red(base)) <= 4)
+                }
+            } finally { fallback.recycle() }
+        }
     }
 
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)

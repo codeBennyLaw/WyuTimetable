@@ -23,6 +23,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.text.buildSpannedString
+import androidx.core.text.scale
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.CourseColorSlots
@@ -120,6 +122,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clipChildren = true
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
     }
+    private val weekdayHint = TextView(context).apply {
+        text = "点日期看日程 · 长按日期调换课表"
+        textSize = 10.5f
+        gravity = Gravity.CENTER_HORIZONTAL
+        setTextColor(ContextCompat.getColor(context, R.color.timetable_header_hint))
+        setPaddingRelative(Glass.dp(context, 30), 0, Glass.dp(context, 30), Glass.dp(context, 6))
+    }
     private var weekdayHeaders = arrayOf(
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
         cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
@@ -133,32 +142,18 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         )
     }
 
-    // 背景由 Activity 统一绘制，页面保持透明。
+    // 表头、网格与切换快照共用视口，顶部固定栏由外层布局独立测量。
+    private val timetableViewport = FrameLayout(context)
     private val column = GlassSceneColumn(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
     }
     private val initialReveal = InitialContentReveal(column)
     private val refreshTransition = ReadingContentTransition(column)
-    private val gridScroll = AppScrollView(context).apply {
-        isFillViewport = false
-        clipToPadding = false
-        clipChildren = false
-    }
-    private val gridContent = LinearLayout(context).apply {
+    private val gridScroll = AppScrollView(context)
+    private val fixedHeader = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
-    }
-    private val headerSpacer = View(context)
-    private val headerOverlay = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        clipChildren = false
-        clipToPadding = false
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
-        // 顶部保持层级，但不绘制阴影遮挡状态栏。
-        elevation = 0f
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val weekLine = TextView(context).apply {
         textSize = 21f
@@ -274,11 +269,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private val scrollStop = Runnable { onScrolling?.invoke(false) }
     init {
-        addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        gridScroll.addView(gridContent, android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
-        ))
+        val pageContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        addView(pageContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pageContent.addView(fixedHeader, LinearLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        pageContent.addView(timetableViewport, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        timetableViewport.addView(column, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -296,37 +292,23 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             addView(dateLine)
             addView(lessonCountHost)
         })
-        // 两侧分别约束宽度，大字体下换行展示，避免学期标题被周次挤出。
+        // 为周次和日期统计多留一些空间，学期入口仍可按可用宽度换行。
         header.addView(titles, LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 3f))
         header.addView(semesterChip, LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val headerShell = FrameLayout(context).apply {
-            clipChildren = false
-            addView(header, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        }
-        headerOverlay.addView(headerShell, LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 2f))
+        fixedHeader.addView(header, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        headerOverlay.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        column.addView(headerSpacer, LinearLayout.LayoutParams(
+        fixedHeader.addView(weekdayHint, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(headerOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP
-        })
-        headerOverlay.addOnLayoutChangeListener { view, _, _, _, bottom, _, _, _, _ ->
-            val spacerHeight = bottom - view.top
-            val spacerParams = headerSpacer.layoutParams as? LinearLayout.LayoutParams
-            if (spacerParams != null && spacerParams.height != spacerHeight) {
-                spacerParams.height = spacerHeight
-                headerSpacer.layoutParams = spacerParams
-            }
+        weekdayHeaders.forEachIndexed { index, grid ->
+            grid.setAccessibilityCurrent(index == 1)
+            grid.onHeaderClick = { day -> openHeaderAgenda(headerDates[1][day]?.let(WeekMath::parseDate)) }
+            grid.onHeaderLongClick = { day -> openHeaderSwap(day, headerDates[1][day]) }
+            weekdayHost.addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
-        weekdayHeaders.forEach { weekdayHost.addView(it, LayoutParams(
-            LayoutParams.MATCH_PARENT, Glass.dp(context, 54))) }
-        weekdayHost.elevation = Glass.dp(context, 8).toFloat()
         column.addView(weekdayHost, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 54)))
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         weekdayHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             positionWeekdayHeaders(pager.currentOffset)
         }
@@ -335,12 +317,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         gridScroll.overScrollMode = View.OVER_SCROLL_ALWAYS
         gridScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
-        pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ensureVerticalDragRange() }
         pager.previousGrid.showWeekHeader = false
         pager.currentGrid.showWeekHeader = false
         pager.nextGrid.showWeekHeader = false
         // 课表在独立滚动容器中使用自然高度。
-        gridContent.addView(pager, LinearLayout.LayoutParams(
+        gridScroll.addView(pager, LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT))
         // 横向或纵向滚动时降低底栏效果。
@@ -355,6 +336,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             headerDates = if (delta > 0) arrayOf(headerDates[1], headerDates[2], emptyMap())
             else arrayOf(emptyMap(), headerDates[0], headerDates[1])
             weekdayHeaders.forEachIndexed { index, header ->
+                header.setAccessibilityCurrent(index == 1)
                 header.setWeekDates(headerDates[index])
                 if (index != 1) header.visibility = View.INVISIBLE
             }
@@ -401,16 +383,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun ensureVerticalDragRange() {
-        if (gridScroll.height == 0 || pager.height == 0) return
-        val available = gridScroll.height
-        val minimum = available + Glass.dp(context, 24)
-        if (gridContent.minimumHeight != minimum) gridContent.minimumHeight = minimum
-        val basePadding = dockPlacement?.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4)) ?: Glass.dp(context, 146)
-        val extra = (available - pager.height - basePadding + Glass.dp(context, 24)).coerceAtLeast(0)
-        val desired = basePadding + extra
-        if (gridContent.paddingBottom != desired) {
-            gridContent.setPadding(0, 0, 0, desired)
-        }
+        if (gridScroll.height == 0) return
+        val minimum = gridScroll.height + Glass.dp(context, 24)
+        val bottomSpace = dockPlacement?.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4))
+            ?: Glass.dp(context, 146)
+        pager.setVerticalSpace(minimum, bottomSpace)
     }
 
     private var dockPlacement: DockPlacement? = null
@@ -437,12 +414,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val color: (Int) -> Int = { resId ->
             themePalette.color(resId, fraction, startNight, endNight)
         }
-        headerOverlay.setBackgroundColor(color(R.color.app_bg))
+        fixedHeader.setBackgroundColor(color(R.color.app_bg))
         weekdayHost.setBackgroundColor(color(R.color.app_bg))
         pager.retheme(color)
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
         dateLine.setTextColor(color(R.color.on_surface_muted))
+        weekdayHint.setTextColor(color(R.color.timetable_header_hint))
         lessonCount.setTextColor(color(R.color.on_surface_muted))
         previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
@@ -534,18 +512,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val day = weekdayHeaders[1].headerDayAt(event.x)
                 val date = day?.let { headerDates[1][it] }
                 headerTapDate = if (!pager.isMoving) date?.let(WeekMath::parseDate) else null
-                if (date != null && WeekMath.parseDate(date) != null && !pager.isMoving) {
-                    val action = Runnable { if (!pager.isMoving) {
-                        headerLongPressed = true
-                        headerTapDate = null
-                        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                        val header = weekdayHeaders[1]
-                        val origin = DialogOrigin(header) {
-                            if (header === weekdayHeaders[1] && headerDates[1][day] == date)
-                                day?.let(header::headerDayBounds) else null
-                        }.withRoundness(0f)
-                        DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
-                    } }
+                if (day != null && headerTapDate != null) {
+                    val action = Runnable {
+                        if (openHeaderSwap(day, date)) {
+                            headerLongPressed = true
+                            headerTapDate = null
+                        }
+                    }
                     headerLongPress = action
                     weekdayHost.postDelayed(action, ViewConfiguration.getLongPressTimeout().toLong())
                 }
@@ -566,13 +539,30 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             headerTapDate = null
             if (date != null && !pager.isMoving) {
                 pager.handleHeaderTouch(event)
-                weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                onOpenAgenda?.invoke(date)
-                return true
+                return openHeaderAgenda(date)
             }
         }
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) headerTapDate = null
         return pager.handleHeaderTouch(event)
+    }
+
+    private fun openHeaderAgenda(date: LocalDate?): Boolean {
+        val open = onOpenAgenda ?: return false
+        if (date == null || pager.isMoving) return false
+        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        open(date)
+        return true
+    }
+
+    private fun openHeaderSwap(day: Int, date: String?): Boolean {
+        if (date == null || WeekMath.parseDate(date) == null || headerDates[1][day] != date || pager.isMoving) return false
+        weekdayHost.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val header = weekdayHeaders[1]
+        val origin = DialogOrigin(header) {
+            if (header === weekdayHeaders[1] && headerDates[1][day] == date) header.headerDayBounds(day) else null
+        }.withRoundness(0f)
+        DialogOrigin.withOrigin(origin) { chooseSwapDate(date) }
+        return true
     }
 
     private fun clearHeaderLongPress() {
@@ -697,8 +687,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val isCurrentWeek = viewedWeek == snapshot.currentWeek
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
         setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
-        weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
-        else "第 $viewedWeek 周 （非本周）"
+        updateWeekLine(today, isCurrentWeek)
         val shown = snapshot.firstDate
         dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
         updateLessonCount()
@@ -739,10 +728,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             setImageBitmap(bitmap)
             scaleType = ImageView.ScaleType.FIT_XY
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            addView(this, indexOfChild(column) + 1, LayoutParams(column.width, column.height).apply {
-                leftMargin = column.left
-                topMargin = column.top
-            })
+            timetableViewport.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             switchOverlay = this
         }
     }
@@ -788,7 +774,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
-        switchOverlay?.let { removeView(it); it.setImageDrawable(null) }
+        switchOverlay?.let { timetableViewport.removeView(it); it.setImageDrawable(null) }
         switchOverlay = null
         column.alpha = 1f
         column.translationX = 0f
@@ -876,12 +862,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 setMargins(left, 0, right, placement.actionBottomMargin)
             }
         }
-        // 在滚动内容中预留底栏区域。
-        if (gridScroll.paddingBottom != 0) gridScroll.setPadding(0, 0, 0, 0)
-        val bottom = placement.contentBottomPadding(2, Glass.dp(context, 72), Glass.dp(context, 4))
-        if (gridContent.paddingBottom != bottom) {
-            gridContent.setPadding(0, 0, 0, bottom)
-        }
         gridScroll.post { ensureVerticalDragRange() }
     }
 
@@ -893,6 +873,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun weekdayName(day: Int): String =
         listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.coerceIn(1, 7) - 1]
+
+    private fun updateWeekLine(today: LocalDate, isCurrentWeek: Boolean) {
+        weekLine.text = buildSpannedString {
+            append("第 $viewedWeek 周 ")
+            if (isCurrentWeek) append(weekdayName(today.dayOfWeek.value))
+            else scale(0.65f) { append("（非本周）") }
+        }
+    }
 
     private fun returnToCurrentWeek() {
         val selectedSemester = semester
@@ -940,8 +928,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             displayedWeek = week
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
             val isCurrentWeek = viewedWeek == currentTeachingWeek
-            weekLine.text = if (isCurrentWeek) "第 $viewedWeek 周 ${weekdayName(today.dayOfWeek.value)}"
-            else "第 $viewedWeek 周 （非本周）"
+            updateWeekLine(today, isCurrentWeek)
             val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
             dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
             updateLessonCount()
