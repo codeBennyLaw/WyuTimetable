@@ -199,7 +199,7 @@ class SemesterExamsTest {
         }
     }
 
-    @Test fun defaultExamScopeUsesTheLatestSemesterIndependentlyOfTheTimetable() {
+    @Test fun defaultExamScopeUsesTheCurrentSemesterIndependentlyOfTheTimetable() {
         main {
             assertTrue(descendants(agenda).none { it.contentDescription == "本学期考试" })
             openExams()
