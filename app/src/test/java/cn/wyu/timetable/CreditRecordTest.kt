@@ -63,6 +63,13 @@ class CreditRecordTest {
         assertEquals("0", CreditRecord.total(AcademicContent.credits(body(record("3.5", "尚未审核通过")))))
     }
 
+    @Test fun hiddenProvisionalAmountsDoNotPromptBeforeApproval() {
+        val pending = body(record("1.5", "审核中"))
+        val changed = body(record("2.5", "审核中"))
+        assertTrue(AcademicReadChanges.between("CREDITS", pending, changed).isEmpty())
+        assertTrue(AcademicReadChanges.between("CREDITS", changed, body(record("2.5"))).single().contains("认定 2.5 学分"))
+    }
+
     @Test fun numericFormattingPaginationOrderAndIdentityFieldsDoNotPrompt() {
         val a = record("0.7500")
         val b = record("0.75").replace("fixture-credit", "fixture-other").replace("志愿服务", "专业竞赛")

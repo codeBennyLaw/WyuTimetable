@@ -1689,6 +1689,26 @@ class MoreNavigationTest {
         }
     }
 
+    @Test fun creditCardsOnlyEmphasizeAmountsIncludedInTheTotal() {
+        seedReadCache()
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":4,"rows":[
+                {"sbxfdm":"pending","xmmc":"待审批项目","rdxf":2.5,"shztmc":"审核中"},
+                {"sbxfdm":"rejected","xmmc":"未认定项目","rdxf":1.75,"shztmc":"未通过"},
+                {"sbxfdm":"zero","xmmc":"零学分项目","rdxf":0,"shztmc":"审核通过"},
+                {"sbxfdm":"unreported","xmmc":"学分缺失项目","shztmc":"审核通过"}]}""")
+        }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 4 }
+        main {
+            assertTrue(texts(page).containsAll(listOf("审核中", "待认定", "未通过", "0", "学分", "学分未提供")))
+            assertFalse(texts(page).any { it in listOf("2.5", "1.75", "审核通过") })
+            assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString())
+        }
+        screenshot("credits-recognition-states")
+    }
+
     @Test fun creditsEmptyStateAndLogoutClearPreviouslyDisplayedRecords() {
         seedReadCache(); select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
         await { settled(page) && dataAdapter(page).count == 2 }

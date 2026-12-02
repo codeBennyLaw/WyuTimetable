@@ -38,7 +38,7 @@ internal object AcademicReadChanges {
             }
             "CREDITS" -> AcademicContent.credits(body).map { credit ->
                 val detail = listOf(credit.title, credit.type, credit.category, credit.award,
-                    credit.recognized.takeIf(String::isNotBlank)?.let { "认定 $it 学分" }, credit.status,
+                    credit.countedAmount?.let { "认定 $it 学分" }, credit.status,
                     credit.createdDate, credit.reviewedDate, credit.notes).filterNotNull().filter(String::isNotBlank).distinct().joinToString(" · ")
                 Entry(credit.id, detail, detail)
             }
