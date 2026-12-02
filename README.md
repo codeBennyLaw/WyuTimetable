@@ -161,7 +161,7 @@ CREATE INDEX idx_exams_date ON exams(date);
 
 APK 输出到 `app/build/outputs/apk/`。正式构建通过 `WYUTIMETABLE_RELEASE_STORE_FILE`、`WYUTIMETABLE_RELEASE_STORE_PASSWORD`、`WYUTIMETABLE_RELEASE_KEY_ALIAS` 与 `WYUTIMETABLE_RELEASE_KEY_PASSWORD` 配置签名，打包前校验签名证书与 4.1.8 一致。
 
-私有 Gitee 发行版使用本机 `local.properties` 中的 `giteeReleaseToken` 或环境变量 `GITEE_RELEASE_TOKEN`。用于 App 检查更新的令牌应来自仅具备目标仓库读取权限的身份。双平台发行版使用相同版本标签和同一个正式 APK。
+私有 GitHub 和 Gitee 更新源的读取密钥在 App「设置」底部配置，设备使用 Android Keystore 加密保存。APK 不含密钥。应用按网络环境选择首选源，失败后尝试另一源。双平台发行使用相同版本标签和同一个正式 APK。
 
 ## 参考与依赖
 

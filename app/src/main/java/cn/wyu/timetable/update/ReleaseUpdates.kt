@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.telephony.TelephonyManager
 import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.AppCore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -16,7 +17,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-/** 双源发行版读取，重定向仅允许 HTTPS。 */
+/** 私有双源分别使用本机配置的密钥，重定向不携带认证。 */
 object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
@@ -53,6 +54,17 @@ object ReleaseUpdates {
 
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
     data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?)
+
+    internal fun credentialSource(address: String): Source? = when {
+        address.startsWith("$API/") -> Source.GITHUB
+        address.startsWith("$GITEE_API/") -> Source.GITEE
+        else -> null
+    }
+
+    internal fun credentialsChanged() {
+        latest.clear()
+        notesRepository.clear()
+    }
 
     /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
     fun releaseNotes(page: Int = 1): NotesPage {
@@ -285,6 +297,11 @@ object ReleaseUpdates {
             if (index == 0) {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                }
+                if (AppCore.initialized) credentialSource(address)?.let { source ->
+                    UpdateCredentials(AppCore.context).read(source)?.let {
+                        connection.setRequestProperty("Authorization", "Bearer $it")
+                    }
                 }
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
             }
