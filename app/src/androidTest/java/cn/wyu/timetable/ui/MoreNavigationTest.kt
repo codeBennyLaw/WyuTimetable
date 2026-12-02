@@ -849,33 +849,53 @@ class MoreNavigationTest {
         lateinit var page: AcademicRecordPage
         var added = false
         var id = 0L
+        val otherSemester = "202502"
+        var previous = emptyList<cn.wyu.timetable.data.Exam>()
         fun at(time: String) = java.time.LocalDateTime.parse("2026-11-13T$time").atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
         var now = at("08:00")
         try {
             main {
                 id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "时钟变化考试", date = "2026-11-13",
                     startTime = "09:00", endTime = "11:00", tags = listOf("考试")))
+                previous = AppCore.exams.forSemester(otherSemester)
+                AppCore.exams.replace(otherSemester, listOf(cn.wyu.timetable.data.Exam("other-active", otherSemester,
+                    "跨学期考试", "", "2026-11-13", "09:00", "11:00")))
                 page = AcademicRecordPage(activity, MoreTab.EXAMS, executor, {}, {}, {}, { now })
                 added = true
                 (field(more, "host") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
                 page.resume()
             }
             await { field(page, "loaded") == true && field(page, "loading") == false }
-            fun phase(): cn.wyu.timetable.data.ExamPresentation.Phase? {
+            fun phase(title: String = "时钟变化考试"): cn.wyu.timetable.data.ExamPresentation.Phase? {
                 var section: cn.wyu.timetable.data.ExamPresentation.Phase? = null
                 for (row in (field(page, "visibleRows") as List<*>).filterNotNull()) {
                     (field(row, "section") as? cn.wyu.timetable.data.ExamPresentation.Phase)?.let { section = it }
-                    if (field(row, "title") == "时钟变化考试") return section
+                    if (field(row, "title") == title) return section
                 }
                 return null
             }
-            main { assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase()); now = at("09:30"); page.invalidateData() }
+            main {
+                assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase())
+                assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, phase("跨学期考试"))
+                now = at("09:30"); page.invalidateData()
+            }
             await { field(page, "loading") == false }
-            main { assertEquals("数据没变也要随时钟进入正在考试", cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase()); now = at("11:01"); page.invalidateData() }
+            main {
+                assertEquals("数据没变也要随时钟进入正在考试", cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase())
+                assertEquals(cn.wyu.timetable.data.ExamPresentation.Phase.ACTIVE, phase("跨学期考试"))
+                now = at("11:01"); page.invalidateData()
+            }
             await { field(page, "loading") == false }
-            main { assertEquals("时钟越过结束时间后应显示已结束", cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED, phase()) }
+            main {
+                assertEquals("时钟越过结束时间后应显示已结束", cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED, phase())
+                assertNull("跨学期考试结束后回到所属学期", phase("跨学期考试"))
+            }
         } finally {
-            main { if (added) { page.pause(); (page.parent as? ViewGroup)?.removeView(page) }; if (id != 0L) AppCore.agendaTasks.delete(id) }
+            main {
+                if (added) { page.pause(); (page.parent as? ViewGroup)?.removeView(page) }
+                if (id != 0L) AppCore.agendaTasks.delete(id)
+                AppCore.exams.replace(otherSemester, previous)
+            }
             executor.shutdownNow()
         }
     }

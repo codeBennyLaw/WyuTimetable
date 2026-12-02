@@ -330,7 +330,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             for (row in rows) {
                 val exam = row.exam ?: continue
                 val phase = ExamPresentation.of(exam, now).phase
-                if (phase == ExamPresentation.Phase.UPCOMING || semester.isEmpty() || row.semester == semester) {
+                if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE ||
+                    semester.isEmpty() || row.semester == semester) {
                     getOrPut(phase) { mutableListOf() }.add(row)
                 }
             }
@@ -642,7 +643,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val showCountdown = pending && row.exam?.let {
             ExamPresentation.of(it, currentTime()).phase in listOf(ExamPresentation.Phase.UPCOMING, ExamPresentation.Phase.ACTIVE)
         } == true
-        val footer = listOfNotNull(semesterLabel(grade.semester).takeIf { effectiveSemester().isEmpty() }, grade.category.takeIf { it.isNotBlank() },
+        val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
             grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
             grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
         return AcademicCardContent(grade.name, arrangement?.badge ?: status,
@@ -672,11 +673,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }, phaseColor(state.phase),
             listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
                 "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
-            listOf(semesterLabel(exam.semester).takeIf { effectiveSemester().isEmpty() }.orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
+            listOf(visibleSemesterLabel(exam.semester).orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
             tags = row.tags + listOfNotNull(ExamAssessment.of(exam).label.takeIf(String::isNotBlank)))
     }
+
+    private fun visibleSemesterLabel(code: String): String? = semesterLabel(code).takeIf { code != effectiveSemester() }
 
     private fun scheduleExamTick() {
         timer.removeCallbacks(examTick)
