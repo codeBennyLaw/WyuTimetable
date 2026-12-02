@@ -606,6 +606,8 @@ class SettingsPage(context: Context,
             LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
+        box.addView(footerAction("更新源密钥") { updateActions.showCredentials() }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER

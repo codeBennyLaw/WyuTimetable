@@ -1,10 +1,17 @@
 package cn.wyu.timetable.ui
 
 import android.app.Activity
+import android.app.Dialog
+import android.text.InputType
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.update.UpdateDownloads
+import cn.wyu.timetable.update.UpdateCredentials
 import java.time.Instant
 import java.util.concurrent.Executor
 
@@ -19,6 +26,59 @@ internal class SettingsUpdateActions(
     private val closing get() = activity.isFinishing || activity.isDestroyed
     private var checkingUpdate = false
     private var loadingReleaseNotes = false
+
+    fun showCredentials() {
+        if (closing) return
+        val fields = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun field(name: String): EditText {
+            val input = EditText(activity).apply {
+                id = View.generateViewId()
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                isSingleLine = true
+                imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+                isSaveEnabled = false
+                textSize = 15f
+                minHeight = Glass.dp(context, 48)
+                Widgets.styleField(this)
+            }
+            fields.addView(TextView(activity).apply {
+                text = name
+                labelFor = input.id
+                setPadding(0, Glass.dp(context, 8), 0, Glass.dp(context, 4))
+                setTextColor(activity.getColor(cn.wyu.timetable.R.color.on_surface))
+            })
+            fields.addView(input)
+            return input
+        }
+        val github = field("GitHub 密钥")
+        val gitee = field("Gitee 密钥")
+        var saving = false
+        lateinit var dialog: Dialog
+        dialog = GlassDialog.show(activity, "更新源密钥", message = "可配置一个或两个来源。留空保留原有密钥。",
+            content = fields, positive = "保存", dismissOnPositive = false, onPositive = save@{
+                if (saving) return@save
+                val values = mapOf(ReleaseUpdates.Source.GITHUB to github.text.toString(),
+                    ReleaseUpdates.Source.GITEE to gitee.text.toString())
+                if (values.values.all(String::isBlank)) {
+                    github.error = "请填写至少一个更新源的密钥"
+                    return@save
+                }
+                saving = true
+                io.execute {
+                    val ok = runCatching { UpdateCredentials(activity.applicationContext).save(values) }.getOrDefault(false)
+                    if (ok) ReleaseUpdates.credentialsChanged()
+                    host.post {
+                        saving = false
+                        if (!dialog.isShowing || closing) return@post
+                        if (ok) {
+                            GlassDialog.dismiss(dialog)
+                            feedback().show("更新源密钥已保存", false)
+                        } else github.error = "保存失败，请检查输入后重试"
+                    }
+                }
+            }, onDismissed = { github.text.clear(); gitee.text.clear() })
+    }
 
     fun checkUpdates(button: View) {
         val origin = DialogOrigin.current
