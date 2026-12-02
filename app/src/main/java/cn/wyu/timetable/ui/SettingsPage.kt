@@ -401,7 +401,6 @@ class SettingsPage(context: Context,
             override fun onDone(semester: String, message: String) {
                 showSyncFeedback(message, false, shortMessage = "同步完成")
                 rebuildSemesters()
-                onDataChanged?.invoke()
             }
             override fun onFailed(message: String) {
                 showSyncFailure(message)
@@ -428,7 +427,6 @@ class SettingsPage(context: Context,
                     else -> showSyncFailure(summary.message())
                 }
                 rebuildSemesters()
-                if (summary.succeeded.isNotEmpty()) onDataChanged?.invoke()
             }
         }
         AppCore.syncEngine.listener = syncListener

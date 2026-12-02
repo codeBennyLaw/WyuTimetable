@@ -45,7 +45,7 @@ import java.util.concurrent.ExecutorService
 
 /** 考试安排与成绩合并阅读，体测沿用可复用的原生列表。 */
 internal class AcademicRecordPage(context: Context, val tab: MoreTab, private val executor: ExecutorService,
-    private val onDate: (LocalDate) -> Unit, private val onChanged: () -> Unit,
+    private val onDate: (LocalDate) -> Unit, private val onExamsChanged: (Set<String>) -> Unit,
     private val onLogin: () -> Unit, private val currentTime: () -> Long = System::currentTimeMillis) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
     init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
@@ -233,6 +233,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
             if (tab == MoreTab.EXAMS && hostActive && isShown) render(false)
             if (loading) reloadAfterLoad = true else load(false)
+    }
+
+    fun refreshClock() {
+        if (hostActive && isShown) render(false)
     }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
@@ -479,14 +483,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                                     .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
                             val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(accountOwner))
                             val snapshots = codes.associateWith(client::fetchExams)
-                            AppCore.db.withTransaction { db ->
-                                val activeOwner = db.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
-                                    if (it.moveToFirst()) it.getString(0) else null
-                                }
-                                check(activeOwner == accountOwner) { "账号已变化，请重新刷新" }
-                                snapshots.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) }
+                            val changed = AppCore.db.withTransaction {
+                                AppCore.db.requireOwner(accountOwner)
+                                snapshots.filter { (semester, exams) -> AppCore.exams.replaceIfChanged(semester, exams) }.keys
                             }
-                            post { onChanged() }
+                            if (changed.isNotEmpty()) post {
+                                if (AppCore.account.get()?.username == accountOwner) onExamsChanged(changed)
+                            }
                         }
                     }
                     val exams = AppCore.exams.all()

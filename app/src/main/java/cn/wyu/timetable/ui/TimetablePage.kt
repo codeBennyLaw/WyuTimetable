@@ -56,7 +56,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
     override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
 
-    var onDataChanged: (() -> Unit)? = null
+    var onDataChanged: ((Boolean) -> Unit)? = null
+    var onSemesterSelected: (() -> Unit)? = null
     var onOpenAgenda: ((LocalDate) -> Unit)? = null
     /** 首屏课表真正绘制之后才启动组件和提醒的全量读取。 */
     var onFirstSnapshot: (() -> Unit)? = null
@@ -265,7 +266,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
-        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, refreshExams = true)) {
+        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code)) {
             refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
         } else {
             manualRefreshSemester = null
@@ -484,7 +485,18 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         refreshGeneration.incrementAndGet()
         pager.reset()
         refresh()
-        onDataChanged?.invoke()
+        onSemesterSelected?.invoke()
+    }
+
+    internal fun refreshSemesters(semesters: Set<String>) {
+        if (semester in semesters) refresh(recenter = false, animateUpdate = true)
+    }
+
+    internal fun refreshAgendaMarkers(dates: Set<String>) {
+        if (semester != displayedSemester || viewedWeek != displayedWeek ||
+            headerDates.any { week -> week.values.any { it in dates } }) {
+            refresh(recenter = false, animateUpdate = true)
+        }
     }
 
     /** 刷新课表；滑动动画完成后可保持当前位置。 */
@@ -632,7 +644,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (choice == 0) showSwapPicker(date)
                 else refreshExecutor.execute {
                     AppCore.daySwapEditor.cancel(date)
-                    post { refresh(); onDataChanged?.invoke() }
+                    post { refresh(); onDataChanged?.invoke(false) }
                 }
             })
         }
@@ -655,7 +667,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     }
                     post {
                         if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
-                        else { refresh(); onDataChanged?.invoke() }
+                        else { refresh(); onDataChanged?.invoke(false) }
                     }
                 }
             }, maxHeightRatio = 0.92f))
@@ -821,7 +833,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
                     displayedDate = WeekMath.parseDate(course.date), origin = origin) {
                     refresh()
-                    onDataChanged?.invoke()
+                    onDataChanged?.invoke(true)
                 })
             }
         }
@@ -839,8 +851,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             post {
                 conflictPending.set(false)
                 if (changed && semester == selectedSemester) {
-                    // 普通数据刷新先入队，翻转刷新最后生效。
-                    onDataChanged?.invoke()
+                    onDataChanged?.invoke(false)
                     refresh(recenter = false, animateConflict = true)
                 }
             }
@@ -856,7 +867,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 displayedDate = headerDates[1][day]?.let(WeekMath::parseDate), origin = origin
             ) {
                 refresh()
-                onDataChanged?.invoke()
+                onDataChanged?.invoke(true)
             }
         )
     }

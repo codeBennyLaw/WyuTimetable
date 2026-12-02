@@ -43,7 +43,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     init { setWillNotDraw(false) }
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
     override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
-    var onDataChanged: (() -> Unit)? = null
+    var onDataChanged: ((Set<String>, Boolean) -> Unit)? = null
     private var agendaEditor: android.app.Dialog? = null
     private enum class CountdownMode(val label: String) {
         REAL("跟随真实课表"), FORCE_CLASS_END("距离这次下课"),
@@ -433,9 +433,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val activity = context as? Activity ?: return
         if (agendaEditor?.isShowing == true) return
         try {
-            agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) {
+            agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) { saved ->
+                val dates = listOfNotNull(existing?.date, saved?.date).toSet()
+                val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
+                onDataChanged?.invoke(dates, examsChanged)
                 refresh()
-                onDataChanged?.invoke()
             }
         } catch (error: Throwable) {
             Log.e("WyuTimetable", "Agenda editor failed to open", error)
