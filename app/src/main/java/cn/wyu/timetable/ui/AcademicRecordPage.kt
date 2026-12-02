@@ -485,7 +485,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun creditTotal(): CharSequence {
         val label = "累计学分  "
-        val total = if (loaded && owner != null && (updated > 0L || readError == null))
+        val total = if (loaded && owner != null && updated > 0L)
             CreditRecord.total(rows.mapNotNull { it.credit }) else "—"
         return android.text.SpannableString(label + total).apply {
             setSpan(android.text.style.RelativeSizeSpan(1.6f), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -546,15 +546,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     }
                     val changedOwner = loaded && owner != accountOwner
                     val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
+                    val firstCreditSnapshot = tab == MoreTab.CREDITS && updated <= 0L && time > 0L
                     retryReadOnResume = retryOnResume
                     loading = false; updateRefreshAvailability()
-                    if (!loaded || changedOwner || fromNetwork || error != null) {
+                    if (!loaded || changedOwner || fromNetwork || error != null || firstCreditSnapshot) {
                         readError = error; readErrorNeedsLogin = error != null && needsLogin
                     }
-                    if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
+                    if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged || firstCreditSnapshot)
                     if (unchanged) {
                         updated = time
-                        if (tab == MoreTab.FITNESS) render(false) else renderStatus()
+                        if (tab == MoreTab.FITNESS || firstCreditSnapshot) render(false) else renderStatus()
                         retryDeferredRead()
                         return@post
                     }
