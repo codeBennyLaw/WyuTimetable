@@ -1778,10 +1778,12 @@ class MoreNavigationTest {
         try {
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
             main { (field(page, "refresh") as ViewGroup).getChildAt(0).performClick() }
-            await { field(page, "loading") == false && texts(activity.window.decorView).any { "显示上次结果" in it } }
+            val feedback = refreshFeedbackOf(page)
+            await { field(page, "loading") == false && feedback.isShown &&
+                feedback.contentDescription?.contains("显示上次结果") == true }
             main {
                 assertEquals(2, dataAdapter(page).count)
-                val feedback = descendants(activity.window.decorView).filterIsInstance<RefreshFeedback>().single { it.visibility == View.VISIBLE }
+                assertTrue(texts(feedback).contains("访问受限"))
                 assertFalse("提示托管于主窗口，切换子页仍可见", generateSequence(feedback as View) { it.parent as? View }.any { it === page })
             }
         } finally { cooldown.setLong(AppCore.engine, previous) }
@@ -1795,7 +1797,7 @@ class MoreNavigationTest {
             main { AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ? AND kind = ?", arrayOf(fixtureOwner, "CREDITS")) }
             cooldown.setLong(AppCore.engine, System.currentTimeMillis() + 300_000)
             select(MoreTab.CREDITS); val page = records(MoreTab.CREDITS)
-            await { settled(page) && field(page, "loading") == false && texts(page).any { "重新登录" in it } }
+            await { settled(page) && field(page, "loading") == false && texts(page).any { "拒绝请求" in it } }
             main { assertEquals("累计学分  —", (field(page, "summary") as TextView).text.toString()) }
             main {
                 AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
