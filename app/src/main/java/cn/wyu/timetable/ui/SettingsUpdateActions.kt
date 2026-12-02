@@ -33,8 +33,8 @@ internal class SettingsUpdateActions(
         fun field(name: String): EditText {
             val input = EditText(activity).apply {
                 id = View.generateViewId()
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 isSingleLine = true
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
                 isSaveEnabled = false
