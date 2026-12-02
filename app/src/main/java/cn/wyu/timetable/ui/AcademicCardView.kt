@@ -27,6 +27,10 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val stateTags = mutableListOf<TextView>()
     private val hero = label(30).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
     private val heroCaption = label(12).apply { gravity = Gravity.END }
+    private val result = LinearLayout(context).apply {
+        orientation = VERTICAL; gravity = Gravity.END
+        addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    }
     private val footer = label(12).apply { setLineSpacing(dp(3).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val fieldLabels = List(4) { label(12) }
@@ -45,10 +49,6 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             orientation = VERTICAL; addView(title, LayoutParams(-1, -2))
             addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(9) })
         }
-        val result = LinearLayout(context).apply {
-            orientation = VERTICAL; gravity = Gravity.END
-            addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        }
         addView(AcademicCardHeader(context, primary, title, result), LayoutParams(-1, -2))
         addView(divider, LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
         fieldRows.forEachIndexed { index, row ->
@@ -66,6 +66,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.text = content.heroCaption; footer.text = content.footer
+        result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
         val accent = palette.color(content.color, t, from, to)
         val text = palette.color(R.color.on_surface, t, from, to)
         val muted = palette.color(R.color.on_surface_muted, t, from, to)
