@@ -82,9 +82,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var examDay = examDate(examTime)
     private var presentedSemester = ""
     private var nextExamBoundary = Long.MIN_VALUE
-    private val reuseLoadedRows = tab == MoreTab.EXAMS || tab == MoreTab.FITNESS
     private var retryReadOnResume = false
     private var fitnessGraduation: FitnessGraduation.Result? = null
+    private var cachedCreditTotal: String? = null
     private var token = 0
     private var loading = false
     private var networkDeferred = false
@@ -232,11 +232,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     fun resume() {
         hostActive = true
-        if (!reuseLoadedRows) {
-            if (selectedSemester == null) render(false)
-            load(false)
-            return
-        }
         clearRowsIfOwnerChanged()
         if (loaded && tab == MoreTab.EXAMS) refreshClock()
         if (!loaded || retryReadOnResume || networkDeferred) load(false)
@@ -250,7 +245,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filter.finishText()
     }
     fun invalidateData() {
-        if (reuseLoadedRows) clearRowsIfOwnerChanged()
+        clearRowsIfOwnerChanged()
         if (tab == MoreTab.EXAMS) refreshClock()
         if (loading) reloadAfterLoad = true else load(false)
     }
@@ -270,6 +265,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         networkDeferred = false
         rows = emptyList()
         fitnessGraduation = null
+        cachedCreditTotal = null
+        updated = 0L
         semesterOptions = emptyList()
         selectedSemester = null
         positions.clear()
@@ -485,8 +482,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun creditTotal(): CharSequence {
         val label = "累计学分  "
-        val total = if (loaded && owner != null && updated > 0L)
-            CreditRecord.total(rows.mapNotNull { it.credit }) else "—"
+        val total = cachedCreditTotal ?: "—"
         return android.text.SpannableString(label + total).apply {
             setSpan(android.text.style.RelativeSizeSpan(1.6f), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(android.text.style.StyleSpan(Typeface.BOLD), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -530,45 +526,52 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val accountOwner = AppCore.db.currentOwner().ifBlank { null }
                 val cache = AcademicReadRepository(AppCore.db)
                 fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
-                    fromNetwork: Boolean = false, needsLogin: Boolean = false, retryOnResume: Boolean = false,
-                    graduation: FitnessGraduation.Result? = null) = post {
-                    if (request != token || !isAttachedToWindow) return@post
-                    networkDeferred = waiting
-                    if (AppCore.db.currentOwner().ifBlank { null } != accountOwner) {
-                        if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
-                        loading = false; load(false); return@post
-                    }
-                    if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
-                    // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
-                    if (reloadAfterLoad) {
-                        if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
-                        reloadAfterLoad = false; loading = false; load(false); return@post
-                    }
-                    val changedOwner = loaded && owner != accountOwner
-                    val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
-                    val firstCreditSnapshot = tab == MoreTab.CREDITS && updated <= 0L && time > 0L
-                    retryReadOnResume = retryOnResume
-                    loading = false; updateRefreshAvailability()
-                    if (!loaded || changedOwner || fromNetwork || error != null || firstCreditSnapshot) {
-                        readError = error; readErrorNeedsLogin = error != null && needsLogin
-                    }
-                    if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged || firstCreditSnapshot)
-                    if (unchanged) {
-                        updated = time
-                        if (tab == MoreTab.FITNESS || firstCreditSnapshot) render(false) else renderStatus()
+                    fromNetwork: Boolean = false, needsLogin: Boolean = false, retryOnResume: Boolean = false) {
+                    val graduation = if (tab == MoreTab.FITNESS && data.isNotEmpty())
+                        FitnessGraduation.calculate(data.mapNotNull { it.fitnessRecord }) else null
+                    val creditTotal = if (tab == MoreTab.CREDITS && time > 0L && accountOwner != null)
+                        CreditRecord.total(data.mapNotNull { it.credit }) else null
+                    post {
+                        if (request != token || !isAttachedToWindow) return@post
+                        networkDeferred = waiting
+                        if (AppCore.db.currentOwner().ifBlank { null } != accountOwner) {
+                            if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
+                            loading = false; load(false); return@post
+                        }
+                        if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
+                        // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
+                        if (reloadAfterLoad) {
+                            if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
+                            reloadAfterLoad = false; loading = false; load(false); return@post
+                        }
+                        val changedOwner = loaded && owner != accountOwner
+                        val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
+                        val firstCreditSnapshot = cachedCreditTotal == null && creditTotal != null
+                        val creditTotalChanged = cachedCreditTotal != creditTotal
+                        cachedCreditTotal = creditTotal
+                        retryReadOnResume = retryOnResume
+                        loading = false; updateRefreshAvailability()
+                        if (!loaded || changedOwner || fromNetwork || error != null || firstCreditSnapshot) {
+                            readError = error; readErrorNeedsLogin = error != null && needsLogin
+                        }
+                        if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged || firstCreditSnapshot)
+                        if (unchanged) {
+                            updated = time
+                            if (tab == MoreTab.FITNESS || creditTotalChanged) render(false) else renderStatus()
+                            retryDeferredRead()
+                            return@post
+                        }
+                        val animateUpdate = loaded && !changedOwner && hostActive && isShown
+                        contentTransition.finish()
+                        endedTransition.finish()
+                        if (changedOwner) { positions.clear(); selectedSemester = null; bindings.clear() }
+                        val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
+                        owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
+                        fitnessGraduation = graduation
+                        loaded = true; loading = false; updateRefreshAvailability()
+                        render(false, animateUpdate = animateUpdate)
                         retryDeferredRead()
-                        return@post
                     }
-                    val animateUpdate = loaded && !changedOwner && hostActive && isShown
-                    contentTransition.finish()
-                    endedTransition.finish()
-                    if (changedOwner) { positions.clear(); selectedSemester = null; bindings.clear() }
-                    val nextRows = if (reuseLoadedRows && !changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
-                    owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
-                    fitnessGraduation = graduation
-                    loaded = true; loading = false; updateRefreshAvailability()
-                    render(false, animateUpdate = animateUpdate)
-                    retryDeferredRead()
                 }
                 if (tab == MoreTab.EXAMS) {
                     val savedGrades = accountOwner?.let { cache.get(it, "GRADES") }
@@ -644,7 +647,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val saved = cache.get(accountOwner, kind)
                 val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
                 if (!force && previous != null) {
-                    deliver(previous, emptyList(), saved.updatedAt, graduation = graduationOf(previous))
+                    deliver(previous, emptyList(), saved.updatedAt)
                     return@execute
                 }
                 val result = runCatching { network(previous.orEmpty()) {
@@ -656,15 +659,19 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     decoded
                 } }
                 val data = result.getOrNull() ?: previous.orEmpty()
-                deliver(data, emptyList(),
-                    cache.get(accountOwner, kind)?.updatedAt ?: saved?.updatedAt ?: 0L,
+                val snapshotTime = when {
+                    result.isSuccess && !waiting -> cache.get(accountOwner, kind)?.updatedAt ?: 0L
+                    previous != null -> saved.updatedAt
+                    else -> 0L
+                }
+                deliver(data, emptyList(), snapshotTime,
                     result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
                     fromNetwork = !waiting, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired,
-                    retryOnResume = previous == null && result.isFailure, graduation = graduationOf(data))
+                    retryOnResume = previous == null && result.isFailure)
             } catch (error: Exception) {
                 post {
                     if (request == token && isAttachedToWindow) {
-                        if (reuseLoadedRows) retryReadOnResume = true
+                        retryReadOnResume = true
                         loading = false; updateRefreshAvailability()
                         if (manualRefreshPending) finishManualRefresh(error.message ?: "刷新失败", false)
                     }
@@ -676,9 +683,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (manualRefreshPending) finishManualRefresh("无法启动刷新", false)
         }
     }
-
-    private fun graduationOf(data: List<Row>): FitnessGraduation.Result? = if (tab == MoreTab.FITNESS && data.isNotEmpty())
-        FitnessGraduation.calculate(data.mapNotNull { it.fitnessRecord }) else null
 
     private fun reuseUnchangedRows(data: List<Row>): List<Row> {
         val originalRows = rows.associateByTo(HashMap()) { it }
