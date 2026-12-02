@@ -20,9 +20,7 @@ internal object FitnessGraduation {
     private fun yearName(year: Int) = listOf("大一", "大二", "大三", "大四")[year - 1]
 
     fun calculate(records: List<FitnessRecord>): Result {
-        val years = records.map { record -> FitnessAcademicYear.year(record.title) ?: record.fields
-            .filter { it.first in setOf("学年", "学期", "学年学期") }
-            .mapNotNull { FitnessAcademicYear.year(it.second) }.distinct().singleOrNull() }
+        val years = records.map { FitnessAcademicYear.period(it).year }
         val firstYear = years.filterNotNull().minOrNull()
         val scores = mutableMapOf<Int, MutableSet<BigDecimal>>()
         var unidentified = false
