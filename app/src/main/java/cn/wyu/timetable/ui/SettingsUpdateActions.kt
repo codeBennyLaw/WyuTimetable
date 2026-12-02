@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.app.Activity
+import android.content.Context
 import android.view.View
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.update.ReleaseUpdates
@@ -13,30 +14,48 @@ internal class SettingsUpdateActions(
     private val host: View,
     private val io: Executor,
     private val feedback: () -> RefreshFeedback,
-    private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage
+    private val readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage,
+    private val checkRelease: (Context) -> ReleaseUpdates.Check = ReleaseUpdates::check
 ) {
     private val activity get() = host.context as Activity
     private val closing get() = activity.isFinishing || activity.isDestroyed
     private var checkingUpdate = false
     private var loadingReleaseNotes = false
+    private val checkingFeedback = Runnable {
+        if (checkingUpdate && !closing) feedback().show("正在检查更新", true)
+    }
 
     fun checkUpdates(button: View) {
         val origin = DialogOrigin.current
         if (UpdatePrompt.showDownloading(activity) || checkingUpdate) return
-        checkingUpdate = true
         if (BuildConfig.DEBUG) {
+            checkingUpdate = true
             showSimulation(origin)
             return
         }
+        checkRemoteUpdates(button, origin)
+    }
 
+    internal fun checkRemoteUpdates(button: View, origin: DialogOrigin? = null) {
+        if (checkingUpdate || closing) return
+        checkingUpdate = true
         button.isEnabled = false
-        io.execute {
-            val result = ReleaseUpdates.check(activity.applicationContext)
-            host.post {
-                checkingUpdate = false
-                button.isEnabled = true
-                if (!closing) showResult(result, origin)
+        host.postDelayed(checkingFeedback, 350L)
+        fun finish(result: ReleaseUpdates.Check) {
+            host.removeCallbacks(checkingFeedback)
+            checkingUpdate = false
+            button.isEnabled = true
+            if (closing) return
+            if (result is ReleaseUpdates.Check.Available) feedback().dismissProgress()
+            showResult(result, origin)
+        }
+        try {
+            io.execute {
+                val result = runCatching { checkRelease(activity.applicationContext) }.getOrDefault(ReleaseUpdates.Check.Failed)
+                host.post { finish(result) }
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            finish(ReleaseUpdates.Check.Failed)
         }
     }
 

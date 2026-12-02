@@ -55,6 +55,38 @@ class FeedbackConcurrencyTest {
         cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
+    @Test fun updateCheckShowsProgressOnlyWhenSlowAndClearsItBeforeTheUpdateDialog() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        val button = field(settings, "checkUpdatesButton") as TextView
+        val feedback = RefreshFeedback(activity, field(settings, "column") as ViewGroup)
+        val queued = java.util.ArrayDeque<Runnable>()
+        var result: ReleaseUpdates.Check = ReleaseUpdates.Check.Current
+        val actions = SettingsUpdateActions(settings, java.util.concurrent.Executor { queued.add(it) }, { feedback },
+            readReleaseNotes = { error("本用例不读取版本日志") }, checkRelease = { result })
+        main {
+            actions.checkRemoteUpdates(button)
+            assertFalse(button.isEnabled)
+            assertEquals("检查更新", button.text.toString())
+            assertNull(feedback.contentDescription)
+            queued.remove().run()
+        }
+        await { button.isEnabled && feedback.contentDescription == "当前已是最新版本" }
+        main { assertFalse((field(feedback, "progress") as View).isShown) }
+        await { !feedback.isShown }
+        main {
+            result = ReleaseUpdates.Check.Available(update)
+            actions.checkRemoteUpdates(button)
+        }
+        await { feedback.contentDescription == "正在检查更新" && (field(feedback, "progress") as View).isShown }
+        main { queued.remove().run() }
+        await { button.isEnabled && GlassDialog.hasOpenDialogs(activity) && !feedback.isShown }
+        main {
+            assertEquals("检查更新", button.text.toString())
+            GlassDialog.dismissAll(activity)
+        }
+    }
+
     @Test fun refreshCompletionDoesNotHideOrRestartTheConcurrentDownload() {
         main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20)) }
         await { separated(feedback, download) && download.alpha == 1f && download.translationY == 0f }
