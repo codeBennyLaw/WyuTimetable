@@ -51,7 +51,7 @@ internal object AcademicContent {
             val created = row.value("cjsj").take(10)
             val award = listOf(row.value("jljbmc"), row.value("jldjmc")).filter(String::isNotBlank).distinct().joinToString(" · ")
             CreditRecord(row.value("sbxfdm").ifBlank { "$title|$type|$category|$award|$created" },
-                title, type, category, award, amount(row.value("sqxf")), amount(row.value("rdxf")), row.value("shztmc"),
+                title, type, category, award, amount(row.value("rdxf")), row.value("shztmc"),
                 created, row.value("lastshsj").take(10),
                 listOf(row.value("lastshyj"), row.value("bz")).filter(String::isNotBlank).distinct().joinToString("\n"))
         }
