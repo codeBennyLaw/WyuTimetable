@@ -32,6 +32,9 @@ internal class TimetableWeekReader(
             ?: repo.weekForDate(semester, today.toString())
     }
 
+    fun initialWeek(semester: String, savedWeek: Int, today: LocalDate = LocalDate.now(CHINA_TIME)): Int =
+        savedWeek.takeIf { it in 1..WeekMath.MAX_WEEK } ?: currentWeek(semester, today) ?: 1
+
     fun load(semester: String, week: Int): TimetableWeekSnapshot {
         val label = repo.semesterLabel(semester)
         val projection = repo.weekCourseProjection(semester)
