@@ -304,14 +304,9 @@ class SettingsPage(context: Context,
             card.addView(animationSpeedSlider)
         }
         updateAnimationSpeedLabel()
-        animationSpeedSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateAnimationSpeedLabel()
-                if (fromUser) AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
+        bindSlider(animationSpeedSlider, preview = { updateAnimationSpeedLabel() }) {
+            AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
+        }
         updateFontSizePreview()
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
@@ -381,13 +376,16 @@ class SettingsPage(context: Context,
             cn.wyu.timetable.reminder.LiveDismissReceiver.restore(context)
             onDataChanged?.invoke()
         }
-        reminderSlider.setOnSeekBarChangeListener(simpleSlider { updateReminderLabel() })
-        examReminderSlider.setOnSeekBarChangeListener(simpleSlider { updateExamReminderLabel() })
-        // 修改提前时间时同步限制持续时长。
-        liveLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
-        liveDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
-        examLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
-        examDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
+        bindSlider(reminderSlider, preview = { updateReminderLabel() }) {
+            AppCore.prefs.reminderMinutes = reminderSlider.progress + PrefsRepository.MIN_LEAD
+            onDataChanged?.invoke()
+        }
+        bindSlider(examReminderSlider, preview = { updateExamReminderLabel() }) {
+            AppCore.prefs.examReminderMinutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
+            onDataChanged?.invoke()
+        }
+        bindLiveSliders(liveLeadSlider, liveDurationSlider, ::updateLiveLabels, exam = false)
+        bindLiveSliders(examLeadSlider, examDurationSlider, ::updateExamLabels, exam = true)
         updateSliderAvailability()
         bindNotificationToggle(reminderEnabled) { AppCore.prefs.reminderEnabled = it }
         bindNotificationToggle(examReminderEnabled) { AppCore.prefs.examReminderEnabled = it }
@@ -694,13 +692,11 @@ class SettingsPage(context: Context,
     private fun updateReminderLabel() {
         val minutes = reminderSlider.progress + PrefsRepository.MIN_LEAD
         reminderLabel.text = "上课前 $minutes 分钟提醒"
-        AppCore.prefs.reminderMinutes = minutes
     }
 
     private fun updateExamReminderLabel() {
         val minutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
         examReminderLabel.text = "考试前 $minutes 分钟提醒"
-        AppCore.prefs.examReminderMinutes = minutes
     }
 
     fun refreshLiveCapability() = updateLiveCapability()
@@ -721,16 +717,14 @@ class SettingsPage(context: Context,
     }
 
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */
-    private fun updateLiveLabels() {
-        val prefs = AppCore.prefs
+    private fun updateLiveLabels(preferredDuration: Int = liveDurationSlider.progress + 1) {
         val lead = liveLeadSlider.progress + PrefsRepository.MIN_LEAD
-        prefs.liveLeadMinutes = lead
         liveLeadLabel.text = "上课前 $lead 分钟开始显示"
 
         // 滑条从零开始，显示范围为 1 到提前分钟数。
         liveDurationSlider.max = lead - 1
-        val duration = (liveDurationSlider.progress + 1).coerceIn(1, lead)
-        prefs.liveDurationMinutes = duration
+        val duration = preferredDuration.coerceIn(1, lead)
+        liveDurationSlider.progress = duration - 1
         liveDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（上课时自动关闭）" else "（最长 $lead 分钟）"
     }
@@ -745,14 +739,12 @@ class SettingsPage(context: Context,
         examDurationSlider.setSliderEnabled(examEnabled.isChecked)
     }
 
-    private fun updateExamLabels() {
-        val prefs = AppCore.prefs
+    private fun updateExamLabels(preferredDuration: Int = examDurationSlider.progress + 1) {
         val lead = examLeadSlider.progress + PrefsRepository.MIN_LEAD
-        prefs.liveExamLeadMinutes = lead
         examLeadLabel.text = "考试前 $lead 分钟开始显示"
         examDurationSlider.max = lead - 1
-        val duration = (examDurationSlider.progress + 1).coerceIn(1, lead)
-        prefs.liveExamDurationMinutes = duration
+        val duration = preferredDuration.coerceIn(1, lead)
+        examDurationSlider.progress = duration - 1
         examDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
     }
@@ -775,18 +767,35 @@ class SettingsPage(context: Context,
         ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private fun simpleSlider(onChange: () -> Unit) = object : SeekBar.OnSeekBarChangeListener {
-        private var tracking = false
-        override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
-            onChange()
-        // 键盘或无障碍修改不会触发触摸回调。
-            if (fromUser && !tracking) onDataChanged?.invoke()
-        }
-        override fun onStartTrackingTouch(seek: SeekBar?) { tracking = true }
-        override fun onStopTrackingTouch(seek: SeekBar?) {
-            tracking = false
+    private fun bindLiveSliders(lead: GlassSeekBar, duration: GlassSeekBar, preview: (Int) -> Unit, exam: Boolean) {
+        var durationAtStart = 0
+        fun save() {
+            AppCore.prefs.saveLiveTiming(lead.progress + PrefsRepository.MIN_LEAD, duration.progress + 1, exam)
             onDataChanged?.invoke()
         }
+        bindSlider(lead, onStart = { durationAtStart = duration.progress + 1 },
+            preview = { preview(if (it) durationAtStart else duration.progress + 1) }, save = ::save)
+        bindSlider(duration, preview = { preview(duration.progress + 1) }, save = ::save)
+    }
+
+    private fun bindSlider(slider: GlassSeekBar, onStart: () -> Unit = {}, preview: (Boolean) -> Unit, save: () -> Unit) {
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var start: Int? = null
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                preview(start != null)
+                if (start == null) save()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                start = slider.progress
+                onStart()
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val changed = start?.let { it != slider.progress } == true
+                start = null
+                if (changed) save()
+            }
+        })
     }
 
     private fun refreshAccountState() {
