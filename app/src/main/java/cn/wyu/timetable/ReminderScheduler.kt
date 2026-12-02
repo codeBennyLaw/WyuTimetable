@@ -14,30 +14,32 @@ object ReminderScheduler {
     const val EXTRA_EXAM = "examName"
     const val EXTRA_EXAM_TIME = "examTime"
     const val EXTRA_SEAT = "seat"
+    internal const val EXTRA_OWNER = "reminderOwner"
     private const val MAX_MINUTES = 60
 
     private const val ALARM_PREFS = "scheduled_course_alarms"
     private const val EXAM_ALARM_PREFS = "scheduled_exam_alarms"
     private const val IDS = "ids"
 
-    internal fun rebuildFromLocalData(context: Context) {
+    @Synchronized internal fun rebuildFromLocalData(context: Context) {
         val prefs = AppCore.prefs
+        val owner = AppCore.db.currentOwner()
         if (prefs.reminderEnabled) {
-            scheduleAll(context, AppCore.courses.displayedDatedCourses().map { it.toCourse() }, prefs.reminderMinutes)
+            scheduleAll(context, AppCore.courses.displayedDatedCourses().map { it.toCourse() }, prefs.reminderMinutes, owner)
         } else {
             cancelAll(context, AppCore.courses.allDatedCourses().map { it.toCourse() })
         }
         val exams = AppCore.exams.all()
         if (prefs.examReminderEnabled) {
-            scheduleExams(context, exams, prefs.examReminderMinutes)
+            scheduleExams(context, exams, prefs.examReminderMinutes, owner)
         } else {
             cancelExams(context, exams)
         }
     }
 
-    private fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int) {
+    private fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int, owner: String) {
         cancelAll(context, courses)
-        courses.forEach { schedule(context, it, minutesBefore) }
+        courses.forEach { schedule(context, it, minutesBefore, owner) }
     }
 
     private fun cancelAll(context: Context, courses: List<Course>) {
@@ -55,7 +57,7 @@ object ReminderScheduler {
     private fun requestCode(course: Course): Int =
         "${course.date}|${course.dayOfWeek}|${course.periodStart}|${course.name}".hashCode()
 
-    private fun schedule(context: Context, course: Course, minutesBefore: Int) {
+    private fun schedule(context: Context, course: Course, minutesBefore: Int, owner: String) {
         val date = course.date.takeIf { it.isNotBlank() } ?: return
         val start = course.startTime.substringBefore("-").trim().takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) } ?: return
         val dateTime = runCatching { LocalDateTime.parse("$date ${if (start.length == 4) "0$start" else start}", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull() ?: return
@@ -63,6 +65,7 @@ object ReminderScheduler {
         val trigger = dateTime.atZone(ZoneId.of("Asia/Shanghai")).minusMinutes(offset.toLong()).toInstant().toEpochMilli()
         if (trigger <= System.currentTimeMillis()) return
         val intent = Intent(context, CourseReminderReceiver::class.java).apply {
+            putExtra(EXTRA_OWNER, owner)
             putExtra(EXTRA_COURSE, course.name); putExtra(EXTRA_LOCATION, course.location)
         }
         val requestCode = requestCode(course)
@@ -74,9 +77,9 @@ object ReminderScheduler {
         Alarms.setExact(context, trigger, pending)
     }
 
-    private fun scheduleExams(context: Context, exams: List<Exam>, minutesBefore: Int) {
+    private fun scheduleExams(context: Context, exams: List<Exam>, minutesBefore: Int, owner: String) {
         cancelExams(context, exams)
-        exams.forEach { scheduleExam(context, it, minutesBefore) }
+        exams.forEach { scheduleExam(context, it, minutesBefore, owner) }
     }
 
     private fun cancelExams(context: Context, exams: List<Exam>) {
@@ -95,7 +98,7 @@ object ReminderScheduler {
     private fun examRequestCode(exam: Exam): Int =
         "${exam.id}|${exam.date}|${exam.startTime}".hashCode()
 
-    private fun scheduleExam(context: Context, exam: Exam, minutesBefore: Int) {
+    private fun scheduleExam(context: Context, exam: Exam, minutesBefore: Int, owner: String) {
         val date = exam.date.takeIf { it.isNotBlank() } ?: return
         val start = exam.startTime.takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) } ?: return
         val normalized = if (start.length == 4) "0$start" else start
@@ -105,6 +108,7 @@ object ReminderScheduler {
             .minusMinutes(minutesBefore.coerceIn(0, MAX_MINUTES).toLong()).toInstant().toEpochMilli()
         if (trigger <= System.currentTimeMillis()) return
         val intent = Intent(context, ExamReminderReceiver::class.java).apply {
+            putExtra(EXTRA_OWNER, owner)
             putExtra(EXTRA_EXAM, exam.name)
             putExtra(EXTRA_EXAM_TIME, "${exam.startTime}-${exam.endTime}")
             putExtra(EXTRA_LOCATION, exam.location)

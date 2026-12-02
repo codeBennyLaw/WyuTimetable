@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 
 class CourseReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.getStringExtra(ReminderScheduler.EXTRA_OWNER) != AppCore.session.activeOwner) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         if (android.os.Build.VERSION.SDK_INT >= 26) {
