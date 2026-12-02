@@ -14,6 +14,18 @@ internal object OriginAppearance {
         return (t * t * t * (10f + t * (-15f + 6f * t))).coerceIn(0f, 1f)
     }
 
+    fun dialogStretch(progress: Float): Float = if (progress < .86f) {
+        -.032f * pulse(progress, start = .35f, peak = .64f, end = .86f)
+    } else {
+        .042f * pulse(progress, start = .86f, peak = .96f, end = 1f)
+    }
+
+    private fun pulse(progress: Float, start: Float, peak: Float, end: Float): Float {
+        val t = (if (progress < peak) (progress - start) / (peak - start)
+            else (end - progress) / (end - peak)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     fun opacity(progress: Float): Float {
         // 两端对称：入口附近较早可辨，收回时也持续淡出，而非迟迟保持不透明。
         val p = progress.coerceIn(0f, 1f)
