@@ -418,6 +418,26 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     /** 返回门户确认有课表或本地仍有课程的学期。 */
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }
 
+    /** 旧库仅提供待复查的学期编号，课程内容仍需通过当前账号取得。 */
+    internal fun legacySemestersToRestore(owner: String): List<String> = db.readableDatabase.rawQuery(
+        """SELECT code FROM (
+            SELECT code FROM semesters WHERE owner IS NULL AND has_data = 1
+            UNION
+            SELECT semester FROM courses WHERE owner IS NULL AND origin = 'api'
+        ) AS legacy WHERE NOT EXISTS (
+            SELECT 1 FROM semesters AS restored
+            WHERE restored.owner = ? AND restored.code = legacy.code AND restored.last_sync_at > 0
+        ) ORDER BY code DESC""",
+        arrayOf(owner)
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                val code = cursor.getString(0)
+                if (code.matches(Regex("20\\d{2}0[12]"))) add(code)
+            }
+        }
+    }
+
 /** 删除门户不再返回课表的学期。 */
     fun deleteSemesters(codes: Collection<String>) {
         if (codes.isEmpty()) return

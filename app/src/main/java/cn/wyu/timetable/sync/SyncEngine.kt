@@ -103,9 +103,45 @@ class SyncEngine internal constructor(
         postProgress("正在获取考试、成绩与体测…")
         failures += AcademicDataSync.refreshAfterLogin(expectedOwner)
         check(db.currentOwner().takeIf(String::isNotBlank) == expectedOwner) { "账号已变化" }
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()
+        restoreLegacyTimetableBatch(expectedOwner, today, legacyTimetableTargets(expectedOwner, today))
         notifyHook { afterSync?.invoke(code) }
         val message = if (failures.isEmpty()) "课表、考试、成绩与体测已更新" else "部分信息已更新；${failures.joinToString("、")}获取失败，可在对应页面重试"
         finish { notifyListeners { it.onDone(code, message) } }
+    }
+
+    /** 从当前教务会话重新取得升级前缓存过的学期，每个学期每天自动尝试一次。 */
+    internal fun restoreLegacyTimetables(owner: String, today: String): Boolean {
+        if (owner.isBlank() || db.currentOwner() != owner) return false
+        val targets = legacyTimetableTargets(owner, today)
+        if (targets.isEmpty()) return false
+        return enqueue {
+            restoreLegacyTimetableBatch(owner, today, targets)
+            finish()
+        }
+    }
+
+    private fun legacyTimetableTargets(owner: String, today: String): List<SemesterSyncTarget> =
+        courses.legacySemestersToRestore(owner)
+            .filter { prefs.getString(legacyTimetableAttemptKey(owner, it)) != today }
+            .map { SemesterSyncTarget(it, SemesterDiscovery.synthesizeLabel(it)) }
+
+    private fun legacyTimetableAttemptKey(owner: String, code: String) = "legacyTimetableRestore:$owner:$code"
+
+    private fun restoreLegacyTimetableBatch(owner: String, today: String, targets: List<SemesterSyncTarget>) {
+        if (targets.isEmpty()) return
+        val summary = SemesterSyncQueue.run(targets, onProgress = { _, _, _ -> },
+            isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner }) { target ->
+            db.withTransaction {
+                db.requireOwner(owner)
+                prefs.putString(legacyTimetableAttemptKey(owner, target.code), today)
+            }
+            run(target.code, target.label, owner, progress = {})
+        }
+        if (summary.succeeded.isNotEmpty() && db.currentOwner() == owner) notifyHook {
+            val hook = afterBatchSync
+            if (hook != null) hook(summary.succeeded) else afterSync?.invoke(summary.succeeded.first())
+        }
     }
 
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
