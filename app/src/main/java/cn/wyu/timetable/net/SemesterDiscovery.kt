@@ -25,16 +25,58 @@ object SemesterDiscovery {
 /** 页面结构变化时使用的备用名称。 */
     fun synthesizeLabel(code: String): String {
         val year = code.take(4).toIntOrNull() ?: return code
-        return if (code.endsWith("01")) "$year-${year + 1}学年第一学期" else "$year-${year + 1}学年第二学期"
+        return when (code.takeLast(2)) {
+            "01" -> "$year-${year + 1}学年第一学期"
+            "02" -> "$year-${year + 1}学年第二学期"
+            "03" -> "$year-${year + 1}学年夏季学期"
+            else -> code
+        }
     }
 
 /** 将门户的学期编码转换为可读文本。 */
     fun prettifyLabel(raw: String, code: String): String {
-        val match = Regex("(\\d{4})-(\\d{4})-(\\d)").find(raw.trim())
-        return if (match != null) {
-            val term = if (match.groupValues[3] == "1") "第一学期" else "第二学期"
-            "${match.groupValues[1]}-${match.groupValues[2]}学年$term"
-        } else raw.trim().ifBlank { synthesizeLabel(code) }
+        val label = raw.trim()
+        if (label.contains("夏季") || label.contains("暑期")) return label
+        val match = Regex("(\\d{4})-(\\d{4})-0?([123])(?!\\d)").find(label)
+            ?: return label.ifBlank { synthesizeLabel(code) }
+        val term = when (match.groupValues[3]) {
+            "1" -> "第一学期"
+            "2" -> "第二学期"
+            else -> "夏季学期"
+        }
+        return "${match.groupValues[1]}-${match.groupValues[2]}学年$term"
+    }
+
+    /** 优先查询入学当年夏季及以后的学期，门户列出的较早学期随后查询。 */
+    internal fun loginTimetableOptions(
+        username: String, today: LocalDate, options: List<Option>, cachedCodes: List<String>
+    ): List<Option> {
+        val enrollment = username.takeIf { it.length >= 4 && it.all { digit -> digit in '0'..'9' } }
+            ?.substring(2, 4)?.toIntOrNull()?.plus(2000)?.takeIf { it <= today.year }
+        val candidates = options.ifEmpty {
+            val current = candidateCodes(today).first()
+            val regular = if (enrollment == null) candidateCodes(today) else buildList {
+                if (enrollment > 2000) add("${enrollment - 1}03")
+                val latest = if (today.monthValue == 7) current.take(4) + "03" else current
+                for (year in enrollment..current.take(4).toInt()) {
+                    addAll(listOf("${year}01", "${year}02", "${year}03").filter { it <= latest })
+                }
+            }
+            (regular + cachedCodes).distinct().map { Option(it, synthesizeLabel(it)) }
+        }.map { it.copy(label = prettifyLabel(it.label, it.code)) }
+        if (enrollment == null) return candidates.sortedByDescending { timetableOrder(it) }
+        val (preferred, earlier) = candidates.partition { timetableOrder(it) >= enrollment * 10 + 2 }
+        return preferred.sortedBy { timetableOrder(it) } + earlier.sortedByDescending { timetableOrder(it) }
+    }
+
+    private fun timetableOrder(option: Option): Int {
+        val year = option.code.take(4).toIntOrNull() ?: return 0
+        val summer = option.code.endsWith("03") || option.label.contains("夏季") || option.label.contains("暑期")
+        if (summer) {
+            val summerYear = Regex("20\\d{2}").findAll(option.label).lastOrNull()?.value?.toInt() ?: (year + 1)
+            return summerYear * 10 + 2
+        }
+        return if (option.code.endsWith("02")) (year + 1) * 10 + 1 else year * 10 + 3
     }
 
     /** 生成当前和最近学年的候选学期。 */

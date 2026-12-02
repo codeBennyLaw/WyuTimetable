@@ -381,6 +381,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             if (it.moveToFirst()) it.getString(0) else null
         }
 
+    internal fun semesterLastSync(semester: String): Long =
+        db.readableDatabase.query("semesters", arrayOf("last_sync_at"), "$owned AND code = ?",
+            arrayOf(semester), null, null, null, "1").use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
+        }
+
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
     fun semesters(): List<SemesterInfo> {
         // 一次读取各学期课程名，避免逐学期构造整份课程对象来计数。
@@ -419,23 +425,13 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }
 
     /** 旧库仅提供待复查的学期编号，课程内容仍需通过当前账号取得。 */
-    internal fun legacySemestersToRestore(owner: String): List<String> = db.readableDatabase.rawQuery(
-        """SELECT code FROM (
-            SELECT code FROM semesters WHERE owner IS NULL AND has_data = 1
+    internal fun legacySemesterCodes(): List<String> = db.readableDatabase.rawQuery(
+        """SELECT code FROM semesters WHERE owner IS NULL AND has_data = 1 AND code GLOB '20[0-9][0-9][0-9][0-9]'
             UNION
-            SELECT semester FROM courses WHERE owner IS NULL AND origin = 'api'
-        ) AS legacy WHERE NOT EXISTS (
-            SELECT 1 FROM semesters AS restored
-            WHERE restored.owner = ? AND restored.code = legacy.code AND restored.last_sync_at > 0
-        ) ORDER BY code DESC""",
-        arrayOf(owner)
+            SELECT semester FROM courses WHERE owner IS NULL AND origin = 'api' AND semester GLOB '20[0-9][0-9][0-9][0-9]'""",
+        null
     ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                val code = cursor.getString(0)
-                if (code.matches(Regex("20\\d{2}0[12]"))) add(code)
-            }
-        }
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
     }
 
 /** 删除门户不再返回课表的学期。 */

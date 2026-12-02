@@ -92,56 +92,75 @@ class SyncEngine internal constructor(
         }
     }
 
-    /** 登录先交付当前课表，再串行取得考试、成绩和体测，避免页面各自首次联网。 */
-    internal fun syncLoginInformation(code: String, label: String): Boolean = enqueue {
-        val expectedOwner = db.currentOwner().takeIf(String::isNotBlank) ?: error("请先登录教务系统")
+    /** 登录时按学期写入课表，再串行更新考试、成绩、体测和学分。 */
+    internal fun syncLoginInformation(expectedOwner: String): Boolean = enqueue {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val current = SemesterDiscovery.candidateCodes(today).first()
         val failures = mutableListOf<String>()
-        try {
-            run(code, label, expectedOwner, progress = ::postProgress)
-        } catch (error: HttpEngine.SessionExpired) { throw error }
-        catch (_: Exception) { failures += "课表" }
+        val summary = syncLoginTimetables(expectedOwner, today, reportProgress = true)
+        if (summary.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
+        if (summary.failures.isNotEmpty()) failures += "课表"
         postProgress("正在获取考试、成绩与体测…")
         failures += AcademicDataSync.refreshAfterLogin(expectedOwner)
-        check(db.currentOwner().takeIf(String::isNotBlank) == expectedOwner) { "账号已变化" }
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()
-        restoreLegacyTimetableBatch(expectedOwner, today, legacyTimetableTargets(expectedOwner, today))
-        notifyHook { afterSync?.invoke(code) }
+        db.requireOwner(expectedOwner)
+        notifyHook { afterSnapshot?.invoke(current) }
         val message = if (failures.isEmpty()) "课表、考试、成绩与体测已更新" else "部分信息已更新；${failures.joinToString("、")}获取失败，可在对应页面重试"
-        finish { notifyListeners { it.onDone(code, message) } }
+        finish { notifyListeners { it.onDone(current, message) } }
     }
 
-    /** 从当前教务会话重新取得升级前缓存过的学期，每个学期每天自动尝试一次。 */
-    internal fun restoreLegacyTimetables(owner: String, today: String): Boolean {
+    /** 已登录的升级用户也能补齐学期。完成后由日常变更检查接管。 */
+    internal fun syncInitialTimetables(owner: String, today: LocalDate): Boolean {
         if (owner.isBlank() || db.currentOwner() != owner) return false
-        val targets = legacyTimetableTargets(owner, today)
-        if (targets.isEmpty()) return false
+        if (prefs.getString(timetableSyncCompleteKey(owner)) == "1" ||
+            prefs.getString(timetableSyncAttemptKey(owner)) == today.toString()) return false
         return enqueue {
-            restoreLegacyTimetableBatch(owner, today, targets)
+            syncLoginTimetables(owner, today)
             finish()
         }
     }
 
-    private fun legacyTimetableTargets(owner: String, today: String): List<SemesterSyncTarget> =
-        courses.legacySemestersToRestore(owner)
-            .filter { prefs.getString(legacyTimetableAttemptKey(owner, it)) != today }
-            .map { SemesterSyncTarget(it, SemesterDiscovery.synthesizeLabel(it)) }
+    private fun timetableSyncCompleteKey(owner: String) = "initialTimetableSync:$owner"
+    private fun timetableSyncAttemptKey(owner: String) = "initialTimetableAttempt:$owner"
 
-    private fun legacyTimetableAttemptKey(owner: String, code: String) = "legacyTimetableRestore:$owner:$code"
-
-    private fun restoreLegacyTimetableBatch(owner: String, today: String, targets: List<SemesterSyncTarget>) {
-        if (targets.isEmpty()) return
-        val summary = SemesterSyncQueue.run(targets, onProgress = { _, _, _ -> },
+    private fun syncLoginTimetables(owner: String, today: LocalDate, reportProgress: Boolean = false): SemesterSyncSummary {
+        db.withTransaction {
+            db.requireOwner(owner)
+            prefs.putString(timetableSyncAttemptKey(owner), today.toString())
+        }
+        if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
+        val active = session.engineForOwner(owner)
+        val client = AcademicApiClient(active)
+        val current = SemesterDiscovery.candidateCodes(today).first()
+        val options = try {
+            SemesterDiscovery.parseOptions(client.fetchTimetablePageHtml(current))
+        } catch (error: HttpEngine.SessionExpired) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Unable to read timetable semester options", error)
+            emptyList()
+        }
+        val cached = if (options.isEmpty()) {
+            courses.semesters().map { it.code }.filter { it.matches(Regex("20\\d{4}")) } + courses.legacySemesterCodes()
+        } else emptyList()
+        val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
+            .map { SemesterSyncTarget(it.code, it.label) }
+        val imported = mutableListOf<String>()
+        val summary = SemesterSyncQueue.run(targets,
+            onProgress = { index, total, _ -> if (reportProgress) postProgress("正在同步课表 $index/$total") },
             isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner }) { target ->
-            db.withTransaction {
-                db.requireOwner(owner)
-                prefs.putString(legacyTimetableAttemptKey(owner, target.code), today)
-            }
-            run(target.code, target.label, owner, progress = {})
+            val result = run(target.code, target.label, owner, clientFor = { client },
+                authenticated = active, skipEmpty = true, progress = {})
+            if (result != null) imported += target.code
         }
-        if (summary.succeeded.isNotEmpty() && db.currentOwner() == owner) notifyHook {
+        if (!summary.sessionExpired && summary.failures.isEmpty()) db.withTransaction {
+            db.requireOwner(owner)
+            if (session.engine === active) prefs.putString(timetableSyncCompleteKey(owner), "1")
+        }
+        if (imported.isNotEmpty() && db.currentOwner() == owner && session.engine === active) notifyHook {
             val hook = afterBatchSync
-            if (hook != null) hook(summary.succeeded) else afterSync?.invoke(summary.succeeded.first())
+            if (hook != null) hook(imported) else afterSync?.invoke(imported.first())
         }
+        return summary
     }
 
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
@@ -192,7 +211,7 @@ class SyncEngine internal constructor(
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
             val owner = db.currentOwner()
-            val message = run(code, label, owner, progress = ::postProgress)
+            val message = checkNotNull(run(code, label, owner, progress = ::postProgress))
             if (refreshExams) refreshSemesterExams(code, owner)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
@@ -306,19 +325,24 @@ class SyncEngine internal constructor(
         }.sortedBy { it.joinToString("\u0001") }
 
     private fun run(code: String, label: String, owner: String,
-        clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient, progress: (String) -> Unit): String {
-        val before = scheduleSnapshot(code)
-        val previousSync = courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
-        if (!session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
-        val active = session.engineForOwner(owner)
+        clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient,
+        authenticated: HttpEngine? = null, skipEmpty: Boolean = false, progress: (String) -> Unit): String? {
+        val active = authenticated ?: run {
+            if (!session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
+            session.engineForOwner(owner)
+        }
         val client = clientFor(active)
         fun requireCurrentSession() {
             db.requireOwner(owner)
-            check(session.engine === active) { "登录会话已变化" }
+            if (session.engine !== active) throw HttpEngine.SessionExpired("登录会话已变化")
         }
+        requireCurrentSession()
         progress("正在拉取整学期课表…")
         val bulk = client.fetchSemesterBulk(code)
+        if (skipEmpty && bulk.isEmpty()) return null
         require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        val before = scheduleSnapshot(code)
+        val previousSync = courses.semesterLastSync(code)
         progress("正在获取学期周次…")
         // 批量课表已经打开过 week.page，日期接口直接复用上下文，避免重复 GET。
         val firstDates = client.fetchWeekDates(code, 1,
@@ -422,48 +446,6 @@ class SyncEngine internal constructor(
                 )
             }
         }
-    }
-
-    /** 探测最近学期，只保留确实有课表的学期。 */
-    fun discoverSemesters(): List<SemesterInfo> {
-        val repo = courses
-        val client = AcademicApiClient(session.engine)
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val known = repo.semesters().associateBy { it.code }
-        val candidates = SemesterDiscovery.candidateCodes(today)
-        val withData = mutableSetOf<String>()
-        val confirmedEmpty = mutableSetOf<String>()
-        val options = runCatching { client.fetchTimetablePageHtml(candidates.first()) }
-            .map { SemesterDiscovery.parseOptions(it).associateBy { option -> option.code } }
-            .getOrDefault(emptyMap())
-        candidates.filter { options.isEmpty() || it in options }.forEach { code ->
-            if (session.engine.coolingDown()) return@forEach
-            // 以批量接口是否返回课程判断学期是否有课表。
-            val courses = runCatching { client.fetchSemesterBulk(code) }
-                .onFailure { Log.w("WyuTimetable", "discover $code failed", it) }
-                .getOrNull() ?: return@forEach
-            if (courses.isEmpty()) {
-                confirmedEmpty += code
-                return@forEach
-            }
-            withData += code
-            val label = options[code]?.label.orEmpty()
-            val previous = known[code]
-            repo.upsertSemester(
-                SemesterInfo(
-                    code = code,
-                    label = SemesterDiscovery.prettifyLabel(label, code),
-                    hasData = true,
-                    courseCount = repo.countVisible(code),
-                    lastSyncAt = previous?.lastSyncAt ?: 0
-                )
-            )
-        }
-        // 门户不再返回且本地为空的学期不显示。
-        if (withData.isNotEmpty()) {
-            repo.deleteSemesters(confirmedEmpty.filter { repo.countVisible(it) == 0 })
-        }
-        return repo.semesters()
     }
 
 }
