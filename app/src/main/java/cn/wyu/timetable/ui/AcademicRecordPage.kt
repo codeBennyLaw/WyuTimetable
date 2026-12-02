@@ -642,7 +642,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val result = runCatching { network(previous.orEmpty()) {
                     if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
                     val client = AcademicReadClient(AppCore.session.engineForOwner(accountOwner))
-                    val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
+                    val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness(saved?.body)
                     val decoded = decode(body)
                     cache.put(accountOwner, kind, body)
                     decoded

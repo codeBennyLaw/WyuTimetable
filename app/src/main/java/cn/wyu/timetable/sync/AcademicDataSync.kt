@@ -17,9 +17,9 @@ internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
 /** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
 internal object AcademicDataSync {
     private val kinds = listOf("GRADES", "FITNESS", "CREDITS")
-    private fun body(kind: String, owner: String): String = AcademicReadClient(AppCore.session.engineForOwner(owner)).let { client -> when (kind) {
+    private fun body(kind: String, owner: String, previous: AcademicReadRepository.Snapshot?): String = AcademicReadClient(AppCore.session.engineForOwner(owner)).let { client -> when (kind) {
         "GRADES" -> client.grades()
-        "FITNESS" -> client.fitness()
+        "FITNESS" -> client.fitness(previous?.body)
         "CREDITS" -> client.credits()
         else -> error("未知教务信息类型")
     } }
@@ -35,7 +35,7 @@ internal object AcademicDataSync {
             runCatching {
                 requireOwner(account.username)
                 val previous = cache.get(account.username, kind)
-                val latest = body(kind, account.username)
+                val latest = body(kind, account.username, previous)
                 requireOwner(account.username)
                 val lines = AcademicReadChanges.between(kind, previous?.body, latest)
                 val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
@@ -75,7 +75,7 @@ internal object AcademicDataSync {
         kinds.forEach { kind ->
             runCatching {
                 requireOwner(expectedOwner)
-                val latest = body(kind, expectedOwner)
+                val latest = body(kind, expectedOwner, cache.get(expectedOwner, kind))
                 val changed = AppCore.db.withTransaction {
                     requireOwner(expectedOwner)
                     val changed = cache.get(expectedOwner, kind)?.body != latest
