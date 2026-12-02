@@ -6,9 +6,9 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
@@ -18,7 +18,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -97,7 +96,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var animatePickedWeek = false
     private enum class ContentTransition { SEMESTER, WEEK }
     private var switchAnimator: ValueAnimator? = null
-    private var switchOverlay: ImageView? = null
+    private var switchOverlay: View? = null
     private var viewedWeek = 1
     private var needsInitialWeek = false
     private var openDialog: Dialog? = null
@@ -748,27 +747,33 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         return before.current != after.current && before.current.map(::card) != after.current.map(::card)
     }
 
-    /** 快照只包含原生课表内容；底栏和液滴继续实时采样，不重建玻璃渲染器。 */
-    private fun prepareContentTransition(): ImageView? {
+    /** 记录旧课表的绘制指令，底栏和液滴继续独立实时采样。 */
+    private fun prepareContentTransition(): View? {
         finishContentTransition()
         if (displayedSemester.isBlank() || !isShown || column.width == 0 || column.height == 0 ||
             !ValueAnimator.areAnimatorsEnabled()) return null
-        val bitmap = runCatching {
-            Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888).also {
-                it.eraseColor(ContextCompat.getColor(context, R.color.app_bg))
-                column.draw(Canvas(it))
+        val picture = runCatching {
+            Picture().apply {
+                val canvas = beginRecording(column.width, column.height)
+                try {
+                    canvas.drawColor(ContextCompat.getColor(context, R.color.app_bg))
+                    column.draw(canvas)
+                } finally {
+                    endRecording()
+                }
             }
         }.getOrNull() ?: return null
-        return ImageView(context).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.FIT_XY
+        return object : View(context) {
+            override fun onDraw(canvas: Canvas) { canvas.drawPicture(picture) }
+        }.apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            if (column.isHardwareAccelerated) setLayerType(View.LAYER_TYPE_HARDWARE, null)
             timetableViewport.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             switchOverlay = this
         }
     }
 
-    private fun animateContentTransition(overlay: ImageView, kind: ContentTransition, direction: Int) {
+    private fun animateContentTransition(overlay: View, kind: ContentTransition, direction: Int) {
         val zoom = kind == ContentTransition.SEMESTER
         val travel = Glass.dp(context, 16).toFloat() * direction
         column.pivotX = column.width / 2f
@@ -809,7 +814,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
-        switchOverlay?.let { timetableViewport.removeView(it); it.setImageDrawable(null) }
+        switchOverlay?.let(timetableViewport::removeView)
         switchOverlay = null
         column.alpha = 1f
         column.translationX = 0f
