@@ -17,8 +17,6 @@ internal class ReleaseNotesRepository(
     private data class Cached(val page: ReleaseUpdates.NotesPage, val etag: String?, val loadedAt: Long)
     private val cache = mutableMapOf<Int, Cached>()
 
-    @Synchronized fun clear() = cache.clear()
-
     @Synchronized fun load(page: Int): ReleaseUpdates.NotesPage {
         require(page > 0)
         val time = now()
