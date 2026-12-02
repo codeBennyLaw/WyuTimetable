@@ -28,7 +28,7 @@ object AgendaEditDialog {
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,
-        origin: DialogOrigin? = DialogOrigin.current, onSaved: () -> Unit): Dialog {
+        origin: DialogOrigin? = DialogOrigin.current, onSaved: (ManualAgenda?) -> Unit): Dialog {
         val form = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
@@ -170,7 +170,7 @@ object AgendaEditDialog {
                 val result = runCatching { if (deleteId != null) AppCore.agendaTasks.delete(deleteId) else AppCore.agendaTasks.save(task!!) }
                 activity.runOnUiThread {
                     saving = false
-                    if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved() }
+                    if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved(task) }
                     else Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
                 }
             }

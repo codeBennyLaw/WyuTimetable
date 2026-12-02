@@ -206,7 +206,7 @@ class SemesterExamsTest {
         await { texts(page).contains("自建考试样例") }
         main {
             AppCore.agendaTasks.save(AppCore.agendaTasks.find(id)!!.copy(tags = listOf("日程")))
-            more.refresh()
+            more.refreshRecord(MoreTab.EXAMS)
         }
         await { !texts(page).contains("自建考试样例") }
         main {

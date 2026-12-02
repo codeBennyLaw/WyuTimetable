@@ -27,11 +27,13 @@ import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.ui.AppFontTransition
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.StartupChangeScanner
+import cn.wyu.timetable.sync.AcademicDataChange
 import cn.wyu.timetable.sync.StartupChanges
 import cn.wyu.timetable.sync.DailyStartupCheck
 import cn.wyu.timetable.sync.ScanStatus
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.MoreTab
 import cn.wyu.timetable.ui.DockLayout
 import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.PageTransitions
@@ -202,10 +204,8 @@ class MainActivity : AppCompatActivity() {
     private var scanWaitingForSync = false
     private var pendingStartupReview: Pair<String, String>? = null
 
-    /** 合并数据通知，后台执行仓库和提醒任务。 */
-    private val dataChanged: () -> Unit = { scheduleDataRefresh() }
     private var reLoginCallback: ((String) -> Unit)? = null
-    private var snapshotCallback: ((String) -> Unit)? = null
+    private var dataChangeCallback: ((AcademicDataChange) -> Unit)? = null
     private var syncCallback: ((String) -> Unit)? = null
     private var batchCallback: ((List<String>) -> Unit)? = null
 
@@ -224,17 +224,29 @@ class MainActivity : AppCompatActivity() {
         if (tab != BottomPillBar.Tab.SETTINGS) show(tab)
     }
 
-    private fun scheduleDataRefresh(refreshTimetable: Boolean = true, animateTimetable: Boolean = false) {
-        if (refreshTimetable) AgendaPage.discardPrewarm()
+    private fun refreshSystemSurfaces() {
         widgetRefresh.request()
         liveRefresh.request()
-        if (refreshTimetable) runOnUiThread {
-            if (::content.isInitialized && !isFinishing && !isDestroyed) {
-                timetablePage?.refresh(recenter = false, animateUpdate = animateTimetable)
-                morePage?.refresh()
-            }
-        }
         reminderRefresh.request()
+    }
+
+    private fun refreshAgendaData() {
+        AgendaPage.discardPrewarm()
+        agendaPage?.refresh()
+    }
+
+    private fun applyAcademicDataChange(change: AcademicDataChange) = runOnUiThread {
+        if (isFinishing || isDestroyed) return@runOnUiThread
+        val semesters = change.timetableSemesters + change.examSemesters
+        if (semesters.isNotEmpty()) {
+            timetablePage?.refreshSemesters(semesters)
+            refreshAgendaData()
+            refreshSystemSurfaces()
+        }
+        if (change.examSemesters.isNotEmpty() || change.examCourseHintsChanged || "GRADES" in change.recordKinds)
+            morePage?.refreshRecord(MoreTab.EXAMS)
+        if ("FITNESS" in change.recordKinds) morePage?.refreshRecord(MoreTab.FITNESS)
+        if ("CREDITS" in change.recordKinds) morePage?.refreshRecord(MoreTab.CREDITS)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -390,10 +402,10 @@ class MainActivity : AppCompatActivity() {
         if (!force && today == calendarDate) return false
         calendarDate = today
         checkStartupChangesInBackground()
-        AgendaPage.discardPrewarm()
         timetablePage?.refresh(recenter = false)
-        morePage?.refresh()
-        scheduleDataRefresh(refreshTimetable = false)
+        refreshAgendaData()
+        morePage?.refreshExamClock()
+        refreshSystemSurfaces()
         return true
     }
 
@@ -530,11 +542,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        AppCore.syncEngine.afterSnapshot = { scheduleDataRefresh(animateTimetable = true) }
+        AppCore.syncEngine.afterDataChange = ::applyAcademicDataChange
         AppCore.syncEngine.afterSync = { semester ->
             val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
-            scheduleDataRefresh(animateTimetable = true)
             val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
             if (hasConflicts) runOnUiThread {
                 if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
@@ -545,7 +556,6 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
             val origin = settingsPage?.takeSyncDialogOrigin()
-            scheduleDataRefresh(animateTimetable = true)
             val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
@@ -558,7 +568,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         reLoginCallback = AppCore.session.onReLoginNeeded
-        snapshotCallback = AppCore.syncEngine.afterSnapshot
+        dataChangeCallback = AppCore.syncEngine.afterDataChange
         syncCallback = AppCore.syncEngine.afterSync
         batchCallback = AppCore.syncEngine.afterBatchSync
         show(BottomPillBar.Tab.TIMETABLE)
@@ -625,11 +635,16 @@ class MainActivity : AppCompatActivity() {
         val page: android.view.View = runCatching {
             if (target == BottomPillBar.Tab.TIMETABLE) {
                 timetablePage ?: TimetablePage(this).also {
-                    it.onDataChanged = dataChanged
+                    it.onDataChanged = { courseDetailsChanged ->
+                        refreshAgendaData()
+                        if (courseDetailsChanged) morePage?.refreshRecord(MoreTab.EXAMS)
+                        refreshSystemSurfaces()
+                    }
+                    it.onSemesterSelected = { widgetRefresh.request() }
                     it.onOpenAgenda = { date -> show(BottomPillBar.Tab.AGENDA, agendaDate = date) }
                     it.onFirstSnapshot = {
                         if (agendaPage == null) AgendaPage.prewarm()
-                        scheduleDataRefresh(refreshTimetable = false)
+                        refreshSystemSurfaces()
                     }
                     it.onScrolling = { scrolling -> pill.setScrolling(scrolling) }
                     it.alignWithDock(dockPlacement())
@@ -638,7 +653,16 @@ class MainActivity : AppCompatActivity() {
                 }
             } else if (target == BottomPillBar.Tab.AGENDA) {
                 morePage ?: MorePage(this).also {
-                    it.onDataChanged = dataChanged
+                    it.onAgendaChanged = { dates ->
+                        AgendaPage.discardPrewarm()
+                        timetablePage?.refreshAgendaMarkers(dates)
+                        refreshSystemSurfaces()
+                    }
+                    it.onExamsChanged = { semesters ->
+                        timetablePage?.refreshSemesters(semesters)
+                        refreshAgendaData()
+                        refreshSystemSurfaces()
+                    }
                     it.onOpenSettings = { show(BottomPillBar.Tab.SETTINGS) }
                     it.alignWithDock(dockPlacement())
                     morePage = it
@@ -653,7 +677,7 @@ class MainActivity : AppCompatActivity() {
                         show(BottomPillBar.Tab.TIMETABLE)
                         timetablePage?.selectSemester(AppCore.prefs.selectedSemester)
                     }
-                    it.onDataChanged = dataChanged
+                    it.onDataChanged = ::refreshSystemSurfaces
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.onAccountChanged = ::discardAccountViews
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
@@ -706,7 +730,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         feedbackQueue.clear()
         AppCore.syncEngine.removeObserver(startupSyncObserver)
-        AppCore.syncEngine.detachUi(snapshotCallback, syncCallback, batchCallback)
+        AppCore.syncEngine.detachUi(dataChangeCallback, syncCallback, batchCallback)
         if (reLoginCallback != null && AppCore.session.onReLoginNeeded === reLoginCallback) AppCore.session.onReLoginNeeded = null
         timetablePage?.dispose()
         morePage?.agenda?.dispose()
@@ -839,7 +863,6 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
             pill.refreshMaterials()
             (timetablePage)?.refresh()
-            morePage?.refresh()
         }
     }
 

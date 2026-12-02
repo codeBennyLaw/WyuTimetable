@@ -62,6 +62,13 @@ class ExamRepository(private val db: TimetableDb) {
 
     private fun Cursor.text(key: String) = getString(getColumnIndexOrThrow(key)).orEmpty()
 
+    internal fun replaceIfChanged(semester: String, snapshot: List<Exam>): Boolean = db.withTransaction {
+        val previous = forSemester(semester)
+        if (previous.size == snapshot.size && previous.toSet() == snapshot.toSet()) return@withTransaction false
+        replace(semester, snapshot)
+        true
+    }
+
     fun replace(semester: String, snapshot: List<Exam>) = db.withTransaction { writable ->
         require(snapshot.all { it.semester == semester })
         val owner = db.currentOwner()

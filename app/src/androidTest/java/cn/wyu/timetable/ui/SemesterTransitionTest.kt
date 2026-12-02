@@ -77,7 +77,7 @@ class SemesterTransitionTest {
         await { field(page, "displayedSemester") == codes[0] }
         main {
             // 与 Activity 的数据回调一样再次刷新，确保动画不依赖某次过期的请求。
-            page.onDataChanged = { page.refresh(recenter = false) }
+            page.onSemesterSelected = { page.refresh(recenter = false) }
             page.viewTreeObserver.addOnPreDrawListener(observer)
         }
     }

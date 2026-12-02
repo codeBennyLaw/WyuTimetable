@@ -1041,18 +1041,18 @@ class MoreNavigationTest {
                 assertTrue("先读完旧快照，回填尚在主线程排队", finishedRead.await(4, java.util.concurrent.TimeUnit.SECONDS))
                 id = AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(title = "及时同步样例", date = examDate,
                     startTime = "09:00", endTime = "11:00", tags = listOf("考试", "已缓考")))
-                more.agenda.onDataChanged?.invoke()
+                more.agenda.onDataChanged?.invoke(setOf(examDate), true)
             }
             await { texts(page).contains("及时同步样例") && texts(page).contains("已缓考") && field(page, "loading") == false }
             main {
                 val task = AppCore.agendaTasks.find(id)!!
                 AppCore.agendaTasks.save(task.copy(title = "改名后的考试", tags = listOf("考试", "补考")))
-                more.agenda.onDataChanged?.invoke()
+                more.agenda.onDataChanged?.invoke(setOf(examDate), true)
             }
             await { texts(page).contains("改名后的考试") && texts(page).contains("补考") && !texts(page).contains("及时同步样例") }
             main {
                 AppCore.agendaTasks.save(AppCore.agendaTasks.find(id)!!.copy(tags = listOf("日程")))
-                more.agenda.onDataChanged?.invoke()
+                more.agenda.onDataChanged?.invoke(setOf(examDate), true)
             }
             await { !texts(page).contains("改名后的考试") && field(page, "loading") == false }
         } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
@@ -1453,6 +1453,12 @@ class MoreNavigationTest {
 
     @Test fun refreshedCreditsAnimateWhileSelectedAndBindSilentlyWhileHidden() {
         seedReadCache()
+        select(MoreTab.EXAMS)
+        val exams = records(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loaded") == true && field(exams, "loading") == false }
+        select(MoreTab.FITNESS)
+        val fitness = records(MoreTab.FITNESS)
+        await { settled(fitness) && field(fitness, "loaded") == true && field(fitness, "loading") == false }
         select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
         val credits = AcademicReadRepository(AppCore.db)
@@ -1461,12 +1467,16 @@ class MoreNavigationTest {
         fun publish(title: String, amount: Int) = main {
             credits.put(fixtureOwner, "CREDITS",
                 """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount,"shztmc":"审核通过"}]}""")
-            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("CREDITS")))
         }
         await { settled(page) && list(page).alpha == 1f && summary.text.toString() == "累计学分  1.25" }
+        val examsToken = field(exams, "token")
+        val fitnessToken = field(fitness, "token")
         publish("前台学分记录", 2)
         await { motion.isRunning && "前台学分记录" in texts(page) && list(page).alpha < 1f }
         main {
+            assertEquals("学分更新不触发考试读取", examsToken, field(exams, "token"))
+            assertEquals("学分更新不触发体测读取", fitnessToken, field(fitness, "token"))
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
             assertFalse("离开后立即结束内容过渡", motion.isRunning)
             assertEquals(1f, list(page).alpha, 0f)

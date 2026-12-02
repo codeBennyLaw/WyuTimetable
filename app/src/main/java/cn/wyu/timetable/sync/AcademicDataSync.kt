@@ -69,14 +69,20 @@ internal object AcademicDataSync {
     }
 
     /** 每个来源独立提交；一个接口失败不会抹去另一个来源的本地结果。 */
-    fun refreshAfterLogin(expectedOwner: String): List<String> {
+    fun refreshAfterLogin(expectedOwner: String, onChanged: (AcademicDataChange) -> Unit): List<String> {
         val failed = mutableListOf<String>()
         val cache = AcademicReadRepository(AppCore.db)
         kinds.forEach { kind ->
             runCatching {
                 requireOwner(expectedOwner)
                 val latest = body(kind, expectedOwner)
-                cache.put(expectedOwner, kind, latest)
+                val changed = AppCore.db.withTransaction {
+                    requireOwner(expectedOwner)
+                    val changed = cache.get(expectedOwner, kind)?.body != latest
+                    cache.put(expectedOwner, kind, latest)
+                    changed
+                }
+                if (changed) onChanged(AcademicDataChange(recordKinds = setOf(kind)))
             }.onFailure { failed += when (kind) { "GRADES" -> "成绩"; "CREDITS" -> "学分"; else -> "体测" } }
         }
         requireOwner(expectedOwner)
@@ -87,7 +93,11 @@ internal object AcademicDataSync {
         codes.forEach { code ->
             runCatching {
                 val exams = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(expectedOwner)).fetchExams(code)
-                AppCore.db.withTransaction { requireOwner(expectedOwner); AppCore.exams.replace(code, exams) }
+                val changed = AppCore.db.withTransaction {
+                    requireOwner(expectedOwner)
+                    AppCore.exams.replaceIfChanged(code, exams)
+                }
+                if (changed) onChanged(AcademicDataChange(examSemesters = setOf(code)))
             }.onFailure { failed += "考试（$code）" }
         }
         return failed

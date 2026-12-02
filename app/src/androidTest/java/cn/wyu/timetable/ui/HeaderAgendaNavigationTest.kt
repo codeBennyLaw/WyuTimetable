@@ -160,12 +160,12 @@ class HeaderAgendaNavigationTest {
         }
         main {
             courseId = AppCore.courses.insert(course)
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
         await { appliedRoom() == "初始教室" && column.alpha == 1f }
         main {
             AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "前台教室"))
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
         await { appliedRoom() == "前台教室" && motion.isRunning && column.alpha < 1f }
         main {
@@ -175,7 +175,7 @@ class HeaderAgendaNavigationTest {
         await { !timetable.isShown }
         main {
             AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "后台教室"))
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
         await { appliedRoom() == "后台教室" }
         main {
@@ -186,6 +186,19 @@ class HeaderAgendaNavigationTest {
         }
         await { settled(timetable) }
         main { assertFalse(motion.isRunning) }
+    }
+
+    @Test fun timetableSkipsUpdatesFromOtherSemestersAndRecords() {
+        main {
+            val generation = field(timetable, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong
+            val before = generation.get()
+            val callback = checkNotNull(AppCore.syncEngine.afterDataChange)
+            callback(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf("200001")))
+            callback(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("GRADES", "CREDITS", "FITNESS")))
+            assertEquals(before, generation.get())
+            callback(cn.wyu.timetable.sync.AcademicDataChange(examSemesters = setOf(semester)))
+            assertEquals(before + 1, generation.get())
+        }
     }
 
     @Test fun refreshedAgendaRowsMoveOnlyWhileAgendaIsSelected() {
@@ -204,7 +217,8 @@ class HeaderAgendaNavigationTest {
         fun publish(title: String) = main {
             id = AppCore.agendaTasks.save(ManualAgenda(id = id, title = title, date = today.toString(),
                 startTime = "08:15", endTime = "09:50", tags = listOf("考试")))
-            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+            agenda.refresh()
+            agenda.onDataChanged?.invoke(setOf(today.toString()), true)
         }
         try {
             await { settled(more) && settled(agenda) && field(agenda, "initialDataReady") == true }
