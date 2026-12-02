@@ -351,6 +351,17 @@ class AppFontScaleTest {
             val label = IntArray(2).also { (field(settings, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
             assertTrue("动画速度位于深浅模式下方", label[1] >= theme[1] + text(settings, "浅色")!!.height)
         }
+        val dragPoint = IntArray(2)
+        var dragWidth = 0
+        var dragY = 0f
+        main { input.getLocationOnScreen(dragPoint); dragWidth = input.width; dragY = dragPoint[1] + input.height / 2f }
+        val dragStart = SystemClock.uptimeMillis()
+        pointer(dragStart, MotionEvent.ACTION_DOWN, dragPoint[0] + dragWidth / 2f, dragY)
+        pointer(dragStart, MotionEvent.ACTION_MOVE, dragPoint[0] + dragWidth * .75f, dragY)
+        waitUntil { input.progress == 6 && text(settings, "动画速度：400ms") != null }
+        main { assertEquals("拖动中只预览", 300, AppCore.prefs.animationDurationMillis) }
+        pointer(dragStart, MotionEvent.ACTION_UP, dragPoint[0] + dragWidth * .75f, dragY)
+        waitUntil { AppCore.prefs.animationDurationMillis == 400 }
         for (index in listOf(8) + (0..8)) {
             val point = IntArray(2)
             var x = 0f; var y = 0f

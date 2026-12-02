@@ -89,6 +89,14 @@ class PrefsRepository(private val db: TimetableDb) {
         get() = getInt("liveExamDurationMinutes", 30).coerceIn(1, liveExamLeadMinutes)
         set(value) = putInt("liveExamDurationMinutes", value.coerceIn(1, liveExamLeadMinutes))
 
+    internal fun saveLiveTiming(leadMinutes: Int, durationMinutes: Int, exam: Boolean) {
+        val lead = leadMinutes.coerceIn(MIN_LEAD, MAX_LEAD)
+        db.withTransaction {
+            putInt(if (exam) "liveExamLeadMinutes" else "liveLeadMinutes", lead)
+            putInt(if (exam) "liveExamDurationMinutes" else "liveDurationMinutes", durationMinutes.coerceIn(1, lead))
+        }
+    }
+
     /** 上课提示提前显示的分钟数。 */
     var liveLeadMinutes: Int
         get() = getInt("liveLeadMinutes", 30).coerceIn(MIN_LEAD, MAX_LEAD)
