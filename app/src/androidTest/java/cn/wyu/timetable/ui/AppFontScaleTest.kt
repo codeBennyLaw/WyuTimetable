@@ -409,6 +409,11 @@ class AppFontScaleTest {
                 assertTrue(slider.getGlobalVisibleRect(bounds))
                 assertEquals("新滑条完整留在清晰可操作区", slider.height, bounds.height())
                 assertTrue("滑条不超出个性化容器", slider.right <= (slider.parent as View).width)
+                val options = listOf("浅色", "深色", "跟随系统").map { requireNotNull(text(settings, it)) }
+                val selected = options.single { it.isSelected }
+                assertEquals(if (mode == "light") "浅色" else "深色", selected.text)
+                assertEquals("当前主题", androidx.core.view.ViewCompat.getStateDescription(selected))
+                assertTrue(options.all { it.compoundDrawablesRelative.first()?.bounds?.width() == Glass.dp(activity, 12) })
             }
             instrumentation.uiAutomation.takeScreenshot()!!.let { bitmap ->
                 try { java.io.File(activity.getExternalFilesDir(null), "410-personalization-$mode-$font.png").outputStream().use {
