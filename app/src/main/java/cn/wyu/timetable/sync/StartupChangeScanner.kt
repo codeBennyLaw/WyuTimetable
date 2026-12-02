@@ -3,6 +3,8 @@ package cn.wyu.timetable.sync
 import android.util.Log
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.AcademicReadRepository
+import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
@@ -34,26 +36,39 @@ internal object StartupChangeScanner {
     private fun checkExamChanges(today: String, extraCodes: List<String>): List<ExamChangeSnapshot> {
         if (AppCore.prefs.getString("examCheckedDate") == today) return emptyList()
         val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        if (!account.hasPassword) return emptyList()
         val grades = AcademicReadRepository(AppCore.db).get(account.username, "GRADES")
             ?.let { gradeSemesters(it.body) }.orEmpty()
         val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
             WeekMath.defaultSemesterCode(LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-        var succeeded = true
-        val result = codes.mapNotNull { semester ->
-            runCatching {
-                check(AppCore.account.get()?.username == account.username) { "账号已变化" }
-                val saved = AppCore.exams.forSemester(semester)
-                val remote = AppCore.apiClient().fetchExams(semester)
-                val changes = ExamChanges.between(saved, remote)
-                val fingerprint = ExamChanges.fingerprint(remote)
-                if (!changes.hasChanges || AppCore.prefs.getString("ignoredExams:$semester") == fingerprint) null
-                else ExamChangeSnapshot(semester, fingerprint, remote, changes, ExamChanges.fingerprint(saved), account.username)
-            }.onFailure { succeeded = false }.getOrNull()
-        }
-        if (succeeded && result.isEmpty() && AppCore.account.get()?.username == account.username) AppCore.prefs.putString("examCheckedDate", today)
-        return result
+        val pending = codes.filter { AppCore.prefs.getString(examCheckedKey(account.username, it)) != today }
+        if (pending.isEmpty() || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        val client = AppCore.apiClient()
+        return scanExams(pending, account.username, today, AppCore.prefs, AppCore.exams::forSemester, client::fetchExams)
     }
+
+    internal fun scanExams(
+        semesters: List<String>, owner: String, today: String, prefs: PrefsRepository,
+        local: (String) -> List<Exam>, remote: (String) -> List<Exam>,
+        currentOwner: () -> String? = { AppCore.account.get()?.username }
+    ): List<ExamChangeSnapshot> = semesters.mapNotNull { semester ->
+        if (currentOwner() != owner || prefs.getString(examCheckedKey(owner, semester)) == today) null
+        else {
+            runCatching {
+                val saved = local(semester)
+                val latest = remote(semester)
+                if (currentOwner() != owner) return@runCatching null
+                val changes = ExamChanges.between(saved, latest)
+                val fingerprint = ExamChanges.fingerprint(latest)
+                if (!changes.hasChanges || prefs.getString("ignoredExams:$semester") == fingerprint) {
+                    prefs.putString(examCheckedKey(owner, semester), today)
+                    null
+                } else ExamChangeSnapshot(semester, fingerprint, latest, changes, ExamChanges.fingerprint(saved), owner)
+            }.onFailure { Log.w("WyuTimetable", "Exam check failed for semester $semester", it) }.getOrNull()
+        }
+    }
+
+    internal fun examCheckedKey(owner: String, semester: String) = "examChecked:$owner:$semester"
 
     private fun checkScheduleChanges(today: String): ScheduleChangeSnapshot? {
         if (AppCore.prefs.getString("scheduleCheckedDate") == today) return null
@@ -71,8 +86,11 @@ internal object StartupChangeScanner {
             AppCore.prefs.putString("scheduleCheckedDate", today)
         }
         changes.examSnapshots.forEach {
-            AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
-            AppCore.prefs.putString("examCheckedDate", today)
+            val owner = AppCore.account.get()?.username
+            if (it.owner == null || it.owner == owner) {
+                AppCore.prefs.putString("ignoredExams:${it.semester}", it.fingerprint)
+                owner?.let { name -> AppCore.prefs.putString(examCheckedKey(name, it.semester), today) }
+            }
         }
         changes.academic.forEach {
             AppCore.prefs.putString("ignoredAcademic:${it.kind}:${it.owner}", it.fingerprint)
