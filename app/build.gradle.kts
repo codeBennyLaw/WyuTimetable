@@ -1,22 +1,7 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
-
-// 凭据仅从本机配置或环境注入，不随项目配置提交；APK 中仍可提取此只读凭据。
-val localReleaseProperties = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-}
-val releaseToken = (providers.gradleProperty("githubReleaseToken").orNull
-    ?: System.getenv("GITHUB_RELEASE_TOKEN")
-    ?: localReleaseProperties.getProperty("githubReleaseToken") ?: "").trim()
-val escapedReleaseToken = releaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
-val giteeReleaseToken = (providers.gradleProperty("giteeReleaseToken").orNull
-    ?: providers.environmentVariable("GITEE_RELEASE_TOKEN").orNull
-    ?: localReleaseProperties.getProperty("giteeReleaseToken") ?: "").trim()
-val escapedGiteeReleaseToken = giteeReleaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "cn.wyu.timetable"
@@ -30,7 +15,6 @@ android {
         targetSdk = 35
         versionCode = 68
         versionName = "4.1.8"
-        buildConfigField("String", "GITEE_RELEASE_TOKEN", "\"$escapedGiteeReleaseToken\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -54,7 +38,6 @@ android {
 
     buildTypes {
         release {
-            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -65,7 +48,6 @@ android {
             }
         }
         debug {
-            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
             if (signingConfigs.getByName("shared").storeFile != null) {
                 signingConfig = signingConfigs.getByName("shared")
             }
