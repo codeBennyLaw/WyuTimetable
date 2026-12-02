@@ -178,29 +178,30 @@ class MoreNavigationTest {
         seedReadCache()
         select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
+        main { assertTrue(texts(page).contains("已结束 · 61 门")) }
         chooseGradeSemester(page, "")
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
         main { assertTrue(list(page).childCount < 20); list(page).setSelection(dataAdapter(page).count - 1) }
         await { texts(page).contains("0") }
         main { list(page).setSelection(0) }
         await { list(page).firstVisiblePosition == 0 }
         screenshot("more400-grades")
         chooseGradeSemester(page, "202502")
-        await { dataAdapter(page).count == 61 }
+        await { dataAdapter(page).count == 62 }
         select(MoreTab.AGENDA); await { settled(more.agenda) }
         select(MoreTab.EXAMS); await { activePage()?.let(::settled) == true }
-        main { assertEquals(61, dataAdapter(page).count) }
+        main { assertEquals(62, dataAdapter(page).count) }
         chooseGradeSemester(page, "")
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
     }
 
     @Test fun recreationRestoresTheChildTabAndItsSemesterFilter() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 }
+        await { dataAdapter(page).count == 62 }
         chooseGradeSemester(page, "202502")
-        await { dataAdapter(page).count == 61 }
+        await { dataAdapter(page).count == 62 }
         val original = activity
         main { original.recreate() }
         await {
@@ -209,7 +210,7 @@ class MoreNavigationTest {
         }
         main { more = field(activity, "morePage") as MorePage }
         await { selected() == MoreTab.EXAMS && descendants(more).filterIsInstance<AcademicRecordPage>()
-            .firstOrNull { it.tab == MoreTab.EXAMS }?.let { dataAdapter(it).count == 61 } == true }
+            .firstOrNull { it.tab == MoreTab.EXAMS }?.let { dataAdapter(it).count == 62 } == true }
     }
 
     @Test fun fitnessUsesItsOwnCachedFieldsAndHasNoSemesterSelector() {
@@ -246,9 +247,9 @@ class MoreNavigationTest {
         main { more.openAgenda(preview) }
         select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         chooseGradeSemester(page, "202502")
-        await { dataAdapter(page).count == 61 }
+        await { dataAdapter(page).count == 62 }
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         await { (field(activity, "settingsPage") as? View)?.let(::settled) == true }
         val original = activity
@@ -260,7 +261,7 @@ class MoreNavigationTest {
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
             more = field(activity, "morePage") as MorePage
         }
-        await { selected() == MoreTab.EXAMS && recordsOrNull(MoreTab.EXAMS)?.let { dataAdapter(it).count == 61 } == true }
+        await { selected() == MoreTab.EXAMS && recordsOrNull(MoreTab.EXAMS)?.let { dataAdapter(it).count == 62 } == true }
         select(MoreTab.AGENDA)
         await { settled(more.agenda) }
         main { assertEquals(preview, more.agenda.selectedDate()) }
@@ -269,7 +270,7 @@ class MoreNavigationTest {
     @Test fun accountRemovalClearsPreviouslyDisplayedGrades() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 }
+        await { dataAdapter(page).count == 62 }
         main { AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf(fixtureOwner)); page.resume() }
         await { dataAdapter(page).count == 0 && texts(page).any { it.contains("请先在设置中登录") } }
     }
@@ -279,7 +280,7 @@ class MoreNavigationTest {
         main { AppCore.prefs.selectedSemester = "202502" }
         select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         main {
             assertNull(field(page, "selectedSemester"))
             assertTrue(gradeRows(page).all { it.semester == "202601" })
@@ -288,24 +289,24 @@ class MoreNavigationTest {
         await { field(page, "loading") == false }
         main { assertTrue(gradeRows(page).all { it.semester == "202601" }) }
         chooseGradeSemester(page, "202502")
-        await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202502" } }
+        await { dataAdapter(page).count == 62 && gradeRows(page).all { it.semester == "202502" } }
         main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
         await { field(page, "loading") == false }
         main { assertEquals("202502", field(page, "selectedSemester")); assertTrue(gradeRows(page).all { it.semester == "202502" }) }
         chooseGradeSemester(page, "")
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
         main { AppCore.prefs.selectedSemester = "202601"; page.resume() }
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
         main { assertEquals("", field(page, "selectedSemester")) }
         chooseGradeSemester(page, "202601")
-        await { dataAdapter(page).count == 61 && gradeRows(page).all { it.semester == "202601" } }
+        await { dataAdapter(page).count == 62 && gradeRows(page).all { it.semester == "202601" } }
         main { assertEquals("202601", field(page, "selectedSemester")) }
     }
 
     @Test fun defaultExamScopeStaysCurrentWhenFutureSemesterDataArrives() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         main {
             val cache = AcademicReadRepository(AppCore.db)
             val payload = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
@@ -317,19 +318,19 @@ class MoreNavigationTest {
         await { field(page, "loading") == false && "203001" in field(page, "semesterOptions") as List<*> }
         main {
             assertNull(field(page, "selectedSemester"))
-            assertEquals(61, dataAdapter(page).count)
+            assertEquals(62, dataAdapter(page).count)
             assertTrue(gradeRows(page).all { it.semester == "202601" })
         }
         chooseGradeSemester(page, "203001")
-        await { dataAdapter(page).count == 1 && gradeRows(page).single().semester == "203001" }
+        await { dataAdapter(page).count == 2 && gradeRows(page).single().semester == "203001" }
     }
 
     @Test fun gradeMenuAppliesAllFourSortOrdersWithoutTurningUnknownsIntoZero() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         chooseGradeSemester(page, "")
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
         chooseSort(page, "成绩从低到高")
         await { gradeRows(page).first().name == "数据结构" }
         main { assertTrue(texts(page).contains("总评成绩")); assertTrue(texts(page).any { it.startsWith("学分") }); assertTrue(texts(page).any { it.startsWith("绩点") }) }
@@ -404,7 +405,7 @@ class MoreNavigationTest {
     @Test fun semesterChipLeavesItsSurroundingBlankSpaceNonClickableAndShowsOnlySemesterNames() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) && activity.hasWindowFocus() }
+        await { dataAdapter(page).count == 62 && settled(page) && activity.hasWindowFocus() }
         lateinit var chip: View
         var blankX = 0f; var blankY = 0f
         main {
@@ -563,7 +564,7 @@ class MoreNavigationTest {
     @Test fun semesterLabelKeepsReadableInsetsAndFitsAtNormalAndLargeFontSizes() {
         seedReadCache(); select(MoreTab.EXAMS)
         var page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         for (font in listOf(100, 150)) {
             if (font != 100) {
                 main { AppCore.prefs.appFontPercent = font }
@@ -578,7 +579,7 @@ class MoreNavigationTest {
                     more = field(activity, "morePage") as MorePage
                 }
                 page = records(MoreTab.EXAMS)
-                await { dataAdapter(page).count == 61 && settled(page) }
+                await { dataAdapter(page).count == 62 && settled(page) }
             }
             for (night in listOf(false, true)) {
                 main { activity.applyThemeInPlace(night) }
@@ -646,7 +647,7 @@ class MoreNavigationTest {
     @Test fun changingToASemesterWithoutGradesShowsAnEmptyState() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && field(page, "loading") == false }
+        await { dataAdapter(page).count == 62 && field(page, "loading") == false }
         main { AppCore.prefs.selectedSemester = "202701"; page.resume() }
         await { dataAdapter(page).count == 0 && field(page, "loading") == false }
         main { assertTrue((field(page, "status") as TextView).text.contains("暂无考试")) }
@@ -655,7 +656,7 @@ class MoreNavigationTest {
     @Test fun failedGradeRefreshUsesTransientFeedbackWithoutInsertingAStatusRow() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         val cooldown = AppCore.engine.javaClass.getDeclaredField("cooldownUntil").apply { isAccessible = true }
         val previous = cooldown.getLong(AppCore.engine)
         try {
@@ -786,7 +787,7 @@ class MoreNavigationTest {
     @Test fun semesterAndSortChipsKeepTheirWidthWhileTextAndContentCrossfade() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) && list(page).alpha == 1f }
+        await { dataAdapter(page).count == 62 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
         var initialWidth = 0
@@ -824,9 +825,9 @@ class MoreNavigationTest {
     @Test fun filtersOfUnopenedTabsSurviveTwoConsecutiveActivityRecreations() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 61 && settled(page) }
+        await { dataAdapter(page).count == 62 && settled(page) }
         chooseGradeSemester(page, "")
-        await { dataAdapter(page).count == 122 }
+        await { dataAdapter(page).count == 123 }
         select(MoreTab.AGENDA); await { settled(more.agenda) }
         repeat(2) {
             val original = activity
@@ -840,7 +841,7 @@ class MoreNavigationTest {
         }
         select(MoreTab.EXAMS)
         await { recordsOrNull(MoreTab.EXAMS)?.let { field(it, "loaded") == true && settled(it) } == true }
-        main { assertEquals("中途没有打开的成绩标签仍应保留全部学期", 122, dataAdapter(recordsOrNull(MoreTab.EXAMS)!!).count) }
+        main { assertEquals("中途没有打开的成绩标签仍应保留全部学期", 123, dataAdapter(recordsOrNull(MoreTab.EXAMS)!!).count) }
     }
 
     @Test fun unchangedExamSnapshotRecomputesItsPhaseAfterTheClockMoves() {
@@ -1380,7 +1381,8 @@ class MoreNavigationTest {
                         assertTrue(card.tags.contains("期末"))
                     } else {
                         assertNull(grade)
-                        assertEquals("—", card.hero)
+                        assertTrue(card.hero.isEmpty())
+                        assertTrue(card.heroCaption.isEmpty())
                         assertTrue(card.tags.contains("期中"))
                     }
                 }
