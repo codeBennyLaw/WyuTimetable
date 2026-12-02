@@ -29,6 +29,7 @@ import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.StartupChanges
 import cn.wyu.timetable.sync.DailyStartupCheck
+import cn.wyu.timetable.sync.ScanStatus
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.DockLayout
@@ -155,6 +156,11 @@ class MainActivity : AppCompatActivity() {
             if (updatingStartupInformation) { updatingStartupInformation = false; showAcademicFeedback(message, false, false) }
         }
         override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
+        override fun onRunningChanged(running: Boolean) {
+            if (!running && scanWaitingForSync && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                checkStartupChangesInBackground()
+            }
+        }
     }
 
     private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
@@ -193,6 +199,8 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
     private val dailyStartupCheck = DailyStartupCheck()
+    private var scanWaitingForSync = false
+    private var pendingStartupReview: Pair<String, String>? = null
 
     /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
@@ -205,6 +213,7 @@ class MainActivity : AppCompatActivity() {
         AgendaPage.discardPrewarm()
         TimetablePage.discardPrewarm()
         startupPrompts.clear()
+        pendingStartupReview = null
         GlassDialog.dismissAll(this)
         timetablePage?.let { pageTransition?.remove(it); it.dispose() }
         morePage?.let { pageTransition?.remove(it); it.agenda.dispose() }
@@ -311,19 +320,27 @@ class MainActivity : AppCompatActivity() {
     private fun checkStartupChangesInBackground() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val owner = AppCore.account.get()?.username ?: return
-        if (!dailyStartupCheck.begin(today)) return
-        StartupChangeScanner.scan(today) { finishStartupChanges(it, today, owner) }
+        if (pendingStartupReview == (today to owner) || !dailyStartupCheck.begin(today, owner)) return
+        scanWaitingForSync = false
+        StartupChangeScanner.scan(today, owner) { changes, status -> finishStartupChanges(changes, today, owner, status) }
     }
 
-    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String) {
+    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String, status: ScanStatus) {
         runOnUiThread {
-            dailyStartupCheck.complete(checkedDate)
+            dailyStartupCheck.complete(checkedDate, owner, status)
             if (isFinishing || isDestroyed) return@runOnUiThread
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
-            if (AppCore.account.get()?.username != owner) return@runOnUiThread
-            if (checkedDate == today) presentStartupChanges(changes, checkedDate)
-            else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                // 比对恰好跨过午夜时，不弹旧日期的结果，接着检查今天。
+            val active = AppCore.account.get()?.username
+            val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (active != owner || checkedDate != today) {
+                if (resumed && active != null) checkStartupChangesInBackground()
+                return@runOnUiThread
+            }
+            scanWaitingForSync = status == ScanStatus.BUSY
+            if (changes.hasChanges) {
+                pendingStartupReview = today to owner
+                presentStartupChanges(changes, checkedDate)
+            } else if (scanWaitingForSync && resumed && !AppCore.syncEngine.isRunning) {
                 checkStartupChangesInBackground()
             }
         }
@@ -336,10 +353,15 @@ class MainActivity : AppCompatActivity() {
             enqueueStartupPrompt(100) {
                 StartupChangesDialog.show(this, changes, onUpdate = {
                     val accepted = AppCore.syncEngine.syncStartupChanges(changes, today)
-                    if (accepted) { updatingStartupInformation = true; showAcademicFeedback("正在更新教务信息", true) }
+                    if (accepted) {
+                        pendingStartupReview = null
+                        updatingStartupInformation = true
+                        showAcademicFeedback("正在更新教务信息", true)
+                    }
                     accepted
                 }, onIgnore = {
                     StartupChangeScanner.ignore(changes, today)
+                    pendingStartupReview = null
                 })
             }
         }

@@ -16,18 +16,16 @@ data class ScheduleChangeSnapshot(val semester: String, val label: String, val f
 
 /** 冷启动只读对照当前学期；不写入课表，也不改变“最近刷新”。 */
 object ColdStartScheduleCheck {
-    fun compare(): ScheduleChangeSnapshot? {
-        val account = AppCore.account.get() ?: return null
-        if (!account.hasPassword || AppCore.syncEngine.isRunning || !AppCore.session.ensureSession(silent = true)) return null
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    internal fun compare(today: LocalDate, owner: String): ScheduleChangeSnapshot? {
+        AppCore.db.requireOwner(owner)
         val semester = SemesterDiscovery.candidateCodes(today).first()
         val saved = AppCore.courses.apiRows(semester)
         if (saved.isEmpty()) return null
-        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(account.username))
+        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(owner))
         val bulk = client.fetchSemesterBulk(semester)
-        if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return null
-        val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
-            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1")) ?: return null
+        require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "课表为空或不完整" }
+        val calendar = requireNotNull(WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
+            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1"))) { "学期日期不完整" }
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
             .map { CourseKeys.upgradedIdentity(it) }.toSet()
         val local = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }
@@ -40,8 +38,8 @@ object ColdStartScheduleCheck {
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(remote.toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value}" }.toByteArray())
             .joinToString("") { "%02x".format(it) }
-        if (AppCore.db.currentOwner() != account.username) return null
-        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, account.username)
+        AppCore.db.requireOwner(owner)
+        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, owner)
     }
 
     /** 已校验并排除本地编辑的来源快照；新增、取消与字段变更独立归类。 */

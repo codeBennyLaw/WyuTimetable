@@ -26,9 +26,9 @@ internal object AcademicDataSync {
     private fun owner(): String? = AppCore.account.get()?.username
     private fun requireOwner(expected: String) { check(owner() == expected) { "账号已变化，请重新刷新" } }
 
-    fun compare(today: String): List<AcademicChangeSnapshot> {
+    fun compare(today: String, onFailure: () -> Unit): List<AcademicChangeSnapshot> {
         val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        if (!account.hasPassword) return emptyList()
         val cache = AcademicReadRepository(AppCore.db)
         return kinds.mapNotNull { kind ->
             if (AppCore.prefs.getString("academicChecked:$kind:${account.username}") == today) return@mapNotNull null
@@ -43,7 +43,7 @@ internal object AcademicDataSync {
                     AppCore.prefs.putString("academicChecked:$kind:${account.username}", today)
                     null
                 } else AcademicChangeSnapshot(account.username, kind, previous, latest, lines, fingerprint)
-            }.getOrNull()
+            }.onFailure { onFailure() }.getOrNull()
         }
     }
 

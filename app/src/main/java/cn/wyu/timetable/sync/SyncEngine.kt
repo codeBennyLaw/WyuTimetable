@@ -111,15 +111,15 @@ class SyncEngine {
         }
         fun markExamsApplied(semester: String) {
             AppCore.prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, semester), today)
-            AppCore.prefs.putString("ignoredExams:$semester", "")
+            AppCore.prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, semester), "")
         }
         changes.update(refreshSchedule = { snapshot ->
             check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
             run(snapshot.semester, snapshot.label, expectedOwner, progress = ::postProgress)
             refreshSemesterExams(snapshot.semester, expectedOwner)
             markExamsApplied(snapshot.semester)
-            AppCore.prefs.putString("scheduleCheckedDate", today)
-            AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
+            AppCore.prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
+            AppCore.prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, snapshot.semester), "")
             true
         }, saveExams = { snapshot ->
             AppCore.db.withTransaction {
@@ -128,8 +128,8 @@ class SyncEngine {
                     "考试已在其他刷新中更新，请重新检查"
                 }
                 AppCore.exams.replace(snapshot.semester, snapshot.exams)
+                markExamsApplied(snapshot.semester)
             }
-            markExamsApplied(snapshot.semester)
         }, saveAcademic = { AcademicDataSync.apply(it, today) })
         notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
