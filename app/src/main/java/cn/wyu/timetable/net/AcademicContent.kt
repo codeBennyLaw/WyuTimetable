@@ -165,8 +165,7 @@ internal object AcademicContent {
             })
                 .distinct()
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
-            val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")
-                .map { FitnessGender.of(row.value(it)) }.firstOrNull { it != FitnessGender.UNKNOWN } ?: FitnessGender.UNKNOWN
+            val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: FitnessGender.fromRecord(row)
             FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" },
                 fields, gender, semesterCode = row.value("xnxqdm"))
         }
