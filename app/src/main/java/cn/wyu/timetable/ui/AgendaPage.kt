@@ -92,6 +92,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var emptyNextDeadline = 0L
 
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
+    private data class BoundRow(val event: AgendaEvent, val view: View, val time: TextView)
     private data class AgendaSnapshot(val owner: String, val eventsByDate: Map<String, List<AgendaEvent>>,
         val weeks: Map<String, Map<Int, List<LocalDate>>>)
 
@@ -189,6 +190,16 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         var renderedDate: LocalDate? = null
         var renderedRows: List<AgendaEvent> = emptyList()
         var renderedState = ""
+        var rowsByName = emptyMap<String, BoundRow>()
+        val sections = arrayOfNulls<LinearLayout>(3)
+        val empty by lazy {
+            text(15, R.color.on_surface_muted).apply {
+                transitionName = "agenda:empty"
+                text = "当天没有任务哦"
+                gravity = Gravity.CENTER
+                setPadding(0, Glass.dp(context, 80), 0, 0)
+            }
+        }
         init {
             orientation = VERTICAL
             scroll.addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -625,107 +636,143 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
         if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
         val previousRows = pane.renderedRows
+        val occurrences = mutableMapOf<String, Int>()
+        val names = rows.map { event ->
+            val base = eventTransitionName(event)
+            val count = occurrences.getOrDefault(base, 0)
+            occurrences[base] = count + 1
+            if (count == 0) base else "$base:duplicate:$count"
+        }
         var reordered = false
         val motion = if (animateContent && running && isShown && pane.renderedDate == selected && selected == day &&
             list.width > 0 && list.height > 0 && !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
             (pane.renderedState != state || rows.map { it.copy(courseId = null) } != previousRows.map { it.copy(courseId = null) })) {
-            val previousNames = previousRows.map(::eventTransitionName)
-            val names = rows.map(::eventTransitionName)
+            val previousNames = pane.rowsByName.keys.toList()
             reordered = previousNames != names && previousNames.toSet() == names.toSet()
             pane.motion.capture(names.toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
         pane.renderedRows = rows
         pane.renderedState = state
-        list.removeAllViews()
-        val groups = listOf(rows.filter { it.end <= now }, rows.filter { it.start <= now && it.end > now },
-            rows.filter { it.start > now })
-        if (rows.isEmpty()) {
-            list.addView(text(15, R.color.on_surface_muted).apply {
-                transitionName = "agenda:empty"
-                text = "当天没有任务哦"
-                gravity = Gravity.CENTER
-                setPadding(0, Glass.dp(context, 80), 0, 0)
-            })
+        val groups = Array(pane.sections.size) { mutableListOf<View>() }
+        val nextRows = linkedMapOf<String, BoundRow>()
+        rows.forEachIndexed { index, event ->
+            val name = names[index]
+            val phase = AgendaTimeline.phase(event, now)
+            val tone = sectionTone(phase)
+            val row = pane.rowsByName[name]?.takeIf { it.event == event } ?: createRow(event, name, tone)
+            if (row.time.tag != tone) {
+                row.time.tag = tone
+                row.time.setTextColor(theme.color(tone, toneFraction, toneFromNight, toneNight))
+            }
+            nextRows[name] = row
+            groups[phase] += row.view
         }
-        groups.forEachIndexed { index, items ->
-            if (items.isEmpty()) return@forEachIndexed
-            val section = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                clipChildren = false
-                clipToPadding = false
-                transitionName = "agenda:section:$index"
+        pane.rowsByName = nextRows
+        val sections = groups.mapIndexedNotNull { phase, children ->
+            if (children.isEmpty()) {
+                pane.sections[phase] = null
+                null
+            } else {
+                val section = pane.sections[phase] ?: createSection(phase).also { pane.sections[phase] = it }
+                syncChildren(section, children)
+                section
             }
-            val tone = when (index) { 0 -> R.color.on_surface_muted; 1 -> R.color.countdown_live; else -> R.color.accent }
-            val background = theme.color(tone, toneFraction, toneFromNight, toneNight)
-            section.tag = tone
-            section.background = GradientDrawable().apply {
-                cornerRadius = Glass.dp(context, 8).toFloat()
-                setColor((background and 0x00ffffff) or 0x16000000)
-            }
-            section.setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
-            items.forEach { event ->
-                val entry = LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    if (event.manualId == null) transitionName = eventTransitionName(event)
-                }
-                val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
-                val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
-                val meta = TagFlowLayout(context)
-                meta.addView(text(14, tone).apply {
-                    text = "$start-$end"
-                    includeFontPadding = false
-                    minHeight = Glass.dp(context, 22)
-                    gravity = Gravity.CENTER_VERTICAL
-                    setSingleLine()
-                })
-                val colors = AgendaBadge.colors(context, event.labels)
-                event.labels.forEach { label ->
-                    val capsule = badge(label, colors)
-                    meta.addView(capsule)
-                }
-                entry.addView(meta)
-                entry.addView(text(17, R.color.on_surface).apply {
-                    text = event.title
-                    setTypeface(typeface, Typeface.BOLD)
-                })
-                if (event.location.isNotBlank() || event.seat.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
-                    text = listOf(event.location, event.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
-                        .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
-                })
-                if (event.notes.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
-                    text = event.notes
-                })
-                if (event.manualId != null) {
-                    val row = LinearLayout(context).apply {
-                        gravity = Gravity.CENTER_VERTICAL
-                        transitionName = eventTransitionName(event)
-                        clipChildren = false
-                        clipToPadding = false
-                    }
-                    row.addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                    row.addView(android.widget.ImageButton(context).apply {
-                        setImageResource(R.drawable.ic_agenda_edit)
-                        imageTintList = android.content.res.ColorStateList.valueOf(
-                            theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
-                        this.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
-                        contentDescription = "编辑日程"
-                        AnchoredTouch.install(this)
-                        setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
-                        setOnDialogClickListener {
-                            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                            editAgenda(event)
-                        }
-                    }, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
-                    section.addView(row)
-                } else section.addView(entry)
-                section.addView(View(context), LinearLayout.LayoutParams(1, Glass.dp(context, 12)))
-            }
-            list.addView(section, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
-            })
         }
+        val children = if (rows.isNotEmpty()) sections else listOf(pane.empty.apply {
+            setTextColor(theme.color(R.color.on_surface_muted, toneFraction, toneFromNight, toneNight))
+        })
+        syncChildren(list, children)
         motion?.let { pane.motion.play(it, reordered = reordered) }
+    }
+
+    private fun sectionTone(phase: Int) = when (phase) {
+        AgendaTimeline.COMPLETED -> R.color.on_surface_muted
+        AgendaTimeline.ACTIVE -> R.color.countdown_live
+        else -> R.color.accent
+    }
+
+    private fun createSection(phase: Int) = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+        transitionName = "agenda:section:$phase"
+        val tone = sectionTone(phase)
+        tag = tone
+        val backgroundColor = theme.color(tone, toneFraction, toneFromNight, toneNight)
+        background = GradientDrawable().apply {
+            cornerRadius = Glass.dp(context, 8).toFloat()
+            setColor((backgroundColor and 0x00ffffff) or 0x16000000)
+        }
+        setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
+        layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
+        }
+    }
+
+    private fun syncChildren(parent: ViewGroup, desired: List<View>) {
+        val retained = desired.toSet()
+        for (index in parent.childCount - 1 downTo 0) {
+            if (parent.getChildAt(index) !in retained) parent.removeViewAt(index)
+        }
+        desired.forEachIndexed { index, view ->
+            if (parent.getChildAt(index) !== view) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                parent.addView(view, index)
+            }
+        }
+    }
+
+    private fun createRow(event: AgendaEvent, name: String, tone: Int): BoundRow {
+        val entry = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val start = Instant.ofEpochMilli(event.start).atZone(zone).format(timeFormat)
+        val end = Instant.ofEpochMilli(event.end).atZone(zone).format(timeFormat)
+        val time = text(14, tone).apply {
+            text = "$start-$end"
+            includeFontPadding = false
+            minHeight = Glass.dp(context, 22)
+            gravity = Gravity.CENTER_VERTICAL
+            setSingleLine()
+        }
+        val meta = TagFlowLayout(context)
+        meta.addView(time)
+        val labels = event.labels
+        val colors = AgendaBadge.colors(context, labels)
+        labels.forEach { label -> meta.addView(badge(label, colors)) }
+        entry.addView(meta)
+        entry.addView(text(17, R.color.on_surface).apply {
+            text = event.title
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        if (event.location.isNotBlank() || event.seat.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply {
+            text = listOf(event.location, event.seat.takeIf { it.isNotBlank() }?.let { "座位 $it" })
+                .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
+        })
+        if (event.notes.isNotBlank()) entry.addView(text(14, R.color.on_surface_muted).apply { text = event.notes })
+        val row = if (event.manualId == null) entry else LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(entry, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(android.widget.ImageButton(context).apply {
+                setImageResource(R.drawable.ic_agenda_edit)
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    theme.color(R.color.accent, toneFraction, toneFromNight, toneNight))
+                background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.glass_row)
+                contentDescription = "编辑日程"
+                AnchoredTouch.install(this)
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12), Glass.dp(context, 12))
+                setOnDialogClickListener {
+                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    editAgenda(event)
+                }
+            }, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        }
+        row.transitionName = name
+        row.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = Glass.dp(context, 12)
+        }
+        return BoundRow(event, row, time)
     }
 
     fun retheme(fraction: Float, fromNight: Boolean, toNight: Boolean) {

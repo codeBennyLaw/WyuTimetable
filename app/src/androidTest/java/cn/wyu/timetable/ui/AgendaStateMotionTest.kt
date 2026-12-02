@@ -62,13 +62,41 @@ class AgendaStateMotionTest {
             val events = fixture(now + 2_000L, now + 5_000L)
             install(events)
             await { sectionOf(moving.first()) == 2 }
-            main { assertNull(animator()) } // 首次展示直接就位。
+            val rows = mutableMapOf<String, View>()
+            main {
+                assertNull(animator()) // 首次展示直接就位。
+                (moving + "后续日程").forEach { rows[it] = row(it) }
+            }
             observeTransition(1, if (night) "dark" else "light")
             observeTransition(0, if (night) "dark" else "light")
             main {
                 moving.forEach { assertEquals(0, sectionOf(it)) }
                 assertEquals(2, sectionOf("后续日程"))
+                rows.forEach { (name, view) -> assertSame("跨状态和相邻行继续复用原视图", view, row(name)) }
             }
+        }
+    }
+
+    @Test fun removedAgendaRowFadesOutAndDetachesWhenTheAnimationFinishes() {
+        attach(false)
+        val now = System.currentTimeMillis()
+        val events = fixture(now + 60_000L, now + 120_000L)
+        install(events)
+        await { sectionOf("后续日程") == 2 }
+        lateinit var outgoing: View
+        main {
+            outgoing = row("后续日程")
+            update(events.dropLast(1))
+        }
+        await { animator() != null }
+        main {
+            val motion = animator()!!
+            motion.pause()
+            motion.currentPlayTime = 20L
+            assertNotNull("被删除的行仍留在退场图层", outgoing.parent)
+            assertTrue("退场行沿用淡出", outgoing.alpha < 1f && outgoing.translationX < 0f)
+            motion.end()
+            assertNull("退场完成后清理原行", outgoing.parent)
         }
     }
 
