@@ -28,24 +28,24 @@
 
 ## SQLite 数据库
 
-应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **9**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
+应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **10**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
 
 | 表名 | 用途 | 主键或唯一约束 |
 | --- | --- | --- |
-| `courses` | 课程课次、教务原始数据与本地编辑状态 | 主键 `id`；教务课程按 `(semester, identity_key)` 部分唯一索引去重 |
-| `week_dates` | 学期、周次、星期到日期的映射 | 联合主键 `(semester, week, day)` |
-| `semesters` | 学期名称、课程数量和最近同步时间 | 主键 `code` |
+| `courses` | 课程课次、教务原始数据与本地编辑状态 | 主键 `id`；教务课程按 `(owner, semester, identity_key)` 部分唯一索引去重 |
+| `week_dates` | 学期、周次、星期到日期的映射 | 联合主键 `(owner, semester, week, day)` |
+| `semesters` | 学期名称、课程数量和最近同步时间 | 联合主键 `(owner, code)` |
 | `account` | 当前账号与加密认证信息 | 主键 `id`，限定为 `1` |
 | `http_cookies` | 教务登录会话 Cookie | 主键 `id`；`(domain, name, path)` 唯一 |
 | `app_prefs` | 主题、字号、动画速度和提醒等设置 | 主键 `key` |
 | `academic_read_cache` | 按账号和类别保存成绩、体测、创新学分 JSON 缓存 | 联合主键 `(owner, kind)` |
 | `agenda_tasks` | 自建日程及标签 | 主键 `id` |
-| `exams` | 教务考试安排 | 主键 `id` |
+| `exams` | 教务考试安排 | 联合主键 `(owner, id)` |
 
-日期调换另存于 SharedPreferences，由 [`data/DaySwaps.kt`](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 管理。表间关联由数据仓库层维护，当前建表未声明外键。
+教务来源按账号读取。归属不明的旧记录保留在库中，刷新后可获取当前账号的课表和考试数据。手动课程和自建日程仍可跨账号使用。日期调换另存于 SharedPreferences，由 [`data/DaySwaps.kt`](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 管理。表间关联由数据仓库层维护，当前建表未声明外键。
 
 <details>
-<summary>展开完整表结构：71 个字段及 5 个显式索引</summary>
+<summary>展开完整表结构：75 个字段及 5 个显式索引</summary>
 
 以下 SQL 对应当前建表代码，包含字段类型、默认值、主键和唯一性约束。
 
@@ -75,23 +75,27 @@ CREATE TABLE courses(
     identity_key TEXT NOT NULL DEFAULT '',
     content_hash TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT 0,
-    updated_at INTEGER NOT NULL DEFAULT 0
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    owner TEXT
 );
 
 CREATE TABLE week_dates(
+    owner TEXT,
     semester TEXT NOT NULL,
     week INTEGER NOT NULL,
     day INTEGER NOT NULL,
     date TEXT NOT NULL,
-    PRIMARY KEY(semester, week, day)
+    PRIMARY KEY(owner, semester, week, day)
 );
 
 CREATE TABLE semesters(
-    code TEXT PRIMARY KEY,
+    owner TEXT,
+    code TEXT NOT NULL,
     label TEXT NOT NULL DEFAULT '',
     has_data INTEGER NOT NULL DEFAULT 0,
     course_count INTEGER NOT NULL DEFAULT 0,
-    last_sync_at INTEGER NOT NULL DEFAULT 0
+    last_sync_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(owner, code)
 );
 
 CREATE TABLE account(
@@ -128,17 +132,18 @@ CREATE TABLE agenda_tasks(
 );
 
 CREATE TABLE exams(
-    id TEXT PRIMARY KEY, semester TEXT NOT NULL, name TEXT NOT NULL,
+    id TEXT NOT NULL, semester TEXT NOT NULL, name TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT '', date TEXT NOT NULL,
     start_time TEXT NOT NULL, end_time TEXT NOT NULL,
     location TEXT NOT NULL DEFAULT '', seat TEXT NOT NULL DEFAULT '',
-    raw TEXT NOT NULL DEFAULT ''
+    raw TEXT NOT NULL DEFAULT '', owner TEXT,
+    PRIMARY KEY(owner, id)
 );
 
 -- 显式索引；主键和 UNIQUE 约束自动生成的索引不重复列出。
 CREATE INDEX idx_courses_sem_week ON courses(semester, week);
 CREATE INDEX idx_courses_date ON courses(date);
-CREATE UNIQUE INDEX idx_courses_identity ON courses(semester, identity_key)
+CREATE UNIQUE INDEX idx_courses_identity ON courses(owner, semester, identity_key)
 WHERE origin = 'api' AND identity_key != '';
 CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date);
 CREATE INDEX idx_exams_date ON exams(date);
@@ -154,7 +159,7 @@ CREATE INDEX idx_exams_date ON exams(date);
 .\gradlew.bat clean test assembleDebug assembleRelease
 ```
 
-APK 输出到 `app/build/outputs/apk/`。签名及文件命名配置见 [`app/build.gradle.kts`](app/build.gradle.kts)，覆盖安装需保持签名一致。
+APK 输出到 `app/build/outputs/apk/`。正式构建通过 `WYUTIMETABLE_RELEASE_STORE_FILE`、`WYUTIMETABLE_RELEASE_STORE_PASSWORD`、`WYUTIMETABLE_RELEASE_KEY_ALIAS` 与 `WYUTIMETABLE_RELEASE_KEY_PASSWORD` 配置签名，打包前校验签名证书与 4.1.8 一致。
 
 私有 Gitee 发行版使用本机 `local.properties` 中的 `giteeReleaseToken` 或环境变量 `GITEE_RELEASE_TOKEN`。用于 App 检查更新的令牌应来自仅具备目标仓库读取权限的身份。双平台发行版使用相同版本标签和同一个正式 APK。
 
