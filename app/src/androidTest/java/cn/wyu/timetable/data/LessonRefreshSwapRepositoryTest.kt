@@ -87,6 +87,28 @@ class LessonRefreshSwapRepositoryTest {
         val fresh=incoming();repo.insert(fresh[0].copy(teacher="司徒伟俊,余国雄",location="北主楼401/604"));repo.insert(fresh[1])
         refresh(fresh,replace=true);assertProjections()
     }
+    @Test fun weekCacheReflectsCommittedWritesWithoutLeakingRolledBackRows() {
+        val row = incoming()[0]
+        val id = repo.insert(row.copy(location = "旧教室"))
+        val reader = TimetableWeekReader(repo, ExamRepository(db), ManualAgendaRepository(db))
+        fun location() = reader.load("202601", 12).current.single().location
+
+        assertEquals("旧教室", location())
+        assertEquals("旧教室", reader.load("202601", 11).next.single().location)
+        runCatching {
+            db.withTransaction {
+                repo.update(repo.find(id)!!.copy(location = "回滚教室"))
+                assertEquals("回滚教室", location())
+                error("模拟同步失败")
+            }
+        }.onSuccess { fail("应回滚事务") }
+        assertEquals("旧教室", location())
+        refresh(listOf(row))
+        assertEquals(row.location, location())
+        swaps.save(swaps.load().remove(source))
+        assertTrue(reader.load("202601", 12).current.isEmpty())
+        assertEquals(row.location, reader.load("202601", 11).current.single().location)
+    }
     @Test fun removingTheSwapAfterRefreshRestoresTheOriginalDatesWithTheNewMetadata() {
         refresh(incoming());assertProjections()
         swaps.save(swaps.load().remove(source))

@@ -31,6 +31,10 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         "agenda_tasks", null, null, null, null, null, "date, start_time, id"
     ).use(::read)
 
+    internal fun between(start: String, end: String): List<ManualAgenda> = db.readableDatabase.query(
+        "agenda_tasks", null, "date BETWEEN ? AND ?", arrayOf(start, end), null, null, "date, start_time, id"
+    ).use(::read)
+
     fun find(id: Long): ManualAgenda? = db.readableDatabase.query(
         "agenda_tasks", null, "id = ?", arrayOf(id.toString()), null, null, null, "1"
     ).use { read(it).firstOrNull() }
