@@ -26,6 +26,87 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class PortalRefreshEntryTest {
+    @Test fun restoresLegacySemesterThroughAuthenticatedSyncWithoutAdoptingUnknownRows() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "legacy-refresh-${UUID.randomUUID()}"
+        val semester = "202501"
+        val monday = LocalDate.parse("2025-09-08")
+        val owner = "fixture-A"
+        try {
+            TimetableDb(context, "$name.db").use { db ->
+                val account = AccountRepository(db)
+                val swaps = DaySwapStore(context, name)
+                val courses = TimetableRepository(db, swaps)
+                val prefs = PrefsRepository(db)
+                val today = "2026-12-02"
+                val portal = AtomicReference("""{"code":0,"data":[]}""")
+                val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
+                    .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
+                val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+                    Response(url, when (url.path.substringAfterLast('/')) {
+                        "welcome.page" -> "userName: '样例'"
+                        "getCalendarWeekDatas" -> portal.get()
+                        "getDatesOfWeek" -> dates
+                        "paginateXsksrw", "xsjxjhDatas", "kccjDatas" -> """{"total":0,"rows":[]}"""
+                        else -> ""
+                    })
+                } })
+                val engine = SyncEngine(db, courses, ExamRepository(db), prefs, session, refreshBackground = {})
+                try {
+                    val old = StoredCourse(semester = semester, week = 1, dayOfWeek = 1,
+                        periodStart = 1, periodEnd = 1, periods = setOf(1), name = "历史来源课",
+                        date = monday.toString(), location = "归属不明的本地编辑",
+                        userState = StoredCourse.STATE_EDITED)
+                    val legacyId = courses.insertUnownedLegacy(old)
+                    val manualId = courses.insert(old.copy(name = "手动课", periodStart = 3, periodEnd = 3,
+                        periods = setOf(3), origin = StoredCourse.ORIGIN_MANUAL))
+                    swaps.save(checkNotNull(DaySwapPlan().add(monday.toString(), monday.plusWeeks(1).toString())))
+                    assertFalse(engine.restoreLegacyTimetables(owner, today))
+                    account.save(owner, "样例", null, null)
+                    assertNull(courses.semesterLabel(semester))
+                    assertTrue(courses.weekDates(semester, 1).isEmpty())
+                    assertTrue(courses.apiRows(semester).isEmpty())
+
+                    fun restore(day: String) {
+                        val finished = CountDownLatch(1)
+                        engine.listener = object : SyncEngine.Listener {
+                            override fun onRunningChanged(running: Boolean) { if (!running) finished.countDown() }
+                        }
+                        assertTrue(engine.restoreLegacyTimetables(owner, day))
+                        assertTrue("等待历史学期恢复", finished.await(30, SECONDS))
+                    }
+                    restore(today)
+                    assertTrue(courses.apiRows(semester).isEmpty())
+                    assertFalse(engine.restoreLegacyTimetables(owner, today))
+
+                    val lesson = JSONObject().put("xnxqdm", semester).put("kcrwdm", "fixture-task")
+                        .put("jxbdm", "fixture-group").put("kcmc", old.name).put("xq", 1)
+                        .put("ps", 1).put("pe", 1).put("zc", "1").put("jxcdmc", "教务教室")
+                        .put("qssj", "08:15").put("jssj", "09:00")
+                    portal.set(JSONObject().put("code", 0).put("data", JSONArray(listOf(lesson))).toString())
+                    restore("2026-12-03")
+                    assertEquals("教务教室", courses.apiRows(semester).single().location)
+                    assertNotNull(courses.semesterLabel(semester))
+                    assertEquals(monday.toString(), courses.weekDates(semester, 1)[1])
+                    assertTrue(courses.displayedWeekCoursesWithSwaps(semester, 2).any { it.name == old.name })
+                    assertFalse(engine.restoreLegacyTimetables(owner, "2026-12-04"))
+                    assertNull(courses.find(legacyId))
+                    db.readableDatabase.rawQuery("SELECT location FROM courses WHERE id = ? AND owner IS NULL",
+                        arrayOf(legacyId.toString())).use {
+                        assertTrue(it.moveToFirst())
+                        assertEquals(old.location, it.getString(0))
+                    }
+                    account.save("fixture-B", "样例B", null, null)
+                    assertFalse(engine.restoreLegacyTimetables(owner, "2026-12-04"))
+                    assertTrue(courses.apiRows(semester).isEmpty())
+                    assertNull(courses.semesterLabel(semester))
+                    assertNotNull(courses.find(manualId))
+                    assertEquals(monday.plusWeeks(1).toString(), swaps.load().partner(monday.toString()))
+                } finally { engine.dispose() }
+            }
+        } finally { context.deleteDatabase("$name.db"); context.deleteSharedPreferences(name) }
+    }
+
     @Test fun bothRefreshEntrypointsKeepLocalStateAndRejectInvalidSnapshots() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "refresh-entry-${UUID.randomUUID()}"
