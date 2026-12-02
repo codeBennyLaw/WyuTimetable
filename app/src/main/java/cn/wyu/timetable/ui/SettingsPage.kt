@@ -869,10 +869,11 @@ class SettingsPage(context: Context,
         updateLiveCapability()
         val generation = rebuildGeneration.incrementAndGet()
         io.execute {
+            val signedIn = !AppCore.account.get()?.username.isNullOrBlank()
             val list = runCatching { AppCore.courses.semestersWithData() }.getOrDefault(emptyList())
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
-                renderSemesters(list)
+                renderSemesters(list, signedIn)
                 initialReveal.reveal()
             }
         }
@@ -882,13 +883,13 @@ class SettingsPage(context: Context,
         it.isFinishing || it.isDestroyed
     } ?: false
 
-    private fun renderSemesters(list: List<cn.wyu.timetable.data.SemesterInfo>) {
+    private fun renderSemesters(list: List<cn.wyu.timetable.data.SemesterInfo>, signedIn: Boolean) {
         semesterBox.removeAllViews()
         // 动态行需要单独应用相同样式。
         Widgets.applyTo(semesterBox)
         if (list.isEmpty()) {
             semesterBox.addView(TextView(context).apply {
-                text = "登录后自动列出有课表的学期"
+                text = if (signedIn) "暂无课表" else "请先登录再展示课表"
                 textSize = 13f
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
             })
