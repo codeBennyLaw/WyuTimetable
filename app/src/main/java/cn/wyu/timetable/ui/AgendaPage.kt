@@ -58,6 +58,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var events: List<AgendaEvent> = emptyList()
     private var teachingWeeks: Map<String, Map<Int, List<LocalDate>>> = emptyMap()
     private var eventsByDate: Map<String, List<AgendaEvent>> = emptyMap()
+    private var readSnapshot: AgendaSnapshot? = null
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var day = LocalDate.now(zone)
     private var running = false
@@ -91,10 +92,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var emptyNextDeadline = 0L
 
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
+    private data class AgendaSnapshot(val owner: String, val eventsByDate: Map<String, List<AgendaEvent>>,
+        val weeks: Map<String, Map<Int, List<LocalDate>>>)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
-        private var prewarmed: Future<List<AgendaEvent>>? = null
+        private var prewarmed: Future<AgendaSnapshot>? = null
 
         @Synchronized
         fun discardPrewarm() {
@@ -106,11 +109,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         @Synchronized
         fun prewarm() {
             if (prewarmed != null) return
-            prewarmed = warmExecutor.submit<List<AgendaEvent>> { AppCore.agendaEvents.read() }
+            prewarmed = warmExecutor.submit<AgendaSnapshot> { readAgenda(AppCore.db.currentOwner()) }
         }
 
         @Synchronized
-        private fun takePrewarm(): Future<List<AgendaEvent>>? = prewarmed.also { prewarmed = null }
+        private fun takePrewarm(): Future<AgendaSnapshot>? = prewarmed.also { prewarmed = null }
+
+        private fun readAgenda(owner: String): AgendaSnapshot = AgendaSnapshot(
+            owner, AppCore.agendaEvents.read().groupBy { it.date }, AppCore.courses.teachingWeeks())
     }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
@@ -392,22 +398,35 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun refresh() {
+    fun refresh() = refresh(emptySet())
+
+    internal fun refresh(dates: Set<String>) {
+        if (executor.isShutdown) return
         val token = generation.incrementAndGet()
         executor.execute {
+            val owner = AppCore.db.currentOwner()
+            val snapshot = runCatching {
+                val cached = readSnapshot?.takeIf { it.owner == owner }
+                if (dates.isNotEmpty() && cached != null) {
+                    cached.copy(eventsByDate = AppCore.agendaEvents.refreshManualDates(cached.eventsByDate, dates))
+                } else {
+                    val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
+                    warmed?.takeIf { it.owner == owner } ?: readAgenda(owner)
+                }
+            }.getOrNull() ?: return@execute
+            if (AppCore.db.currentOwner() != owner) return@execute
+            // 每次改期都先更新后台快照，后来一笔编辑可以接上前一笔的日期变化。
+            readSnapshot = snapshot
             if (token != generation.get()) return@execute
-            val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
-            val snapshot = warmed ?: runCatching { AppCore.agendaEvents.read() }.getOrNull() ?: return@execute
-            val byDate = snapshot.groupBy { it.date }
-            val weeks = AppCore.courses.teachingWeeks()
+            val ordered = snapshot.eventsByDate.values.sortedBy { it.first().start }.flatten()
             post {
                 if (token == generation.get()) {
                     val firstLoad = !initialDataReady
                     initialDataReady = true
-                    if (firstLoad || snapshot != events || weeks != teachingWeeks) {
-                        teachingWeeks = weeks
-                        events = snapshot
-                        eventsByDate = byDate
+                    if (firstLoad || snapshot.eventsByDate != eventsByDate || snapshot.weeks != teachingWeeks) {
+                        teachingWeeks = snapshot.weeks
+                        events = ordered
+                        eventsByDate = snapshot.eventsByDate
                         contentDirty = true
                         // 保留手势中的页面内容，数据到达后在过渡结束时统一刷新。
                         if (!pager.isMoving()) render(animateContent = !firstLoad)
@@ -437,7 +456,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 val dates = listOfNotNull(existing?.date, saved?.date).toSet()
                 val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
                 onDataChanged?.invoke(dates, examsChanged)
-                refresh()
+                refresh(dates)
             }
         } catch (error: Throwable) {
             Log.e("WyuTimetable", "Agenda editor failed to open", error)
@@ -751,7 +770,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         updateActionOffsets(returnButtonMotion.shown, animate = false)
-        running = isShown; refresh(); if (running) tick.run()
+        running = isShown
+        if (!initialDataReady) refresh()
+        if (running) tick.run()
     }
     override fun onDetachedFromWindow() {
         running = false
@@ -761,7 +782,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
-    internal fun dispose() { executor.shutdown() }
+    internal fun dispose() {
+        generation.incrementAndGet()
+        executor.shutdown()
+    }
 
     fun onHostResume() {
         if (!isAttachedToWindow || !isShown || running) return
@@ -769,7 +793,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         running = true
         timer.removeCallbacks(tick)
         tick.run()
-        refresh()
+        if (!initialDataReady) refresh()
     }
     fun onHostPause() {
         running = false

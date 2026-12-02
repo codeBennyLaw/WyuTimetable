@@ -11,6 +11,21 @@ internal class AgendaEventReader(
 ) {
     fun read(): List<AgendaEvent> {
         val events = AgendaEvent.fromRecords(courses.displayedDatedCourses(includeConflicts = true), exams.all(), tasks.all())
+        return sorted(events)
+    }
+
+    fun refreshManualDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> {
+        val manual = tasks.onDates(dates).mapNotNull(AgendaEvent::from).groupBy { it.date }
+        return eventsByDate.toMutableMap().apply {
+            for (date in dates) {
+                val existing = get(date).orEmpty().filter { it.manualId == null }
+                val events = sorted(existing + manual[date].orEmpty())
+                if (events.isEmpty()) remove(date) else put(date, events)
+            }
+        }
+    }
+
+    private fun sorted(events: List<AgendaEvent>): List<AgendaEvent> {
         val collator = Collator.getInstance(Locale.CHINA).apply { strength = Collator.PRIMARY }
         val order = compareBy<AgendaEvent> { it.start }
             .thenBy {
