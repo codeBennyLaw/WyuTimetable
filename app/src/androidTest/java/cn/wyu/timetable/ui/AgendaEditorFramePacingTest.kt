@@ -28,6 +28,7 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
 
 /** 从真实日程编辑入口反复开合，保留每一帧的 UI / GPU 数据，供同环境前后对比。 */
 @RunWith(AndroidJUnit4::class)
@@ -39,6 +40,10 @@ class AgendaEditorFramePacingTest {
 
     @Test fun recordOpeningAndClosingTheExistingAgendaEditor() {
         val date = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val theme = InstrumentationRegistry.getArguments().getString("frameTheme", "light").let {
+            require(it == "light" || it == "dark")
+            it
+        }
         val saved = listOf("examCheckedDate", "scheduleCheckedDate", "themeMode", "appFontPercent", "agendaTags")
             .associateWith { AppCore.prefs.getString(it) }
         val task = ManualAgenda(title = "编辑转场验收", date = date.toString(), startTime = "23:45", endTime = "23:59",
@@ -54,7 +59,7 @@ class AgendaEditorFramePacingTest {
         }
         main {
             listOf("examCheckedDate", "scheduleCheckedDate").forEach { AppCore.prefs.putString(it, date.toString()) }
-            AppCore.prefs.themeMode = "light"
+            AppCore.prefs.themeMode = theme
             AppCore.prefs.appFontPercent = 100
         }
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
@@ -62,6 +67,9 @@ class AgendaEditorFramePacingTest {
         val worker = HandlerThread("AgendaEditorFrames").apply { start() }
         val samples = Collections.synchronizedList(mutableListOf<JSONObject>())
         val backgroundSamples = Collections.synchronizedList(mutableListOf<JSONObject>())
+        val phaseTimings = Collections.synchronizedList(mutableListOf<Pair<String, FrameTiming>>())
+        val refreshRate = activity.window.decorView.display?.refreshRate?.takeIf { it > 0f } ?: 60f
+        val displayBudget = (1_000_000_000 / refreshRate).toLong()
         val poses = mutableListOf<Pose>()
         val mode = InstrumentationRegistry.getArguments().getString("frameMode", "normal")
         val underlay = InstrumentationRegistry.getArguments().getString("underlay", "agenda")
@@ -87,17 +95,22 @@ class AgendaEditorFramePacingTest {
             }
             Thread.sleep(800)
             repeat(6) { cycle ->
-                var phase = "展开"
+                val closeStart = AtomicLong(Long.MAX_VALUE)
+                fun phaseAt(time: Long) = if (time < closeStart.get()) "展开" else "收回"
                 val listener = Window.OnFrameMetricsAvailableListener { _, frame, dropped ->
+                    val phase = phaseAt(frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP))
+                    val timing = FrameTiming.from(frame, displayBudget)
+                    phaseTimings += phase to timing
                     samples += JSONObject().put("cycle", cycle).put("phase", phase).put("droppedReports", dropped)
                         .put("vsync", frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP))
-                        .put("total", frame.getMetric(FrameMetrics.TOTAL_DURATION))
+                        .put("total", timing.total).put("budget", timing.budget)
                         .put("layout", frame.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION))
                         .put("draw", frame.getMetric(FrameMetrics.DRAW_DURATION))
                         .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
                 }
                 val backgroundListener = Window.OnFrameMetricsAvailableListener { _, frame, _ ->
-                    backgroundSamples += JSONObject().put("cycle", cycle).put("phase", phase)
+                    backgroundSamples += JSONObject().put("cycle", cycle)
+                        .put("phase", phaseAt(frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP)))
                         .put("total", frame.getMetric(FrameMetrics.TOTAL_DURATION))
                         .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
                 }
@@ -160,7 +173,8 @@ class AgendaEditorFramePacingTest {
                         if (panel.width > 0 && panel.height > 0 && implementation != null && node?.hasDisplayList() == true) {
                             val originScale = maxOf(entry.width.toFloat() / panel.width, entry.height.toFloat() / panel.height)
                             val progress = ((panel.scaleX - originScale) / (1f - originScale)).coerceIn(0f, 1f)
-                            poses += Pose(cycle, phase, System.nanoTime(), progress, panel.alpha, panel.scaleX,
+                            val frameTime = System.nanoTime()
+                            poses += Pose(cycle, phaseAt(frameTime), frameTime, progress, panel.alpha, panel.scaleX,
                                 node.width, node.height)
                         }
                     }
@@ -173,7 +187,7 @@ class AgendaEditorFramePacingTest {
                     val edits = descendants(dialog.window!!.decorView).filterIsInstance<EditText>()
                     assertTrue("编辑内容不能在转场中丢失", edits.any { it.text.toString() == task.title })
                     assertTrue(edits.any { it.text.toString() == task.location })
-                    phase = "收回"
+                    closeStart.set(System.nanoTime())
                     descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text == "取消" }.performClick()
                 }
                 await { !dialog.isShowing }
@@ -191,8 +205,15 @@ class AgendaEditorFramePacingTest {
                 assertTrue("完全展开后仍实际绘制窗口", poses.any { it.progress == 1f && it.alpha == 1f })
             }
             val file = java.io.File(instrumentation.targetContext.cacheDir, "agenda-editor-frames.json")
+            val summary = JSONObject()
+            synchronized(phaseTimings) {
+                phaseTimings.groupBy({ it.first }, { it.second }).forEach { (phase, timings) ->
+                    summary.put(phase, frameTimingSummary(timings))
+                }
+            }
             synchronized(samples) { file.writeText(JSONObject().put("mode", mode).put("underlay", underlay)
-                .put("rowsPerDay", rowsPerDay).put("frames", JSONArray(samples))
+                .put("rowsPerDay", rowsPerDay).put("theme", theme).put("refreshRate", refreshRate.toDouble())
+                .put("summary", summary).put("frames", JSONArray(samples))
                 .put("backgroundFrames", JSONArray(backgroundSamples))
                 .put("poses", JSONArray(poses.map { pose -> JSONObject().put("cycle", pose.cycle).put("phase", pose.phase)
                     .put("time", pose.time).put("progress", pose.progress).put("alpha", pose.alpha)
