@@ -759,6 +759,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
+    internal fun dispose() { executor.shutdown() }
+
     fun onHostResume() {
         if (!isAttachedToWindow || !isShown || running) return
         if (contentDirty && !pager.isMoving()) render(animateContent = false)

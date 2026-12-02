@@ -33,7 +33,7 @@ class SyncEngine {
     }
 
     /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
-    var listener: Listener? = null
+    @Volatile var listener: Listener? = null
     private val observers = java.util.concurrent.CopyOnWriteArraySet<Listener>()
     fun addObserver(observer: Listener) { observers += observer }
     fun removeObserver(observer: Listener) { observers -= observer }
@@ -44,13 +44,19 @@ class SyncEngine {
     }
 
     /** 基础课表已写入，元数据仍在后台补全。 */
-    var afterSnapshot: ((String) -> Unit)? = null
+    @Volatile var afterSnapshot: ((String) -> Unit)? = null
 
     /** 单学期完成回调。 */
-    var afterSync: ((String) -> Unit)? = null
+    @Volatile var afterSync: ((String) -> Unit)? = null
 
     /** 批量完成回调，包含成功提交的学期编码。 */
-    var afterBatchSync: ((List<String>) -> Unit)? = null
+    @Volatile var afterBatchSync: ((List<String>) -> Unit)? = null
+
+    internal fun detachUi(snapshot: ((String) -> Unit)?, single: ((String) -> Unit)?, batch: ((List<String>) -> Unit)?) {
+        if (afterSnapshot === snapshot) afterSnapshot = null
+        if (afterSync === single) afterSync = null
+        if (afterBatchSync === batch) afterBatchSync = null
+    }
 
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -228,6 +234,12 @@ class SyncEngine {
 
     private fun notifyHook(deliver: () -> Unit) {
         try {
+            if (afterSnapshot == null && afterSync == null && afterBatchSync == null) {
+                val context = AppCore.context
+                runCatching { cn.wyu.timetable.ReminderScheduler.rebuildFromLocalData(context) }
+                runCatching { cn.wyu.timetable.reminder.LiveNotificationManager.refresh(context) }
+                runCatching { cn.wyu.timetable.widget.WidgetUpdater.updateAll(context) }
+            }
             deliver()
         } catch (error: Exception) {
             Log.w("WyuTimetable", "Post-sync UI refresh failed", error)

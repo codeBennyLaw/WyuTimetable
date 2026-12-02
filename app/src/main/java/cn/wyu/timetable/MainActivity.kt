@@ -196,14 +196,18 @@ class MainActivity : AppCompatActivity() {
 
     /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
+    private var reLoginCallback: ((String) -> Unit)? = null
+    private var snapshotCallback: ((String) -> Unit)? = null
+    private var syncCallback: ((String) -> Unit)? = null
+    private var batchCallback: ((List<String>) -> Unit)? = null
 
     private fun discardAccountViews() {
         AgendaPage.discardPrewarm()
         TimetablePage.discardPrewarm()
         startupPrompts.clear()
         GlassDialog.dismissAll(this)
-        timetablePage?.let { pageTransition?.remove(it) }
-        morePage?.let { pageTransition?.remove(it) }
+        timetablePage?.let { pageTransition?.remove(it); it.dispose() }
+        morePage?.let { pageTransition?.remove(it); it.agenda.dispose() }
         timetablePage = null
         morePage = null
         agendaPage = null
@@ -531,6 +535,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        reLoginCallback = AppCore.session.onReLoginNeeded
+        snapshotCallback = AppCore.syncEngine.afterSnapshot
+        syncCallback = AppCore.syncEngine.afterSync
+        batchCallback = AppCore.syncEngine.afterBatchSync
         show(BottomPillBar.Tab.TIMETABLE)
         fontTransition = AppFontTransition(rootView) { settingsPage?.isFontSizePreview(it) == true }
     }
@@ -676,6 +684,14 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         feedbackQueue.clear()
         AppCore.syncEngine.removeObserver(startupSyncObserver)
+        AppCore.syncEngine.detachUi(snapshotCallback, syncCallback, batchCallback)
+        if (reLoginCallback != null && AppCore.session.onReLoginNeeded === reLoginCallback) AppCore.session.onReLoginNeeded = null
+        timetablePage?.dispose()
+        morePage?.agenda?.dispose()
+        settingsPage?.dispose()
+        reminderRefresh.close()
+        liveRefresh.close()
+        widgetRefresh.close()
         pageTransition?.cancel()
         GlassDialog.dismissAll(this)
         if (::fontTransition.isInitialized) fontTransition.cancel()
@@ -866,7 +882,8 @@ private class CoalescedRefresh(private val refresh: () -> Unit) {
         startIfIdle()
     }
 
-    private fun startIfIdle() {
+    @Synchronized private fun startIfIdle() {
+        if (executor.isShutdown) return
         if (!running.compareAndSet(false, true)) return
         executor.execute {
             try {
@@ -878,4 +895,6 @@ private class CoalescedRefresh(private val refresh: () -> Unit) {
             }
         }
     }
+
+    @Synchronized fun close() { executor.shutdown() }
 }
