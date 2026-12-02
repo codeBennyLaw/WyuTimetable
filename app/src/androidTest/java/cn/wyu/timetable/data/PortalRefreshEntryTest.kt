@@ -22,6 +22,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class PortalRefreshEntryTest {
@@ -52,7 +53,9 @@ class PortalRefreshEntryTest {
                     }
                     Response(url, body)
                 } })
-                val engine = SyncEngine(db, courses, exams, prefs, session, refreshBackground = {})
+                val backgroundRefreshes = AtomicInteger()
+                val engine = SyncEngine(db, courses, exams, prefs, session,
+                    refreshBackground = { backgroundRefreshes.incrementAndGet() })
                 try {
                     fun slotTime(period: Int) = when (period) {
                         1 -> "08:15" to "09:00"
@@ -105,6 +108,7 @@ class PortalRefreshEntryTest {
                     publish("每日确认教室")
                     run(true) { engine.syncStartupChanges(changes, "2026-12-02") }
                     assertLocal("每日确认教室")
+                    assertTrue("界面无回调时也应更新系统入口", backgroundRefreshes.get() >= 2)
                     for (bad in listOf("{\"code\":0,\"data\":[]}", "{\"code\":0,\"data\":[{}]}")) {
                         portal.set(bad)
                         run(false) { engine.syncSemester(semester, "样例") }
