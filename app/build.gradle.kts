@@ -6,6 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
+
 val releaseStore = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_FILE")
 val releaseStorePassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_ALIAS")
