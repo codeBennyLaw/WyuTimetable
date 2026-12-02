@@ -1,0 +1,123 @@
+package cn.wyu.timetable.data
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.auth.SessionManager
+import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.sync.CourseKeys
+import cn.wyu.timetable.sync.ScheduleChangeSnapshot
+import cn.wyu.timetable.sync.StartupChanges
+import cn.wyu.timetable.sync.SyncEngine
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicReference
+
+@RunWith(AndroidJUnit4::class)
+class PortalRefreshEntryTest {
+    @Test fun bothRefreshEntrypointsKeepLocalStateAndRejectInvalidSnapshots() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "refresh-entry-${UUID.randomUUID()}"
+        val monday = LocalDate.parse("2026-09-07")
+        val nextMonday = monday.plusWeeks(1).toString()
+        val semester = "202601"
+        try {
+            TimetableDb(context, "$name.db").use { db ->
+                val account = AccountRepository(db)
+                account.save("fixture", "样例", null, null)
+                val swaps = DaySwapStore(context, name)
+                val courses = TimetableRepository(db, swaps)
+                val exams = ExamRepository(db)
+                val prefs = PrefsRepository(db)
+                val portal = AtomicReference("{}")
+                val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
+                    .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
+                val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+                    val body = when (url.path.substringAfterLast('/')) {
+                        "welcome.page" -> "userName: '样例'"
+                        "getCalendarWeekDatas" -> portal.get()
+                        "getDatesOfWeek" -> dates
+                        "paginateXsksrw", "xsjxjhDatas", "kccjDatas" -> "{\"total\":0,\"rows\":[]}"
+                        else -> ""
+                    }
+                    Response(url, body)
+                } })
+                val engine = SyncEngine(db, courses, exams, prefs, session, refreshBackground = {})
+                try {
+                    fun row(name: String, day: Int, period: Int) = StoredCourse(semester = semester, week = 1,
+                        dayOfWeek = day, periodStart = period, periodEnd = period, periods = setOf(period), name = name,
+                        date = monday.plusDays(day - 1L).toString(), location = "原教室", startTime = "08:15", endTime = "09:00",
+                        identityKey = CourseKeys.identity(semester, 1, monday.plusDays(day - 1L).toString(), day, period, name))
+                    val edited = courses.insert(row("编辑课", 1, 1).copy(location = "本地教室", userState = StoredCourse.STATE_EDITED))
+                    val deleted = courses.insert(row("删除课", 2, 1).copy(userState = StoredCourse.STATE_DELETED))
+                    val untouched = courses.insert(row("普通课", 1, 3))
+                    val manual = courses.insert(row("自建课", 1, 5).copy(origin = StoredCourse.ORIGIN_MANUAL))
+                    swaps.save(checkNotNull(DaySwapPlan().add(monday.toString(), nextMonday)))
+                    val originalInputs = listOf("编辑课" to (1 to 1), "删除课" to (2 to 1), "普通课" to (1 to 3))
+                    fun publish(room: String) {
+                        portal.set(JSONObject().put("code", 0).put("data", JSONArray(originalInputs.mapIndexed { index, (name, slot) ->
+                            JSONObject().put("xnxqdm", semester).put("kcrwdm", "task-$index").put("jxbdm", "class-$index")
+                                .put("kcmc", name).put("xq", slot.first).put("ps", slot.second).put("pe", slot.second).put("zc", "1")
+                                .put("jxcdmc", room).put("qssj", "08:15").put("jssj", "09:00")
+                        })).toString())
+                    }
+                    fun run(success: Boolean, submit: () -> Boolean) {
+                        val done = CountDownLatch(1)
+                        var succeeded = false
+                        engine.listener = object : SyncEngine.Listener {
+                            override fun onDone(semester: String, message: String) { succeeded = true }
+                            override fun onRunningChanged(running: Boolean) { if (!running) done.countDown() }
+                        }
+                        assertTrue(submit())
+                        assertTrue("等待同步结束", done.await(30, SECONDS))
+                        assertEquals(success, succeeded)
+                    }
+                    fun assertLocal(room: String) {
+                        assertEquals("本地教室", courses.find(edited)?.location)
+                        assertEquals(StoredCourse.STATE_DELETED, courses.find(deleted)?.userState)
+                        assertEquals(room, courses.find(untouched)?.location)
+                        assertEquals("自建课", courses.find(manual)?.name)
+                        assertEquals(3, courses.apiRows(semester).size)
+                        assertTrue(courses.apiRows(semester).all { it.identityKey.startsWith("v2:") })
+                        assertEquals(nextMonday, swaps.load().partner(monday.toString()))
+                        assertEquals(nextMonday, courses.displayedDatedCourses().single { it.id == untouched }.date)
+                    }
+                    publish("第一次刷新教室")
+                    run(true) { engine.syncSemester(semester, "样例", refreshExams = true) }
+                    assertLocal("第一次刷新教室")
+                    val changes = StartupChanges(ScheduleChangeSnapshot(semester, "样例", "fixture", listOf("变更"), "fixture"), null)
+                    publish("每日确认教室")
+                    run(true) { engine.syncStartupChanges(changes, "2026-12-02") }
+                    assertLocal("每日确认教室")
+                    for (bad in listOf("{\"code\":0,\"data\":[]}", "{\"code\":0,\"data\":[{}]}")) {
+                        portal.set(bad)
+                        run(false) { engine.syncSemester(semester, "样例") }
+                        run(false) { engine.syncStartupChanges(changes, "2026-12-03") }
+                        assertLocal("每日确认教室")
+                        assertEquals("2026-12-02", prefs.getString("scheduleChecked:fixture"))
+                    }
+                } finally { engine.dispose() }
+            }
+        } finally { context.deleteDatabase("$name.db"); context.deleteSharedPreferences(name) }
+    }
+
+    private class Response(url: URL, private val body: String) : HttpURLConnection(url) {
+        override fun connect() = Unit
+        override fun disconnect() = Unit
+        override fun usingProxy() = false
+        override fun getResponseCode() = 200
+        override fun getHeaderFields() = emptyMap<String, List<String>>()
+        override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
+        override fun getOutputStream() = ByteArrayOutputStream()
+    }
+}
