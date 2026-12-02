@@ -10,7 +10,7 @@ class SessionManager internal constructor(
     private val vault: PasswordVault = PasswordVault(),
     private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) }
 ) {
-    private data class Transport(val jar: CookieJar, val engine: HttpEngine)
+    private data class Transport(val jar: CookieJar, val engine: HttpEngine, val owner: String = "")
     private data class Attempt(val number: Long, val username: String, val transport: Transport)
     private data class Challenge(val attempt: Attempt, val state: CaptchaState)
 
@@ -18,8 +18,9 @@ class SessionManager internal constructor(
     private var sequence = 0L
     private var running: Attempt? = null
     private var challenge: Challenge? = null
-    @Volatile private var current = transport(account.loadCookies())
+    @Volatile private var current = transport(account.loadCookies()).copy(owner = account.get()?.username.orEmpty())
     val engine: HttpEngine get() = current.engine
+    internal val activeOwner: String get() = current.owner
 
     internal fun engineForOwner(owner: String): HttpEngine = synchronized(lock) {
         if (account.get()?.username != owner) throw HttpEngine.SessionExpired("登录账号已变化")
@@ -69,7 +70,7 @@ class SessionManager internal constructor(
                         account.establishSession(username, outcome.displayName, sealed?.cipher, sealed?.iv,
                             attempt.transport.jar.snapshot())
                         current.engine.retire()
-                        current = attempt.transport
+                        current = attempt.transport.copy(owner = username)
                     }
                     is LoginOutcome.NeedCaptcha -> if (keepChallenge) challenge = Challenge(attempt, outcome.state)
                     else -> Unit
