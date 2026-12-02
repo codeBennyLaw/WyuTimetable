@@ -54,9 +54,15 @@ class PortalRefreshEntryTest {
                 } })
                 val engine = SyncEngine(db, courses, exams, prefs, session, refreshBackground = {})
                 try {
+                    fun slotTime(period: Int) = when (period) {
+                        1 -> "08:15" to "09:00"
+                        3 -> "10:10" to "10:55"
+                        else -> "14:30" to "15:15"
+                    }
                     fun row(name: String, day: Int, period: Int) = StoredCourse(semester = semester, week = 1,
                         dayOfWeek = day, periodStart = period, periodEnd = period, periods = setOf(period), name = name,
-                        date = monday.plusDays(day - 1L).toString(), location = "原教室", startTime = "08:15", endTime = "09:00",
+                        date = monday.plusDays(day - 1L).toString(), location = "原教室",
+                        startTime = slotTime(period).first, endTime = slotTime(period).second,
                         identityKey = CourseKeys.identity(semester, 1, monday.plusDays(day - 1L).toString(), day, period, name))
                     val edited = courses.insert(row("编辑课", 1, 1).copy(location = "本地教室", userState = StoredCourse.STATE_EDITED))
                     val deleted = courses.insert(row("删除课", 2, 1).copy(userState = StoredCourse.STATE_DELETED))
@@ -68,7 +74,7 @@ class PortalRefreshEntryTest {
                         portal.set(JSONObject().put("code", 0).put("data", JSONArray(originalInputs.mapIndexed { index, (name, slot) ->
                             JSONObject().put("xnxqdm", semester).put("kcrwdm", "task-$index").put("jxbdm", "class-$index")
                                 .put("kcmc", name).put("xq", slot.first).put("ps", slot.second).put("pe", slot.second).put("zc", "1")
-                                .put("jxcdmc", room).put("qssj", "08:15").put("jssj", "09:00")
+                                .put("jxcdmc", room).put("qssj", slotTime(slot.second).first).put("jssj", slotTime(slot.second).second)
                         })).toString())
                     }
                     fun run(success: Boolean, submit: () -> Boolean) {
