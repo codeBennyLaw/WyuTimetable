@@ -321,8 +321,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (!sortingOnly) bindings.clear()
         val now = currentTime()
         val semester = effectiveSemester(now)
-        val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
-        val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
+        val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
+        val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
+            for (row in rows) {
+                val exam = row.exam ?: continue
+                val phase = ExamPresentation.of(exam, now).phase
+                if (phase == ExamPresentation.Phase.UPCOMING || semester.isEmpty() || row.semester == semester) {
+                    getOrPut(phase) { mutableListOf() }.add(row)
+                }
+            }
+        } else emptyMap()
         val projectedRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
             val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
