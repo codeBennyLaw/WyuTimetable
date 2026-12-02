@@ -477,20 +477,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     val result = runCatching {
                         if (force && accountOwner != null) {
                             if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                            val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
-                                (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
-                                    WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
-                                    .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+                            // 待考跨学期展示，刷新范围取教务学期和已有考试，独立于当前筛选及自建安排。
+                            val codes = (AppCore.courses.semesters().map { it.code } + AppCore.exams.semesterCodes() + currentSemester())
+                                .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
                             val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(accountOwner))
-                            val snapshots = codes.associateWith(client::fetchExams)
-                            val changed = AppCore.db.withTransaction {
-                                AppCore.db.requireOwner(accountOwner)
-                                snapshots.filter { (semester, exams) -> AppCore.exams.replaceIfChanged(semester, exams) }.keys
+                            AppCore.exams.refreshSemesters(accountOwner, codes, client::fetchExams).also { refresh ->
+                                if (refresh.changed.isNotEmpty()) post {
+                                    if (AppCore.account.get()?.username == accountOwner) onExamsChanged(refresh.changed)
+                                }
                             }
-                            if (changed.isNotEmpty()) post {
-                                if (AppCore.account.get()?.username == accountOwner) onExamsChanged(changed)
-                            }
-                        }
+                        } else null
                     }
                     val exams = AppCore.exams.all()
                     val manualTasks = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
@@ -525,12 +521,19 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                             examTag = record.tags.firstOrNull { it in listOf("缓考", "已缓考", "补考") }.orEmpty(), tags = record.tags)
                     }
                     val options = (mapped.map { it.semester } + AppCore.courses.semesters().map { it.code }).filter { it.isNotBlank() }.distinct().sortedDescending()
+                    val examRefresh = result.getOrNull()
+                    val examErrors = examRefresh?.failures.orEmpty()
                     val failures = listOfNotNull(result.exceptionOrNull()?.let { "考试：${it.message}" },
+                        examErrors.takeIf { it.isNotEmpty() }?.let { "${it.size} 个学期的考试更新失败：${it.values.first().message}" },
                         gradeResult.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
+                    val partial = force && failures.isNotEmpty() &&
+                        ((examRefresh?.refreshed ?: 0) > 0 || (accountOwner != null && gradeResult.isSuccess))
                     deliver(mapped, options, accountOwner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L,
-                        failures.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: if (accountOwner == null && mapped.isEmpty()) "请先在设置中登录教务系统，点击前往" else null,
+                        failures.takeIf { it.isNotEmpty() }?.joinToString("\n", prefix = if (partial) "部分更新失败\n" else "")
+                            ?: if (accountOwner == null && (force || mapped.isEmpty())) "请先在设置中登录教务系统，点击前往" else null,
                         fromNetwork = force && accountOwner != null,
-                        needsLogin = accountOwner == null || listOf(result.exceptionOrNull(), gradeResult.exceptionOrNull()).any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
+                        needsLogin = accountOwner == null || (examErrors.values + result.exceptionOrNull() + gradeResult.exceptionOrNull())
+                            .any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
                     return@execute
                 }
                 if (accountOwner == null) {
@@ -583,7 +586,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun finishManualRefresh(error: String?, changed: Boolean) {
         manualRefreshPending = false; manualRefreshError = null
         refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
-            shortMessage = error?.let { shortFailureMessage(it, "刷新失败") })
+            shortMessage = error?.let { if (it.startsWith("部分更新失败")) "部分更新失败" else shortFailureMessage(it, "刷新失败") })
     }
 
     private fun classifyExams(exams: List<Exam>): Map<String, String> =

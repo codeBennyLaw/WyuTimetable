@@ -44,6 +44,33 @@ class ExamRepository(private val db: TimetableDb) {
     private val owned = "owner = ${TimetableDb.CURRENT_OWNER}"
 
     fun all(): List<Exam> = query(null, null)
+    internal fun semesterCodes(): List<String> = db.readableDatabase.query(
+        true, "exams", arrayOf("semester"), owned, null, null, null, null, null
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
+    internal data class RefreshResult(val changed: Set<String>, val failures: Map<String, Exception>, val refreshed: Int)
+
+    internal fun refreshSemesters(owner: String, semesters: List<String>, fetch: (String) -> List<Exam>): RefreshResult {
+        val changed = linkedSetOf<String>()
+        val failures = linkedMapOf<String, Exception>()
+        var refreshed = 0
+        for (semester in semesters.distinct()) {
+            db.requireOwner(owner)
+            try {
+                val snapshot = fetch(semester)
+                val replaced = db.withTransaction {
+                    db.requireOwner(owner)
+                    replaceIfChanged(semester, snapshot)
+                }
+                if (replaced) changed += semester
+                refreshed++
+            } catch (failure: Exception) {
+                db.requireOwner(owner)
+                failures[semester] = failure
+            }
+        }
+        return RefreshResult(changed, failures, refreshed)
+    }
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
         query("semester = ? AND date BETWEEN ? AND ?", arrayOf(semester, start, end))
