@@ -9,12 +9,14 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 
 class ExamReminderReceiver : BroadcastReceiver() {
+    companion object { internal const val CHANNEL = "exam_reminder" }
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.getStringExtra(ReminderScheduler.EXTRA_OWNER) != AppCore.session.activeOwner) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         if (android.os.Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel("exam_reminder", "考试提醒", NotificationManager.IMPORTANCE_DEFAULT))
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "考试提醒", NotificationManager.IMPORTANCE_DEFAULT))
         }
         val name = intent.getStringExtra(ReminderScheduler.EXTRA_EXAM) ?: "考试"
         val time = intent.getStringExtra(ReminderScheduler.EXTRA_EXAM_TIME).orEmpty()
@@ -24,7 +26,7 @@ class ExamReminderReceiver : BroadcastReceiver() {
             .filterNotNull().filter { it.isNotBlank() }.joinToString(" · ")
         val openApp = PendingIntent.getActivity(context, name.hashCode(), MainActivityLaunch.intent(context),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(context, "exam_reminder")
+        val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("即将考试：$name")
             .setContentText(details.ifBlank { "请准备考试" })

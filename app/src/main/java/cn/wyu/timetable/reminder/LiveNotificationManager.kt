@@ -138,9 +138,9 @@ object LiveNotificationManager {
         }
     }
 
-    fun notificationsBlocked(context: Context): Boolean {
+    fun notificationsBlocked(context: Context, channel: String = CHANNEL): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
-        return !manager.areNotificationsEnabled() || isChannelBlocked(manager, CHANNEL)
+        return !manager.areNotificationsEnabled() || isChannelBlocked(manager, channel)
     }
 
     private fun isChannelBlocked(manager: NotificationManager, id: String): Boolean {

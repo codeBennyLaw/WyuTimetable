@@ -1,10 +1,13 @@
 package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.Toast
 import cn.wyu.timetable.update.ReleaseUpdates
@@ -28,6 +31,8 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.CourseReminderReceiver
+import cn.wyu.timetable.ExamReminderReceiver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
@@ -200,10 +205,14 @@ class SettingsPage(context: Context,
         visibility = View.GONE
     }
     private val notificationSettingsButton = Button(context).apply {
-        text = "打开系统通知设置"
+        text = "打开胶囊通知设置"
         textSize = 13f
         visibility = View.GONE
     }
+    private val appNotificationSettings = permissionButton("打开系统通知设置") { openNotificationSettings() }
+    private val courseNotificationSettings = permissionButton("开启上课通知") { openNotificationSettings(CourseReminderReceiver.CHANNEL) }
+    private val examNotificationSettings = permissionButton("开启考试通知") { openNotificationSettings(ExamReminderReceiver.CHANNEL) }
+    private val reminderExactAlarmButton = permissionButton("开启准点提醒权限", ::openExactAlarmSettings)
     private var pendingCaptcha: CaptchaState? = null
     private var loginGeneration = 0
     private lateinit var syncListener: SyncEngine.Listener
@@ -241,10 +250,14 @@ class SettingsPage(context: Context,
             content.addView(semesterBox)
         }
         collapsibleCard("notifications", "系统通知", expandedByDefault = false) { content ->
+            content.addView(appNotificationSettings)
+            content.addView(reminderExactAlarmButton)
             content.addView(reminderEnabled)
+            content.addView(courseNotificationSettings)
             content.addView(reminderLabel)
             content.addView(reminderSlider)
             content.addView(examReminderEnabled)
+            content.addView(examNotificationSettings)
             content.addView(examReminderLabel)
             content.addView(examReminderSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(false) }?.let(content::addView)
@@ -362,20 +375,9 @@ class SettingsPage(context: Context,
             LiveNotificationManager.openPromotedNotificationSettings(context)
         }
         notificationSettingsButton.setOnClickListener {
-            runCatching {
-                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-            }.onFailure {
-                android.widget.Toast.makeText(context, "请在系统应用设置中打开五邑课表的通知", android.widget.Toast.LENGTH_SHORT).show()
-            }
+            openNotificationSettings(LiveNotificationManager.CHANNEL)
         }
-        exactAlarmButton.setOnClickListener {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    android.net.Uri.parse("package:${context.packageName}"))
-                runCatching { context.startActivity(intent) }
-            }
-        }
+        exactAlarmButton.setOnClickListener { openExactAlarmSettings() }
         restoreLiveButton.setOnClickListener {
             cn.wyu.timetable.reminder.LiveDismissReceiver.restore(context)
             onDataChanged?.invoke()
@@ -717,8 +719,13 @@ class SettingsPage(context: Context,
     fun refreshLiveCapability() = updateLiveCapability()
 
     private fun updateLiveCapability() {
+        val appAllowed = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         val exactAllowed = android.os.Build.VERSION.SDK_INT < 31 ||
-            context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+            context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        appNotificationSettings.visibility = if (appAllowed) View.GONE else View.VISIBLE
+        courseNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, CourseReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
+        examNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, ExamReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
+        reminderExactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
             if (exactAllowed) "" else "\n未开启准点提醒权限，系统可能延迟触发。"
         exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
@@ -729,6 +736,31 @@ class SettingsPage(context: Context,
             !LiveNotificationManager.canPostPromotedNotifications(context) &&
             LiveNotificationManager.canOpenPromotedNotificationSettings(context)
         ) View.VISIBLE else View.GONE
+    }
+
+    private fun permissionButton(label: String, action: () -> Unit) = Button(context).apply {
+        text = label
+        visibility = View.GONE
+        setOnClickListener { action() }
+    }
+
+    private fun openNotificationSettings(channel: String? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (channel != null && manager.areNotificationsEnabled() && manager.getNotificationChannel(channel) != null) {
+            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+            if (runCatching { context.startActivity(intent) }.isSuccess) return
+        }
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }.onFailure { toast("请在系统应用设置中打开五邑课表的通知") }
+    }
+
+    private fun openExactAlarmSettings() {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+        }.onFailure { toast("请在系统设置中开启准点提醒权限") }
     }
 
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */
