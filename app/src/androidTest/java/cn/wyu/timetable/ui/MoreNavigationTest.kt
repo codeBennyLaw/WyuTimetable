@@ -302,7 +302,7 @@ class MoreNavigationTest {
         main { assertEquals("202601", field(page, "selectedSemester")) }
     }
 
-    @Test fun defaultExamScopeMovesToANewerSemesterWhenItsDataArrives() {
+    @Test fun defaultExamScopeStaysCurrentWhenFutureSemesterDataArrives() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 61 && settled(page) }
@@ -314,8 +314,14 @@ class MoreNavigationTest {
             cache.put(fixtureOwner, "GRADES", payload.toString())
             page.invalidateData()
         }
+        await { field(page, "loading") == false && "203001" in field(page, "semesterOptions") as List<*> }
+        main {
+            assertNull(field(page, "selectedSemester"))
+            assertEquals(61, dataAdapter(page).count)
+            assertTrue(gradeRows(page).all { it.semester == "202601" })
+        }
+        chooseGradeSemester(page, "203001")
         await { dataAdapter(page).count == 1 && gradeRows(page).single().semester == "203001" }
-        main { assertNull(field(page, "selectedSemester")); assertTrue(texts(page).contains("最新学期课程")) }
     }
 
     @Test fun gradeMenuAppliesAllFourSortOrdersWithoutTurningUnknownsIntoZero() {

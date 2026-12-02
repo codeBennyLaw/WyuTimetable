@@ -38,6 +38,7 @@ import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
 import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.ExecutorService
@@ -62,7 +63,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var rows = emptyList<Row>()
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
-    // null 为默认的最新学期，空串为全部学期，其余值为手动选择。
+    // null 跟随当前学期，空串为全部学期，其余值为手动选择。
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
     private var endedStartPosition = Int.MAX_VALUE
@@ -270,13 +271,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf("") + (semesterOptions + effectiveSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
+        val options = listOf("") + (semesterOptions + currentSemester() + effectiveSemester())
+            .filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
             val choice = options[index]
             if (choice != selectedSemester) changeReading {
-                positions[selectedSemester ?: "latest"] = list.onSaveInstanceState()
+                positions[effectiveSemester()] = list.onSaveInstanceState()
                 selectedSemester = choice; render(true)
             }
         }
@@ -290,10 +292,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
         SemesterDiscovery.synthesizeLabel(code) else code.ifBlank { "学期待定" }
 
-    private fun latestSemester(): String = semesterOptions.maxOrNull() ?: run {
-        WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
-    }
-    private fun effectiveSemester(): String = selectedSemester ?: latestSemester()
+    private fun currentSemester(now: Long = currentTime()): String =
+        WeekMath.defaultSemesterCode(Instant.ofEpochMilli(now).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate())
+
+    private fun effectiveSemester(now: Long = currentTime()): String = selectedSemester ?: currentSemester(now)
 
     /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
     private fun semesterSlotWidth(available: Int): Int {
@@ -317,9 +319,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false, animateUpdate: Boolean = false) {
         if (!sortingOnly) bindings.clear()
-        val semester = effectiveSemester()
-        val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
         val now = currentTime()
+        val semester = effectiveSemester(now)
+        val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
         val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
         val projectedRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
@@ -357,7 +359,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         adapter.notifyDataSetChanged()
         scheduleExamTick()
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
-        if (restoreScroll) positions[selectedSemester ?: "latest"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
+        if (restoreScroll) positions[semester]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
         renderStatus()
         if (showUpdate) {
             initialReveal.finish()
