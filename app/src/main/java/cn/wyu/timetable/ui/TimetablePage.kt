@@ -80,8 +80,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
                 val defaultSemester = WeekMath.defaultSemesterCode(today)
                 val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
-                val savedWeek = prefs.lastWeek(semester)
-                val week = if (savedWeek > 0) savedWeek else reader.currentWeek(semester, today) ?: 1
+                val week = reader.initialWeek(semester, prefs.lastWeek(semester), today)
                 BootSnapshot(semester, week, reader.load(semester, week), today)
             }
         }
@@ -99,6 +98,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var switchAnimator: ValueAnimator? = null
     private var switchOverlay: ImageView? = null
     private var viewedWeek = 1
+    private var needsInitialWeek = false
     private var openDialog: Dialog? = null
     private val editorTapGate = EditorTapGate()
     private val refreshExecutor = Executors.newSingleThreadExecutor()
@@ -453,8 +453,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             prewarmed = null
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
             val savedWeek = prefs.lastWeek(selectedSemester)
-            val initialWeek = if (savedWeek > 0) savedWeek
-                else warmed?.takeIf { it.semester == selectedSemester }?.week ?: weekReader.currentWeek(selectedSemester) ?: 1
+            val initialWeek = savedWeek.takeIf { it in 1..WeekMath.MAX_WEEK }
+                ?: warmed?.takeIf { it.semester == selectedSemester }?.week
+                ?: weekReader.initialWeek(selectedSemester, savedWeek)
             val snapshot = if (warmed?.semester == selectedSemester && warmed.week == initialWeek) warmed.snapshot
                 else runCatching { weekReader.load(selectedSemester, initialWeek) }.getOrNull()
             post {
@@ -473,7 +474,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (code.isBlank() || semester == code) return
         semester = code
         prefs.selectedSemester = code
-        viewedWeek = prefs.lastWeek(code).takeIf { it > 0 } ?: 1
+        val savedWeek = prefs.lastWeek(code).takeIf { it in 1..WeekMath.MAX_WEEK }
+        viewedWeek = savedWeek ?: 1
+        needsInitialWeek = savedWeek == null
         animatePickedWeek = false
         pendingSnapshot = null
         refreshGeneration.incrementAndGet()
@@ -487,14 +490,23 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val requestedSemester = semester
         if (requestedSemester.isBlank()) return
         val requestedWeek = viewedWeek
+        val resolveInitialWeek = needsInitialWeek
         val showUpdate = animateUpdate && hostActive
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
             if (generation != refreshGeneration.get()) return@execute
-            val snapshot = runCatching { weekReader.load(requestedSemester, requestedWeek) }.getOrNull() ?: return@execute
+            val snapshot = runCatching {
+                val target = if (resolveInitialWeek) weekReader.initialWeek(requestedSemester, 0)
+                    else requestedWeek
+                weekReader.load(requestedSemester, target)
+            }.getOrNull() ?: return@execute
             post {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
                     viewedWeek != requestedWeek) return@post
+                if (resolveInitialWeek) {
+                    viewedWeek = snapshot.week
+                    needsInitialWeek = false
+                }
                 if (pager.isMoving) {
                     pendingSnapshot = PendingSnapshot(snapshot, recenter, animateConflict, showUpdate)
                 } else {
@@ -924,7 +936,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun setViewed(week: Int, recenter: Boolean = true, animateSelection: Boolean = false) {
-        if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek) return
+        if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek && !needsInitialWeek) return
+        needsInitialWeek = false
         viewedWeek = week
         animatePickedWeek = animateSelection
         prefs.setLastWeek(semester, week)

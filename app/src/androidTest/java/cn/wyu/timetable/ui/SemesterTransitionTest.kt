@@ -136,6 +136,22 @@ class SemesterTransitionTest {
         }
     }
 
+    @Test fun semesterWithoutAStoredPositionStartsOnItsCurrentTeachingWeek() {
+        val monday = LocalDate.now(ZoneId.of("Asia/Shanghai")).with(
+            java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        main {
+            AppCore.prefs.setLastWeek(codes[1], 0)
+            AppCore.courses.saveWeekDates(codes[1], 8,
+                (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() })
+            page.selectSemester(codes[1])
+        }
+        awaitWeek(8)
+        main {
+            assertEquals(codes[1], field(page, "displayedSemester"))
+            assertEquals(8, field(page, "currentTeachingWeek"))
+        }
+    }
+
     @Test fun selectingAnotherWeekBeforeDataReturnsKeepsTheLatestChoice() {
         main {
             val select = TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
