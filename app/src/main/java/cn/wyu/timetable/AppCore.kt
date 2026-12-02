@@ -14,7 +14,6 @@ import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.TimetableDb
 import cn.wyu.timetable.data.TimetableRepository
 import cn.wyu.timetable.data.TimetableWeekReader
-import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine
 
 /** 进程级服务，首次启动时初始化。 */
@@ -31,11 +30,8 @@ object AppCore {
     internal val timetableWeeks by lazy { TimetableWeekReader(courses, exams, agendaTasks) }
     internal val agendaEvents by lazy { AgendaEventReader(courses, exams, agendaTasks) }
     val account: AccountRepository by lazy { AccountRepository(db) }
-    val cookieJar: CookieJar by lazy {
-        CookieJar().apply { replaceAll(account.loadCookies()) }
-    }
-    val engine: HttpEngine by lazy { HttpEngine(cookieJar) }
-    val session: cn.wyu.timetable.auth.SessionManager by lazy { cn.wyu.timetable.auth.SessionManager() }
+    val session: cn.wyu.timetable.auth.SessionManager by lazy { cn.wyu.timetable.auth.SessionManager(account) }
+    val engine: HttpEngine get() = session.engine
     val syncEngine: cn.wyu.timetable.sync.SyncEngine by lazy { cn.wyu.timetable.sync.SyncEngine() }
 
     @Volatile
@@ -51,22 +47,4 @@ object AppCore {
 
     fun apiClient(): AcademicApiClient = AcademicApiClient(engine)
 
-/** 保存当前 Cookie，重启后继续使用。 */
-    fun persistCookies() = account.saveCookies(cookieJar.snapshot())
-
-    /** 兼容旧登录页导入 WebView Cookie。 */
-    fun importWebViewCookies() {
-        val manager = android.webkit.CookieManager.getInstance()
-        listOf("jxgl.wyu.edu.cn", "authserver.wyu.edu.cn").forEach { host ->
-            val header = runCatching { manager.getCookie("https://$host/") }.getOrNull()
-            header?.split("; ")?.filter { it.contains('=') }?.forEach { pair ->
-                val (name, value) = pair.split('=', limit = 2)
-                cookieJar.absorb(
-                    java.net.URL("https://$host/"),
-                    listOf("$name=$value; Domain=$host; Path=/")
-                )
-            }
-        }
-        persistCookies()
-    }
 }

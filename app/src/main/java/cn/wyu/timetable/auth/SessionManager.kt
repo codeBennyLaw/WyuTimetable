@@ -1,61 +1,121 @@
 package cn.wyu.timetable.auth
 
-import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.data.AccountRepository
+import cn.wyu.timetable.net.CookieJar
+import cn.wyu.timetable.net.HttpEngine
 
-/** 管理 CAS、正方登录和会话续期。 */
-class SessionManager {
+/** 登录和续期使用独立的 Cookie 容器。只有仍属于当前请求的认证结果可提交。 */
+class SessionManager internal constructor(
+    private val account: AccountRepository,
+    private val vault: PasswordVault = PasswordVault(),
+    private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) }
+) {
+    private data class Transport(val jar: CookieJar, val engine: HttpEngine)
+    private data class Attempt(val number: Long, val username: String, val transport: Transport)
+    private data class Challenge(val attempt: Attempt, val state: CaptchaState)
+
+    private val lock = Any()
+    private var sequence = 0L
+    private var running: Attempt? = null
+    private var challenge: Challenge? = null
+    @Volatile private var current = transport(account.loadCookies())
+    val engine: HttpEngine get() = current.engine
 
     /** 静默登录需要验证码时通知设置页。 */
-    var onReLoginNeeded: ((String) -> Unit)? = null
+    @Volatile var onReLoginNeeded: ((String) -> Unit)? = null
 
-    private val account get() = AppCore.account
-    private val engine get() = AppCore.engine
-    private val vault = PasswordVault()
-
-    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null): LoginOutcome {
-        val outcome = when {
-            state != null && !state.cas -> ChengfangAuthClient(engine).login(username, password, captcha)
-            else -> {
-                val cas = CasAuthClient(engine).login(username, password, captcha, state)
-                // 只有登录页结构异常时才切换到门户登录表单。
-                val structural = cas is LoginOutcome.Failed && cas.message.contains("无法解析")
-                if (structural && state == null && captcha == null) {
-                    ChengfangAuthClient(engine).login(username, password, null)
-                } else cas
-            }
-        }
-        if (outcome is LoginOutcome.Success) {
-            val sealed = vault.encrypt(password)
-            if (sealed != null) account.save(username, outcome.displayName, sealed.cipher, sealed.iv)
-            // 加密失败时不能用 NULL 覆盖已有凭据。
-            AppCore.persistCookies()
-        }
-        return outcome
+    private fun transport(cookies: List<CookieJar.Entry> = emptyList()): Transport {
+        val jar = CookieJar().apply { replaceAll(cookies) }
+        return Transport(jar, engineFor(jar))
     }
 
-    fun probe(): Boolean = SessionProbe.check(engine) != null
+    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null): LoginOutcome {
+        val attempt = synchronized(lock) {
+            val previous = challenge
+            val staged = if (state == null) transport() else {
+                if (previous == null || previous.state !== state || previous.attempt.username != username) return staleLogin()
+                previous.attempt.transport
+            }
+            running?.transport?.engine?.retire()
+            challenge = null
+            Attempt(++sequence, username, staged).also { running = it }
+        }
+        return authenticate(attempt, password, captcha, state, keepChallenge = true)
+    }
+
+    private fun authenticate(attempt: Attempt, password: String, captcha: String?, state: CaptchaState?,
+        keepChallenge: Boolean): LoginOutcome {
+        try {
+            val candidate = attempt.transport.engine
+            val username = attempt.username
+            val outcome = if (state != null && !state.cas) {
+                ChengfangAuthClient(candidate).login(username, password, captcha)
+            } else {
+                val cas = CasAuthClient(candidate).login(username, password, captcha, state)
+                if (cas is LoginOutcome.Failed && cas.message.contains("无法解析") && state == null && captcha == null) {
+                    ChengfangAuthClient(candidate).login(username, password, null)
+                } else cas
+            }
+            val sealed = if (outcome is LoginOutcome.Success) vault.encrypt(password) else null
+            return synchronized(lock) {
+                if (sequence != attempt.number) return@synchronized staleLogin()
+                when (outcome) {
+                    is LoginOutcome.Success -> {
+                        account.establishSession(username, outcome.displayName, sealed?.cipher, sealed?.iv,
+                            attempt.transport.jar.snapshot())
+                        current.engine.retire()
+                        current = attempt.transport
+                    }
+                    is LoginOutcome.NeedCaptcha -> if (keepChallenge) challenge = Challenge(attempt, outcome.state)
+                    else -> Unit
+                }
+                outcome
+            }
+        } finally {
+            synchronized(lock) { if (running === attempt) running = null }
+        }
+    }
+
+    private fun staleLogin() = LoginOutcome.Failed("登录请求已失效，请重试")
+
+    fun probe(): Boolean {
+        val before = current
+        return SessionProbe.check(before.engine) != null && current === before
+    }
 
     fun loggedIn(): Boolean = account.get() != null && probe()
 
-    /** 检查会话，必要时使用密封密码静默登录。 */
+    /** 检查并续期当前会话，用户的登录与验证码操作优先。 */
     fun ensureSession(silent: Boolean = false): Boolean {
-        if (probe()) return true
-        val row = account.get() ?: return false
+        val (before, row, beforeSequence) = synchronized(lock) {
+            Triple(current, account.get() ?: return false, sequence)
+        }
+        if (SessionProbe.check(before.engine) != null) return synchronized(lock) { current === before }
         val cipher = row.passwordCipher ?: return false
         val iv = row.passwordIv ?: return false
         val password = vault.decrypt(PasswordVault.Sealed(cipher, iv))
-        if (password == null) {
-            if (!silent) onReLoginNeeded?.invoke(row.username)
-            return false
+        fun requestLogin() = synchronized(lock) {
+            if (!silent && sequence == beforeSequence) onReLoginNeeded?.invoke(row.username)
         }
-        return login(row.username, password).sessionReady {
-            if (!silent) onReLoginNeeded?.invoke(row.username)
+        if (password == null) { requestLogin(); return false }
+        val attempt = synchronized(lock) {
+            if (current !== before || sequence != beforeSequence || running != null || challenge != null) return false
+            Attempt(++sequence, row.username, transport()).also { running = it }
+        }
+        return authenticate(attempt, password, null, null, keepChallenge = false).sessionReady {
+            synchronized(lock) {
+                if (!silent && sequence == attempt.number) onReLoginNeeded?.invoke(row.username)
+            }
         }
     }
 
-    fun logout() {
-        AppCore.cookieJar.clear()
-        AppCore.persistCookies()
+    fun logout() = synchronized(lock) {
         account.clearAll()
+        sequence++
+        running?.transport?.engine?.retire()
+        running = null
+        challenge = null
+        current.engine.retire()
+        current = transport()
     }
 }
