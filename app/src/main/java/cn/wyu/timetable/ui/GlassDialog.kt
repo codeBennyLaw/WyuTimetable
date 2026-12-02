@@ -241,7 +241,7 @@ object GlassDialog {
             })
         }
 
-        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow, elastic = origin != null)
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }
