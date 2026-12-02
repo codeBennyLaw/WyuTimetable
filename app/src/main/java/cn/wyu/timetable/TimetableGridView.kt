@@ -8,13 +8,19 @@ import android.graphics.Canvas
 import android.graphics.Camera
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Bundle
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.customview.widget.ExploreByTouchHelper
+import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 
 /** 一周课表网格，每两节课组成一张课程卡片。 */
@@ -125,6 +131,8 @@ class TimetableGridView(context: Context) : View(context) {
     var onCourseClick: ((Course) -> Unit)? = null
     var onConflictClick: ((Course) -> Unit)? = null
     var onEmptyCellClick: ((day: Int, period: Int) -> Unit)? = null
+    internal var onHeaderClick: ((Int) -> Boolean)? = null
+    internal var onHeaderLongClick: ((Int) -> Boolean)? = null
 
     /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
     internal val courseCardCornerRadius: Float get() = CARD_RADIUS_DP * density
@@ -146,11 +154,100 @@ class TimetableGridView(context: Context) : View(context) {
 
     private val days = listOf("一", "二", "三", "四", "五", "六", "日")
 
+    private fun weekdayWithDate(day: Int, date: String): String {
+        val label = "星期${days[day - 1]}"
+        val parsed = WeekMath.parseDate(date) ?: return label
+        return "$label，${parsed.year}年${parsed.monthValue}月${parsed.dayOfMonth}日"
+    }
+
+    private fun CardHit.accessibilityId() = days.size + (course.dayOfWeek - 1) * SECTION_COUNT + course.periodStart
+
+    private val accessibility = object : ExploreByTouchHelper(this) {
+        override fun getVirtualViewAt(x: Float, y: Float): Int {
+            return if (headerOnly) {
+                headerDayAt(x)?.takeIf { y in 0f..headerHeight && it in weekDates } ?: INVALID_ID
+            } else cardHits.lastOrNull { it.rect.contains(x, y) }?.accessibilityId() ?: INVALID_ID
+        }
+
+        override fun getVisibleVirtualViews(ids: MutableList<Int>) {
+            if (headerOnly) (1..7).filterTo(ids) { !weekDates[it].isNullOrBlank() }
+            else cardHits.sortedWith(compareBy<CardHit> { it.course.periodStart }.thenBy { it.course.dayOfWeek })
+                .mapTo(ids) { it.accessibilityId() }
+        }
+
+        override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
+            val bounds = Rect()
+            if (headerOnly && id in 1..7 && id in weekDates) {
+                headerDayBounds(id)?.roundOut(bounds)
+                node.contentDescription = weekdayWithDate(id, weekDates[id].orEmpty())
+                node.isHeading = true
+                node.isLongClickable = true
+                node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                    AccessibilityNodeInfoCompat.ACTION_LONG_CLICK, "调换课表"))
+            } else {
+                val hit = cardHits.firstOrNull { it.accessibilityId() == id }
+                if (hit == null) {
+                    node.contentDescription = ""
+                    node.setBoundsInParent(bounds)
+                    return
+                }
+                val course = hit.course
+                hit.rect.roundOut(bounds)
+                val start = course.startTime.ifBlank { sectionTime(course.periodStart) }
+                val end = course.endTime.ifBlank { sectionEndTime(course.periodEnd) }
+                node.contentDescription = listOf(course.name, weekdayWithDate(course.dayOfWeek,
+                    weekDates[course.dayOfWeek] ?: course.date), "$start 至 $end", course.teacher, course.location)
+                    .filter(String::isNotBlank).joinToString("，")
+                if (hit.switchRect != null) node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                    R.id.accessibility_switch_conflict, "切换冲突课程"))
+            }
+            node.className = "android.widget.Button"
+            node.isClickable = true
+            node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_CLICK,
+                if (headerOnly) "查看日程" else "查看课程"))
+            node.setBoundsInParent(bounds)
+        }
+
+        override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?): Boolean {
+            if (importantForAccessibility != IMPORTANT_FOR_ACCESSIBILITY_YES) return false
+            if (headerOnly) return when (action) {
+                AccessibilityNodeInfoCompat.ACTION_CLICK -> onHeaderClick?.invoke(id) == true
+                AccessibilityNodeInfoCompat.ACTION_LONG_CLICK -> onHeaderLongClick?.invoke(id) == true
+                else -> false
+            }
+            val hit = cardHits.firstOrNull { it.accessibilityId() == id } ?: return false
+            val callback = when (action) {
+                AccessibilityNodeInfoCompat.ACTION_CLICK -> onCourseClick
+                R.id.accessibility_switch_conflict -> onConflictClick?.takeIf { hit.switchRect != null }
+                else -> null
+            } ?: return false
+            callback(hit.course)
+            return true
+        }
+    }
+
+    internal fun setAccessibilityCurrent(current: Boolean) {
+        val mode = if (current) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        if (importantForAccessibility == mode) return
+        if (!current) {
+            val focused = accessibility.accessibilityFocusedVirtualViewId
+            if (focused != ExploreByTouchHelper.INVALID_ID) accessibility.getAccessibilityNodeProvider(this)
+                ?.performAction(focused, AccessibilityNodeInfoCompat.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null)
+        }
+        importantForAccessibility = mode
+        if (current) accessibility.invalidateRoot()
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+        (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES && accessibility.dispatchHoverEvent(event)) ||
+            super.dispatchHoverEvent(event)
+
     fun headerDayAt(x: Float): Int? = if (x >= labelWidth && x < width) {
         ((x - labelWidth) / dayWidth).toInt().plus(1).takeIf { it in 1..7 }
     } else null
 
     init {
+        ViewCompat.setAccessibilityDelegate(this, accessibility)
         reloadColors()
     }
 
@@ -232,7 +329,9 @@ class TimetableGridView(context: Context) : View(context) {
 
     /** 设置一周日期并显示在星期下方。 */
     fun setWeekDates(dates: Map<Int, String>) {
+        if (weekDates == dates) return
         weekDates = dates
+        if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         invalidate()
     }
 
@@ -268,6 +367,7 @@ class TimetableGridView(context: Context) : View(context) {
         )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
+        if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
             val newGroups = next.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
