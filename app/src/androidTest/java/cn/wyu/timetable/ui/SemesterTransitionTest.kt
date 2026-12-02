@@ -189,6 +189,35 @@ class SemesterTransitionTest {
         awaitSettled(1)
     }
 
+    @Test fun outgoingSnapshotKeepsTheOldCourseCardsAfterTheNewSemesterIsBound() {
+        lateinit var expected: android.graphics.Bitmap
+        main {
+            page.javaClass.getDeclaredMethod("finishContentTransition").apply { isAccessible = true }.invoke(page)
+            val column = field(page, "column") as View
+            expected = android.graphics.Bitmap.createBitmap(column.width, column.height, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(expected).apply {
+                drawColor(activity.getColor(cn.wyu.timetable.R.color.app_bg))
+                column.draw(this)
+            }
+            page.selectSemester(codes[1])
+        }
+        try {
+            await { field(page, "displayedSemester") == codes[1] && (field(page, "switchOverlay") as? View)?.isLaidOut == true }
+            main {
+                val overlay = requireNotNull(field(page, "switchOverlay")) as View
+                val old = android.graphics.Bitmap.createBitmap(expected.width, expected.height, android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    overlay.draw(android.graphics.Canvas(old))
+                    assertTrue("旧课表的表头和课程卡应保持原来的绘制内容", old.sameAs(expected))
+                } finally {
+                    old.recycle()
+                }
+            }
+        } finally {
+            expected.recycle()
+        }
+    }
+
     @Test fun disabledAnimationsApplyTheSelectedSemesterDirectly() {
         shell("settings put global animator_duration_scale 0")
         Thread.sleep(400L)
