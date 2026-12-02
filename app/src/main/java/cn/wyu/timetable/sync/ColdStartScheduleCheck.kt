@@ -8,7 +8,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.security.MessageDigest
 
-data class ScheduleChangeSnapshot(val semester: String, val label: String, val fingerprint: String, val lines: List<String>) {
+data class ScheduleChangeSnapshot(val semester: String, val label: String, val fingerprint: String, val lines: List<String>,
+    val owner: String? = null) {
     val hasChanges: Boolean get() = lines.isNotEmpty()
     fun summary(): String = lines.take(12).joinToString("\n") + if (lines.size > 12) "\n另有 ${lines.size - 12} 项变化" else ""
 }
@@ -22,7 +23,7 @@ object ColdStartScheduleCheck {
         val semester = SemesterDiscovery.candidateCodes(today).first()
         val saved = AppCore.courses.apiRows(semester)
         if (saved.isEmpty()) return null
-        val client = AppCore.apiClient()
+        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(account.username))
         val bulk = client.fetchSemesterBulk(semester)
         if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return null
         val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
@@ -39,7 +40,8 @@ object ColdStartScheduleCheck {
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(remote.toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value}" }.toByteArray())
             .joinToString("") { "%02x".format(it) }
-        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines)
+        if (AppCore.db.currentOwner() != account.username) return null
+        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, account.username)
     }
 
     /** 已校验并排除本地编辑的来源快照；新增、取消与字段变更独立归类。 */
@@ -61,7 +63,7 @@ object ColdStartScheduleCheck {
         val semester = SemesterDiscovery.candidateCodes(LocalDate.now(ZoneId.of("Asia/Shanghai"))).first()
         val saved = AppCore.courses.apiRows(semester)
         if (saved.isEmpty() || !AppCore.session.ensureSession(silent = true)) return false
-        val client = AppCore.apiClient()
+        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(account.username))
         val bulk = client.fetchSemesterBulk(semester)
         if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return false
         val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,

@@ -82,7 +82,7 @@ class SyncEngine {
         val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
         val failures = mutableListOf<String>()
         try {
-            run(code, label, progress = ::postProgress)
+            run(code, label, expectedOwner, progress = ::postProgress)
         } catch (error: HttpEngine.SessionExpired) { throw error }
         catch (_: Exception) { failures += "课表" }
         postProgress("正在获取考试、成绩与体测…")
@@ -108,8 +108,9 @@ class SyncEngine {
             AppCore.prefs.putString("ignoredExams:$semester", "")
         }
         changes.update(refreshSchedule = { snapshot ->
-            run(snapshot.semester, snapshot.label, progress = ::postProgress)
-            refreshSemesterExams(snapshot.semester)
+            check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
+            run(snapshot.semester, snapshot.label, expectedOwner, progress = ::postProgress)
+            refreshSemesterExams(snapshot.semester, expectedOwner)
             markExamsApplied(snapshot.semester)
             AppCore.prefs.putString("scheduleCheckedDate", today)
             AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
@@ -139,8 +140,9 @@ class SyncEngine {
     fun syncSemester(code: String, label: String,
         refreshExams: Boolean = false): Boolean = enqueue {
         try {
-            val message = run(code, label, progress = ::postProgress)
-            if (refreshExams) refreshSemesterExams(code)
+            val owner = AppCore.db.currentOwner()
+            val message = run(code, label, owner, progress = ::postProgress)
+            if (refreshExams) refreshSemesterExams(code, owner)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
@@ -160,6 +162,7 @@ class SyncEngine {
         val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
         if (targets.isEmpty()) return false
         return enqueue {
+            val owner = AppCore.db.currentOwner()
             var engine: HttpEngine? = null
             var batchClient: AcademicApiClient? = null
             var prefix = ""
@@ -170,7 +173,7 @@ class SyncEngine {
                 },
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
-                val message = run(target.code, target.label, clientFor = { active ->
+                val message = run(target.code, target.label, owner, clientFor = { active ->
                     if (engine !== active) {
                         engine = active
                         batchClient = AcademicApiClient(active)
@@ -179,7 +182,7 @@ class SyncEngine {
                 }) { stage ->
                     postProgress(prefix + stage)
                 }
-                if (refreshExams) refreshSemesterExams(target.code)
+                if (refreshExams) refreshSemesterExams(target.code, owner)
                 message
             }
             val username = if (summary.sessionExpired) AppCore.account.get()?.username.orEmpty() else ""
@@ -231,9 +234,14 @@ class SyncEngine {
         }
     }
 
-    private fun refreshSemesterExams(code: String) {
-        val exams = AppCore.apiClient().fetchExams(code)
-        AppCore.exams.replace(code, exams)
+    private fun refreshSemesterExams(code: String, owner: String) {
+        val active = AppCore.session.engineForOwner(owner)
+        val exams = AcademicApiClient(active).fetchExams(code)
+        AppCore.db.withTransaction {
+            AppCore.db.requireOwner(owner)
+            check(AppCore.engine === active) { "登录会话已变化" }
+            AppCore.exams.replace(code, exams)
+        }
     }
 
     private fun scheduleSnapshot(code: String): List<List<String>> =
@@ -245,12 +253,17 @@ class SyncEngine {
                 row.isAttendanceExempt.toString())
         }.sortedBy { it.joinToString("\u0001") }
 
-    private fun run(code: String, label: String,
+    private fun run(code: String, label: String, owner: String,
         clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient, progress: (String) -> Unit): String {
         val before = scheduleSnapshot(code)
         val previousSync = AppCore.courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
         if (!AppCore.session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
-        val client = clientFor(AppCore.engine)
+        val active = AppCore.session.engineForOwner(owner)
+        val client = clientFor(active)
+        fun requireCurrentSession() {
+            AppCore.db.requireOwner(owner)
+            check(AppCore.engine === active) { "登录会话已变化" }
+        }
         progress("正在拉取整学期课表…")
         val bulk = client.fetchSemesterBulk(code)
         require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
@@ -277,6 +290,7 @@ class SyncEngine {
                 isAttendanceExempt = course.isAttendanceExempt ?: previous?.isAttendanceExempt)
         }
         AppCore.db.withTransaction { _ ->
+            requireCurrentSession()
             seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
             applyBulk(code, base, calendar)
         }
@@ -316,12 +330,15 @@ class SyncEngine {
         val enriched = base.map { it.withPlan(plan).withGrade(grades).withTask(tasks) }
         progress("正在写入课表…")
         // 后续只更新接口课程，不重复删除本地增删改记录。
-        val written = applyBulk(code, enriched, calendar)
-        val count = AppCore.courses.countVisible(code)
-        val changed = before != scheduleSnapshot(code)
-        AppCore.courses.upsertSemester(SemesterInfo(code, label, true, count,
-            if (changed || previousSync == 0L) System.currentTimeMillis() else previousSync))
-        return "同步完成：$written 课次，共 $count 门课程"
+        return AppCore.db.withTransaction {
+            requireCurrentSession()
+            val written = applyBulk(code, enriched, calendar)
+            val count = AppCore.courses.countVisible(code)
+            val changed = before != scheduleSnapshot(code)
+            AppCore.courses.upsertSemester(SemesterInfo(code, label, true, count,
+                if (changed || previousSync == 0L) System.currentTimeMillis() else previousSync))
+            "同步完成：$written 课次，共 $count 门课程"
+        }
     }
 
     /** 在一个事务中写入整个学期，并展开为逐周课程。 */

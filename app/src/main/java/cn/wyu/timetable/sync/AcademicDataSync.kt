@@ -17,7 +17,7 @@ internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
 /** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
 internal object AcademicDataSync {
     private val kinds = listOf("GRADES", "FITNESS", "CREDITS")
-    private fun body(kind: String): String = AcademicReadClient(AppCore.engine).let { client -> when (kind) {
+    private fun body(kind: String, owner: String): String = AcademicReadClient(AppCore.session.engineForOwner(owner)).let { client -> when (kind) {
         "GRADES" -> client.grades()
         "FITNESS" -> client.fitness()
         "CREDITS" -> client.credits()
@@ -35,7 +35,7 @@ internal object AcademicDataSync {
             runCatching {
                 requireOwner(account.username)
                 val previous = cache.get(account.username, kind)
-                val latest = body(kind)
+                val latest = body(kind, account.username)
                 requireOwner(account.username)
                 val lines = AcademicReadChanges.between(kind, previous?.body, latest)
                 val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
@@ -75,7 +75,7 @@ internal object AcademicDataSync {
         kinds.forEach { kind ->
             runCatching {
                 requireOwner(expectedOwner)
-                val latest = body(kind)
+                val latest = body(kind, expectedOwner)
                 cache.put(expectedOwner, kind, latest)
             }.onFailure { failed += when (kind) { "GRADES" -> "成绩"; "CREDITS" -> "学分"; else -> "体测" } }
         }
@@ -86,7 +86,7 @@ internal object AcademicDataSync {
             .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
         codes.forEach { code ->
             runCatching {
-                val exams = AppCore.apiClient().fetchExams(code)
+                val exams = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(expectedOwner)).fetchExams(code)
                 AppCore.db.withTransaction { requireOwner(expectedOwner); AppCore.exams.replace(code, exams) }
             }.onFailure { failed += "考试（$code）" }
         }

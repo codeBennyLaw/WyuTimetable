@@ -197,6 +197,20 @@ class MainActivity : AppCompatActivity() {
     /** 合并数据通知，后台执行仓库和提醒任务。 */
     private val dataChanged: () -> Unit = { scheduleDataRefresh() }
 
+    private fun discardAccountViews() {
+        AgendaPage.discardPrewarm()
+        TimetablePage.discardPrewarm()
+        startupPrompts.clear()
+        GlassDialog.dismissAll(this)
+        timetablePage?.let { pageTransition?.remove(it) }
+        morePage?.let { pageTransition?.remove(it) }
+        timetablePage = null
+        morePage = null
+        agendaPage = null
+        moreState = null
+        if (tab != BottomPillBar.Tab.SETTINGS) show(tab)
+    }
+
     private fun scheduleDataRefresh(refreshTimetable: Boolean = true, animateTimetable: Boolean = false) {
         if (refreshTimetable) AgendaPage.discardPrewarm()
         widgetRefresh.request()
@@ -611,6 +625,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = dataChanged
                     it.onThemeChanged = { mode -> requestTheme(mode) }
+                    it.onAccountChanged = ::discardAccountViews
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted

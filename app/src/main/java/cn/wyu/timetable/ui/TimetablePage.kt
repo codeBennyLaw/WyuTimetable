@@ -70,6 +70,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         private val warmExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
+        fun discardPrewarm() { prewarmed?.cancel(false); prewarmed = null }
+
         /** 页面创建期间并行读取本地课表；不等待网络同步。 */
         fun prewarm() {
             prewarmed = warmExecutor.submit<BootSnapshot> {

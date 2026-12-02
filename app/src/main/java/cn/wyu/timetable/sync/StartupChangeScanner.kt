@@ -43,7 +43,7 @@ internal object StartupChangeScanner {
             WeekMath.defaultSemesterCode(LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
         val pending = codes.filter { AppCore.prefs.getString(examCheckedKey(account.username, it)) != today }
         if (pending.isEmpty() || !AppCore.session.ensureSession(silent = true)) return emptyList()
-        val client = AppCore.apiClient()
+        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(account.username))
         return scanExams(pending, account.username, today, AppCore.prefs, AppCore.exams::forSemester, client::fetchExams)
     }
 

@@ -40,6 +40,7 @@ class AccountRepository(private val db: TimetableDb) {
         }
         if (existing == null) db.writableDatabase.insertOrThrow("account", null, values)
         else db.writableDatabase.update("account", values, "id = 1", null)
+        if (existing?.username != username) db.coursesChanged()
     }
 
     internal fun establishSession(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?,
@@ -56,9 +57,9 @@ class AccountRepository(private val db: TimetableDb) {
     }
 
     fun clearAll() = db.withTransaction { writable ->
-        writable.delete("academic_read_cache", null, null)
         writable.delete("account", null, null)
         writable.delete("http_cookies", null, null)
+        db.coursesChanged()
     }
 
     fun loadCookies(): List<CookieJar.Entry> =

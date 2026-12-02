@@ -21,6 +21,11 @@ class SessionManager internal constructor(
     @Volatile private var current = transport(account.loadCookies())
     val engine: HttpEngine get() = current.engine
 
+    internal fun engineForOwner(owner: String): HttpEngine = synchronized(lock) {
+        if (account.get()?.username != owner) throw HttpEngine.SessionExpired("登录账号已变化")
+        current.engine
+    }
+
     /** 静默登录需要验证码时通知设置页。 */
     @Volatile var onReLoginNeeded: ((String) -> Unit)? = null
 

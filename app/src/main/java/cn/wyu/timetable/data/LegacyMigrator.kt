@@ -37,7 +37,7 @@ object LegacyMigrator {
             course.periodStart, course.periodEnd, course.name, course.teacher,
             course.location, course.startTime, course.endTime, csv
         )
-        courses.insert(
+        courses.insertUnownedLegacy(
             StoredCourse(
                 semester = course.semester,
                 week = course.week,
