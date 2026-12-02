@@ -977,7 +977,7 @@ class SettingsPage(context: Context,
 
     private fun renderSemesters(list: List<SemesterInfo>, signedIn: Boolean) {
         semesterRows.keys.retainAll(list.mapTo(mutableSetOf()) { it.code })
-        val children = if (list.isEmpty()) {
+        val children: List<View> = if (list.isEmpty()) {
             val message = if (signedIn) "暂无课表" else "请先登录再展示课表"
             if (emptySemesters.text != message) emptySemesters.text = message
             emptySemesters.setTextColor(semesterColor(R.color.on_surface_muted))
