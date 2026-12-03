@@ -5,7 +5,6 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
@@ -175,19 +174,17 @@ object GlassDialog {
                 background = null
             }
         } else {
-            FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
+            DialogFlatSurface(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
         }
 
+        val surfaceTint = DialogSurfaceTint(ContextCompat.getColor(context, R.color.dialog_surface),
+            Glass.dp(context, 28).toFloat(), context.resources.displayMetrics.density)
         val column = DialogFrostedColumn(context).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
             setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), 0)
-            background = GradientDrawable().apply {
-    // 保持面板透明，让玻璃折射和窗口模糊可见。
-                setColor(ContextCompat.getColor(context, R.color.dialog_surface))
-                cornerRadius = Glass.dp(context, 28).toFloat()
-            }
+            background = surfaceTint
         }
         val actionSource = if (dialog.agendaSampling) column else glass
         column.addView(TextView(context).apply {
@@ -241,7 +238,8 @@ object GlassDialog {
             })
         }
 
-        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow, elastic = origin != null)
+        val contour = if (origin != null) DialogLiquidContour(glass, surfaceTint) else null
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow, dialogContour = contour)
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }

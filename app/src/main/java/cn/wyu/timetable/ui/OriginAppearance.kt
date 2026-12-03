@@ -14,10 +14,10 @@ internal object OriginAppearance {
         return (t * t * t * (10f + t * (-15f + 6f * t))).coerceIn(0f, 1f)
     }
 
-    fun dialogStretch(progress: Float): Float = if (progress < .86f) {
-        -.032f * pulse(progress, start = .35f, peak = .64f, end = .86f)
+    fun dialogWave(progress: Float): Float = if (progress < .73f) {
+        -.115f * pulse(progress, start = .07f, peak = .36f, end = .73f)
     } else {
-        .042f * pulse(progress, start = .86f, peak = .96f, end = 1f)
+        .087f * pulse(progress, start = .73f, peak = .92f, end = 1f)
     }
 
     private fun pulse(progress: Float, start: Float, peak: Float, end: Float): Float {

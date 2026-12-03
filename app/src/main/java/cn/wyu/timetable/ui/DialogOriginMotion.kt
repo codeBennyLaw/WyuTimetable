@@ -17,11 +17,11 @@ internal class DialogOriginMotion(
     private val onProgress: (Float) -> Unit = {},
     cornerDp: Int = 28,
     expandedCornerDp: Int = cornerDp,
-    private val elastic: Boolean = false,
+    dialogContour: DialogLiquidContour? = null,
     private val onExpanded: () -> Unit = {}
 ) : Choreographer.FrameCallback {
     private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
-        Glass.dp(panel.context, expandedCornerDp).toFloat())
+        Glass.dp(panel.context, expandedCornerDp).toFloat(), dialogContour)
     private val spring = OriginMotionCurve(FloatArray(5))
     private val opacitySpring = OriginMotionCurve(FloatArray(1))
     private val opaque = floatArrayOf(1f)
@@ -215,9 +215,7 @@ internal class DialogOriginMotion(
     private fun frame() {
         val pose = spring.position
         val progress = pose[4].coerceIn(0f, 1f)
-        // 形变跟随当前几何进度，开合反向和手势取消都会承接同一帧。
-        val stretch = if (elastic) OriginAppearance.dialogStretch(progress) else 0f
-        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress, stretch)
+        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
         // 正文和底色作为同一块表面渐入渐出，透明度直接承接当前姿态。
         panel.alpha = OriginAppearance.opacity(opacitySpring.position[0])
         onProgress(progress)
