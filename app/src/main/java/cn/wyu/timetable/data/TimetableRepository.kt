@@ -243,6 +243,14 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     fun insert(course: StoredCourse): Long = db.withTransaction { insertOwned(course, db.currentOwner()) }
 
+    internal fun insertAll(rows: List<StoredCourse>): List<StoredCourse> {
+        if (rows.isEmpty()) return rows
+        return db.withTransaction {
+            val owner = db.currentOwner()
+            rows.map { it.copy(id = insertOwned(it, owner)) }
+        }
+    }
+
     internal fun insertUnownedLegacy(course: StoredCourse): Long = insertOwned(course, null)
 
     private fun insertOwned(course: StoredCourse, owner: String?): Long {
@@ -262,6 +270,22 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     }
 
     /** 课程共同信息在同一事务内同步，日期和节次只更新所选课次。 */
+    internal fun updateSourceMetadata(row: StoredCourse) {
+        val values = ContentValues().apply {
+            put("course_type", row.courseType)
+            put("assessment_method", row.assessmentMethod)
+            put("is_retake", if (row.isRetake) 1 else 0)
+            row.isAttendanceExempt?.let { put("is_attendance_exempt", if (it) 1 else 0) }
+                ?: putNull("is_attendance_exempt")
+            put("content_hash", row.contentHash)
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(db.writableDatabase.update("courses", values,
+            "$owned AND id = ? AND origin = ? AND user_state = ?",
+            arrayOf(row.id.toString(), StoredCourse.ORIGIN_API, StoredCourse.STATE_UNTOUCHED)) == 1)
+        db.coursesChanged()
+    }
+
     fun editCourse(id: Long, values: CourseEditValues, defaultWeek: Int): StoredCourse = db.withTransaction {
         require(values.validationError() == null) { values.validationError().orEmpty() }
         val original = find(id)?.takeIf { it.userState != StoredCourse.STATE_DELETED }
