@@ -190,13 +190,15 @@ class PortalRefreshEntryTest {
                     fun run(success: Boolean, submit: () -> Boolean) {
                         val done = CountDownLatch(1)
                         var succeeded = false
+                        var resultMessage = ""
                         engine.listener = object : SyncEngine.Listener {
-                            override fun onDone(semester: String, message: String) { succeeded = true }
+                            override fun onDone(semester: String, message: String) { succeeded = true; resultMessage = message }
                             override fun onRunningChanged(running: Boolean) { if (!running) done.countDown() }
                         }
                         assertTrue(submit())
                         assertTrue("等待同步结束", done.await(30, SECONDS))
                         assertEquals(success, succeeded)
+                        if (resultMessage.startsWith("同步完成")) assertEquals("同步完成，共 3 门课程", resultMessage)
                     }
                     fun assertLocal(room: String) {
                         assertEquals("本地教室", courses.find(edited)?.location)
