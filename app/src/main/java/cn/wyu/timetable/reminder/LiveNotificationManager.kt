@@ -175,17 +175,18 @@ object LiveNotificationManager {
             reusePlan && it.owner == owner && it.settings == settings && now >= it.createdAt && now < it.nextDay
         } ?: run {
             ensureChannel(context)
-            loadPlan(settings, now, owner).also { countdownPlan = it }
+            val latest = loadPlan(settings, now, owner) ?: run { cancel(context); return }
+            latest.also { countdownPlan = it }
         }
         if (plan.owner != AppCore.session.activeOwner) { cancel(context); return }
         publishCountdowns(context, plan, System.currentTimeMillis())
     }
 
-    private fun loadPlan(settings: LiveSettings, now: Long, owner: String): LivePlan {
+    private fun loadPlan(settings: LiveSettings, now: Long, owner: String): LivePlan? {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val snapshot = AppCore.backgroundEvents.read()
+        if (snapshot.owner != owner) return null
         val entries = buildList {
-            if (snapshot.owner != owner) return@buildList
             val courses = if (settings.classStart != null || settings.classEndEnabled)
                 snapshot.courses.asSequence().filter { it.date >= today.toString() } else emptySequence()
             courses.forEach { course ->
@@ -211,7 +212,7 @@ object LiveNotificationManager {
                 }
             }
         }
-        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries, snapshot.owner)
+        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries, owner)
     }
 
     private fun publishCountdowns(context: Context, plan: LivePlan, now: Long) {
