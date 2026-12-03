@@ -12,7 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.data.StoredCourse
@@ -24,6 +24,8 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 @RunWith(AndroidJUnit4::class)
 class HeaderAgendaNavigationTest {

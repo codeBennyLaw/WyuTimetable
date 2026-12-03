@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.timetable
 
 import android.app.Activity
 import android.app.Dialog
@@ -15,11 +15,17 @@ import cn.wyu.timetable.data.CourseEditValues
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.WeekMath
-import org.json.JSONArray
-import org.json.JSONObject
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.CalendarDatePicker
+import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.Widgets
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** 查看课程与编辑安排分开，只有确认进入编辑后才接受输入。 */
 object CourseEditDialog {

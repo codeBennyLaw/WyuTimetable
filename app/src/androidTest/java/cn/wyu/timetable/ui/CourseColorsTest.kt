@@ -7,7 +7,7 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.Course
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith

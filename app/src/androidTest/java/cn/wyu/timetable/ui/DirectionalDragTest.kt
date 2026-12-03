@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
 
 /** 通过真实窗口触摸检查浮动层的跟手、回位和原有导航。 */
 @RunWith(AndroidJUnit4::class)

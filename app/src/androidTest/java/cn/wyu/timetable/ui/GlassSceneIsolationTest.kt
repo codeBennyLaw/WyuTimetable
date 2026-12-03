@@ -34,6 +34,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 /** 采样不能借小玻璃的画布重入整页，也不能提前消费页面待绘制的子项。 */
 @RunWith(AndroidJUnit4::class)

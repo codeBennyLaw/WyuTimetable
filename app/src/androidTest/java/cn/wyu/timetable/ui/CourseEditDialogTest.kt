@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.CourseEditDialog
 
 @RunWith(AndroidJUnit4::class)
 class CourseEditDialogTest {

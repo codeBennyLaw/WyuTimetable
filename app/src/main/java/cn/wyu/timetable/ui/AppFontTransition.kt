@@ -10,7 +10,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
 import androidx.core.util.TypedValueCompat
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 

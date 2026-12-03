@@ -1,11 +1,11 @@
-package cn.wyu.timetable
+package cn.wyu.timetable.ui.timetable
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Camera
+import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
@@ -20,6 +20,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
+import cn.wyu.timetable.Course
+import cn.wyu.timetable.R
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 

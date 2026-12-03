@@ -43,7 +43,7 @@ import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
-import cn.wyu.timetable.ui.TimetablePage
+import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
