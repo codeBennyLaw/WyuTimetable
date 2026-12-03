@@ -50,30 +50,44 @@ class ExamRepository(private val db: TimetableDb) {
 
     internal data class RefreshResult(val changed: Set<String>, val dates: Set<String>, val failures: Map<String, Exception>, val refreshed: Int)
 
-    internal fun refreshSemesters(owner: String, semesters: List<String>, fetch: (String) -> List<Exam>): RefreshResult {
-        val changed = linkedSetOf<String>()
-        val dates = linkedSetOf<String>()
+    internal data class StagedRefresh(val snapshots: Map<String, List<Exam>>, val failures: Map<String, Exception>)
+
+    internal fun refreshSemesters(owner: String, semesters: List<String>, fetch: (String) -> List<Exam>): RefreshResult =
+        applyRefresh(owner, fetchSemesters(owner, semesters, fetch))
+
+    internal fun fetchSemesters(owner: String, semesters: List<String>, fetch: (String) -> List<Exam>): StagedRefresh {
+        val snapshots = linkedMapOf<String, List<Exam>>()
         val failures = linkedMapOf<String, Exception>()
-        var refreshed = 0
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation.current()
         for (semester in semesters.distinct()) {
+            cancellation?.checkActive()
             db.requireOwner(owner)
             try {
                 val snapshot = fetch(semester)
-                val replaced = db.withTransaction {
-                    db.requireOwner(owner)
-                    replaceWithDates(semester, snapshot)
-                }
-                if (replaced.isNotEmpty()) {
-                    changed += semester
-                    dates += replaced
-                }
-                refreshed++
+                validateSnapshot(semester, snapshot)
+                snapshots[semester] = snapshot
             } catch (failure: Exception) {
+                cancellation?.checkActive()
                 db.requireOwner(owner)
                 failures[semester] = failure
             }
         }
-        return RefreshResult(changed, dates, failures, refreshed)
+        return StagedRefresh(snapshots, failures)
+    }
+
+    internal fun applyRefresh(owner: String, staged: StagedRefresh): RefreshResult = db.withTransaction {
+        db.requireOwner(owner)
+        val changed = linkedSetOf<String>()
+        val dates = linkedSetOf<String>()
+        for ((semester, snapshot) in staged.snapshots) {
+            cn.wyu.timetable.sync.RefreshCancellation.current()?.checkActive()
+            val replaced = replaceWithDates(semester, snapshot)
+            if (replaced.isNotEmpty()) {
+                changed += semester
+                dates += replaced
+            }
+        }
+        RefreshResult(changed, dates, staged.failures, staged.snapshots.size)
     }
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
@@ -110,10 +124,14 @@ class ExamRepository(private val db: TimetableDb) {
 
     private fun Cursor.text(key: String) = getString(getColumnIndexOrThrow(key)).orEmpty()
 
-    internal fun replaceWithDates(semester: String, snapshot: List<Exam>): Set<String> = db.withTransaction { writable ->
+    private fun validateSnapshot(semester: String, snapshot: List<Exam>) {
         require(snapshot.all { it.semester == semester })
+        require(snapshot.mapTo(hashSetOf(), Exam::id).size == snapshot.size) { "考试安排含有重复标识，已保留本地数据" }
+    }
+
+    internal fun replaceWithDates(semester: String, snapshot: List<Exam>): Set<String> = db.withTransaction { writable ->
+        validateSnapshot(semester, snapshot)
         val incoming = snapshot.associateBy(Exam::id)
-        require(incoming.size == snapshot.size) { "考试安排含有重复标识，已保留本地数据" }
         val existing = forSemester(semester).associateBy(Exam::id)
         val owner = db.currentOwner()
         val selection = "owner = ? AND semester = ? AND id = ?"

@@ -28,6 +28,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
                         val changedExamSemesters: Set<String> = emptySet(), val changedExamDates: Set<String> = emptySet())
 
     private val cache = AcademicReadRepository(AppCore.db)
+    private val cancellation get() = cn.wyu.timetable.sync.RefreshCancellation.current()
 
     fun exams(currentSemester: String): Snapshot {
         val previous = owner?.let { cache.get(it, "GRADES") }
@@ -39,17 +40,27 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             val codes = (courseSemesters + AppCore.exams.semesterCodes() +
                 previousGrades.orEmpty().map { it.semester } + currentSemester)
                 .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-            AppCore.exams.refreshSemesters(owner, codes, client::fetchExams)
+            AppCore.exams.fetchSemesters(owner, codes, client::fetchExams)
         }
+        cancellation?.checkActive()
         val readGrades = owner != null && (force || previousGrades == null) && tryNetwork()
         var gradesUpdated = previous?.updatedAt ?: 0L
         val refreshedGrades = runCatching {
-            if (!readGrades) return@runCatching previousGrades.orEmpty()
+            if (!readGrades) return@runCatching null
             val account = requireNotNull(owner)
             val body = AcademicReadClient(authenticated(account)).grades()
-            AcademicContent.grades(body).also { gradesUpdated = cache.put(account, "GRADES", body).updatedAt }
+            body to AcademicContent.grades(body)
         }
-        val grades = refreshedGrades.getOrElse { previousGrades.orEmpty() }
+        cancellation?.checkActive()
+        val staged = examRefresh.getOrNull()
+        val gradeSnapshot = refreshedGrades.getOrNull()
+        val refreshed = if (staged != null || gradeSnapshot != null) commitRefresh {
+            val account = requireNotNull(owner)
+            val result = staged?.let { AppCore.exams.applyRefresh(account, it) }
+            if (gradeSnapshot != null) gradesUpdated = cache.put(account, "GRADES", gradeSnapshot.first).updatedAt
+            result
+        } else null
+        val grades = gradeSnapshot?.second ?: previousGrades.orEmpty()
         val exams = AppCore.exams.all()
         val manuals = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
         val manualExams = manuals.map {
@@ -67,7 +78,6 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
                 assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN)
         }
         val options = (mapped.map { it.semester } + courseSemesters).filter(String::isNotBlank).distinct().sortedDescending()
-        val refreshed = examRefresh.getOrNull()
         val failures = refreshed?.failures.orEmpty()
         val errors = listOfNotNull(examRefresh.exceptionOrNull()?.let { "考试：${it.message}" },
             failures.takeIf { it.isNotEmpty() }?.let { "${it.size} 个学期的考试更新失败：${it.values.first().message}" },
@@ -104,13 +114,22 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         var updated = saved?.updatedAt ?: 0L
         val result = runCatching {
             val body = fetch(AcademicReadClient(authenticated(account)), saved?.body)
-            decode(body).also { updated = cache.put(account, kind, body).updatedAt }
+            decode(body).also { commitRefresh { updated = cache.put(account, kind, body).updatedAt } }
         }
+        cancellation?.checkActive()
         val error = result.exceptionOrNull()
         return Snapshot(result.getOrElse { previous.orEmpty() }, updated = updated,
             error = error?.let { (it.message ?: "读取失败") + if (previous != null) "；显示上次结果" else "" },
             fromNetwork = true, needsLogin = error is HttpEngine.SessionExpired,
             retryOnResume = previous == null && error != null)
+    }
+
+    private fun <T> commitRefresh(write: () -> T): T {
+        val action = cancellation ?: return write()
+        return AppCore.db.withTransaction {
+            action.checkActive()
+            write().also { action.seal() }
+        }
     }
 
     private fun authenticated(account: String): HttpEngine {
