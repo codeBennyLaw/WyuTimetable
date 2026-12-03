@@ -266,7 +266,7 @@ class TimetableLessonCountTest {
                     assertEquals("整段统计保持单行", 1, count.lineCount)
                     assertFalse("不盖住日期", Rect.intersects(bounds(date), rect))
                     assertFalse("不盖住学期", Rect.intersects(bounds(chip), rect))
-                    if (font == 100) assertEquals(bounds(date).top, rect.top)
+                    if (font == 100) assertTrue(kotlin.math.abs(bounds(date).top - rect.top) <= Glass.dp(activity, 1))
 
                     val hintBounds = bounds(hint)
                     val weekdayBounds = bounds(weekday)

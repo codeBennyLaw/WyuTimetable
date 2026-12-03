@@ -89,6 +89,8 @@ class TimetableGridView(context: Context) : View(context) {
         var text: CardText? = null)
     private val movingRect = RectF()
     private val movingSwitchRect = RectF()
+    internal var hiddenMoveDates = emptySet<String>()
+        private set
     private val leavingHits = mutableListOf<CardHit>()
     private var destinationDays = emptySet<Int>()
     private val destinationPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -145,7 +147,7 @@ class TimetableGridView(context: Context) : View(context) {
     /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
     internal val courseCardCornerRadius: Float get() = CARD_RADIUS_DP * density
     fun courseCardBounds(course: Course): RectF? =
-        cardHits.lastOrNull { it.course == course }?.rect?.let(::RectF)
+        cardHits.lastOrNull { it.course == course }?.let { RectF(cardBounds(it)) }
     fun emptyCellBounds(day: Int, period: Int): RectF? {
         if (day !in 1..7 || period !in 1..SECTION_COUNT ||
             courses.any { it.dayOfWeek == day && period in sectionsOf(it) }) return null
@@ -174,7 +176,7 @@ class TimetableGridView(context: Context) : View(context) {
         override fun getVirtualViewAt(x: Float, y: Float): Int {
             return if (headerOnly) {
                 headerDayAt(x)?.takeIf { y in 0f..headerHeight && it in weekDates } ?: INVALID_ID
-            } else cardHits.lastOrNull { it.rect.contains(x, y) }?.accessibilityId() ?: INVALID_ID
+            } else cardHits.lastOrNull { cardBounds(it).contains(x, y) }?.accessibilityId() ?: INVALID_ID
         }
 
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
@@ -200,7 +202,7 @@ class TimetableGridView(context: Context) : View(context) {
                     return
                 }
                 val course = hit.course
-                hit.rect.roundOut(bounds)
+                cardBounds(hit).roundOut(bounds)
                 val start = course.startTime.ifBlank { sectionTime(course.periodStart) }
                 val end = course.endTime.ifBlank { sectionEndTime(course.periodEnd) }
                 node.contentDescription = listOf(course.name, weekdayWithDate(course.dayOfWeek,
@@ -481,18 +483,28 @@ class TimetableGridView(context: Context) : View(context) {
         leavingHits.clear()
         destinationDays = emptySet()
         detailsProgress = 1f
+        hiddenMoveDates = emptySet()
+        if (running != null && importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         invalidate()
     }
 
     private fun beginDetailsTransition(oldHits: List<CardHit>, movedOutsideWeek: Set<Long>) {
         val bySource = oldHits.filter { it.course.sourceId != 0L }.groupBy { it.course.sourceId }
+        val visible = Rect().takeIf(::getLocalVisibleRect)?.let(::RectF) ?: return
+        val hiddenDates = linkedSetOf<String>()
         cardHits.forEach { hit ->
             val candidates = bySource[hit.course.sourceId].orEmpty()
             val old = candidates.singleOrNull() ?: candidates.firstOrNull { it.rect == hit.rect } ?: return@forEach
-            if (old.rect != hit.rect || old.course.teacher != hit.course.teacher ||
-                old.course.location != hit.course.location) previousDetails[hit] = old
+            val fromVisible = RectF.intersects(visible, old.rect)
+            val toVisible = RectF.intersects(visible, hit.rect)
+            if (fromVisible && !toVisible) {
+                leavingHits += old
+                weekDates[hit.course.dayOfWeek]?.let(hiddenDates::add)
+            } else if (toVisible && (old.rect != hit.rect || old.course.teacher != hit.course.teacher ||
+                    old.course.location != hit.course.location)) previousDetails[hit] = old
         }
-        oldHits.filterTo(leavingHits) { it.course.sourceId in movedOutsideWeek }
+        hiddenMoveDates = hiddenDates
+        oldHits.filterTo(leavingHits) { it.course.sourceId in movedOutsideWeek && RectF.intersects(visible, it.rect) }
         if (previousDetails.isEmpty() && leavingHits.isEmpty()) return
         startDetailsTransition()
     }
@@ -574,7 +586,7 @@ class TimetableGridView(context: Context) : View(context) {
                 moved = false
                 // 先保留冲突标记手势，普通卡片仍交给分页器。
                 conflictDown = cardHits.lastOrNull {
-                    it.switchRect?.contains(event.x, event.y) == true
+                    conflictBounds(it)?.contains(event.x, event.y) == true
                 } != null
                 if (conflictDown) parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -589,21 +601,22 @@ class TimetableGridView(context: Context) : View(context) {
                 if (kotlin.math.hypot(event.x - downX, event.y - downY) > touchSlop) moved = true
                 if (!moved && event.x >= labelWidth && event.x < width &&
                     event.y >= headerHeight && event.y < headerHeight + SECTION_COUNT * rowHeight) {
-                    val hit = cardHits.lastOrNull { it.rect.contains(event.x, event.y) }
+                    val hit = cardHits.lastOrNull { cardBounds(it).contains(event.x, event.y) }
                     if (hit != null) {
-                        val switch = hit.switchRect
+                        val switch = conflictBounds(hit)
                         if (switch != null && switch.contains(event.x, event.y) &&
                             switch.contains(downX, downY)) {
                             onConflictClick?.invoke(hit.course)
                         }
                         else onCourseClick?.invoke(hit.course)
-                    } else {
+                    } else if (leavingHits.none { it.rect.contains(event.x, event.y) }) {
                         val day = ((event.x - labelWidth) / dayWidth).toInt() + 1
                         val period = ((event.y - headerHeight) / rowHeight).toInt() + 1
                         // 卡片边距仍属于课程，不视为空白添加格。
                         val course = courses.firstOrNull { it.dayOfWeek == day && period in sectionsOf(it) }
-                        if (course != null) onCourseClick?.invoke(course)
-                        else onEmptyCellClick?.invoke(day, period)
+                        if (course == null) onEmptyCellClick?.invoke(day, period)
+                        else if (cardHits.none { it.course == course && previousDetails[it]?.rect != null &&
+                                previousDetails[it]?.rect != it.rect }) onCourseClick?.invoke(course)
                     }
                     performClick()
                 }
@@ -755,9 +768,8 @@ class TimetableGridView(context: Context) : View(context) {
     private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
         if (opacity <= 0f) return
         val course = hit.course
-        val old = previousDetails[hit]
-        val rect = interpolateRect(old?.rect, hit.rect, movingRect)
-        val switchRect = hit.switchRect?.let { interpolateRect(old?.switchRect, it, movingSwitchRect) }
+        val rect = cardBounds(hit)
+        val switchRect = conflictBounds(hit)
         val layer = if (opacity < 1f) canvas.saveLayerAlpha(rect, (opacity * 255).toInt()) else canvas.save()
         canvas.clipRect(rect)
         val flipped = kotlin.math.abs(rotationY) > 0.01f
@@ -803,6 +815,12 @@ class TimetableGridView(context: Context) : View(context) {
         canvas.drawRoundRect(badge, 8f * density, 8f * density, blockPaint)
         drawCentered(canvas, "重修", badge.centerX(), badge.centerY(), retakePaint)
         blockPaint.color = oldColor
+    }
+
+    private fun cardBounds(hit: CardHit): RectF = interpolateRect(previousDetails[hit]?.rect, hit.rect, movingRect)
+
+    private fun conflictBounds(hit: CardHit): RectF? = hit.switchRect?.let {
+        interpolateRect(previousDetails[hit]?.switchRect, it, movingSwitchRect)
     }
 
     private fun interpolateRect(old: RectF?, current: RectF, out: RectF): RectF {

@@ -769,6 +769,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate,
             movedOutsideWeek = if (showUpdate) moves.keys else emptySet()
         )
+        if (showUpdate) moveDestinations.addAll(pager.currentGrid.hiddenMoveDates)
         pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
         pager.nextGrid.setCourses(snapshot.next, colorScope = semester,
