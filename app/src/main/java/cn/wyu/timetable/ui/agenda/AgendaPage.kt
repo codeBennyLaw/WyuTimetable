@@ -1,12 +1,11 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.agenda
 
-import android.graphics.Canvas
-
-import android.app.Activity
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -16,8 +15,8 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -28,6 +27,26 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.AgendaTimeline
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.CalendarDatePicker
+import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.DockActionHost
+import cn.wyu.timetable.ui.DockPlacement
+import cn.wyu.timetable.ui.DockReturnButtonMotion
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.GlassSceneColumn
+import cn.wyu.timetable.ui.GlassSceneLayout
+import cn.wyu.timetable.ui.InitialContentReveal
+import cn.wyu.timetable.ui.RefreshFeedback
+import cn.wyu.timetable.ui.SurfaceOpacity
+import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.setOnDialogClickListener
+import cn.wyu.timetable.ui.setOnDialogLongClickListener
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

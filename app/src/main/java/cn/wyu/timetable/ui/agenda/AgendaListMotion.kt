@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.agenda
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -15,6 +15,7 @@ import android.view.animation.PathInterpolator
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnPreDraw
+import cn.wyu.timetable.ui.Glass
 import kotlin.math.roundToInt
 
 /** 文字保持原尺寸：退场淡出、相邻行平移、分区背景变形在同一次动画中进行。 */

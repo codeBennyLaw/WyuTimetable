@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.agenda
 
 import android.animation.ValueAnimator
 import android.content.Context
@@ -18,6 +18,10 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.setOnDialogClickListener
+import cn.wyu.timetable.ui.setOnDialogLongClickListener
 
 /** 胶囊保留 48dp 触摸区域；勾与锁共用固定位置，切换时不挤动文字。 */
 internal class AgendaTagChip(

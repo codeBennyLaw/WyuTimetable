@@ -34,6 +34,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executor
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 @RunWith(AndroidJUnit4::class)
 class ReleaseNotesDialogTest {

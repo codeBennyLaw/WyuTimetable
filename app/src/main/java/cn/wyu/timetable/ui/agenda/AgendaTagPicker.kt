@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.agenda
 
 import android.app.Activity
 import android.app.Dialog
@@ -12,6 +12,11 @@ import android.widget.Toast
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaTags
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.Widgets
 import java.util.concurrent.Executor
 
 /** 标签库独立于待确认的选择，保护保存的引用和打开弹窗时的表单标签。 */

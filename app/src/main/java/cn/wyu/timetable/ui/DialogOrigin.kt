@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import java.lang.ref.WeakReference
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 在打开和关闭时分别读取来源位置，兼容滚动、分页位移和窗口边距。 */
 class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) {
