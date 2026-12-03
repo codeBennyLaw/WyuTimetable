@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -251,13 +252,44 @@ class OriginShapeTest {
             for (y in 284..331) assertTrue("连接在 y=$y 连续", Color.alpha(frame.getPixel(160, y)) > 100)
             assertEquals("保留按钮中心", 0, Color.alpha(frame.getPixel(160, 352)))
             assertEquals("连接中段收窄", 0, Color.alpha(frame.getPixel(176, 317)))
-            frameAt(.72f, droplet)
-            assertEquals("脱离后恢复间隙", 0, Color.alpha(frame.getPixel(160, 317)))
+            frameAt(.79f, droplet)
+            assertEquals("脱离后恢复间隙", 0, Color.alpha(frame.getPixel(160, 348)))
             frameAt(.42f, droplet)
             assertTrue("回融使用同一条连接", Color.alpha(frame.getPixel(160, 317)) > 100)
             frameAt(.42f, null)
             assertEquals("普通入口没有液滴连接", 0, Color.alpha(frame.getPixel(160, 317)))
         } finally { frame.recycle() }
+    }
+
+    @Test fun dropletOpensAlongItsTravelBeforeSpreadingAcrossTheScreen() {
+        val host = FrameLayout(activity)
+        val button = View(activity)
+        val panel = View(activity)
+        main {
+            activity.addContentView(host, FrameLayout.LayoutParams(-1, -1))
+            host.addView(button, FrameLayout.LayoutParams(48, 48, android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL)
+                .apply { bottomMargin = 80 })
+            host.addView(panel, FrameLayout.LayoutParams(240, 320, android.view.Gravity.CENTER))
+        }
+        await { button.isShown && button.width > 0 && panel.width > 0 }
+        try {
+            main {
+                fun sample(): RectF {
+                    val motion = DialogOriginMotion(panel, DialogOrigin(button))
+                    motion.showImmediately()
+                    motion.beginBack()
+                    motion.updateBack(.78f)
+                    return panel.surfaceBounds().also { motion.showImmediately() }
+                }
+                val ordinary = sample()
+                button.setTag(R.id.glass_droplet_origin, true)
+                val droplet = sample()
+                assertEquals(ordinary.centerX(), droplet.centerX(), 1f)
+                assertEquals(ordinary.centerY(), droplet.centerY(), 1f)
+                assertTrue("液滴先沿纵向拉长", droplet.height() > ordinary.height() * 1.12f)
+                assertTrue("横向展开稍后跟上", droplet.width() < ordinary.width() * .80f)
+            }
+        } finally { main { (host.parent as ViewGroup).removeView(host) } }
     }
 
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)
