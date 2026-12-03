@@ -94,7 +94,7 @@ class AgendaStateMotionTest {
             motion.pause()
             motion.currentPlayTime = 20L
             assertNotNull("被删除的行仍留在退场图层", outgoing.parent)
-            assertTrue("退场行沿用淡出", outgoing.alpha < 1f && outgoing.translationX < 0f)
+            assertTrue("退场行沿用淡出", outgoing.alpha < 1f && outgoing.translationY < 0f)
             motion.end()
             assertNull("退场完成后清理原行", outgoing.parent)
         }
