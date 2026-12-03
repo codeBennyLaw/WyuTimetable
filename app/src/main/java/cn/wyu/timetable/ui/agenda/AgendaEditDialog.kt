@@ -1,10 +1,10 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.agenda
 
 import android.app.Activity
 import android.app.Dialog
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -16,6 +16,15 @@ import android.widget.Toast
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.ManualAgenda
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.CalendarDatePicker
+import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.setOnDialogClickListener
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter

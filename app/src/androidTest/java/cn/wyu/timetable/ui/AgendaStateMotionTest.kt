@@ -25,6 +25,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 在实际页面跨越时间边界，检查分区、颜色、相邻行以及中断后的最终状态。 */
 @RunWith(AndroidJUnit4::class)

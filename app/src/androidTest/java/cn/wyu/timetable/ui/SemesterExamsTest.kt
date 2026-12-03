@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 考试迁入更多子页面后的跨学期筛选、手动考试及日期跳转。 */
 @RunWith(AndroidJUnit4::class)

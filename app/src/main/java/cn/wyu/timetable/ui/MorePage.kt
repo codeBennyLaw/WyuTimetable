@@ -11,6 +11,7 @@ import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
 internal class MorePage(context: Context) : FrameLayout(context) {

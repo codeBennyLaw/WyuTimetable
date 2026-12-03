@@ -29,6 +29,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
+import cn.wyu.timetable.ui.agenda.AgendaEditDialog
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 从真实日程编辑入口反复开合，保留每一帧的 UI / GPU 数据，供同环境前后对比。 */
 @RunWith(AndroidJUnit4::class)

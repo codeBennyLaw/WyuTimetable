@@ -22,6 +22,7 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 在不同窗口规格下运行同一组真实界面断言；不缩放底栏或操作按钮。 */
 @RunWith(AndroidJUnit4::class)

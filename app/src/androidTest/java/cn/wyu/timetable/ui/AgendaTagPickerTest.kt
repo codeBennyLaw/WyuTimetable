@@ -31,6 +31,9 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.agenda.AgendaEditDialog
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.agenda.AgendaTagChip
 
 @RunWith(AndroidJUnit4::class)
 class AgendaTagPickerTest {

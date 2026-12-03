@@ -32,6 +32,8 @@ import java.time.ZoneId
 import java.util.concurrent.Executor
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.agenda.AgendaTagChip
 
 /** 从真实入口观察渲染轨迹，覆盖异步结果、嵌套选择、长按和文件契约。 */
 @RunWith(AndroidJUnit4::class)

@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.agenda.AgendaEditDialog
 
 /** 从实际窗口输入验证按钮和数值控件的平面反馈与点击语义。 */
 @RunWith(AndroidJUnit4::class)

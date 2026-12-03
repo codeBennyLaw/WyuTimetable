@@ -489,7 +489,7 @@ class UpdateFlowTest {
         main { show(BottomPillBar.Tab.AGENDA) }
         Thread.sleep(350L)
         main {
-            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.AgendaPage
+            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.agenda.AgendaPage
             val host = agenda.parent
             val button = field(agenda, "addButton") as com.qmdeve.liquidglass.widget.LiquidGlassView
             val renderer = field(button, "glass")

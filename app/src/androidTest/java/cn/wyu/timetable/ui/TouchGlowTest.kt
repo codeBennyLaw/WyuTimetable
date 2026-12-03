@@ -36,6 +36,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 @RunWith(AndroidJUnit4::class)
 class TouchGlowTest {

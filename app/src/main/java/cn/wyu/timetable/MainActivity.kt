@@ -17,7 +17,7 @@ import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.MorePage
-import cn.wyu.timetable.ui.AgendaPage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
