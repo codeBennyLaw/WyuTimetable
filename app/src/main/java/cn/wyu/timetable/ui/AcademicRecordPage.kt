@@ -682,7 +682,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val exact = available[row]?.removeFirstOrNull()
             val prior = exact ?: originals[key]?.singleOrNull()?.takeIf { updated[key]?.size == 1 }
                 ?: alternateExamKey(row)?.let { alternate ->
-                    originalExams[alternate]?.singleOrNull()?.takeIf { updatedExams[alternate]?.size == 1 }
+                    originalExams[alternate]?.singleOrNull()?.takeIf {
+                        updatedExams[alternate]?.size == 1 && rowKey(it) !in updated
+                    }
                 }
             if (prior != null) {
                 val id = stableId(prior)

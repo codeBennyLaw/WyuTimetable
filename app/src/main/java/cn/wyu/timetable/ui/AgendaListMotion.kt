@@ -22,7 +22,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
     companion object { const val EMPTY_ROW = "agenda:empty" }
     data class Before(val rows: Map<String, Rect>, val sections: Map<String, Rect>,
         val ghosts: List<Pair<View, Rect>>, val surfaces: Map<String, GradientDrawable>,
-        val textColors: Map<String, List<Pair<String, Int>>>, val minimumHeight: Int, val viewport: Rect)
+        val textColors: Map<String, List<Pair<String, Int>>>, val alphas: Map<String, Float>,
+        val minimumHeight: Int, val viewport: Rect)
 
     private var animator: ValueAnimator? = null
     private var cleanup: (() -> Unit)? = null
@@ -37,11 +38,13 @@ internal class AgendaListMotion(private val root: ViewGroup) {
     }
 
     fun capture(nextNames: Set<String>): Before {
-        finish()
         val rows = namedViews().filterKeys { !it.startsWith("agenda:section:") }
         val sections = namedViews().filterKeys { it.startsWith("agenda:section:") }
         val viewport = Rect().also { root.getLocalVisibleRect(it) }
         val positions = rows.mapValues { bounds(it.value) }
+        val colors = rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }
+        val alphas = rows.mapValues { (_, view) -> view.alpha }
+        finish()
         val ghosts = rows.mapNotNull { (name, view) ->
             val rect = positions.getValue(name)
             if (name !in nextNames && Rect.intersects(rect, viewport)) view to rect else null
@@ -54,7 +57,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
         }
         return Before(positions, sections.mapValues { bounds(it.value) }, ghosts,
             sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap(),
-            rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }, minimumHeight, viewport)
+            colors, alphas, minimumHeight, viewport)
     }
 
     fun play(before: Before) {
@@ -84,7 +87,9 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val previous = before.rows[name]
                 val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() }
                     ?: if (replacesEmpty) 0f else Glass.dp(root.context, 8).toFloat()
-                if (previous != null && offset == 0f && view !in updated && view !in tinted) null else Triple(view, offset, previous == null)
+                val alpha = before.alphas[name] ?: 0f
+                if (previous != null && offset == 0f && alpha >= 1f && view !in updated && view !in tinted) null
+                else Move(view, offset, previous == null, alpha)
             }
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
@@ -124,10 +129,12 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             }
             fun frame(fraction: Float) {
                 textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
-                moves.forEach { (view, offset, added) ->
+                moves.forEach { (view, offset, added, alpha) ->
                     view.translationY = offset * (1f - fraction)
-                    if (added) view.alpha = if (replacesEmpty) fraction else ((fraction - .22f) / .78f).coerceIn(0f, 1f)
-                    else if (view in updated) view.alpha = .85f + .15f * fraction
+                    view.alpha = when {
+                        added && !replacesEmpty -> ((fraction - .22f) / .78f).coerceIn(0f, 1f)
+                        else -> alpha + (1f - alpha) * fraction
+                    }
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
                     val (from, to) = rectangles
@@ -159,6 +166,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             }
         }
     }
+
+    private data class Move(val view: View, val offset: Float, val added: Boolean, val alpha: Float)
 
     private fun bounds(view: View): Rect {
         val rootPosition = IntArray(2); val position = IntArray(2)
