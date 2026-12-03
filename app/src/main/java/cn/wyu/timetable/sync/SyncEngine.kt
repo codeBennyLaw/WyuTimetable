@@ -480,6 +480,7 @@ class SyncEngine internal constructor(
             } catch (expired: HttpEngine.SessionExpired) {
                 throw expired
             } catch (error: Exception) {
+                cancellation?.checkActive()
                 Log.w("WyuTimetable", "Course tasks unavailable", error)
                 emptyMap()
             }
@@ -490,6 +491,7 @@ class SyncEngine internal constructor(
             } catch (expired: HttpEngine.SessionExpired) {
                 throw expired
             } catch (error: Exception) {
+                cancellation?.checkActive()
                 Log.w("WyuTimetable", "Plan metadata unavailable", error)
                 emptyMap()
             }
@@ -500,6 +502,7 @@ class SyncEngine internal constructor(
             } catch (expired: HttpEngine.SessionExpired) {
                 throw expired
             } catch (error: Exception) {
+                cancellation?.checkActive()
                 Log.w("WyuTimetable", "Grade metadata unavailable", error)
                 emptyMap()
             }
