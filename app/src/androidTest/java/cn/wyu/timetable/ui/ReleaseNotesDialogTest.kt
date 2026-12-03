@@ -37,6 +37,10 @@ import java.util.concurrent.Executor
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.updates.ReleaseMarkdown
+import cn.wyu.timetable.ui.updates.ReleaseNotesDialog
+import cn.wyu.timetable.ui.updates.ReleaseTime
+import cn.wyu.timetable.ui.updates.UpdatePrompt
 
 @RunWith(AndroidJUnit4::class)
 class ReleaseNotesDialogTest {

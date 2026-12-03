@@ -1,10 +1,10 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.updates
 
-import android.app.Activity
-import android.app.Dialog
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.Activity
+import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Handler
@@ -20,12 +20,15 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
-import cn.wyu.timetable.update.ReleaseUpdates
-import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicBoolean
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.update.ReleaseUpdates
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {

@@ -48,6 +48,7 @@ import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,

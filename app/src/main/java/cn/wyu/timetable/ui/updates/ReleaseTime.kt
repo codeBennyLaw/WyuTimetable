@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.updates
 
 import java.time.Instant
 import java.time.ZoneId
