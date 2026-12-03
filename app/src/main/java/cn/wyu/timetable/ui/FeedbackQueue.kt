@@ -34,7 +34,7 @@ internal class FeedbackQueue {
         if (current.message.busy && pending.any { it.view === current.view }) {
             leaving = true
             current.view.dismissForReplacement()
-        } else {
+        } else if (current.message.cancelRefresh == null) {
             current.view.yieldToNext()
         }
     }
