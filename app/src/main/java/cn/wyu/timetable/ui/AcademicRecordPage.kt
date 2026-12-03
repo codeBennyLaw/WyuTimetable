@@ -466,13 +466,23 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun renderStatus() {
-        if (loading) return
+        val noRows = visibleRows.isEmpty()
+        val showError = noRows && !loading && readError != null
         status.text = when {
+            !noRows -> ""
+            loading -> "正在读取${tab.label}…"
+            showError && readErrorNeedsLogin -> "请先登录教务系统 · 前往设置"
+            showError -> "读取${tab.label}失败 · 点击重试"
+            networkDeferred -> "等待读取${tab.label}…"
             !loaded -> ""
-            visibleRows.isEmpty() -> readError ?: if (tab == MoreTab.EXAMS) "当前范围暂无考试记录" else "暂无${tab.label}记录"
-            else -> ""
+            tab == MoreTab.EXAMS -> "当前范围暂无考试记录"
+            else -> "暂无${tab.label}记录"
         }
-        status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
+        status.setOnClickListener(when {
+            showError && readErrorNeedsLogin -> OnClickListener { onLogin() }
+            showError -> OnClickListener { load(true) }
+            else -> null
+        })
     }
 
     private fun statistics(total: String, detail: String): CharSequence = android.text.SpannableString("$total\n$detail").apply {
@@ -510,6 +520,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val request = ++token
         loading = true
         updateRefreshAvailability()
+        renderStatus()
         if (force) {
             manualRefreshPending = true; manualRefreshError = null
             refreshFeedback.show("正在更新${tab.label}", true)
@@ -672,14 +683,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 post {
                     if (request == token && isAttachedToWindow) {
                         retryReadOnResume = true
-                        loading = false; updateRefreshAvailability()
+                        readError = error.message ?: "读取失败"
+                        readErrorNeedsLogin = error is cn.wyu.timetable.net.HttpEngine.SessionExpired
+                        loading = false; updateRefreshAvailability(); renderStatus()
                         if (manualRefreshPending) finishManualRefresh(error.message ?: "刷新失败", false)
                     }
                 }
             } finally { permit?.close() }
         } } catch (error: java.util.concurrent.RejectedExecutionException) {
             manualPermit?.close()
-            loading = false; updateRefreshAvailability()
+            readError = "无法启动刷新"
+            readErrorNeedsLogin = false
+            loading = false; updateRefreshAvailability(); renderStatus()
             if (manualRefreshPending) finishManualRefresh("无法启动刷新", false)
         }
     }
