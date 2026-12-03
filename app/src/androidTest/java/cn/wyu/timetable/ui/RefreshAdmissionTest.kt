@@ -127,10 +127,17 @@ class RefreshAdmissionTest {
                 await { AppCore.syncEngine.isRunning && cancelButton() != null }
                 main { cancelButton()!!.performClick() }
                 await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                tapOutsideDialog(requireNotNull(dialog()))
+                await { dialog() == null }
+                main {
+                    assertTrue("点空白关闭确认后继续刷新", AppCore.syncEngine.isRunning)
+                    cancelButton()!!.performClick()
+                }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
                 instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
                 await { dialog() == null }
                 main {
-                    assertTrue("返回键关闭确认后继续刷新", AppCore.syncEngine.isRunning)
+                    assertTrue("返回关闭确认后继续刷新", AppCore.syncEngine.isRunning)
                     cancelButton()!!.performClick()
                 }
                 await { dialog()?.window?.decorView?.hasWindowFocus() == true }
@@ -242,7 +249,7 @@ class RefreshAdmissionTest {
         main {
             page = AcademicRecordPage(activity, MoreTab.CREDITS, executor, {}, { _, _ -> }, {})
             (field(activity, "rootView") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
-            page.javaClass.getDeclaredMethod("load", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(page, true)
+            button(refresh(page)).performClick()
         }
         await { !AppCore.syncEngine.isRunning && !loading(page) && buttons().all { button(it).isEnabled } }
         main { (page.parent as ViewGroup).removeView(page) }
@@ -254,6 +261,22 @@ class RefreshAdmissionTest {
     private fun buttons() = listOf(field(timetable, "refreshAction") as DockRefreshButton) + pages.values.map(::refresh)
     private fun button(host: DockRefreshButton) = field(host, "button") as View
     private fun loading(page: AcademicRecordPage) = field(page, "loading") as Boolean
+    private fun tapOutsideDialog(dialog: android.app.Dialog) {
+        var x = 0f
+        var y = 0f
+        main {
+            val decor = dialog.window!!.decorView
+            val location = IntArray(2).also(decor::getLocationOnScreen)
+            x = location[0] + decor.width / 2f
+            y = location[1] + decor.height * .17f
+        }
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x, y, 0)
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+        }
+    }
+
     private fun tapHost(host: DockRefreshButton) {
         val now = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
