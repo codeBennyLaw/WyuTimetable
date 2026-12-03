@@ -72,21 +72,21 @@ internal object AcademicDataSync {
     fun refreshAfterLogin(expectedOwner: String, onChanged: (AcademicDataChange) -> Unit): List<String> {
         val failed = mutableListOf<String>()
         val cache = AcademicReadRepository(AppCore.db)
+        var gradesBody: String? = null
         kinds.forEach { kind ->
             runCatching {
                 requireOwner(expectedOwner)
-                val latest = body(kind, expectedOwner, cache.get(expectedOwner, kind))
-                val changed = AppCore.db.withTransaction {
-                    requireOwner(expectedOwner)
-                    val changed = cache.get(expectedOwner, kind)?.body != latest
-                    cache.put(expectedOwner, kind, latest)
-                    changed
-                }
-                if (changed) onChanged(AcademicDataChange(recordKinds = setOf(kind)))
+                val previous = if (kind == "FITNESS") cache.get(expectedOwner, kind) else null
+                val latest = body(kind, expectedOwner, previous)
+                val saved = cache.put(expectedOwner, kind, latest)
+                if (kind == "GRADES") gradesBody = latest
+                if (saved.changed) onChanged(AcademicDataChange(recordKinds = setOf(kind)))
             }.onFailure { failed += when (kind) { "GRADES" -> "成绩"; "CREDITS" -> "学分"; else -> "体测" } }
         }
         requireOwner(expectedOwner)
-        val gradeCodes = cache.get(expectedOwner, "GRADES")?.let { runCatching { AcademicContent.grades(it.body).map { grade -> grade.semester } }.getOrDefault(emptyList()) }.orEmpty()
+        val gradeCodes = (gradesBody ?: cache.get(expectedOwner, "GRADES")?.body)?.let { body ->
+            runCatching { AcademicContent.grades(body).map { it.semester } }.getOrDefault(emptyList())
+        }.orEmpty()
         val codes = (gradeCodes + AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
             cn.wyu.timetable.net.WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
             .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
