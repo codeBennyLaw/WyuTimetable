@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.Parcelable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -59,7 +58,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private data class Binding(val id: Long, val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
         val examState: ExamPresentation? = null, val semesterLabel: String? = null)
     private val bindings = java.util.WeakHashMap<View, Binding>()
-    private val positions = mutableMapOf<String, Parcelable?>()
+    private data class ReadingPosition(val id: Long?, val index: Int, val offset: Int)
+    private val positions = mutableMapOf<String, ReadingPosition>()
     private var hostActive = false
     private val timer = android.os.Handler(android.os.Looper.getMainLooper())
     private val examTick = Runnable { refreshClock() }
@@ -323,15 +323,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
             val choice = options[index]
-            if (choice != selectedSemester) changeReading {
-                positions[effectiveSemester()] = list.onSaveInstanceState()
-                selectedSemester = choice; render(true)
+            if (choice != selectedSemester) {
+                positions[presentedSemester] = readingPosition()
+                selectedSemester = choice
+                render(true)
             }
         }
     }
 
-    private fun changeReading(action: () -> Unit) {
-        if (loaded) contentTransition.change(action) else action()
+    private fun readingPosition(): ReadingPosition {
+        val index = list.firstVisiblePosition - list.headerViewsCount
+        val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+        return ReadingPosition(visibleRows.getOrNull(index)?.let(::stableId), index, offset)
+    }
+
+    private fun restoreReading(position: ReadingPosition) {
+        val matched = position.id?.let { id -> visibleRows.indexOfFirst { stableId(it) == id } } ?: -1
+        val index = if (matched >= 0) matched else position.index.coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
+        list.setSelectionFromTop(index + list.headerViewsCount, position.offset)
     }
 
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
@@ -372,7 +381,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
         }
-        val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && !scopeChanged && (animateUpdate || clockChanged)
+        val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && (animateUpdate || clockChanged || (scopeChanged && restoreScroll))
         val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
         if (animateRows) captureExamCards()
         examTime = now; examDay = today; presentedSemester = semester
@@ -437,7 +446,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             scheduleExamTick(now)
         }
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
-        if (restoreScroll) positions[semester]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
+        if (restoreScroll) positions[semester]?.let(::restoreReading) ?: list.setSelection(0)
         renderStatus()
         if (animateUpdate && changed) {
             initialReveal.finish()
