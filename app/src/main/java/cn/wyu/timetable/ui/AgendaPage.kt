@@ -85,6 +85,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }.apply { orientation = LinearLayout.VERTICAL }
     internal fun dialogContentSource(): ViewGroup = content
     private val initialReveal = InitialContentReveal(content)
+    private val moveNotice by lazy { RefreshFeedback(context, content) }
     private var observedToday = day
     private var toneFraction = 1f
     private var toneNight = (context.resources.configuration.uiMode and
@@ -349,6 +350,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         content.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(pager, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(moveNotice, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = Glass.dp(context, 86)
+        })
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -391,6 +395,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     internal fun alignWithDock(placement: DockPlacement) {
         if (dockPlacement == placement) return
         dockPlacement = placement
+        moveNotice.alignWithDock(placement)
         val left = if (placement.rtl) placement.actionEndMargin else 0
         val right = if (placement.rtl) 0 else placement.actionEndMargin
         listOf(fabHolder, addHolder).forEach { holder ->
@@ -504,6 +509,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
                 onDataChanged?.invoke(dates, examsChanged)
                 refresh(dates)
+                val destination = saved?.date?.takeIf { existing != null && it != existing.date }
+                    ?.let(LocalDate::parse)
+                if (running && destination != null) {
+                    moveNotice.show("已移至 ${destination.monthValue} 月 ${destination.dayOfMonth} 日",
+                        busy = false, autoDismissMillis = 4200L, action = { if (running) jumpToDate(destination) })
+                }
             }
         } catch (error: Throwable) {
             Log.e("WyuTimetable", "Agenda editor failed to open", error)
@@ -865,6 +876,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     fraction, fromNight, toNight)
             }
         }
+        moveNotice.retheme(fraction, fromNight, toNight)
         panes.forEach { it.scroll.rethemeScrollbar(theme.color(R.color.scrollbar_thumb, fraction, fromNight, toNight)) }
     }
 
@@ -904,6 +916,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
     fun onHostHidden() {
         onHostPause()
+        if (moveNotice.visibility == VISIBLE) moveNotice.hideImmediately()
         addHolder.animate().cancel()
         pager.stop()
     }
