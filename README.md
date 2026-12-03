@@ -45,7 +45,7 @@
 教务来源按账号读取。归属不明的旧记录保留在库中，刷新后可获取当前账号的课表和考试数据。手动课程和自建日程仍可跨账号使用。日期调换另存于 SharedPreferences，由 [`data/DaySwaps.kt`](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 管理。表间关联由数据仓库层维护，当前建表未声明外键。
 
 <details>
-<summary>展开完整表结构：76 个字段及 5 个显式索引</summary>
+<summary>展开完整表结构：76 个字段及 6 个显式索引</summary>
 
 以下 SQL 对应当前建表代码，包含字段类型、默认值、主键和唯一性约束。
 
@@ -147,7 +147,8 @@ CREATE INDEX idx_courses_date ON courses(date);
 CREATE UNIQUE INDEX idx_courses_identity ON courses(owner, semester, identity_key)
 WHERE origin = 'api' AND identity_key != '';
 CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date);
-CREATE INDEX idx_exams_date ON exams(date);
+CREATE INDEX idx_exams_owner_date ON exams(owner, date, start_time, name);
+CREATE INDEX idx_exams_owner_sem_date ON exams(owner, semester, date, start_time, name);
 ```
 
 </details>
