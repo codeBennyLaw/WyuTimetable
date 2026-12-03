@@ -81,7 +81,7 @@ object CourseEditDialog {
                             if (!deleting) {
                                 deleting = true
                                 io.execute {
-                                    val result = runCatching { AppCore.syncEngine.withLocalDataAccess {
+                                    val result = runCatching { withCourseWritePermit {
                                         AppCore.courses.deleteCourse(existing.id)
                                     } }
                                     activity.runOnUiThread {
@@ -99,6 +99,11 @@ object CourseEditDialog {
                 }
             })
         return detail
+    }
+
+    private fun <T> withCourseWritePermit(work: () -> T): T {
+        val permit = checkNotNull(AppCore.syncEngine.acquireReadRefresh()) { "请等待课表刷新完成后再操作数据" }
+        return permit.use { work() }
     }
 
     private fun form(activity: Activity) = LinearLayout(activity).apply {
@@ -198,7 +203,7 @@ object CourseEditDialog {
                     else {
                         saving = true
                         io.execute {
-                            val result = runCatching { AppCore.syncEngine.withLocalDataAccess {
+                            val result = runCatching { withCourseWritePermit {
                                 if (existing == null) repo.addCourse(semester, values, defaultWeek)
                                 else repo.editCourse(existing.id, values, defaultWeek)
                             } }
