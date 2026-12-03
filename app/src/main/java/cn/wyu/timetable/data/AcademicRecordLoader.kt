@@ -1,0 +1,123 @@
+package cn.wyu.timetable.data
+
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.net.AcademicApiClient
+import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.AcademicReadClient
+import cn.wyu.timetable.net.CreditRecord
+import cn.wyu.timetable.net.FitnessRecord
+import cn.wyu.timetable.net.GradeRecord
+import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.WeekMath
+import org.json.JSONObject
+import java.time.LocalDate
+
+internal data class AcademicRecordRow(
+    override val title: String, val value: String = "", val details: String = "", override val semester: String = "",
+    val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
+    val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
+    val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null,
+    val timing: ExamPresentation.Timing? = null, val assessment: ExamAssessment = ExamAssessment.UNKNOWN
+) : ExamResultOrdering.Item
+
+internal class AcademicRecordLoader(private val owner: String?, private val force: Boolean,
+                                    private val tryNetwork: () -> Boolean) {
+    data class Snapshot(val rows: List<AcademicRecordRow>, val semesters: List<String> = emptyList(),
+                        val updated: Long = 0, val error: String? = null, val fromNetwork: Boolean = false,
+                        val needsLogin: Boolean = false, val retryOnResume: Boolean = false,
+                        val changedExamSemesters: Set<String> = emptySet())
+
+    private val cache = AcademicReadRepository(AppCore.db)
+
+    fun exams(currentSemester: String): Snapshot {
+        val previous = owner?.let { cache.get(it, "GRADES") }
+        val previousGrades = previous?.let { runCatching { AcademicContent.grades(it.body) }.getOrNull() }
+        val courseSemesters = AppCore.courses.semesters().map { it.code }
+        val examRefresh = runCatching {
+            if (!force || owner == null || !tryNetwork()) return@runCatching null
+            val client = AcademicApiClient(authenticated(owner))
+            val codes = (courseSemesters + AppCore.exams.semesterCodes() +
+                previousGrades.orEmpty().map { it.semester } + currentSemester)
+                .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
+            AppCore.exams.refreshSemesters(owner, codes, client::fetchExams)
+        }
+        val readGrades = owner != null && (force || previousGrades == null) && tryNetwork()
+        val refreshedGrades = runCatching {
+            if (!readGrades) return@runCatching previousGrades.orEmpty()
+            val account = requireNotNull(owner)
+            val body = AcademicReadClient(authenticated(account)).grades()
+            AcademicContent.grades(body).also { cache.put(account, "GRADES", body) }
+        }
+        val grades = refreshedGrades.getOrElse { previousGrades.orEmpty() }
+        val exams = AppCore.exams.all()
+        val manuals = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
+        val manualExams = manuals.map {
+            Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
+                it.tags.firstOrNull { tag -> tag in examTags }.orEmpty(), it.date, it.startTime, it.endTime, it.location)
+        }
+        val hints = AppCore.examCourseHints.read()
+        val mapped = ExamRecordProjection.merge(exams + manualExams, grades, ExamClassification.tags(exams, hints.names),
+            hints.hints, manuals.associate { "manual:${it.id}" to it.tags }).map { record ->
+            val exam = record.exam
+            AcademicRecordRow(record.name, semester = record.semester,
+                date = exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in examTags }.orEmpty(),
+                tags = record.tags, timing = exam?.let(ExamPresentation::timing),
+                assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN)
+        }
+        val options = (mapped.map { it.semester } + courseSemesters).filter(String::isNotBlank).distinct().sortedDescending()
+        val refreshed = examRefresh.getOrNull()
+        val failures = refreshed?.failures.orEmpty()
+        val errors = listOfNotNull(examRefresh.exceptionOrNull()?.let { "考试：${it.message}" },
+            failures.takeIf { it.isNotEmpty() }?.let { "${it.size} 个学期的考试更新失败：${it.values.first().message}" },
+            refreshedGrades.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
+        val partial = force && ((refreshed?.refreshed ?: 0) > 0 || (readGrades && refreshedGrades.isSuccess))
+        val error = if (errors.isNotEmpty()) errors.joinToString("\n", prefix = if (partial) "部分更新失败\n" else "")
+            else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
+        return Snapshot(mapped, options, owner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L, error,
+            fromNetwork = force && owner != null,
+            needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
+                .any { it is HttpEngine.SessionExpired },
+            retryOnResume = owner != null && previousGrades == null && refreshedGrades.isFailure,
+            changedExamSemesters = refreshed?.changed.orEmpty())
+    }
+
+    fun fitness(): Snapshot = loadCached("FITNESS", AcademicReadClient::fitness) { body ->
+        val columns = JSONObject(body).optJSONObject("columns")
+        val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
+        FitnessPresentation.sorted(AcademicContent.fitness(body, names)).map { record ->
+            AcademicRecordRow(record.title, fitness = FitnessPresentation.of(record), fitnessRecord = record)
+        }
+    }
+
+    fun credits(): Snapshot = loadCached("CREDITS", { client, _ -> client.credits() }) { body ->
+        AcademicContent.credits(body).map { AcademicRecordRow(it.title, credit = it) }
+    }
+
+    private fun loadCached(kind: String, fetch: (AcademicReadClient, String?) -> String,
+                           decode: (String) -> List<AcademicRecordRow>): Snapshot {
+        val account = owner ?: return Snapshot(emptyList(), error = loginMessage, needsLogin = true)
+        val saved = cache.get(account, kind)
+        val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
+        if ((!force && previous != null) || !tryNetwork()) return Snapshot(previous.orEmpty(), updated = saved?.updatedAt ?: 0)
+        val result = runCatching {
+            val body = fetch(AcademicReadClient(authenticated(account)), saved?.body)
+            decode(body).also { cache.put(account, kind, body) }
+        }
+        val error = result.exceptionOrNull()
+        return Snapshot(result.getOrElse { previous.orEmpty() }, updated = cache.get(account, kind)?.updatedAt ?: 0,
+            error = error?.let { (it.message ?: "读取失败") + if (previous != null) "；显示上次结果" else "" },
+            fromNetwork = true, needsLogin = error is HttpEngine.SessionExpired,
+            retryOnResume = previous == null && error != null)
+    }
+
+    private fun authenticated(account: String): HttpEngine {
+        if (!AppCore.session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
+        return AppCore.session.engineForOwner(account)
+    }
+
+    private companion object {
+        val examTags = setOf("缓考", "已缓考", "补考")
+        const val loginMessage = "请先在设置中登录教务系统，点击前往"
+    }
+}

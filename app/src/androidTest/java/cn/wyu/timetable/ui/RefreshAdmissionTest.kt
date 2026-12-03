@@ -105,7 +105,9 @@ class RefreshAdmissionTest {
         val executor = Executors.newSingleThreadExecutor()
         val gate = CountDownLatch(1).also { gates += it }
         val started = CountDownLatch(1)
-        val task = executor.submit { AppCore.syncEngine.withLocalDataAccess { started.countDown(); gate.await(12, TimeUnit.SECONDS) } }
+        val task = executor.submit {
+            requireNotNull(AppCore.syncEngine.acquireReadRefresh()).use { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+        }
         try {
             assertTrue(started.await(3, TimeUnit.SECONDS))
             await { buttons().none { button(it).isEnabled } }

@@ -9,6 +9,7 @@ import cn.wyu.timetable.data.AgendaEventReader
 import cn.wyu.timetable.data.DaySwapEditor
 import cn.wyu.timetable.data.DaySwapStore
 import cn.wyu.timetable.data.ExamRepository
+import cn.wyu.timetable.data.ExamCourseHints
 import cn.wyu.timetable.data.LegacyMigrator
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.TimetableDb
@@ -26,6 +27,7 @@ object AppCore {
     val daySwaps: DaySwapStore by lazy { DaySwapStore(appContext) }
     val courses: TimetableRepository by lazy { TimetableRepository(db, daySwaps) }
     internal val daySwapEditor by lazy { DaySwapEditor(courses, daySwaps) }
+    internal val examCourseHints by lazy { ExamCourseHints(db, courses) }
     val exams: ExamRepository by lazy { ExamRepository(db) }
     val agendaTasks: ManualAgendaRepository by lazy { ManualAgendaRepository(db) }
     internal val timetableWeeks by lazy { TimetableWeekReader(courses, exams, agendaTasks) }
