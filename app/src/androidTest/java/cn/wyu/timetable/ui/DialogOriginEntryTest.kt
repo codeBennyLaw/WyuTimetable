@@ -290,7 +290,7 @@ class DialogOriginEntryTest {
                 if (panel.width == 0 || panel.alpha == 0f) return true
                 val rect = panel.surfaceBounds()
                 (if (trace.closing) trace.closeFrames else trace.openFrames).add(rect)
-                assertEquals("正文整体等比缩放，边缘由真实轮廓独立形变", panel.scaleX, panel.scaleY, .0001f)
+                assertEquals("整个真实窗口等比缩放", panel.scaleX, panel.scaleY, .0001f)
                 (if (trace.closing) trace.closeScales else trace.openScales).add(panel.scaleX)
                 (if (trace.closing) trace.closeAlpha else trace.openAlpha).add(panel.alpha)
                 return true

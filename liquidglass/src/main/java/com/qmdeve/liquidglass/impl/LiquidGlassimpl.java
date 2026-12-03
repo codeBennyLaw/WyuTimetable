@@ -58,7 +58,6 @@ public final class LiquidGlassimpl implements Impl {
     private final View host, target;
     private final RenderNode node;
     private RenderEffect cachedBlurEffect;
-    private boolean lastCustomContour;
     private final Matrix hostToScreen = new Matrix();
     private final Matrix sourceToScreen = new Matrix();
     private final Matrix screenToHost = new Matrix();
@@ -124,7 +123,7 @@ public final class LiquidGlassimpl implements Impl {
      * the rim would sample empty pixels and the edge would look like a hole.
      */
     private int margin() {
-        return Math.max(config.CONTOUR_SAMPLE_MARGIN, (int) Math.ceil(Math.abs(config.REFRACTION_OFFSET) * 1.9f));
+        return (int) Math.ceil(Math.abs(config.REFRACTION_OFFSET) * 1.9f);
     }
 
     private void applyNodePosition() {
@@ -147,7 +146,6 @@ public final class LiquidGlassimpl implements Impl {
         if (wanted != margin) {
             margin = wanted;
             applyNodePosition();
-            needsUpdate = true;
         }
         record();
 
@@ -183,7 +181,6 @@ public final class LiquidGlassimpl implements Impl {
                         lastTintBlue != tintBlue ||
                         lastTintAlpha != tintAlpha ||
                         lastSurfaceAlpha != surfaceAlpha ||
-                        lastCustomContour != config.CUSTOM_CONTOUR ||
                         needsUpdate;
 
         if (paramsChanged) {
@@ -202,7 +199,6 @@ public final class LiquidGlassimpl implements Impl {
             lastTintBlue = tintBlue;
             lastTintAlpha = tintAlpha;
             lastSurfaceAlpha = surfaceAlpha;
-            lastCustomContour = config.CUSTOM_CONTOUR;
             needsUpdate = false;
             applyRenderEffect();
         }
@@ -324,7 +320,6 @@ public final class LiquidGlassimpl implements Impl {
         liquidShader.setFloatUniform("tintColor", new float[]{tintRed, tintGreen, tintBlue});
         liquidShader.setFloatUniform("tintAlpha", tintAlpha);
         liquidShader.setFloatUniform("surfaceAlpha", surfaceAlpha);
-        liquidShader.setFloatUniform("customContour", config.CUSTOM_CONTOUR ? 1f : 0f);
 
         RenderEffect shaderEffect = RenderEffect.createRuntimeShaderEffect(liquidShader, "content");
         RenderEffect finalEffect = (contentEffect != null)

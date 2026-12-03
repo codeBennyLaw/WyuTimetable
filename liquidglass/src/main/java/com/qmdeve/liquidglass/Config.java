@@ -50,9 +50,6 @@ public class Config {
     public volatile float SURFACE_ALPHA = 1.0f;
     /** Fill transparent source pixels before refraction; transparent by default. */
     public int SAMPLE_BACKGROUND_COLOR = 0;
-    /** The host clips the sampled material with an animated path. */
-    public boolean CUSTOM_CONTOUR;
-    public int CONTOUR_SAMPLE_MARGIN;
 
     public void configure(@Nullable Overrides overrides) {
         if (overrides != null) overrides.apply(this);

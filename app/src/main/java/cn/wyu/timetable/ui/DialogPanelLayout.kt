@@ -44,7 +44,6 @@ internal class DialogPanelLayout(
         // 子项仍可通过触摸、键盘或无障碍操作获取焦点。
         isFocusableInTouchMode = true
         descendantFocusability = FOCUS_BEFORE_DESCENDANTS
-        clipChildren = false
         addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         requestFocus()
     }

@@ -49,7 +49,6 @@ uniform float chromaMultiplier;
 uniform float3 tintColor;
 uniform float tintAlpha;
 uniform float surfaceAlpha;
-uniform float customContour;
 
 const half3 rgbToY = half3(0.2126, 0.7152, 0.0722);
 
@@ -122,10 +121,10 @@ half4 main(float2 coord) {
     // The RenderNode is deliberately larger than the host so edge refraction
     // can sample surrounding pixels. Those margin pixels are a sampling buffer,
     // not part of the glass surface; drawing them creates a rectangular mask.
-    if (sd > 0.0 && customContour == 0.0) {
+    if (sd > 0.0) {
         return half4(0.0);
     }
-    if (sd > 0.0 || -sd >= refractionHeight) {
+    if (-sd >= refractionHeight) {
         half4 baseColor = content.eval(coord);
 
         baseColor = saturateColor(baseColor, chromaMultiplier);
@@ -140,9 +139,6 @@ half4 main(float2 coord) {
 
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
-    // The moving contour can cross the stationary lens bounds. Blend sampling there
-    // so the original rectangle does not show through the liquid connection.
-    if (customContour != 0.0) d *= smoothstep(0.0, 4.0, -sd);
     float smoothRadius = max(radius * 1.5, 30.0);
     float gradRadius = min(smoothRadius, min(halfSize.x, halfSize.y));
 
