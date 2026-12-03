@@ -338,14 +338,50 @@ class TimetableGridView(context: Context) : View(context) {
     /** 设置一周日期并显示在星期下方。 */
     fun setWeekDates(dates: Map<Int, String>) {
         if (weekDates == dates) return
+        finishMarkerAnimation()
         weekDates = dates
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         invalidate()
     }
 
-    internal fun setAgendaMarkers(markers: Map<String, List<AgendaBadge.Tone>>) {
+    private var markerAnimator: ValueAnimator? = null
+    private var markerProgress = 1f
+    private var oldMarkerColors = emptyMap<String, List<Int>>()
+
+    internal fun setAgendaMarkers(markers: Map<String, List<AgendaBadge.Tone>>, animate: Boolean = false) {
+        if (agendaMarkers == markers) return
+        val previous = agendaMarkerColors
+        finishMarkerAnimation()
         agendaMarkers = markers
         updateAgendaMarkerColors(context::getColor)
+        if (animate && isShown && isLaidOut && ValueAnimator.areAnimatorsEnabled() &&
+            weekDates.values.any { previous[it].orEmpty() != agendaMarkerColors[it].orEmpty() }) {
+            oldMarkerColors = previous
+            markerProgress = 0f
+            val animation = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                addUpdateListener {
+                    markerProgress = it.animatedFraction
+                    invalidate()
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (markerAnimator === animation) finishMarkerAnimation()
+                    }
+                })
+            }
+            markerAnimator = animation
+            animation.start()
+        }
+        invalidate()
+    }
+
+    internal fun finishMarkerAnimation() {
+        val animation = markerAnimator
+        markerAnimator = null
+        animation?.cancel()
+        markerProgress = 1f
+        oldMarkerColors = emptyMap()
         invalidate()
     }
 
@@ -485,6 +521,7 @@ class TimetableGridView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         finishDetailsTransition()
         finishCardTransition()
+        finishMarkerAnimation()
         super.onDetachedFromWindow()
     }
 
@@ -606,14 +643,7 @@ class TimetableGridView(context: Context) : View(context) {
                             7f * density, 7f * density, destinationPaint)
                     }
                     drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
-                    val colors = agendaMarkerColors[date].orEmpty()
-                    val spacing = minOf(6f * density, (dayWidth - 6f * density) / maxOf(1, colors.size - 1))
-                    val radius = minOf(2f * density, spacing / 2.6f)
-                    colors.forEachIndexed { marker, color ->
-                        agendaMarkerPaint.color = color
-                        canvas.drawCircle(centerX + (marker - (colors.size - 1) / 2f) * spacing,
-                            headerHeight - 3f * density, radius, agendaMarkerPaint)
-                    }
+                    drawDateMarkers(canvas, date, centerX)
                 }
             }
             headerPaint.textSize = titleSize
@@ -665,6 +695,31 @@ class TimetableGridView(context: Context) : View(context) {
                 val incomingRotation = ((cardProgress - 0.5f) * 180f - 90f).coerceAtLeast(-89.5f)
                 drawCard(canvas, hit, rotationY = incomingRotation)
             }
+        }
+    }
+
+    private fun drawDateMarkers(canvas: Canvas, date: String, centerX: Float) {
+        val colors = agendaMarkerColors[date].orEmpty()
+        val old = if (markerAnimator == null) colors else oldMarkerColors[date].orEmpty()
+        val slots = maxOf(old.size, colors.size)
+        if (slots == 0) return
+        val spacing = minOf(6f * density, (dayWidth - 6f * density) / maxOf(1, slots - 1)).coerceAtLeast(0f)
+        val radius = minOf(2f * density, spacing / 2.6f)
+        fun draw(color: Int, from: Float, to: Float, alpha: Float) {
+            agendaMarkerPaint.color = color
+            agendaMarkerPaint.alpha = (agendaMarkerPaint.alpha * alpha).toInt()
+            canvas.drawCircle(centerX + (from + (to - from) * markerProgress) * spacing,
+                headerHeight - 3f * density, radius * alpha, agendaMarkerPaint)
+        }
+        for ((index, color) in colors.withIndex()) {
+            val at = index - (colors.size - 1) / 2f
+            val oldIndex = old.indexOf(color)
+            if (oldIndex >= 0) draw(color, oldIndex - (old.size - 1) / 2f, at, 1f)
+            else draw(color, at, at, markerProgress)
+        }
+        if (markerAnimator != null) old.forEachIndexed { index, color ->
+            val at = index - (old.size - 1) / 2f
+            if (color !in colors) draw(color, at, at, 1f - markerProgress)
         }
     }
 

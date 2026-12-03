@@ -635,6 +635,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         hostActive = false
         finishContentTransition()
         finishLessonCount()
+        weekdayHeaders.forEach { it.finishDetailsTransition(); it.finishMarkerAnimation() }
     }
 
     fun onHostHidden() {
@@ -725,7 +726,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val agendaMarkers = AgendaBadge.markers(context, snapshot.agendaMarkers)
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
-            header.setAgendaMarkers(agendaMarkers)
+            header.setAgendaMarkers(agendaMarkers, animate = showUpdate && index == 1)
             if (movedOutsideWeek.isNotEmpty()) header.highlightMoveDestination(
                 movedOutsideWeek.mapTo(hashSetOf()) { it.date })
         }
