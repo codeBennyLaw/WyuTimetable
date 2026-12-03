@@ -19,6 +19,7 @@ import kotlin.math.roundToInt
 
 /** 文字保持原尺寸：退场淡出、相邻行平移、分区背景变形在同一次动画中进行。 */
 internal class AgendaListMotion(private val root: ViewGroup) {
+    companion object { const val EMPTY_ROW = "agenda:empty" }
     data class Before(val rows: Map<String, Rect>, val sections: Map<String, Rect>,
         val ghosts: List<Pair<View, Rect>>, val surfaces: Map<String, GradientDrawable>,
         val textColors: Map<String, List<Pair<String, Int>>>, val minimumHeight: Int, val viewport: Rect)
@@ -78,10 +79,12 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                     old != textViews(view).map { it.text.toString() }
                 } == true
             }.values.toSet()
+            val replacesEmpty = (EMPTY_ROW in before.rows) != (EMPTY_ROW in targets)
             val moves = rows.mapNotNull { (name, view) ->
                 val previous = before.rows[name]
-                val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
-                if (offset == 0f && view !in updated && view !in tinted) null else Triple(view, offset, previous == null)
+                val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() }
+                    ?: if (replacesEmpty) 0f else Glass.dp(root.context, 8).toFloat()
+                if (previous != null && offset == 0f && view !in updated && view !in tinted) null else Triple(view, offset, previous == null)
             }
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
@@ -123,7 +126,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
                 moves.forEach { (view, offset, added) ->
                     view.translationY = offset * (1f - fraction)
-                    if (added) view.alpha = ((fraction - .22f) / .78f).coerceIn(0f, 1f)
+                    if (added) view.alpha = if (replacesEmpty) fraction else ((fraction - .22f) / .78f).coerceIn(0f, 1f)
                     else if (view in updated) view.alpha = .85f + .15f * fraction
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
@@ -133,8 +136,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                     surface.invalidateSelf()
                 }
                 before.ghosts.forEach { (view, _) ->
-                    view.alpha = (1f - fraction * 1.65f).coerceAtLeast(0f)
-                    view.translationY = -Glass.dp(root.context, 5) * fraction
+                    view.alpha = if (replacesEmpty) 1f - fraction else (1f - fraction * 1.65f).coerceAtLeast(0f)
+                    if (!replacesEmpty) view.translationY = -Glass.dp(root.context, 5) * fraction
                 }
                 removedSurfaces.forEach { (drawable, rect) ->
                     drawable.alpha = (255 * (1f - fraction)).roundToInt()
