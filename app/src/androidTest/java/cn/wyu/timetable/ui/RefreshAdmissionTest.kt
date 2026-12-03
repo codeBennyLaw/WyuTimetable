@@ -101,6 +101,51 @@ class RefreshAdmissionTest {
         }
     }
 
+    @Test fun confirmCancellationFromAnotherTabKeepsTheOriginalReadingState() {
+        for ((tab, page) in pages) {
+            select(tab)
+            await { !loading(page) && page.alpha == 1f && activity.hasWindowFocus() }
+            val originalRows = field(page, "rows")
+            val originalTime = field(page, "updated")
+            val gate = CountDownLatch(1).also { gates += it }
+            val started = CountDownLatch(1)
+            recordExecutor(page).execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            val feedback = refreshFeedbackOf(page)
+            fun cancelButton() = descendants(feedback).singleOrNull { it.contentDescription == "取消刷新" && it.isShown }
+            fun dialog() = field(feedback, "confirmation") as? android.app.Dialog
+            fun press(text: String) = main {
+                val current = requireNotNull(dialog())
+                descendants(current.window!!.decorView).filterIsInstance<android.widget.TextView>()
+                    .single { it.text.toString() == text }.performClick()
+            }
+            try {
+                main {
+                    button(refresh(page)).performClick()
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE)
+                }
+                await { AppCore.syncEngine.isRunning && cancelButton() != null }
+                main { cancelButton()!!.performClick() }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                await { dialog() == null }
+                main {
+                    assertTrue("返回键关闭确认后继续刷新", AppCore.syncEngine.isRunning)
+                    cancelButton()!!.performClick()
+                }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                press("停止刷新")
+            } finally { gate.countDown() }
+            await { !AppCore.syncEngine.isRunning && !loading(page) && feedback.contentDescription == "已取消刷新" }
+            main {
+                assertSame(originalRows, field(page, "rows"))
+                assertEquals(originalTime, field(page, "updated"))
+                assertFalse(field(page, "manualRefreshPending") as Boolean)
+            }
+            await { !feedback.isShown }
+        }
+    }
+
     @Test fun existingSyncWorkBlocksReadRefreshAndRepeatedCloseCannotUnlockTheNextTask() {
         val executor = Executors.newSingleThreadExecutor()
         val gate = CountDownLatch(1).also { gates += it }
