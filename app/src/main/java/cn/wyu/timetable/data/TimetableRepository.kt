@@ -270,6 +270,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         db.readableDatabase.query("courses", null, "$visible AND id = ?", arrayOf(id.toString()), null, null, null)
             .use { it.readList().firstOrNull() }
 
+    internal fun findActiveCourses(ids: Set<Long>): List<StoredCourse> =
+        if (ids.isEmpty()) emptyList() else queryRows(
+            "id IN (${ids.joinToString(",") { "?" }}) AND user_state <> ?",
+            ids.map(Long::toString).plus(StoredCourse.STATE_DELETED).toTypedArray()
+        )
+
     fun insert(course: StoredCourse): Long = db.withTransaction { insertOwned(course, db.currentOwner()) }
 
     internal fun insertAll(rows: List<StoredCourse>): List<StoredCourse> {
