@@ -68,6 +68,11 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val swept = Rect(target).apply { previous?.let(::union) }
                 Rect.intersects(swept, viewport)
             }.mapValues { views.getValue(it.key) }
+            val phaseChanges = rows.filter { (name, view) ->
+                val oldColor = before.textColors[name]?.firstOrNull()?.second
+                val color = textViews(view).firstOrNull()?.currentTextColor
+                oldColor != null && color != null && oldColor != color
+            }.values.toSet()
             val updated = rows.filter { (name, view) ->
                 before.textColors[name]?.map { it.first }?.let { old ->
                     old != textViews(view).map { it.text.toString() }
@@ -76,7 +81,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             val moves = rows.mapNotNull { (name, view) ->
                 val previous = before.rows[name]
                 val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
-                if (offset == 0f && view !in updated) null else Triple(view, offset, previous == null)
+                if (offset == 0f && view !in updated && view !in phaseChanges) null else Triple(view, offset, previous == null)
             }
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
@@ -120,7 +125,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                     view.translationY = offset * (1f - fraction)
                     // 位移完成大部分后再显示新文字，继续共享同一时间线。
                     if (added) view.alpha = ((fraction - 0.80f) / 0.20f).coerceIn(0f, 1f)
-                    else if (reordered && kotlin.math.abs(offset) > 1f) {
+                    else if (reordered && view !in phaseChanges && kotlin.math.abs(offset) > 1f) {
                         // 在淡出中点交换位置，避免两行文字移动时相互穿过。
                         view.translationY = if (fraction < 0.5f) offset else 0f
                         view.alpha = (kotlin.math.abs(fraction - 0.5f) * 2f).coerceIn(0f, 1f)

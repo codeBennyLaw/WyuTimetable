@@ -676,6 +676,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun eventTransitionName(event: AgendaEvent): String = event.manualId?.let { "agenda:manual:$it" }
+        ?: event.examId?.let { "agenda:exam:${event.semester}:$it" }
         ?: event.courseId?.let { "agenda:course:${event.semester}:$it:${event.date}" }
         ?: "agenda:event:${event.semester}:${event.start}:${event.end}:${event.title}:${event.location}:${event.exam}"
 
