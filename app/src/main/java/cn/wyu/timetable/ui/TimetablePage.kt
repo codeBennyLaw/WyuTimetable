@@ -690,9 +690,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
         val sharedColorSlots = colorSlots(snapshot)
+        val movedOutsideWeek = if (showUpdate) {
+            val visible = snapshot.current.mapTo(hashSetOf()) { it.sourceId }
+            val old = appliedSnapshot?.current.orEmpty().mapNotNull { it.sourceId.takeIf { id -> id != 0L } }.toSet()
+            (snapshot.previous + snapshot.next).filter { it.sourceId in old && it.sourceId !in visible }
+        } else emptyList()
         pager.currentGrid.setCourses(
             snapshot.current, animateConflict = animateConflict, colorScope = semester,
-            sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate
+            sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate,
+            movedOutsideWeek = movedOutsideWeek.mapTo(hashSetOf()) { it.sourceId }
         )
         pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
@@ -705,6 +711,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
             header.setAgendaMarkers(agendaMarkers)
+            if (movedOutsideWeek.isNotEmpty()) header.highlightMoveDestination(
+                movedOutsideWeek.mapTo(hashSetOf()) { it.date })
         }
         pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
         weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
