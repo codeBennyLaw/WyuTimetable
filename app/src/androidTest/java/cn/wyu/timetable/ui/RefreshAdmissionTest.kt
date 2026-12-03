@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
 
 /** 阻塞独立模拟器的工作队列验证互斥；虚拟任务不访问教务或改写业务数据。 */
 @RunWith(AndroidJUnit4::class)

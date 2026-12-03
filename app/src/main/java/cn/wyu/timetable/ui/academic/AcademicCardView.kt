@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.content.Context
 import android.graphics.Typeface
@@ -10,6 +10,10 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.ThemePalette
 import java.time.LocalDate
 
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,

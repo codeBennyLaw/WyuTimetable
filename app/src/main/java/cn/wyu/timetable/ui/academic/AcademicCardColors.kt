@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import cn.wyu.timetable.R
 

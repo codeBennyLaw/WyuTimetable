@@ -1,10 +1,10 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.SpannableString
 import android.text.Spanned
@@ -16,6 +16,8 @@ import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.data.FitnessMetric
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.ThemePalette
 
 /** 总成绩与评级上下对应，室内、室外项目分组排成双列，滚动复用槽位。 */
 internal class FitnessCardView(context: Context) : LinearLayout(context) {

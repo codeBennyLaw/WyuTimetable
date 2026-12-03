@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
