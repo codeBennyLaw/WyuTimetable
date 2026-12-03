@@ -105,7 +105,7 @@ class SyncEngine internal constructor(
         val failures = mutableListOf<String>()
         val summary = syncLoginTimetables(expectedOwner, today, reportProgress = true)
         if (summary.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
-        if (summary.failures.isNotEmpty()) failures += "课表"
+        if (summary.failures.isNotEmpty() || summary.skipped > 0) failures += "课表"
         postProgress("正在获取考试、成绩与体测…")
         failures += AcademicDataSync.refreshAfterLogin(expectedOwner, ::publishChange)
         db.requireOwner(expectedOwner)
@@ -132,8 +132,14 @@ class SyncEngine internal constructor(
             db.requireOwner(owner)
             prefs.putString(timetableSyncAttemptKey(owner), today.toString())
         }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(120)
         if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
         val active = session.engineForOwner(owner)
+        return active.withRequestDeadline(deadline) { importTimetableTerms(owner, today, reportProgress, active, deadline) }
+    }
+
+    private fun importTimetableTerms(owner: String, today: LocalDate, reportProgress: Boolean,
+                                    active: HttpEngine, deadline: Long): SemesterSyncSummary {
         val client = AcademicApiClient(active)
         val current = SemesterDiscovery.candidateCodes(today).first()
         val options = try {
@@ -147,19 +153,33 @@ class SyncEngine internal constructor(
         val cached = if (options.isEmpty()) {
             courses.semesters().map { it.code }.filter { it.matches(Regex("20\\d{4}")) } + courses.legacySemesterCodes()
         } else emptyList()
+        val progressKey = "initialTimetableImported:$owner"
+        val done = prefs.getString(progressKey).orEmpty().split(',').filter(String::isNotBlank).toMutableSet()
         val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
-            .map { SemesterSyncTarget(it.code, it.label) }
+            .filterNot { it.code in done }.map { SemesterSyncTarget(it.code, it.label) }
         val imported = mutableListOf<String>()
         val summary = SemesterSyncQueue.run(targets,
             onProgress = { index, total, _ -> if (reportProgress) postProgress("正在同步课表 $index/$total") },
-            isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner }) { target ->
+            isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner },
+            canContinue = { System.nanoTime() < deadline }) { target ->
             val result = run(target.code, target.label, owner, clientFor = { client },
                 authenticated = active, skipEmpty = true, progress = {})
-            if (result != null) imported += target.code
+            if (result != null) {
+                db.withTransaction {
+                    db.requireOwner(owner)
+                    if (session.engine !== active) throw HttpEngine.SessionExpired("登录会话已变化")
+                    done += target.code
+                    prefs.putString(progressKey, done.joinToString(","))
+                }
+                imported += target.code
+            }
         }
-        if (!summary.sessionExpired && summary.failures.isEmpty()) db.withTransaction {
+        if (options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0) db.withTransaction {
             db.requireOwner(owner)
-            if (session.engine === active) prefs.putString(timetableSyncCompleteKey(owner), "1")
+            if (session.engine === active) {
+                prefs.putString(timetableSyncCompleteKey(owner), "1")
+                prefs.putString(progressKey, "")
+            }
         }
         if (imported.isNotEmpty() && db.currentOwner() == owner && session.engine === active) notifyHook {
             val hook = afterBatchSync
