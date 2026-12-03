@@ -89,6 +89,7 @@ class ScopedAgendaReadTest {
         assertEquals(2, scoped.rows.size)
         assertEquals(121, exams.all().size)
         assertEquals(1, exams.fromDate(today.toString()).size)
+        assertEquals(listOf(futureExam), exams.onDates(setOf(today.toString(), later.toString())))
 
         val store = BackgroundEvents(db, courses, exams, tasks, swaps)
         val snapshot = store.read(today)
