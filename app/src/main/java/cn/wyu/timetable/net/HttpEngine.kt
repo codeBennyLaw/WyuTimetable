@@ -102,12 +102,15 @@ class HttpEngine(private val jar: CookieJar,
         referer: String? = null,
         contentType: String? = "application/x-www-form-urlencoded; charset=UTF-8"
     ): HttpResponse {
+        val refresh = cn.wyu.timetable.sync.RefreshCancellation.current()
+        refresh?.checkActive()
         requireActive()
         if (coolingDown()) throw WafBlocked("教务系统暂时拒绝请求，请约 5 分钟后再试")
         val parsed = runCatching { URI(url) }.getOrNull()
             ?: throw UntrustedUrl("不受信任的请求地址")
         if (parsed.scheme != "https" || parsed.host !in allowedHosts) throw UntrustedUrl("不受信任的请求地址")
         synchronized(lock) {
+            refresh?.checkActive()
             val wait = (550L + Random.nextLong(451)) - (System.currentTimeMillis() - lastRequestAt)
             if (wait > 0) Thread.sleep(minOf(wait, remainingMillis(1000).toLong()))
             remainingMillis(1000)
@@ -115,7 +118,7 @@ class HttpEngine(private val jar: CookieJar,
         }
         var connection: HttpURLConnection? = null
         try {
-            val active = openConnection(URL(url)).also { connection = it }
+            val active = openConnection(URL(url)).also { connection = it; refresh?.attach(it) }
             active.requestMethod = method
             active.doOutput = method == "POST"
             active.connectTimeout = remainingMillis(15_000)
@@ -153,6 +156,7 @@ class HttpEngine(private val jar: CookieJar,
                     output.toByteArray()
                 }
             } ?: ByteArray(0)
+            refresh?.checkActive()
             requireActive()
             headers.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }
                 .forEach { jar.absorb(URL(url), it.value) }
@@ -168,8 +172,10 @@ class HttpEngine(private val jar: CookieJar,
             if (status == 401) throw SessionExpired("登录会话已失效，请重新登录")
             return HttpResponse(status, body, bytes, headers, url)
         } catch (error: IOException) {
+            refresh?.checkActive()
             throw ConnectionUnavailable(error)
         } finally {
+            refresh?.release(connection)
             connection?.disconnect()
         }
     }

@@ -64,6 +64,7 @@ class SessionManager internal constructor(
             }
             val sealed = if (outcome is LoginOutcome.Success) vault.encrypt(password) else null
             return synchronized(lock) {
+                cn.wyu.timetable.sync.RefreshCancellation.current()?.checkActive()
                 if (sequence != attempt.number) return@synchronized staleLogin()
                 when (outcome) {
                     is LoginOutcome.Success -> {
