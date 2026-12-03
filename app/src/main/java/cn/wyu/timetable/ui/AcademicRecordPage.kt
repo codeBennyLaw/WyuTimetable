@@ -126,7 +126,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val contentTransition = ReadingContentTransition(list)
     private var priorExamCards = emptyMap<Long, AcademicCardContent>()
     private val rowMotion = AcademicRowMotion(list) { visibleRows.getOrNull(it)?.let(::stableId) }
-    private val endedTransition = ListSectionTransition(list) { endedStartPosition }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
@@ -140,7 +139,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val row = visibleRows[position]
             val binding = bindingFor(row)
             if (recycled != null && bindings[recycled] == binding) {
-                endedTransition.style(recycled, position)
                 return recycled
             }
             val view = when (getItemViewType(position)) {
@@ -156,7 +154,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
             }
             bindings[view] = binding
-            endedTransition.style(view, position)
             return view
         }
     }
@@ -239,7 +236,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         timer.removeCallbacks(examTick)
         initialReveal.finish()
         contentTransition.finish()
-        endedTransition.finish()
         rowMotion.finish()
         priorExamCards = emptyMap()
         filter.finishText()
@@ -259,7 +255,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun clearRowsIfOwnerChanged() {
         if (!loaded || owner == AppCore.db.currentOwner().ifBlank { null }) return
         contentTransition.finish()
-        endedTransition.finish()
         rowMotion.finish()
         priorExamCards = emptyMap()
         loaded = false
@@ -306,23 +301,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map { it.label }, cancelLabel = null) { index ->
             val choice = GradeSort.entries[index]
             if (choice == gradeSort) return@showList
-            val baseline = completedRows
-            val ordered = ExamResultOrdering.sorted(baseline, choice)
+            val ordered = ExamResultOrdering.sorted(completedRows, choice)
             gradeSort = choice
             sort.describe("排序：${gradeSort.label}")
-            if (visibleRows.takeLast(baseline.size) == ordered) {
-                endedTransition.finish()
-                return@showList
-            }
-            endedTransition.change {
-                val next = if (completedRows === baseline && gradeSort == choice) ordered else ExamResultOrdering.sorted(completedRows, gradeSort)
-                if (visibleRows.takeLast(next.size) == next) return@change
-                val first = list.firstVisiblePosition
-                val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
-                visibleRows = visibleRows.dropLast(next.size) + next
-                adapter.notifyDataSetChanged()
-                list.setSelectionFromTop(first, offset)
-            }
+            if (visibleRows.takeLast(ordered.size) == ordered) return@showList
+            val previous = rowMotion.capture(endedStartPosition)
+            val first = list.firstVisiblePosition
+            val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+            visibleRows = visibleRows.dropLast(ordered.size) + ordered
+            adapter.notifyDataSetChanged()
+            list.setSelectionFromTop(first, offset)
+            rowMotion.play(previous)
         }
     }
 
@@ -342,7 +331,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun changeReading(action: () -> Unit) {
-        endedTransition.finish()
         if (loaded) contentTransition.change(action) else action()
     }
 
@@ -595,7 +583,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         }
                         val animateUpdate = loaded && !changedOwner && hostActive && isShown
                         contentTransition.finish()
-                        endedTransition.finish()
                         if (changedOwner) { positions.clear(); selectedSemester = null; bindings.clear() }
                         val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
                         owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
