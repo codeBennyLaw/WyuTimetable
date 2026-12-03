@@ -140,6 +140,9 @@ half4 main(float2 coord) {
 
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
+    // The moving contour can cross the stationary lens bounds. Blend sampling there
+    // so the original rectangle does not show through the liquid connection.
+    if (customContour != 0.0) d *= smoothstep(0.0, 4.0, -sd);
     float smoothRadius = max(radius * 1.5, 30.0);
     float gradRadius = min(smoothRadius, min(halfSize.x, halfSize.y));
 

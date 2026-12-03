@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.view.ViewOutlineProvider
+import cn.wyu.timetable.R
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -18,9 +19,11 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
     private val appliedClip = Rect()
     private var appliedRadius = Float.NaN
     private var applied = false
+    private var contourApplied = false
     private var radius = corner
     /** 入口圆角占短边一半的比例；在展开前段保持入口本身的饱满程度。 */
     var originRoundness: Float? = null
+    var dropletBounds: RectF? = null
     private val outline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             outline.setRoundRect(clip, minOf(radius, clip.width() / 2f, clip.height() / 2f))
@@ -48,23 +51,29 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
         view.scaleY = scale
         view.translationX = centerX - view.left - view.width / 2f
         view.translationY = centerY - view.top - view.height / 2f
+        val contour = dialogContour?.takeIf { it.apply(clip, radius, progress, dropletBounds, centerX, centerY, scale) }
+        val hasContour = contour != null
+        val drawClip = contour?.clip ?: clip
+        if (contourApplied != hasContour) view.setTag(R.id.dialog_moving_body, if (hasContour) clip else null)
         // 手势停住、重复进度以及相同整数裁切，不再重复更新 RenderNode 的轮廓。
-        val clipChanged = !applied || clip != appliedClip
-        val outlineChanged = clipChanged || radius != appliedRadius
+        val clipChanged = !applied || drawClip != appliedClip
+        val outlineChanged = clipChanged || radius != appliedRadius || contourApplied != hasContour
         if (clipChanged) {
-            view.clipBounds = clip
-            appliedClip.set(clip)
+            view.clipBounds = drawClip
+            appliedClip.set(drawClip)
         }
-        val clipToOutline = dialogContour?.apply(clip, radius, progress) != true
         if (view.outlineProvider !== outline) view.outlineProvider = outline
-        if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
-        if (outlineChanged) view.invalidateOutline()
+        if (view.clipToOutline == hasContour) view.clipToOutline = !hasContour
+        if (!hasContour && outlineChanged) view.invalidateOutline()
+        contourApplied = hasContour
         appliedRadius = radius
         applied = true
     }
 
     fun reset() {
         dialogContour?.clear()
+        if (contourApplied) view.setTag(R.id.dialog_moving_body, null)
+        contourApplied = false
         view.scaleX = 1f; view.scaleY = 1f
         view.translationX = 0f; view.translationY = 0f
         if (applied) view.clipBounds = originalBounds
@@ -77,7 +86,8 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
 }
 
 /** 在父容器坐标中读取真正可见的窗口边界，也用于中间帧验证。 */
-internal fun View.surfaceBounds(): RectF = RectF(clipBounds ?: Rect(0, 0, width, height)).also {
+internal fun View.surfaceBounds(): RectF = RectF((getTag(R.id.dialog_moving_body) as? Rect) ?: clipBounds
+    ?: Rect(0, 0, width, height)).also {
     matrix.mapRect(it)
     it.offset(left.toFloat(), top.toFloat())
 }

@@ -6,20 +6,30 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
 
 /** The glass, tint and live content share the same curved silhouette. */
 internal class DialogLiquidContour(private val panel: ViewGroup, private val tint: DialogSurfaceTint) {
     private val path = Path()
+    private val neck = Path()
+    private val extents = RectF()
+    private val sampleMargin = Glass.dp(panel.context, 65).toFloat()
+    val clip = Rect()
     private var active = false
 
-    fun apply(bounds: Rect, radius: Float, progress: Float): Boolean {
+    fun apply(bounds: Rect, radius: Float, progress: Float, droplet: RectF?, centerX: Float, centerY: Float,
+        scale: Float): Boolean {
         val wave = OriginAppearance.dialogWave(progress)
-        if (wave == 0f) {
+        val joined = droplet != null && buildNeck(bounds, radius, progress, droplet, centerX, centerY, scale)
+        if (wave == 0f && !joined) {
             clear()
             return false
         }
@@ -40,14 +50,72 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         path.cubicTo(right - control, top, right, top + control, right, top + corner)
         side(right, top + corner, right, bottom - corner, -horizontal, 0f)
         path.cubicTo(right, bottom - control, right - control, bottom, right - corner, bottom)
-        side(right - corner, bottom, left + corner, bottom, 0f, -vertical * .72f)
+        side(right - corner, bottom, left + corner, bottom, 0f, vertical * .70f)
         path.cubicTo(left + control, bottom, left, bottom - control, left, bottom - corner)
-        side(left, bottom - corner, left, top + corner, horizontal * .72f, 0f)
+        side(left, bottom - corner, left, top + corner, -horizontal * .70f, 0f)
         path.cubicTo(left, top + control, left + control, top, left + corner, top)
         path.close()
 
-        show(path, (abs(wave) * 9f).coerceAtMost(1f))
+        if (joined) path.op(neck, Path.Op.UNION)
+        path.computeBounds(extents, true)
+        clip.set(floor(extents.left).toInt(), floor(extents.top).toInt(), ceil(extents.right).toInt(), ceil(extents.bottom).toInt())
+        clip.union(bounds)
+        show(path, (abs(wave) * 9f + if (joined) .24f else 0f).coerceAtMost(1f))
         return true
+    }
+
+    /** Join the button's near rim to the body with a waist that pinches away as the gap grows. */
+    private fun buildNeck(body: Rect, corner: Float, progress: Float, source: RectF, centerX: Float,
+        centerY: Float, scale: Float): Boolean {
+        if (progress <= .015f || progress >= .69f) return false
+        val sx = panel.width * .5f + (source.centerX() - centerX) / scale
+        val sy = panel.height * .5f + (source.centerY() - centerY) / scale
+        val radius = minOf(source.width(), source.height()) * .5f / scale
+        val dx = body.exactCenterX() - sx
+        val dy = body.exactCenterY() - sy
+        val distance = hypot(dx, dy)
+        if (distance <= 1f || radius <= 1f) return false
+        val ux = dx / distance
+        val uy = dy / distance
+        val edge = minOf(body.width() * .5f / abs(ux), body.height() * .5f / abs(uy))
+        val length = distance - edge - radius * .73f
+        val room = minOf(sx + sampleMargin, sy + sampleMargin,
+            panel.width + sampleMargin - sx, panel.height + sampleMargin - sy)
+        val reach = smooth((room + radius * .45f) / radius) * (1f - smooth(length / (radius * 2.2f)))
+        val phase = smooth((progress - .015f) / .13f) * (1f - smooth((progress - .31f) / .38f))
+        val amount = reach * phase
+        val shoulder = minOf(edge * .72f, corner * .64f + radius * .51f)
+        val span = length + shoulder
+        if (amount < .012f || span < radius * .24f) return false
+
+        val tipX = sx + ux * radius * .73f
+        val tipY = sy + uy * radius * .73f
+        val px = -uy
+        val py = ux
+        val mouth = radius * .47f * amount
+        val waist = radius * .11f * amount
+        val root = minOf(radius * .81f, minOf(body.width(), body.height()) * .26f) * amount
+        val endX = tipX + ux * span
+        val endY = tipY + uy * span
+        // Narrow in the middle, with shoulders curved into the button and the live dialog.
+        neck.rewind()
+        neck.moveTo(tipX + px * mouth, tipY + py * mouth)
+        neck.cubicTo(tipX + ux * span * .28f + px * waist, tipY + uy * span * .28f + py * waist,
+            tipX + ux * span * .56f + px * waist, tipY + uy * span * .56f + py * waist,
+            endX + px * root, endY + py * root)
+        neck.lineTo(endX - px * root, endY - py * root)
+        neck.cubicTo(tipX + ux * span * .56f - px * waist, tipY + uy * span * .56f - py * waist,
+            tipX + ux * span * .28f - px * waist, tipY + uy * span * .28f - py * waist,
+            tipX - px * mouth, tipY - py * mouth)
+        neck.quadTo(tipX - ux * mouth * .46f, tipY - uy * mouth * .46f,
+            tipX + px * mouth, tipY + py * mouth)
+        neck.close()
+        return true
+    }
+
+    private fun smooth(value: Float): Float {
+        val fraction = value.coerceIn(0f, 1f)
+        return fraction * fraction * (3f - 2f * fraction)
     }
 
     private fun side(x: Float, y: Float, endX: Float, endY: Float, bendX: Float, bendY: Float) {
@@ -101,6 +169,8 @@ internal class DialogSurfaceTint(color: Int, radius: Float, density: Float) : Gr
 
 internal class DialogFlatSurface(context: Context) : FrameLayout(context) {
     private var contour: Path? = null
+
+    init { clipChildren = false }
 
     fun setSurfaceContour(path: Path?) {
         contour = path

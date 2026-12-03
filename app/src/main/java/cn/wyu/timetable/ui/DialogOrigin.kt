@@ -5,6 +5,7 @@ import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
+import cn.wyu.timetable.R
 import java.lang.ref.WeakReference
 
 /** 在打开和关闭时分别读取来源位置，兼容滚动、分页位移和窗口边距。 */
@@ -63,6 +64,8 @@ class DialogOrigin(view: View, private val localBounds: (() -> RectF?)? = null) 
     }
 
     internal fun windowToken(): android.os.IBinder? = source.get()?.windowToken
+
+    internal fun isDroplet(): Boolean = source.get()?.getTag(R.id.glass_droplet_origin) == true
 
     internal fun agendaContentSource(): android.view.ViewGroup? = generateSequence(source.get()) { it.parent as? View }
         .filterIsInstance<AgendaPage>().firstOrNull()?.dialogContentSource()

@@ -2,4 +2,6 @@
     <item name="glass_dialog_dismiss" type="id" />
     <item name="feedback_overlay_layout" type="id" />
     <item name="accessibility_switch_conflict" type="id" />
+    <item name="glass_droplet_origin" type="id" />
+    <item name="dialog_moving_body" type="id" />
 </resources>
