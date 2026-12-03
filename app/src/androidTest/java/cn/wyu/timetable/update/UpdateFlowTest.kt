@@ -122,7 +122,7 @@ class UpdateFlowTest {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             assertEquals(update, UpdateDownloads.state.update)
         }
-        val notice = (field(activity, "downloadingFeedback\$delegate") as Lazy<*>).value as cn.wyu.timetable.ui.RefreshFeedback
+        val notice = (field(activity, "downloadingFeedback\$delegate") as Lazy<*>).value as cn.wyu.timetable.ui.feedback.RefreshFeedback
         main { assertEquals("正在下载", notice.contentDescription) }
         captureOverlay("411-downloading-short-feedback")
         await(4_000L) { !notice.isShown }

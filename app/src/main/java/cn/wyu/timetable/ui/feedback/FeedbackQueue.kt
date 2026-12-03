@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.feedback
 
 /** 普通提示按到达顺序展示；只合并同一来源尚未展示的进度，下载浮窗独立。 */
 internal class FeedbackQueue {

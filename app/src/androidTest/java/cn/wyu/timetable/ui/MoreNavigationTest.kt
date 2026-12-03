@@ -41,6 +41,7 @@ import cn.wyu.timetable.ui.academic.FitnessCardView
 import cn.wyu.timetable.ui.dialog.CalendarDatePicker
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {

@@ -1,10 +1,11 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.feedback
 
 import android.animation.ValueAnimator
 import android.view.View
 import androidx.dynamicanimation.animation.FloatValueHolder
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
+import cn.wyu.timetable.ui.Glass
 
 /** 在提示自身位置轻轻浮起舒展；与条体的触摸弹性分层，反向时接续当前速度。 */
 internal class FeedbackAppearance(private val envelope: View, private val host: View, private val onHidden: () -> Unit) {

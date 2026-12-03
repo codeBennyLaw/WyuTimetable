@@ -20,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 /** 在独立模拟器注入触摸并检查真实窗口像素，不访问教务或修改业务记录。 */
 @RunWith(AndroidJUnit4::class)
