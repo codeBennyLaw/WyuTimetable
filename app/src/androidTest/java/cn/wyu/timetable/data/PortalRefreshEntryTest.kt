@@ -148,9 +148,13 @@ class PortalRefreshEntryTest {
                 val exams = ExamRepository(db)
                 val prefs = PrefsRepository(db)
                 val portal = AtomicReference("{}")
+                val taskGate = AtomicReference<BlockedRequest?>()
                 val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
                     .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
                 val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+                    if (url.path.endsWith("/xskcrw/find.page")) {
+                        taskGate.getAndSet(null)?.let { gate -> return@HttpEngine gate.response(url) }
+                    }
                     val body = when (url.path.substringAfterLast('/')) {
                         "welcome.page" -> "userName: '样例'"
                         "getCalendarWeekDatas" -> portal.get()
@@ -219,6 +223,39 @@ class PortalRefreshEntryTest {
                     run(true) { engine.syncSemester(semester, "样例") }
                     assertTrue(courses.semesterLastSync(semester) > 1L)
                     assertEquals(firstChange, prefs.getString("scheduleContentChangedAt:fixture:$semester"))
+
+                    val cached = courses.allRows(semester)
+                    val calendar = courses.weekDates(semester, 1)
+                    val lastChecked = courses.semesterLastSync(semester)
+                    val refreshCount = backgroundRefreshes.get()
+                    val gate = BlockedRequest()
+                    val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
+                    val done = CountDownLatch(1)
+                    val stopped = AtomicInteger()
+                    engine.listener = object : SyncEngine.Listener {
+                        override fun onManualRefreshCancelled(semester: String) { stopped.incrementAndGet() }
+                        override fun onRunningChanged(running: Boolean) { if (!running) done.countDown() }
+                    }
+                    publish("取消后不应写入的教室")
+                    taskGate.set(gate)
+                    try {
+                        assertTrue(engine.syncManualSemester(semester, "样例", cancellation))
+                        assertTrue("基础课表返回后进入补全请求", gate.started.await(12, SECONDS))
+                        assertEquals(cached, courses.allRows(semester))
+                        assertTrue(cancellation.cancel())
+                        assertTrue("主动断开在途连接", gate.disconnected.await(4, SECONDS))
+                        assertTrue("取消后释放刷新互斥", done.await(4, SECONDS))
+                        assertEquals(1, stopped.get())
+                        assertEquals(cached, courses.allRows(semester))
+                        assertEquals(calendar, courses.weekDates(semester, 1))
+                        assertEquals(lastChecked, courses.semesterLastSync(semester))
+                        assertEquals(firstChange, prefs.getString("scheduleContentChangedAt:fixture:$semester"))
+                        assertEquals(refreshCount, backgroundRefreshes.get())
+                    } finally { gate.disconnected.countDown() }
+                    publish("取消后重试教室")
+                    run(true) { engine.syncManualSemester(semester, "样例", cn.wyu.timetable.sync.RefreshCancellation()) }
+                    assertLocal("取消后重试教室")
+
                     publish("每日确认教室")
                     val snapshot = checkNotNull(ColdStartScheduleCheck.compare(monday, "fixture", courses,
                         AcademicApiClient(session.engineForOwner("fixture"))) { db.requireOwner("fixture") })
@@ -239,7 +276,25 @@ class PortalRefreshEntryTest {
         } finally { context.deleteDatabase("$name.db"); context.deleteSharedPreferences(name) }
     }
 
-    private class Response(url: URL, private val body: String) : HttpURLConnection(url) {
+    private class BlockedRequest {
+        val started = CountDownLatch(1)
+        val disconnected = CountDownLatch(1)
+
+        fun response(url: URL): HttpURLConnection = object : Response(url, "") {
+            override fun getResponseCode(): Int {
+                started.countDown()
+                val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(12)
+                while (disconnected.count > 0 && System.nanoTime() < deadline) {
+                    try { disconnected.await(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                    catch (_: InterruptedException) { /* 模拟只能靠关闭连接解除阻塞的读取。 */ }
+                }
+                return 200
+            }
+            override fun disconnect() { disconnected.countDown() }
+        }
+    }
+
+    private open class Response(url: URL, private val body: String) : HttpURLConnection(url) {
         override fun connect() = Unit
         override fun disconnect() = Unit
         override fun usingProxy() = false
