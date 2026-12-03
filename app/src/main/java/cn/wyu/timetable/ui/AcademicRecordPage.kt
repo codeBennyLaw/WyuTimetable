@@ -98,6 +98,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = DataValueText(context).apply {
         textSize = 12f
+        tag = R.color.on_surface_muted
         setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
     }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
@@ -195,7 +196,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         list.adapter = adapter
         list.setOnScrollListener(object : AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: AbsListView, scrollState: Int) {
-                readingScroll = scrollState != SCROLL_STATE_IDLE
+                readingScroll = scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
                 if (readingScroll) rowMotion.finish()
                 else list.post { if (!readingScroll) flushProjection() }
             }
@@ -257,6 +258,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         rowMotion.finish()
         priorRecordCards = emptyMap()
         priorFitnessCards = emptyMap()
+        finishVisibleValueTransitions()
         summary.finish()
         filter.finishText()
     }
@@ -368,6 +370,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun restoreReading(position: ReadingPosition) {
+        if (position.index < 0) { list.setSelectionFromTop(0, position.offset); return }
         val indexes = visibleRows.withIndex().associate { (index, row) -> stableId(row) to index }
         val matched = indexes[position.id] ?: position.following.firstNotNullOfOrNull { indexes[it] }
         val index = matched ?: position.index.coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
@@ -472,7 +475,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             MoreTab.EXAMS -> {
                 filter.updateText(filterCaption(semester), animate = hostActive && isShown)
                 filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
-                val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
+                val compactSummary = pageWidth() - listSidePadding() * 2 - semesterSlotWidth(pageWidth() - listSidePadding() * 2) <
+                    android.text.Layout.getDesiredWidth("已出成绩 00 门", summary.paint)
                 val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
                 statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             }
@@ -650,7 +654,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged || firstCreditSnapshot)
                         if (unchanged) {
                             updated = time
-                            if (tab == MoreTab.FITNESS || creditTotalChanged) render(false) else renderStatus()
+                            if (tab == MoreTab.FITNESS || creditTotalChanged) render(false, animateUpdate = hostActive && isShown) else renderStatus()
                             retryDeferredRead()
                             return@post
                         }
@@ -850,6 +854,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         timer.removeCallbacks(examTick)
         if (tab != MoreTab.EXAMS || !hostActive || !isShown) return
         timer.postDelayed(examTick, (nextExamBoundary - now + 20L).coerceAtLeast(100L))
+    }
+
+    private fun finishVisibleValueTransitions() {
+        fun settle(view: View) {
+            if (view is DataValueText) view.finish()
+            if (view is ViewGroup) for (index in 0 until view.childCount) settle(view.getChildAt(index))
+        }
+        for (index in 0 until list.childCount) settle(list.getChildAt(index))
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {

@@ -39,8 +39,8 @@ class AcademicCardDensityTest {
 
     @Test fun narrowLargeTextKeepsExamActionAndMetricContentInsideCards() = instrument.runOnMainSync {
         val base = instrument.targetContext
-        val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply { fontScale = 1.6f })
-        for (width in listOf(264, 304)) for (night in listOf(false, true)) {
+        for (scale in listOf(.8f, 1f, 1.25f, 1.5f, 1.6f)) for (width in listOf(264, 304, 380)) for (night in listOf(false, true)) {
+            val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply { fontScale = scale })
             val host = FrameLayout(context)
             var opened: LocalDate? = null
             val exam = AcademicCardView(context, host) { opened = it }

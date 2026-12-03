@@ -20,9 +20,10 @@ internal class DataValueText(context: Context) : TextView(context) {
     private var outgoing = emptyList<Glyphs>()
     private var progress = 1f
     private var revision = 0
+    internal val isTransitioning: Boolean get() = progress < 1f
 
     fun show(value: CharSequence, old: CharSequence?, delay: Long = 0) {
-        if (old != null && TextUtils.equals(text, value)) return
+        if (old != null && TextUtils.equals(text, value) && (isTransitioning || TextUtils.equals(old, value))) return
         val previousLayout = layout
         val carry = if (outgoing.isEmpty() || !TextUtils.equals(text, old) || previousLayout == null) emptyList()
             else (outgoing.map { Glyphs(it.layout, it.alpha * (1f - progress)) } +
@@ -64,6 +65,7 @@ internal class DataValueText(context: Context) : TextView(context) {
             .setIncludePad(includeFontPadding)
             .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
             .setMaxLines(maxLines.takeIf { it > 0 } ?: Int.MAX_VALUE)
+            .setEllipsize(ellipsize)
             .setTextDirection(textDirectionHeuristic)
             .build()
 
@@ -71,6 +73,7 @@ internal class DataValueText(context: Context) : TextView(context) {
         if (outgoing.isEmpty()) { super.onDraw(canvas); return }
         outgoing.forEach { glyphs ->
             val layer = canvas.save()
+            canvas.clipRect(0, 0, width, height)
             canvas.translate(compoundPaddingLeft.toFloat(), firstBaselinePadding(glyphs.layout))
             glyphs.layout.paint.alpha = ((currentTextColor ushr 24) * glyphs.alpha * (1f - progress)).toInt()
             glyphs.layout.draw(canvas)

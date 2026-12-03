@@ -422,7 +422,7 @@ class TimetableGridView(context: Context) : View(context) {
         rebuildCardHits()
         if (oldHits.isNotEmpty()) beginDetailsTransition(oldHits, movedOutsideWeek)
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
-        if (animateConflict && width > 0 && height > 0) {
+        if (animateConflict && isShown && width > 0 && height > 0 && ValueAnimator.areAnimatorsEnabled()) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
             val newGroups = next.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
             // 冲突切换保留过渡动画。
@@ -470,6 +470,8 @@ class TimetableGridView(context: Context) : View(context) {
         fadingGroups = emptySet()
         cardProgress = 1f
     }
+
+    internal val isUpdatingDetails: Boolean get() = detailsAnimator != null
 
     internal fun finishDetailsTransition() {
         val running = detailsAnimator
