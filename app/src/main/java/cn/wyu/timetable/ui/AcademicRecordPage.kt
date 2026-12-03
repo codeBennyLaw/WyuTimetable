@@ -56,7 +56,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var completedRows = emptyList<Row>()
     private var nextRowId = 1L
     private val rowIds = java.util.IdentityHashMap<Row, Long>()
-    private data class Binding(val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
+    private data class Binding(val id: Long, val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
         val examState: ExamPresentation? = null, val semesterLabel: String? = null)
     private val bindings = java.util.WeakHashMap<View, Binding>()
     private val positions = mutableMapOf<String, Parcelable?>()
@@ -124,16 +124,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val initialReveal = InitialContentReveal(list)
     private val contentTransition = ReadingContentTransition(list)
-    private var priorExamCards = emptyMap<String, AcademicCardContent>()
+    private var priorExamCards = emptyMap<Long, AcademicCardContent>()
+    private val rowMotion = AcademicRowMotion(list) { visibleRows.getOrNull(it)?.let(::stableId) }
     private val endedTransition = ListSectionTransition(list) { endedStartPosition }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
         override fun hasStableIds() = true
-        override fun getItemId(position: Int): Long {
-            val row = visibleRows[position]
-            return row.section?.let { -10L - it.ordinal } ?: rowIds.getOrPut(row) { nextRowId++ }
-        }
+        override fun getItemId(position: Int): Long = stableId(visibleRows[position])
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleRows[position].date != null
         override fun getViewTypeCount() = 3
@@ -151,7 +149,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply { text = "${row.title} · ${row.value}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
-                    bind(richCard(row), fraction, fromNight, toNight, priorExamCards[row.exam?.id])
+                    bind(richCard(row), fraction, fromNight, toNight, priorExamCards[binding.id])
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
                     bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
@@ -242,6 +240,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         initialReveal.finish()
         contentTransition.finish()
         endedTransition.finish()
+        rowMotion.finish()
+        priorExamCards = emptyMap()
         filter.finishText()
     }
     fun invalidateData() {
@@ -260,6 +260,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (!loaded || owner == AppCore.db.currentOwner().ifBlank { null }) return
         contentTransition.finish()
         endedTransition.finish()
+        rowMotion.finish()
+        priorExamCards = emptyMap()
         loaded = false
         retryReadOnResume = false
         networkDeferred = false
@@ -378,11 +380,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val semester = effectiveSemester(now)
         val today = examDate(now)
         val previousRows = visibleRows
-        if (tab == MoreTab.EXAMS && animateUpdate && hostActive && isShown) captureExamCards()
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
         }
+        val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && !scopeChanged && (animateUpdate || clockChanged)
+        val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
+        if (animateRows) captureExamCards()
         examTime = now; examDay = today; presentedSemester = semester
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
         val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
@@ -432,8 +436,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             else -> ""
         }
         if (!android.text.TextUtils.equals(summary.text, nextSummary)) summary.text = nextSummary
-        if (changed || scopeChanged) adapter.notifyDataSetChanged()
-        else if (clockChanged) rebindVisibleExamCards()
+        if (changed || scopeChanged) {
+            adapter.notifyDataSetChanged()
+            if (animateRows) rowMotion.play(previousPositions)
+        } else if (clockChanged) rebindVisibleExamCards()
         if (tab == MoreTab.EXAMS) {
             nextExamBoundary = today.plusDays(1).atStartOfDay(examZone).toInstant().toEpochMilli()
             for (row in rows) row.timing?.let { timing ->
@@ -455,9 +461,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val captured = buildMap {
             for (index in 0 until list.childCount) {
                 val card = list.getChildAt(index) as? AcademicCardView ?: continue
-                val row = bindings[card]?.row ?: continue
-                val exam = row.exam ?: continue
-                card.boundContent?.let { put(exam.id, it) }
+                val binding = bindings[card] ?: continue
+                card.boundContent?.let { put(binding.id, it) }
             }
         }
         priorExamCards = captured
@@ -468,7 +473,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun examState(row: Row) = ExamPresentation.of(row.timing, examTime, examDay)
 
-    private fun bindingFor(row: Row) = Binding(row, fraction, fromNight, toNight, row.exam?.let { examState(row) },
+    private fun bindingFor(row: Row) = Binding(stableId(row), row, fraction, fromNight, toNight, row.exam?.let { examState(row) },
         row.takeIf { it.exam != null || it.grade != null }?.let { visibleSemesterLabel(it.semester) })
 
     private fun rebindVisibleExamCards() {
@@ -477,7 +482,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val row = visibleRows.getOrNull(list.firstVisiblePosition + index - list.headerViewsCount) ?: continue
             val binding = bindingFor(row)
             if (bindings[view] == binding) continue
-            view.bind(richCard(row), fraction, fromNight, toNight)
+            view.bind(richCard(row), fraction, fromNight, toNight, priorExamCards[binding.id])
             bindings[view] = binding
         }
     }
@@ -632,13 +637,42 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
+    private fun stableId(row: Row) = row.section?.let { -10L - it.ordinal } ?: rowIds.getOrPut(row) { nextRowId++ }
+
+    private fun rowKey(row: Row): List<Any> = when {
+        row.exam != null -> listOf("exam", row.exam.id)
+        row.grade != null -> listOf("grade", row.semester, row.grade.id, row.grade.taskId, row.title)
+        row.credit != null -> listOf("credit", row.credit.id)
+        else -> listOf("fitness", row.fitnessRecord?.semesterCode.orEmpty(), row.title)
+    }
+
+    private fun alternateExamKey(row: Row): List<Any>? = row.exam?.takeUnless { it.id.startsWith("manual:") }
+        ?.let { listOf(row.semester, it.name.trim(), row.assessment, row.examTag) }
+
     private fun reuseUnchangedRows(data: List<Row>): List<Row> {
-        val originalRows = rows.associateByTo(HashMap()) { it }
-        val updatedRows = data.map { originalRows.remove(it) ?: it }
+        val originals = rows.groupBy(::rowKey)
+        val updated = data.groupBy(::rowKey)
+        val originalExams = rows.mapNotNull { row -> alternateExamKey(row)?.let { it to row } }.groupBy({ it.first }, { it.second })
+        val updatedExams = data.mapNotNull { row -> alternateExamKey(row)?.let { it to row } }.groupBy({ it.first }, { it.second })
+        val available = rows.groupBy { it }.mapValues { ArrayDeque(it.value) }
+        val usedIds = hashSetOf<Long>()
+        val next = data.map { row ->
+            val key = rowKey(row)
+            val exact = available[row]?.removeFirstOrNull()
+            val prior = exact ?: originals[key]?.singleOrNull()?.takeIf { updated[key]?.size == 1 }
+                ?: alternateExamKey(row)?.let { alternate ->
+                    originalExams[alternate]?.singleOrNull()?.takeIf { updatedExams[alternate]?.size == 1 }
+                }
+            if (prior != null) {
+                val id = stableId(prior)
+                if (usedIds.add(id)) rowIds[exact ?: row] = id
+            }
+            exact ?: row
+        }
         val retained = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Row, Boolean>())
-        retained.addAll(updatedRows)
+        retained.addAll(next)
         rowIds.keys.retainAll(retained)
-        return updatedRows
+        return next
     }
 
     private fun updateRefreshAvailability() { refresh.setBusy(loading || AppCore.syncEngine.isRunning) }
