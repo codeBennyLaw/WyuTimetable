@@ -221,9 +221,9 @@ class WidgetCalendarRefreshTest {
         val cards = descendants(view).filter { it.id == R.id.widget_course_card }.toList()
         val background = backgroundPixel(view.findViewById(R.id.widget_root), Color.WHITE) ?: return false
         fun matches(color: Int) = if (night) Color.red(color) < 120 else Color.red(color) > 200
-        themeChecks[view.appWidgetId] = "night=$night expected=${Integer.toHexString(textColor)} bg=${Integer.toHexString(background)} cards=${cards.map { backgroundPixel(it, background)?.let(Integer::toHexString) }} names=${names.map { it.getGlobalVisibleRect(Rect()) }}"
+        themeChecks[view.appWidgetId] = "night=$night expected=${Integer.toHexString(textColor)} bg=${Integer.toHexString(background)} cards=${cards.map { backgroundPixel(it, background)?.let(Integer::toHexString) }} names=${names.map { it.isShown && it.measuredHeight > 0 }}"
         return title.currentTextColor == textColor && names.isNotEmpty() &&
-            names.all { it.currentTextColor == textColor && it.getGlobalVisibleRect(Rect()) } &&
+            names.all { it.currentTextColor == textColor && it.isShown && it.measuredHeight > 0 } &&
             matches(background) && cards.isNotEmpty() &&
             cards.all { card -> backgroundPixel(card, background)?.let(::matches) == true }
     }

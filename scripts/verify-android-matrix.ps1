@@ -34,9 +34,20 @@ foreach ($device in $Serial) {
         & $adb -s $device install -r $apk
         if ($LASTEXITCODE -ne 0) { throw "$device 安装 APK 失败" }
     }
-    $output = & $adb -s $device shell am instrument -w -e class ($classes -join ',') $runner
-    $status = $LASTEXITCODE
-    $output | Write-Output
+    $permission = 'android.permission.POST_NOTIFICATIONS'
+    $grantForTest = [int]$api -ge 33 -and -not (& $adb -s $device shell dumpsys package cn.wyu.timetable |
+        Select-String -SimpleMatch "${permission}: granted=true")
+    try {
+        if ($grantForTest) {
+            & $adb -s $device shell pm grant cn.wyu.timetable $permission
+            if ($LASTEXITCODE -ne 0) { throw "$device 无法授予测试所需的通知权限" }
+        }
+        $output = & $adb -s $device shell am instrument -w -e class ($classes -join ',') $runner
+        $status = $LASTEXITCODE
+        $output | Write-Output
+    } finally {
+        if ($grantForTest) { & $adb -s $device shell pm revoke cn.wyu.timetable $permission }
+    }
     if ($status -ne 0 -or ($output -join [Environment]::NewLine) -notmatch '(?m)^OK \([1-9]\d* tests?\)\s*$') {
         throw "$device 设备回归失败"
     }
