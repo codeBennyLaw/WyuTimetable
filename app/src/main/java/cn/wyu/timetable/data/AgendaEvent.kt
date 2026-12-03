@@ -33,9 +33,8 @@ data class AgendaEvent(
     companion object {
         private val zone = ZoneId.of("Asia/Shanghai")
 
-        internal fun fromRecords(courses: List<StoredCourse>, exams: List<Exam>, tasks: List<ManualAgenda>,
-                                 examTags: Map<String, String>? = null): List<AgendaEvent> {
-            val tags = examTags ?: ExamClassification.tagsForCourses(exams, courses)
+        internal fun fromRecords(courses: List<StoredCourse>, exams: List<Exam>, tasks: List<ManualAgenda>): List<AgendaEvent> {
+            val tags = ExamClassification.tagsForCourses(exams, courses)
             return courses.mapNotNull(::from) + exams.mapNotNull { from(it, tags[it.id]) } + tasks.mapNotNull(::from)
         }
 

@@ -100,8 +100,10 @@ object WidgetData {
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
                  exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList(),
                  classifyExams: ((List<Exam>) -> Map<String, String>)? = null): List<Item> {
-        val events = AgendaEvent.fromRecords(courses, exams, tasks, emptyMap())
-        val nearestDate = events.asSequence()
+        val courseEvents = courses.mapNotNull(AgendaEvent::from)
+        val examEvents = exams.mapNotNull { exam -> AgendaEvent.from(exam)?.let { exam to it } }
+        val manualEvents = tasks.mapNotNull(AgendaEvent::from)
+        val nearestDate = (courseEvents.asSequence() + examEvents.asSequence().map { it.second } + manualEvents.asSequence())
             .filter { it.end > nowMillis && it.date >= today.toString() }
             .map { LocalDate.parse(it.date) }
             .minOrNull() ?: return emptyList()
@@ -113,11 +115,13 @@ object WidgetData {
             2L -> "后天"
             else -> "${days}天后"
         }
-        val dayExams = exams.filter { it.date == dateText }
-        val tags = if (dayExams.isEmpty()) emptyMap() else classifyExams?.invoke(dayExams)
+        fun shown(event: AgendaEvent) = event.date == dateText && event.end > nowMillis
+        val dayExams = examEvents.filter { shown(it.second) }
+        val tags = if (dayExams.isEmpty()) emptyMap() else classifyExams?.invoke(dayExams.map { it.first })
             ?: ExamClassification.tagsForCourses(exams, courses)
-        val rows = (events.filter { !it.exam && it.date == dateText } + dayExams.mapNotNull { AgendaEvent.from(it, tags[it.id]) })
-            .filter { it.end > nowMillis }.sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
+        val rows = (courseEvents.filter(::shown) + dayExams.map { (exam, event) ->
+            tags[exam.id]?.let { event.copy(examTag = it) } ?: event
+        } + manualEvents.filter(::shown)).sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
             .map { event ->
                 val start = java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneId.of("Asia/Shanghai"))
                 val end = java.time.Instant.ofEpochMilli(event.end).atZone(java.time.ZoneId.of("Asia/Shanghai"))
