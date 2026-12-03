@@ -25,8 +25,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = TagFlowLayout(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
-    private val hero = label(24).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
-    private val heroCaption = label(12).apply { gravity = Gravity.END }
+    private val hero = DataValueText(context).apply { textSize = 24f; includeFontPadding = false }.apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
+    private val heroCaption = DataValueText(context).apply { textSize = 12f; includeFontPadding = false }.apply { gravity = Gravity.END }
     private val result = LinearLayout(context).apply {
         orientation = VERTICAL; gravity = Gravity.END
         addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
@@ -69,10 +69,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         boundContent = content
         badge.animate().cancel()
         badge.alpha = 1f
-        title.text = content.title; badge.text = content.badge; hero.text = content.hero
+        title.text = content.title; badge.text = content.badge
+        hero.show(resultText(content.hero), before?.hero?.let(::resultText))
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
-        heroCaption.text = content.heroCaption; footer.text = content.footer
+        heroCaption.show(content.heroCaption, before?.heroCaption)
+        footer.text = content.footer
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
@@ -82,8 +84,14 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         stateTags.forEachIndexed { index, tag ->
             val value = content.tags.getOrNull(index)
             tag.visibility = if (value == null) GONE else VISIBLE
+            tag.animate().cancel()
+            tag.alpha = 1f
             if (value != null) {
                 tag.text = value; tag.contentDescription = value
+                if (before != null && value !in before.tags && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    tag.alpha = 0f
+                    tag.animate().alpha(1f).setDuration(170L).start()
+                }
             }
         }
         divider.visibility = if (content.fields.isEmpty()) GONE else VISIBLE
@@ -147,6 +155,13 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         fill.setStroke(dp(1), grid)
         divider.setBackgroundColor(grid)
         if (agendaDate != null) agendaButton?.retheme(t, from, to)
+    }
+
+    private fun resultText(value: String): CharSequence {
+        if (value != "待公布" && value != "未评教") return value
+        return android.text.SpannableString(value).apply {
+            setSpan(android.text.style.RelativeSizeSpan(.6f), 0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun label(size: Int) = TextView(context).apply { textSize = size.toFloat(); includeFontPadding = false }
