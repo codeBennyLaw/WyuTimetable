@@ -152,7 +152,6 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         orientation = LinearLayout.VERTICAL
     }
     private val initialReveal = InitialContentReveal(column)
-    private val refreshTransition = ReadingContentTransition(column)
     private val gridScroll = AppScrollView(context)
     private val fixedHeader = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -693,7 +692,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val sharedColorSlots = colorSlots(snapshot)
         pager.currentGrid.setCourses(
             snapshot.current, animateConflict = animateConflict, colorScope = semester,
-            sharedColorSlots = sharedColorSlots
+            sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate
         )
         pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
@@ -725,10 +724,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         animatePickedWeek = false
         if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
         if (firstSnapshot) initialReveal.reveal(animate = hostActive && isShown)
-        if (showUpdate) {
-            initialReveal.finish()
-            refreshTransition.revealUpdate()
-        }
+        if (showUpdate) initialReveal.finish()
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }
     }
 
@@ -810,7 +806,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun finishContentTransition() {
         initialReveal.finish()
-        refreshTransition.finish()
+        pager.currentGrid.finishDetailsTransition()
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
@@ -823,7 +819,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && (switchAnimator != null || refreshTransition.isRunning)) finishContentTransition()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && switchAnimator != null) finishContentTransition()
         return super.dispatchTouchEvent(event)
     }
 
