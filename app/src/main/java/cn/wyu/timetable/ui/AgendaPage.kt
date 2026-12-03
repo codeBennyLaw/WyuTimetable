@@ -201,7 +201,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val sections = arrayOfNulls<LinearLayout>(3)
         val empty by lazy {
             text(15, R.color.on_surface_muted).apply {
-                transitionName = "agenda:empty"
                 text = "当天没有任务哦"
                 gravity = Gravity.CENTER
                 setPadding(0, Glass.dp(context, 80), 0, 0)
@@ -710,7 +709,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val motion = if (animateContent && running && isShown && pane.renderedDate == selected && selected == day &&
             list.width > 0 && list.height > 0 && !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
             (pane.renderedState != state || rows.map { it.copy(courseId = null) } != previousRows.map { it.copy(courseId = null) })) {
-            pane.motion.capture(names.toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
+            pane.motion.capture(names.toSet() + if (rows.isEmpty() && !reading) setOf(AgendaListMotion.EMPTY_ROW) else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
         pane.renderedRows = rows
@@ -741,6 +740,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
         }
         val children = if (rows.isNotEmpty()) sections else listOf(pane.empty.apply {
+            transitionName = if (reading) null else AgendaListMotion.EMPTY_ROW
             text = if (reading) "正在读取日程…" else "当天没有任务哦"
             setTextColor(theme.color(R.color.on_surface_muted, toneFraction, toneFromNight, toneNight))
         })
