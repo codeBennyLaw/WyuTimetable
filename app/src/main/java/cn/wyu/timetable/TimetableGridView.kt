@@ -86,7 +86,11 @@ class TimetableGridView(context: Context) : View(context) {
     }
     private data class CardText(val name: StaticLayout, val teacher: StaticLayout?, val place: StaticLayout?)
     private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?,
-        var text: CardText? = null)
+        var text: CardText? = null) {
+        val conflictLabel = if (switchRect == null) "" else "⇄${course.conflictCount}"
+    }
+    private val badgeRect = RectF()
+    private val generatedColors = android.util.SparseIntArray()
     private val movingRect = RectF()
     private val movingSwitchRect = RectF()
     internal var hiddenMoveDates = emptySet<String>()
@@ -112,6 +116,7 @@ class TimetableGridView(context: Context) : View(context) {
     private val flipCamera = Camera().apply { setLocation(0f, 0f, -8f * density) }
     private val flipMatrix = Matrix()
     private var weekDates: Map<Int, String> = emptyMap()
+    private var dateLabels = emptyMap<Int, String>()
     private var agendaMarkers: Map<String, List<AgendaBadge.Tone>> = emptyMap()
     private var agendaMarkerColors: Map<String, List<Int>> = emptyMap()
     var showWeekHeader = true
@@ -342,6 +347,7 @@ class TimetableGridView(context: Context) : View(context) {
         if (weekDates == dates) return
         finishMarkerAnimation()
         weekDates = dates
+        dateLabels = dates.mapValues { (_, date) -> shortDate(date) }
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         invalidate()
     }
@@ -661,7 +667,7 @@ class TimetableGridView(context: Context) : View(context) {
                             centerX + dayWidth * 0.4f, headerHeight * 0.91f,
                             7f * density, 7f * density, destinationPaint)
                     }
-                    drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
+                    drawCentered(canvas, dateLabels.getValue(index + 1), centerX, headerHeight * 0.74f, datePaint)
                     drawDateMarkers(canvas, date, centerX)
                 }
             }
@@ -765,10 +771,12 @@ class TimetableGridView(context: Context) : View(context) {
         return CardHit(course, rect, switchRect)
     }
 
+    @Suppress("DEPRECATION") // 课表仍支持 Android 8，旧重载沿用 Canvas 当前裁切区域。
     private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
         if (opacity <= 0f) return
         val course = hit.course
         val rect = cardBounds(hit)
+        if (canvas.quickReject(rect, Canvas.EdgeType.AA)) return
         val switchRect = conflictBounds(hit)
         val layer = if (opacity < 1f) canvas.saveLayerAlpha(rect, (opacity * 255).toInt()) else canvas.save()
         canvas.clipRect(rect)
@@ -785,23 +793,27 @@ class TimetableGridView(context: Context) : View(context) {
             canvas.concat(flipMatrix)
         }
         val slot = colorSlots[course.name] ?: Math.floorMod(course.name.hashCode(), palette.size)
-        blockPaint.color = if (slot < palette.size) palette[slot] else {
-            // 预设调色盘用尽后，按序号生成不同色相，避免回到重复取模。
-            android.graphics.Color.HSVToColor(floatArrayOf(
-                (slot * 137.508f) % 360f, 0.65f, 0.65f
-            ))
-        }
+        blockPaint.color = if (slot < palette.size) palette[slot] else generatedColor(slot)
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
         drawCardText(canvas, hit, rect, switchRect)
         if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
-            val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
+            badgeRect.set(switchRect.left + 2f * density, switchRect.top + 4f * density,
                 switchRect.right - 2f * density, switchRect.bottom - 2f * density)
-            canvas.drawRoundRect(badge, 6f * density, 6f * density, switchPaint)
-            drawCentered(canvas, "⇄${course.conflictCount}", badge.centerX(), badge.centerY(), switchTextPaint)
+            canvas.drawRoundRect(badgeRect, 6f * density, 6f * density, switchPaint)
+            drawCentered(canvas, hit.conflictLabel, badgeRect.centerX(), badgeRect.centerY(), switchTextPaint)
         }
         if (flipped) canvas.restore()
         canvas.restoreToCount(layer)
+    }
+
+    private fun generatedColor(slot: Int): Int {
+        val cached = generatedColors.get(slot)
+        if (cached != 0) return cached
+        // 超出预设调色盘后沿用原色相规则，首次使用时计算。
+        val color = android.graphics.Color.HSVToColor(floatArrayOf((slot * 137.508f) % 360f, 0.65f, 0.65f))
+        generatedColors.put(slot, color)
+        return color
     }
 
     private fun drawRetakeBadge(canvas: Canvas, rect: RectF) {
@@ -809,11 +821,11 @@ class TimetableGridView(context: Context) : View(context) {
         val inset = 4f * density
         val right = rect.right - inset
         val top = rect.top + inset
-        val badge = RectF(right - 28f * density, top, right, top + 16f * density)
+        badgeRect.set(right - 28f * density, top, right, top + 16f * density)
         val oldColor = blockPaint.color
         blockPaint.color = android.graphics.Color.argb(150, 180, 35, 35)
-        canvas.drawRoundRect(badge, 8f * density, 8f * density, blockPaint)
-        drawCentered(canvas, "重修", badge.centerX(), badge.centerY(), retakePaint)
+        canvas.drawRoundRect(badgeRect, 8f * density, 8f * density, blockPaint)
+        drawCentered(canvas, "重修", badgeRect.centerX(), badgeRect.centerY(), retakePaint)
         blockPaint.color = oldColor
     }
 
