@@ -216,7 +216,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         val host = context as? Activity ?: return
         if (host.isFinishing || host.isDestroyed || !refresh.canCancel || confirmation?.isShowing == true) return
         confirmation = GlassDialog.show(host, "停止刷新？", message = "保留刷新前的数据。",
-            positive = "停止刷新", negative = "继续刷新", positiveColor = R.color.countdown_next,
+            positive = "确认", negative = null, positiveColor = R.color.countdown_next,
             onPositive = { if (refresh.cancel()) action.isEnabled = false },
             onDismissed = { confirmation = null })
     }
