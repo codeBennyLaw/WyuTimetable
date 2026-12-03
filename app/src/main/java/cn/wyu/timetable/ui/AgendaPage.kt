@@ -601,25 +601,24 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         day = date
         panes[1].scroll.scrollTo(0, 0)
         ensureDayWindow(date)
-        render()
+        render(animateContent = false)
     }
 
-    private fun showTodayButton(show: Boolean) {
-        val animate = ValueAnimator.areAnimatorsEnabled()
-        updateActionOffsets(show, animate)
-        returnButtonMotion.setVisible(show, animate)
-    }
+    private fun syncDayActions(animate: Boolean) {
+        val showToday = day != LocalDate.now(zone)
+        val play = animate && running && isShown && ValueAnimator.areAnimatorsEnabled()
+        if (play && returnButtonMotion.shown == showToday) return
 
-    private fun updateActionOffsets(showToday: Boolean, animate: Boolean = true) {
         updateBottomPadding(showToday)
-        val step = Glass.dp(context, 72).toFloat()
-        listOf(addHolder to if (showToday) -step else 0f).forEach { (holder, target) ->
-            if (holder.translationY == target) return@forEach
-            holder.animate().cancel()
-            if (animate && ValueAnimator.areAnimatorsEnabled()) holder.animate().translationY(target).setDuration(300L)
+        val offset = if (showToday) -Glass.dp(context, 72).toFloat() else 0f
+        addHolder.animate().cancel()
+        if (play && addHolder.translationY != offset) {
+            addHolder.animate().translationY(offset).setDuration(300L)
                 .setInterpolator(DecelerateInterpolator(1.5f)).start()
-            else holder.translationY = target
+        } else {
+            addHolder.translationY = offset
         }
+        returnButtonMotion.setVisible(showToday, play)
     }
 
     private fun refreshFabMaterial() {
@@ -637,6 +636,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun render(animateContent: Boolean = true) {
+        syncDayActions(animate = animateContent)
         if (running && panes[1].scrolling && panes[1].renderedDate == day) { contentDirty = true; return }
         contentDirty = false
         val week = teachingWeeks.values.firstNotNullOfOrNull {
@@ -651,7 +651,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 else day.plusDays((index - 1).toLong())
             renderPane(pane, dateForPane, animateContent)
         }
-        showTodayButton(day != LocalDate.now(zone))
         updateCountdown()
         if (initialDataReady) initialReveal.reveal(animate = running && isShown)
     }
@@ -918,17 +917,14 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        updateActionOffsets(returnButtonMotion.shown, animate = false)
+        syncDayActions(animate = false)
         running = isShown
         if (!initialDataReady) refresh()
         if (running) tick.run()
     }
     override fun onDetachedFromWindow() {
-        running = false
-        timer.removeCallbacks(tick)
-        addHolder.animate().cancel()
+        onHostPause()
         pager.stop()
-        panes.forEach { it.motion.finish() }
         super.onDetachedFromWindow()
     }
     internal fun dispose() {
@@ -938,6 +934,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     fun onHostResume() {
         if (!isAttachedToWindow || !isShown || running) return
+        syncDayActions(animate = false)
         if (contentDirty && !pager.isMoving()) render(animateContent = false)
         running = true
         timer.removeCallbacks(tick)
@@ -946,6 +943,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
     fun onHostPause() {
         running = false
+        syncDayActions(animate = false)
         timer.removeCallbacks(tick)
         initialReveal.finish()
         panes.forEach { it.motion.finish(); it.clearScrollMotion() }
@@ -953,7 +951,6 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     fun onHostHidden() {
         onHostPause()
         if (moveNotice.visibility == VISIBLE) moveNotice.hideImmediately()
-        addHolder.animate().cancel()
         pager.stop()
     }
 }
