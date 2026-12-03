@@ -3,10 +3,12 @@ package cn.wyu.timetable
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import cn.wyu.timetable.reminder.Alarms
-import cn.wyu.timetable.data.Exam
+import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 object ReminderScheduler {
     const val EXTRA_COURSE = "courseName"
@@ -15,112 +17,89 @@ object ReminderScheduler {
     const val EXTRA_EXAM_TIME = "examTime"
     const val EXTRA_SEAT = "seat"
     internal const val EXTRA_OWNER = "reminderOwner"
-    private const val MAX_MINUTES = 60
 
-    private const val ALARM_PREFS = "scheduled_course_alarms"
-    private const val EXAM_ALARM_PREFS = "scheduled_exam_alarms"
-    private const val IDS = "ids"
+    private val zone = ZoneId.of("Asia/Shanghai")
+    private val clock = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val timePattern = Regex("\\d{1,2}:\\d{2}")
 
-    @Synchronized internal fun rebuildFromLocalData(context: Context) {
+    private data class Entry(val trigger: Long, val extras: Map<String, String>) {
+        fun fingerprint(): String {
+            val input = buildString {
+                append(trigger)
+                extras.forEach { (key, value) -> append('|').append(key).append(':').append(value.length).append(':').append(value) }
+            }
+            return android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256")
+                .digest(input.toByteArray()), android.util.Base64.NO_WRAP)
+        }
+    }
+
+    @Synchronized internal fun rebuildFromLocalData(context: Context, force: Boolean = false) {
         val prefs = AppCore.prefs
         val owner = AppCore.db.currentOwner()
-        if (prefs.reminderEnabled) {
-            scheduleAll(context, AppCore.courses.displayedDatedCourses().map { it.toCourse() }, prefs.reminderMinutes, owner)
-        } else {
-            cancelAll(context, AppCore.courses.allDatedCourses().map { it.toCourse() })
-        }
-        val exams = AppCore.exams.all()
-        if (prefs.examReminderEnabled) {
-            scheduleExams(context, exams, prefs.examReminderMinutes, owner)
-        } else {
-            cancelExams(context, exams)
-        }
+        val now = System.currentTimeMillis()
+        val courseMinutes = prefs.reminderMinutes
+        val examMinutes = prefs.examReminderMinutes
+        val courses = if (!prefs.reminderEnabled) emptyMap() else AppCore.courses.displayedDatedCourses().mapNotNull { course ->
+            val trigger = trigger(course.date, course.startTime.substringBefore('-').trim(), courseMinutes, now) ?: return@mapNotNull null
+            course.id.toString() to Entry(trigger, mapOf(EXTRA_OWNER to owner,
+                EXTRA_COURSE to course.name, EXTRA_LOCATION to course.location))
+        }.toMap()
+        val exams = if (!prefs.examReminderEnabled) emptyMap() else AppCore.exams.all().mapNotNull { exam ->
+            val trigger = trigger(exam.date, exam.startTime, examMinutes, now) ?: return@mapNotNull null
+            "${exam.semester}/${exam.id}" to Entry(trigger, mapOf(EXTRA_OWNER to owner, EXTRA_EXAM to exam.name,
+                EXTRA_EXAM_TIME to "${exam.startTime}-${exam.endTime}", EXTRA_LOCATION to exam.location, EXTRA_SEAT to exam.seat))
+        }.toMap()
+        if (AppCore.db.currentOwner() != owner) return
+        reconcile(context, "scheduled_course_alarms", CourseReminderReceiver::class.java, courses, force)
+        reconcile(context, "scheduled_exam_alarms", ExamReminderReceiver::class.java, exams, force)
     }
 
-    private fun scheduleAll(context: Context, courses: List<Course>, minutesBefore: Int, owner: String) {
-        cancelAll(context, courses)
-        courses.forEach { schedule(context, it, minutesBefore, owner) }
+    private fun trigger(date: String, time: String, minutes: Int, now: Long): Long? {
+        if (date.isBlank() || !timePattern.matches(time)) return null
+        return runCatching {
+            LocalDateTime.parse("$date ${time.padStart(5, '0')}", clock).atZone(zone)
+                .minusMinutes(minutes.coerceIn(0, 60).toLong()).toInstant().toEpochMilli()
+        }.getOrNull()?.takeIf { it > now }
     }
 
-    private fun cancelAll(context: Context, courses: List<Course>) {
-        val registry = context.getSharedPreferences(ALARM_PREFS, Context.MODE_PRIVATE)
-        val codes = registry.getStringSet(IDS, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toMutableSet()
-        codes += courses.map(::requestCode)
-        codes.forEach { code ->
-            PendingIntent.getBroadcast(context, code, Intent(context, CourseReminderReceiver::class.java), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {
-                Alarms.cancel(context, it); it.cancel()
-            }
-        }
-        registry.edit().remove(IDS).apply()
-    }
-
-    private fun requestCode(course: Course): Int =
-        "${course.date}|${course.dayOfWeek}|${course.periodStart}|${course.name}".hashCode()
-
-    private fun schedule(context: Context, course: Course, minutesBefore: Int, owner: String) {
-        val date = course.date.takeIf { it.isNotBlank() } ?: return
-        val start = course.startTime.substringBefore("-").trim().takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) } ?: return
-        val dateTime = runCatching { LocalDateTime.parse("$date ${if (start.length == 4) "0$start" else start}", java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull() ?: return
-        val offset = minutesBefore.coerceIn(0, MAX_MINUTES)
-        val trigger = dateTime.atZone(ZoneId.of("Asia/Shanghai")).minusMinutes(offset.toLong()).toInstant().toEpochMilli()
-        if (trigger <= System.currentTimeMillis()) return
-        val intent = Intent(context, CourseReminderReceiver::class.java).apply {
-            putExtra(EXTRA_OWNER, owner)
-            putExtra(EXTRA_COURSE, course.name); putExtra(EXTRA_LOCATION, course.location)
-        }
-        val requestCode = requestCode(course)
-        val pending = PendingIntent.getBroadcast(context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val registry = context.getSharedPreferences(ALARM_PREFS, Context.MODE_PRIVATE)
-        val ids = registry.getStringSet(IDS, emptySet()).orEmpty().toMutableSet()
-        ids += requestCode.toString()
-        registry.edit().putStringSet(IDS, ids).apply()
-        Alarms.setExact(context, trigger, pending)
-    }
-
-    private fun scheduleExams(context: Context, exams: List<Exam>, minutesBefore: Int, owner: String) {
-        cancelExams(context, exams)
-        exams.forEach { scheduleExam(context, it, minutesBefore, owner) }
-    }
-
-    private fun cancelExams(context: Context, exams: List<Exam>) {
-        val registry = context.getSharedPreferences(EXAM_ALARM_PREFS, Context.MODE_PRIVATE)
-        val codes = registry.getStringSet(IDS, emptySet()).orEmpty().mapNotNull { it.toIntOrNull() }.toMutableSet()
-        codes += exams.map(::examRequestCode)
-        codes.forEach { code ->
-            PendingIntent.getBroadcast(context, code, Intent(context, ExamReminderReceiver::class.java),
+    private fun reconcile(context: Context, name: String, receiver: Class<*>, desired: Map<String, Entry>, force: Boolean) {
+        val registry = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val stored = registry.all
+        val previous = stored.mapNotNull { (key, value) -> (value as? String)?.let { key to it } }.toMap()
+        fun intent(id: String) = Intent(context, receiver).setData(
+            Uri.Builder().scheme("wyu-reminder").authority(name).appendPath(id).build())
+        fun cancel(request: Int, intent: Intent) {
+            PendingIntent.getBroadcast(context, request, intent,
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {
-                Alarms.cancel(context, it); it.cancel()
+                Alarms.cancel(context, it)
+                it.cancel()
             }
         }
-        registry.edit().remove(IDS).apply()
-    }
 
-    private fun examRequestCode(exam: Exam): Int =
-        "${exam.id}|${exam.date}|${exam.startTime}".hashCode()
-
-    private fun scheduleExam(context: Context, exam: Exam, minutesBefore: Int, owner: String) {
-        val date = exam.date.takeIf { it.isNotBlank() } ?: return
-        val start = exam.startTime.takeIf { it.matches(Regex("\\d{1,2}:\\d{2}")) } ?: return
-        val normalized = if (start.length == 4) "0$start" else start
-        val dateTime = runCatching { LocalDateTime.parse("$date $normalized",
-            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")) }.getOrNull() ?: return
-        val trigger = dateTime.atZone(ZoneId.of("Asia/Shanghai"))
-            .minusMinutes(minutesBefore.coerceIn(0, MAX_MINUTES).toLong()).toInstant().toEpochMilli()
-        if (trigger <= System.currentTimeMillis()) return
-        val intent = Intent(context, ExamReminderReceiver::class.java).apply {
-            putExtra(EXTRA_OWNER, owner)
-            putExtra(EXTRA_EXAM, exam.name)
-            putExtra(EXTRA_EXAM_TIME, "${exam.startTime}-${exam.endTime}")
-            putExtra(EXTRA_LOCATION, exam.location)
-            putExtra(EXTRA_SEAT, exam.seat)
+        val edit = registry.edit()
+        val legacy = registry.getStringSet("ids", emptySet()).orEmpty()
+        for (request in legacy.mapNotNull(String::toIntOrNull)) cancel(request, Intent(context, receiver))
+        if ("ids" in stored) edit.remove("ids")
+        val removed = previous.keys - desired.keys
+        for (id in removed) {
+            cancel(0, intent(id))
+            edit.remove(id)
         }
-        val requestCode = examRequestCode(exam)
-        val pending = PendingIntent.getBroadcast(context, requestCode, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val registry = context.getSharedPreferences(EXAM_ALARM_PREFS, Context.MODE_PRIVATE)
-        val ids = registry.getStringSet(IDS, emptySet()).orEmpty().toMutableSet()
-        ids += requestCode.toString()
-        registry.edit().putStringSet(IDS, ids).apply()
-        Alarms.setExact(context, trigger, pending)
+        var updated = removed.isNotEmpty() || "ids" in stored
+        for ((id, entry) in desired) {
+            val fingerprint = entry.fingerprint()
+            if (!force && previous[id] == fingerprint && PendingIntent.getBroadcast(context, 0, intent(id),
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) != null) continue
+            val broadcast = intent(id).apply { entry.extras.forEach { (key, value) -> putExtra(key, value) } }
+            val pending = PendingIntent.getBroadcast(context, 0, broadcast,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            if (Alarms.setExact(context, entry.trigger, pending)) edit.putString(id, fingerprint)
+            else {
+                pending.cancel()
+                edit.remove(id)
+            }
+            updated = true
+        }
+        if (updated) edit.apply()
     }
 }
