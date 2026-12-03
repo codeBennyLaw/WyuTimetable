@@ -833,7 +833,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (semester != selectedSemester) return@post
                 showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
                     displayedDate = WeekMath.parseDate(course.date), origin = origin) {
-                    refresh()
+                    refresh(recenter = false, animateUpdate = true)
                     onDataChanged?.invoke(true)
                 })
             }
