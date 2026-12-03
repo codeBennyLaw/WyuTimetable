@@ -20,21 +20,21 @@ internal data class AcademicCardContent(val title: String, val badge: String, va
 internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val onAgenda: (LocalDate) -> Unit) : LinearLayout(context) {
     private val palette = ThemePalette(context)
-    private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
-    private val title = label(18).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
+    private val title = label(16).apply { setTypeface(typeface, Typeface.BOLD) }
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = TagFlowLayout(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
-    private val hero = label(30).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
+    private val hero = label(24).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
     private val heroCaption = label(12).apply { gravity = Gravity.END }
     private val result = LinearLayout(context).apply {
         orientation = VERTICAL; gravity = Gravity.END
-        addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
-    private val footer = label(12).apply { setLineSpacing(dp(3).toFloat(), 1f) }
+    private val footer = label(12).apply { setLineSpacing(dp(2).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val fieldLabels = List(4) { label(12) }
-    private val fieldValues = List(4) { label(14).apply { setLineSpacing(dp(3).toFloat(), 1f) } }
+    private val fieldValues = List(4) { label(14).apply { setLineSpacing(dp(2).toFloat(), 1f) } }
     private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
     private val divider = View(context)
     private val fields = LinearLayout(context).apply { orientation = VERTICAL }
@@ -43,22 +43,22 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private var agendaSlot: FrameLayout? = null
 
     init {
-        orientation = VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(14)); background = fill
+        orientation = VERTICAL; setPadding(dp(13), dp(10), dp(13), dp(8)); background = fill
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
         val primary = LinearLayout(context).apply {
             orientation = VERTICAL; addView(title, LayoutParams(-1, -2))
-            addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(9) })
+            addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(4) })
         }
         addView(AcademicCardHeader(context, primary, title, result), LayoutParams(-1, -2))
-        addView(divider, LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
+        addView(divider, LayoutParams(-1, dp(1)).apply { topMargin = dp(7) })
         fieldRows.forEachIndexed { index, row ->
-            row.addView(fieldLabels[index], LayoutParams(dp(56), -2).apply { marginEnd = dp(10) })
+            row.addView(fieldLabels[index], LayoutParams(dp(56), -2).apply { marginEnd = dp(5) })
             row.addView(fieldValues[index], LayoutParams(0, -2, 1f))
-            fields.addView(row, LayoutParams(-1, -2).apply { topMargin = dp(if (index == 0) 12 else 9) })
+            fields.addView(row, LayoutParams(-1, -2).apply { topMargin = dp(if (index == 0) 5 else 4) })
         }
         addView(fields, LayoutParams(-1, -2))
         footerBar.addView(footer, LayoutParams(0, -2, 1f))
-        addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(5) })
     }
 
     fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
@@ -66,6 +66,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.text = content.heroCaption; footer.text = content.footer
+        hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
+        heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
         val accent = palette.color(content.color, t, from, to)
         val text = palette.color(R.color.on_surface, t, from, to)
@@ -105,7 +107,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             val button = agendaButton ?: AcademicFilterChip(context, source, 13) { agendaDate?.let(onAgenda) }.also { button ->
                 button.text = "日程"
                 agendaSlot = FrameLayout(context).apply {
-                    setPadding(dp(8), dp(6), dp(8), dp(6)); clipChildren = false; clipToPadding = false
+                    setPadding(dp(5), dp(1), dp(5), dp(1)); clipChildren = false; clipToPadding = false
                     addView(button, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
                 }.also { footerBar.addView(it, LayoutParams(-2, -2).apply { marginStart = dp(4) }) }
                 agendaButton = button

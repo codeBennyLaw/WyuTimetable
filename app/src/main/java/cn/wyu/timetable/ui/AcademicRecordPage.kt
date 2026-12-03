@@ -119,7 +119,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
     private val list = ListView(context).apply {
-        divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
+        divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
         clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20), dp(184))
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
@@ -739,7 +739,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val fields = buildList {
             if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)
-            if (credit.category.isNotBlank() && credit.category != credit.title) add("项目分类" to credit.category)
+            if (credit.category.isNotBlank() && credit.category != credit.title && credit.category != credit.type) add("项目分类" to credit.category)
             if (credit.award.isNotBlank()) add("奖励" to credit.award)
         }
         val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
@@ -769,34 +769,36 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
             grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
         return AcademicCardContent(grade.name, arrangement?.badge ?: status,
-            if (showCountdown) requireNotNull(arrangement).hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
-            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
+            if (showCountdown) requireNotNull(arrangement).hero else grade.score.takeUnless { pending }.orEmpty(),
+            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "" else "总评成绩", color,
             arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
             footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
-                listOfNotNull("未通过".takeIf { !pending && score != null && score < 60 && arrangement != null }))
+                listOfNotNull(status.takeIf { arrangement != null && (pending && !showCountdown || !pending && score != null && score < 60) }))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
         val exam = requireNotNull(row.exam)
         val state = examState(row)
         val assessment = row.assessment
-        val completedMidterm = assessment == ExamAssessment.MIDTERM && state.phase == ExamPresentation.Phase.COMPLETED
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
-            ExamPresentation.Phase.ACTIVE -> "进行中"
-            ExamPresentation.Phase.COMPLETED -> if (completedMidterm) "" else "—"
-            ExamPresentation.Phase.UNSCHEDULED -> "待定"
+            ExamPresentation.Phase.ACTIVE, ExamPresentation.Phase.COMPLETED, ExamPresentation.Phase.UNSCHEDULED -> ""
         }
         val date = row.date?.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E", java.util.Locale.CHINA)) ?: "日期待定"
         val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
         return AcademicCardContent(exam.name, state.phase.label, hero,
             when (state.phase) {
                 ExamPresentation.Phase.UPCOMING -> "距离考试"
-                ExamPresentation.Phase.COMPLETED -> if (completedMidterm) "" else "暂无成绩"
-                else -> "考试状态"
+                else -> ""
             }, phaseColor(state.phase),
-            listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
-                "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
+            buildList {
+                val time = listOf(exam.startTime, exam.endTime).filter(String::isNotBlank).joinToString("–")
+                add("时间" to listOf(date, time).filter(String::isNotBlank).joinToString(" · "))
+                val room = exam.location.takeIf(String::isNotBlank)
+                val seat = exam.seat.takeIf(String::isNotBlank)?.let { "$it 号座" }
+                if (room != null || seat != null || state.phase != ExamPresentation.Phase.COMPLETED)
+                    add("考场" to listOfNotNull(room ?: "地点待定", seat).joinToString(" · "))
+            },
             listOf(visibleSemesterLabel(exam.semester).orEmpty(), kind.takeUnless {
                 (row.examTag.isNotBlank() && it.contains(row.examTag)) || it == "${assessment.label}考试" || it == assessment.label
             }.orEmpty())
