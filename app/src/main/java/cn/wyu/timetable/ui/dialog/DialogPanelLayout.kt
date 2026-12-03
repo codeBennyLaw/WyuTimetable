@@ -15,6 +15,7 @@ import androidx.annotation.RequiresApi
 import cn.wyu.timetable.ui.Glass
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import cn.wyu.timetable.ui.surfaceBounds
 
 /** 在正常测量阶段一次确定面板边界，不在挂载后的回调中反复改写正文尺寸。 */
 internal class DialogPanelLayout(

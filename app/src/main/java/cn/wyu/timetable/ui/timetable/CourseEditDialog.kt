@@ -20,6 +20,7 @@ import cn.wyu.timetable.ui.dialog.CalendarDatePicker
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.Widgets
 import java.time.LocalDate
 import java.time.ZoneId
