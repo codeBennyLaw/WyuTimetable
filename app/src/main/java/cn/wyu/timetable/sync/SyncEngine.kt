@@ -6,7 +6,6 @@ import android.util.Log
 import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
-import cn.wyu.timetable.data.examChangedDates
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
@@ -228,8 +227,7 @@ class SyncEngine internal constructor(
                 prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, code), "")
                 true
             }, saveExams = { snapshot ->
-                affected += examChangedDates(exams.forSemester(snapshot.semester), snapshot.exams)
-                exams.replace(snapshot.semester, snapshot.exams)
+                affected += exams.replaceWithDates(snapshot.semester, snapshot.exams)
                 prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, snapshot.semester), today)
                 prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, snapshot.semester), "")
             }, saveAcademic = { AcademicDataSync.apply(it, today, db) })
