@@ -13,18 +13,33 @@
 
 ## 项目结构
 
-| 目录或入口 | 职责 |
-| --- | --- |
-| [`TimetableApplication.kt`](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt)、[`AppCore.kt`](app/src/main/java/cn/wyu/timetable/AppCore.kt) | 应用初始化与仓库、网络、同步服务的装配 |
-| [`MainActivity.kt`](app/src/main/java/cn/wyu/timetable/MainActivity.kt)、[`ui/`](app/src/main/java/cn/wyu/timetable/ui/) | 标签页导航、界面渲染、弹窗、控件和转场 |
-| [`net/`](app/src/main/java/cn/wyu/timetable/net/)、[`auth/`](app/src/main/java/cn/wyu/timetable/auth/) | 教务请求、数据解析和登录认证 |
-| [`sync/`](app/src/main/java/cn/wyu/timetable/sync/) | `SyncEngine` 调度同步，`StartupChangeScanner` 比对教务端和本地数据 |
-| [`data/`](app/src/main/java/cn/wyu/timetable/data/) | 仓库读写 SQLite，`TimetableWeekReader` 组装课表周快照 |
-| [`reminder/`](app/src/main/java/cn/wyu/timetable/reminder/)、[`widget/`](app/src/main/java/cn/wyu/timetable/widget/) | 通知提醒和桌面组件 |
-| [`update/`](app/src/main/java/cn/wyu/timetable/update/) | 版本检查和安装包下载 |
-| [`liquidglass/`](liquidglass/) | 液态玻璃渲染库 |
+项目包含 Android 应用模块 [`app`](app/) 和液态玻璃渲染模块 [`liquidglass`](liquidglass/)。
 
-课表的数据链路是教务请求 → `SyncEngine` → SQLite → `TimetableWeekReader` → `TimetablePage`。首屏直接读取本地快照，日期调换在读取时应用。
+- [TimetableApplication](app/src/main/java/cn/wyu/timetable/TimetableApplication.kt) 启动应用，[AppCore](app/src/main/java/cn/wyu/timetable/AppCore.kt) 装配仓库、会话和同步服务，[MainActivity](app/src/main/java/cn/wyu/timetable/MainActivity.kt) 管理页面导航与系统入口。
+- 界面按功能分为 [课表](app/src/main/java/cn/wyu/timetable/ui/timetable/)、[日程](app/src/main/java/cn/wyu/timetable/ui/agenda/)、[教务记录](app/src/main/java/cn/wyu/timetable/ui/academic/)和[更新界面](app/src/main/java/cn/wyu/timetable/ui/updates/)，共用的[弹窗](app/src/main/java/cn/wyu/timetable/ui/dialog/)和[短提示](app/src/main/java/cn/wyu/timetable/ui/feedback/)独立归类。
+- [`auth/`](app/src/main/java/cn/wyu/timetable/auth/) 管理账号认证，[`net/`](app/src/main/java/cn/wyu/timetable/net/) 请求和解析教务数据，[`sync/`](app/src/main/java/cn/wyu/timetable/sync/) 调度同步，[`data/`](app/src/main/java/cn/wyu/timetable/data/) 负责 SQLite 与页面快照。
+
+### 功能代码索引
+
+| 功能 | 从这里开始 | 核心实现 |
+| --- | --- | --- |
+| 登录、验证码与会话续期 | [SettingsPage.startLogin](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt) | [SessionManager](app/src/main/java/cn/wyu/timetable/auth/SessionManager.kt) 管理登录与续期，[HttpEngine](app/src/main/java/cn/wyu/timetable/net/HttpEngine.kt) 发起请求并处理会话响应。 |
+| 课表显示、选周与周统计 | [TimetablePage](app/src/main/java/cn/wyu/timetable/ui/timetable/TimetablePage.kt) | [TimetableWeekReader.load](app/src/main/java/cn/wyu/timetable/data/TimetableWeekReader.kt) 读取当前周和相邻周，[TimetableGridView](app/src/main/java/cn/wyu/timetable/ui/timetable/TimetableGridView.kt) 绘制表头、格线和课程卡片。 |
+| 课表刷新与每日检测 | [SyncEngine](app/src/main/java/cn/wyu/timetable/sync/SyncEngine.kt) | 手动刷新从 `syncManualSemester` 拉取并合并课表。[StartupChangeScanner.scan](app/src/main/java/cn/wyu/timetable/sync/StartupChangeScanner.kt) 计算教务变化，确认后由 `syncStartupChanges` 写入。 |
+| 取消手动刷新 | [RefreshFeedback](app/src/main/java/cn/wyu/timetable/ui/feedback/RefreshFeedback.kt) | [RefreshCancellation](app/src/main/java/cn/wyu/timetable/sync/RefreshCancellation.kt) 断开本次请求，在事务提交前取消时保留原数据；进度跨页由 [FeedbackQueue](app/src/main/java/cn/wyu/timetable/ui/feedback/FeedbackQueue.kt) 管理。 |
+| 课程编辑、冲突与日期调换 | [CourseEditDialog](app/src/main/java/cn/wyu/timetable/ui/timetable/CourseEditDialog.kt) | [CourseEditing](app/src/main/java/cn/wyu/timetable/data/CourseEditing.kt) 计算本地修改，[SemesterConflictProjection](app/src/main/java/cn/wyu/timetable/conflict/SemesterConflictProjection.kt) 选择冲突课程，[DaySwapPlan](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 在读取时映射展示日期。 |
+| 日程、倒计时与状态变化 | [AgendaPage](app/src/main/java/cn/wyu/timetable/ui/agenda/AgendaPage.kt) | [AgendaEventReader](app/src/main/java/cn/wyu/timetable/data/AgendaEventReader.kt) 合并课程、考试和自建日程，[AgendaTimeline / AgendaCountdown](app/src/main/java/cn/wyu/timetable/data/AgendaEvent.kt) 计算状态与倒计时。编辑入口为 [AgendaEditDialog](app/src/main/java/cn/wyu/timetable/ui/agenda/AgendaEditDialog.kt)。 |
+| 考试、成绩与学期筛选 | [AcademicRecordPage](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) | [AcademicRecordLoader.exams](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) 读取考试和成绩，[ExamRecordProjection](app/src/main/java/cn/wyu/timetable/data/ExamRecordProjection.kt) 合并记录，页面负责筛选和排序。 |
+| 体测与毕业折算分 | [FitnessCardView](app/src/main/java/cn/wyu/timetable/ui/academic/FitnessCardView.kt) | [AcademicRecordLoader.fitness](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) 读取体测缓存或教务数据，[FitnessGraduation](app/src/main/java/cn/wyu/timetable/data/FitnessGraduation.kt) 计算折算分。 |
+| 创新学分与累计学分 | [AcademicRecordLoader.credits](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) | [CreditRecord.total](app/src/main/java/cn/wyu/timetable/net/CreditRecord.kt) 汇总已认定学分，[AcademicRecordPage](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) 展示统计和卡片。 |
+| 课程与考试系统提醒 | [ReminderScheduler.rebuildFromLocalData](app/src/main/java/cn/wyu/timetable/ReminderScheduler.kt) | 读取 [BackgroundEvents](app/src/main/java/cn/wyu/timetable/data/BackgroundEvents.kt) 的本地事件，使用 [Alarms](app/src/main/java/cn/wyu/timetable/reminder/Alarms.kt) 安排触发。 |
+| Live Update 胶囊 | [LiveNotificationManager.refresh](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationManager.kt) | [LiveNotificationWindow](app/src/main/java/cn/wyu/timetable/reminder/LiveNotificationWindow.kt) 计算通知显示窗口，[LiveUpdatePlatform](app/src/main/java/cn/wyu/timetable/reminder/LiveUpdatePlatform.kt) 对接系统样式。 |
+| 桌面组件 | [WidgetUpdater](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | [WidgetDataSource](app/src/main/java/cn/wyu/timetable/widget/WidgetDataSource.kt) 读取组件所需数据，[WidgetCollection](app/src/main/java/cn/wyu/timetable/widget/WidgetCollection.kt) 绑定列表和点击入口。 |
+| 应用更新与更新日志 | [SettingsUpdateActions](app/src/main/java/cn/wyu/timetable/ui/updates/SettingsUpdateActions.kt) | [ReleaseUpdates](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) 选择发行源并校验 APK，[UpdateDownloadService](app/src/main/java/cn/wyu/timetable/update/UpdateDownloadService.kt) 下载，[ReleaseNotesDialog](app/src/main/java/cn/wyu/timetable/ui/updates/ReleaseNotesDialog.kt) 展示日志。 |
+| 液态玻璃、弹窗与转场 | [GlassDialog](app/src/main/java/cn/wyu/timetable/ui/dialog/GlassDialog.kt) | [DialogOriginMotion](app/src/main/java/cn/wyu/timetable/ui/dialog/DialogOriginMotion.kt) 根据入口坐标展开和收回，[DialogFrostedColumn](app/src/main/java/cn/wyu/timetable/ui/dialog/DialogFrostedColumn.kt) 绘制滚动边缘，[液态玻璃模块](liquidglass/)负责采样和折射。 |
+| 主题、字号与导航 | [MainActivity](app/src/main/java/cn/wyu/timetable/MainActivity.kt) | [MorePage](app/src/main/java/cn/wyu/timetable/ui/MorePage.kt) 切换子页，[ThemePalette](app/src/main/java/cn/wyu/timetable/ui/ThemePalette.kt) 提供主题颜色，[AppFontTransition](app/src/main/java/cn/wyu/timetable/ui/AppFontTransition.kt) 更新字号。 |
+
+课表同步从教务接口取回数据，经同步层合并后写入 SQLite。课表、日程、组件和提醒从同一份本地数据各自生成展示结果。Android 的 Activity、广播和服务入口见 [AndroidManifest.xml](app/src/main/AndroidManifest.xml)。
 
 ## SQLite 数据库
 
