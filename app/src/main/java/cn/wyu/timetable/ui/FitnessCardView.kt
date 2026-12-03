@@ -19,19 +19,20 @@ import cn.wyu.timetable.data.FitnessMetric
 
 /** 总成绩与评级上下对应，室内、室外项目分组排成双列，滚动复用槽位。 */
 internal class FitnessCardView(context: Context) : LinearLayout(context) {
-    private data class Slot(val root: LinearLayout, val name: TextView, val value: TextView, val details: TextView, val fill: GradientDrawable)
+    private data class Slot(val root: LinearLayout, val name: TextView, val value: DataValueText, val details: DataValueText, val fill: GradientDrawable)
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
     private val title = label(16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
-    private val grade = label(12, R.color.on_surface_muted).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
-    private val total = label(24, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
+    private val grade = valueLabel(12, R.color.on_surface_muted).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
+    private val total = valueLabel(24, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
     private val caption = label(12, R.color.on_surface_muted).apply { gravity = Gravity.END }
     private val basicTitle = label(13, R.color.accent).apply { text = "室内项目"; setTypeface(typeface, Typeface.BOLD) }
     private val projectTitle = label(13, R.color.accent).apply { text = "室外项目"; setTypeface(typeface, Typeface.BOLD) }
     private val basics = Metrics()
     private val projects = Metrics()
     private val notes = label(12, R.color.on_surface_muted)
-    private var boundContent: FitnessCardContent? = null
+    var boundContent: FitnessCardContent? = null
+        private set
     private var resultTone = R.color.accent
 
     init {
@@ -47,16 +48,20 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         addView(notes, LayoutParams(-1, -2).apply { topMargin = dp(7) })
     }
 
-    fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean) {
+    fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean,
+        before: FitnessCardContent? = null) {
         if (boundContent == data) { retheme(t, from, to); return }
         boundContent = data
         resultTone = AcademicCardColors.fitness(data.total, data.grade)
-        title.text = data.title; total.text = data.total; caption.text = data.totalCaption
-        grade.text = data.grade; grade.visibility = if (data.grade.isBlank()) GONE else VISIBLE
+        title.text = data.title
+        total.show(data.total, before?.total)
+        caption.text = data.totalCaption
+        grade.show(data.grade, before?.grade)
+        grade.visibility = if (data.grade.isBlank()) GONE else VISIBLE
         basicTitle.visibility = if (data.indoor.isEmpty()) GONE else VISIBLE
         projectTitle.visibility = if (data.outdoor.isEmpty()) GONE else VISIBLE
         notes.text = data.notes; notes.visibility = if (data.notes.isBlank()) GONE else VISIBLE
-        basics.bind(data.indoor); projects.bind(data.outdoor)
+        basics.bind(data.indoor, before?.indoor); projects.bind(data.outdoor, before?.outdoor)
         contentDescription = listOf(data.title, "${data.totalCaption} ${data.total}", data.grade,
             (data.indoor + data.outdoor).joinToString("，") { "${it.name} ${it.value} ${it.details}" }, data.notes).filter { it.isNotBlank() }.joinToString("，")
         retheme(t, from, to)
@@ -82,11 +87,12 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
     private inner class Metrics : ViewGroup(context) {
         private val slots = mutableListOf<Slot>()
         private var columns = 2
-        fun bind(values: List<FitnessMetric>) {
+        fun bind(values: List<FitnessMetric>, previous: List<FitnessMetric>?) {
+            val old = previous?.groupBy { it.name }.orEmpty()
             while (slots.size < values.size) {
                 val name = label(12, R.color.on_surface_muted)
-                val value = label(17, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
-                val detail = label(12, R.color.on_surface_muted).apply { setLineSpacing(dp(2).toFloat(), 1f) }
+                val value = valueLabel(17, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+                val detail = valueLabel(12, R.color.on_surface_muted).apply { setLineSpacing(dp(2).toFloat(), 1f) }
                 val inset = GradientDrawable().apply { cornerRadius = dp(12).toFloat() }
                 val cell = LinearLayout(context).apply {
                     orientation = VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)); background = inset
@@ -99,7 +105,10 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
             slots.forEachIndexed { index, slot ->
                 val item = values.getOrNull(index)
                 slot.root.visibility = if (item == null) GONE else VISIBLE
-                slot.name.text = item?.name.orEmpty(); slot.value.text = durationText(item?.value.orEmpty()); slot.details.text = item?.details.orEmpty()
+                val before = old[item?.name]?.singleOrNull()
+                slot.name.text = item?.name.orEmpty()
+                slot.value.show(durationText(item?.value.orEmpty()), before?.value?.let(::durationText))
+                slot.details.show(item?.details.orEmpty(), before?.details)
                 slot.details.visibility = if (item?.details.isNullOrBlank()) GONE else VISIBLE
                 slot.details.tag = item?.details?.takeIf { "等级" in it }
                     ?.let { AcademicCardColors.fitness("", it.substringAfter("等级")) } ?: R.color.on_surface_muted
@@ -172,6 +181,9 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         }
     }
     private companion object { val DURATION = Regex("\\d{2,}'\\d{2}(?:\\.\\d+)?″") }
+    private fun valueLabel(size: Int, color: Int) = DataValueText(context).apply {
+        textSize = size.toFloat(); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false
+    }
     private fun label(size: Int, color: Int) = TextView(context).apply { textSize = size.toFloat(); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false }
     private fun dp(value: Int) = Glass.dp(context, value)
 }

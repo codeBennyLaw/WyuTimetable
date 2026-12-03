@@ -91,7 +91,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var filterDialog: android.app.Dialog? = null
     private var systemTopInset = 0
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
-    private val summary = label("", 12, R.color.on_surface_muted)
+    private val summary = DataValueText(context).apply {
+        textSize = 12f
+        setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
+    }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
@@ -125,6 +128,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val initialReveal = InitialContentReveal(list)
     private val contentTransition = ReadingContentTransition(list)
     private var priorExamCards = emptyMap<Long, AcademicCardContent>()
+    private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
     private val rowMotion = AcademicRowMotion(list) { visibleRows.getOrNull(it)?.let(::stableId) }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
@@ -150,7 +154,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     bind(richCard(row), fraction, fromNight, toNight, priorExamCards[binding.id])
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
-                    bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
+                    bind(requireNotNull(row.fitness), fraction, fromNight, toNight, priorFitnessCards[binding.id])
                 }
             }
             bindings[view] = binding
@@ -238,6 +242,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         contentTransition.finish()
         rowMotion.finish()
         priorExamCards = emptyMap()
+        priorFitnessCards = emptyMap()
+        summary.finish()
         filter.finishText()
     }
     fun invalidateData() {
@@ -257,6 +263,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         contentTransition.finish()
         rowMotion.finish()
         priorExamCards = emptyMap()
+        priorFitnessCards = emptyMap()
+        summary.finish()
         loaded = false
         retryReadOnResume = false
         networkDeferred = false
@@ -384,6 +392,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && (animateUpdate || clockChanged || (scopeChanged && restoreScroll))
         val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
         if (animateRows) captureExamCards()
+        if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
         examTime = now; examDay = today; presentedSemester = semester
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
         val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
@@ -432,7 +441,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             MoreTab.FITNESS -> fitnessTotal()
             else -> ""
         }
-        if (!android.text.TextUtils.equals(summary.text, nextSummary)) summary.text = nextSummary
+        if (!android.text.TextUtils.equals(summary.text, nextSummary)) {
+            val previous = summary.text.takeIf { tab == MoreTab.FITNESS && animateUpdate }
+            summary.show(nextSummary, previous)
+        }
         if (changed || scopeChanged) {
             adapter.notifyDataSetChanged()
             if (animateRows) rowMotion.play(previousPositions)
@@ -450,7 +462,21 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         renderStatus()
         if (animateUpdate && changed) {
             initialReveal.finish()
-            if (tab != MoreTab.EXAMS) contentTransition.revealUpdate()
+            if (tab == MoreTab.CREDITS) contentTransition.revealUpdate()
+        }
+    }
+
+    private fun captureFitnessCards() {
+        val captured = buildMap {
+            for (index in 0 until list.childCount) {
+                val card = list.getChildAt(index) as? FitnessCardView ?: continue
+                val binding = bindings[card] ?: continue
+                card.boundContent?.let { put(binding.id, it) }
+            }
+        }
+        priorFitnessCards = captured
+        androidx.core.view.OneShotPreDrawListener.add(list) {
+            if (priorFitnessCards === captured) priorFitnessCards = emptyMap()
         }
     }
 
