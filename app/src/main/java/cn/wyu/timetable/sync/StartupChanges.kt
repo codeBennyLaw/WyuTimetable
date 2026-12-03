@@ -21,14 +21,14 @@ internal data class StartupChanges(
     val examSnapshots get() = listOfNotNull(exams) + additionalExams
     val hasChanges: Boolean get() = schedule != null || exams != null || academic.isNotEmpty() || additionalExams.isNotEmpty()
 
-    /** 同学期的课程刷新已包含考试，不再用较早的考试快照重复覆盖。 */
+    /** 课程与考试分别应用扫描时展示的快照。 */
     fun update(
         refreshSchedule: (ScheduleChangeSnapshot) -> Boolean,
         saveExams: (ExamChangeSnapshot) -> Unit,
         saveAcademic: (List<AcademicChangeSnapshot>) -> Unit = { require(it.isEmpty()) }
     ): Boolean {
         if (schedule != null && !refreshSchedule(schedule)) return false
-        examSnapshots.filterNot { it.semester == schedule?.semester }.forEach(saveExams)
+        examSnapshots.forEach(saveExams)
         saveAcademic(academic)
         return true
     }

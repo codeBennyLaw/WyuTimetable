@@ -5,7 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.auth.SessionManager
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.sync.CourseKeys
-import cn.wyu.timetable.sync.ScheduleChangeSnapshot
+import cn.wyu.timetable.net.AcademicApiClient
+import cn.wyu.timetable.sync.ColdStartScheduleCheck
 import cn.wyu.timetable.sync.StartupChanges
 import cn.wyu.timetable.sync.SyncEngine
 import org.json.JSONArray
@@ -210,8 +211,14 @@ class PortalRefreshEntryTest {
                     publish("第一次刷新教室")
                     run(true) { engine.syncSemester(semester, "样例", refreshExams = true) }
                     assertLocal("第一次刷新教室")
-                    val changes = StartupChanges(ScheduleChangeSnapshot(semester, "样例", "fixture", listOf("变更"), "fixture"), null)
+                    courses.upsertSemester(SemesterInfo(semester, "样例", true, 3, 1L))
+                    run(true) { engine.syncSemester(semester, "样例") }
+                    assertTrue(courses.semesterLastSync(semester) > 1L)
                     publish("每日确认教室")
+                    val snapshot = checkNotNull(ColdStartScheduleCheck.compare(monday, "fixture", courses,
+                        AcademicApiClient(session.engineForOwner("fixture"))) { db.requireOwner("fixture") })
+                    val changes = StartupChanges(snapshot, null)
+                    publish("确认后不应拉取的教室")
                     run(true) { engine.syncStartupChanges(changes, "2026-12-02") }
                     assertLocal("每日确认教室")
                     assertTrue("界面无回调时也应更新系统入口", backgroundRefreshes.get() >= 2)

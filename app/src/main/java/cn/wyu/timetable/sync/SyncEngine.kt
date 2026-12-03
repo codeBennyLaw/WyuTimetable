@@ -10,10 +10,8 @@ import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
 import cn.wyu.timetable.net.withTask
-import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
-import cn.wyu.timetable.net.PortalWeekCalendar
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -23,7 +21,8 @@ internal data class AcademicDataChange(
     val timetableSemesters: Set<String> = emptySet(),
     val examSemesters: Set<String> = emptySet(),
     val recordKinds: Set<String> = emptySet(),
-    val examCourseHintsChanged: Boolean = false
+    val examCourseHintsChanged: Boolean = false,
+    val semesterMetadataChanged: Boolean = false
 )
 
 /** 后台同步学期课表，并按周保存和合并。 */
@@ -172,49 +171,43 @@ class SyncEngine internal constructor(
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
     internal fun syncStartupChanges(changes: StartupChanges, today: String): Boolean = enqueue {
         val expectedOwner = db.currentOwner().takeIf(String::isNotBlank) ?: error("请先登录教务系统")
-        AcademicDataSync.requireCurrent(changes.academic, db)
-        changes.examSnapshots.forEach { snapshot ->
-            check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
-            check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(exams.forSemester(snapshot.semester))) {
-                "考试已在其他刷新中更新，请重新检查"
-            }
-        }
-        fun markExamsApplied(semester: String) {
-            prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, semester), today)
-            prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, semester), "")
-        }
-        changes.update(refreshSchedule = { snapshot ->
-            check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
-            run(snapshot.semester, snapshot.label, expectedOwner, progress = ::postProgress)
-            refreshSemesterExams(snapshot.semester, expectedOwner)
-            markExamsApplied(snapshot.semester)
-            prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
-            prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, snapshot.semester), "")
-            true
-        }, saveExams = { snapshot ->
-            db.withTransaction {
-                check(db.currentOwner().takeIf(String::isNotBlank) == expectedOwner) { "账号已变化" }
+        db.withTransaction {
+            db.requireOwner(expectedOwner)
+            AcademicDataSync.requireCurrent(changes.academic, db)
+            changes.examSnapshots.forEach { snapshot ->
+                check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
                 check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(exams.forSemester(snapshot.semester))) {
                     "考试已在其他刷新中更新，请重新检查"
                 }
-                exams.replace(snapshot.semester, snapshot.exams)
-                markExamsApplied(snapshot.semester)
             }
-            publishChange(AcademicDataChange(examSemesters = setOf(snapshot.semester)))
-        }, saveAcademic = {
-            AcademicDataSync.apply(it, today, db)
-            if (it.isNotEmpty()) publishChange(AcademicDataChange(recordKinds = it.map { record -> record.kind }.toSet()))
-        })
+            changes.update(refreshSchedule = { snapshot ->
+                check(snapshot.owner == expectedOwner) { "账号已变化" }
+                val captured = checkNotNull(snapshot.captured) { "课表检查结果已失效，请重新检查" }
+                val code = snapshot.semester
+                val current = courses.apiRows(code)
+                check(current.associateBy { it.id } == captured.baseline.associateBy { it.id }) {
+                    "课表已在其他操作中更新，请重新检查"
+                }
+                seedWeekDates(code, captured.calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, captured.lastWeek))
+                mergeRows(current, carryCourseMetadata(current, captured.rows))
+                recordTimetableSync(code, courses.semesterLabel(code) ?: snapshot.label, expectedOwner, true)
+                prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
+                prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, code), "")
+                true
+            }, saveExams = { snapshot ->
+                exams.replace(snapshot.semester, snapshot.exams)
+                prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, snapshot.semester), today)
+                prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, snapshot.semester), "")
+            }, saveAcademic = { AcademicDataSync.apply(it, today, db) })
+        }
+        publishChange(AcademicDataChange(timetableSemesters = setOfNotNull(changes.schedule?.semester),
+            examSemesters = changes.examSnapshots.map { it.semester }.toSet(),
+            recordKinds = changes.academic.map { it.kind }.toSet(), examCourseHintsChanged = changes.schedule != null,
+            semesterMetadataChanged = changes.schedule != null))
         notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
     }
 
-    /** 课程编辑与网络刷新共用闸门，避免同时写入同一份课表。调用方在后台执行。 */
-    fun <T> withLocalDataAccess(work: () -> T): T {
-        check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
-        notifyRefreshStarted()
-        return try { work() } finally { finish() }
-    }
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
     fun syncSemester(code: String, label: String,
@@ -365,7 +358,7 @@ class SyncEngine internal constructor(
         progress("正在拉取整学期课表…")
         val bulk = client.fetchSemesterBulk(code)
         if (skipEmpty && bulk.isEmpty()) return null
-        require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "服务器返回空课表，已保留本地数据" }
         val before = scheduleSnapshot(code)
         val previousSync = courses.semesterLastSync(code)
         val previousLabel = courses.semesterLabel(code)
@@ -378,26 +371,18 @@ class SyncEngine internal constructor(
             "学期日期不完整，已保留本地数据"
         }
         // 先展示课程安排。刷新旧课表时沿用已获取的元数据，避免后台补全期间字段闪空。
-        val saved = courses.apiRows(code)
-            .filter { it.userState == StoredCourse.STATE_UNTOUCHED }
-            .associateBy { it.identityKey }
         progress("正在核对分周教师与教室…")
         val lessons = client.resolveSemesterLessons(code, bulk, calendar)
-        val base = lessons.map { course ->
-            val key = CourseKeys.sourceIdentity(code, course.weeks.min(), course.dayOfWeek,
-                course.periodStart, course.name, course.raw)
-            val previous = saved[key]
-            course.copy(courseType = course.courseType.ifBlank { previous?.courseType.orEmpty() },
-                assessmentMethod = course.assessmentMethod.ifBlank { previous?.assessmentMethod.orEmpty() },
-                isRetake = course.isRetake || previous?.isRetake == true,
-                isAttendanceExempt = course.isAttendanceExempt ?: previous?.isAttendanceExempt)
-        }
-        db.withTransaction { _ ->
+        val base = PortalCourseExpansion.expand(code, lessons, calendar)
+        lateinit var firstPass: List<StoredCourse>
+        val baseSnapshot = db.withTransaction { _ ->
             requireCurrentSession()
             seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            applyBulk(code, base, calendar)
+            val existing = courses.apiRows(code)
+            firstPass = carryCourseMetadata(existing, base)
+            mergeRows(existing, firstPass)
+            scheduleSnapshot(code).also { recordTimetableSync(code, label, owner, before.entries != it.entries) }
         }
-        val baseSnapshot = scheduleSnapshot(code)
         if (before.entries != baseSnapshot.entries || previousDates.size != 7 ||
             previousDates[1] != calendar.firstMonday.toString()) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
@@ -434,42 +419,74 @@ class SyncEngine internal constructor(
             Log.w("WyuTimetable", "Grade metadata unavailable", error)
             emptyMap()
         }
-        val enriched = base.map { it.withPlan(plan).withGrade(grades).withTask(tasks) }
+        val firstByIdentity = firstPass.associateBy { it.identityKey }
+        val enriched = lessons.flatMap { lesson ->
+            lesson.weeks.map { week ->
+                val key = CourseKeys.sourceIdentity(code, week, lesson.dayOfWeek, lesson.periodStart, lesson.name, lesson.raw)
+                val previous = firstByIdentity.getValue(key)
+                val details = lesson.copy( courseType = previous.courseType,
+                    assessmentMethod = previous.assessmentMethod, isRetake = previous.isRetake,
+                    isAttendanceExempt = previous.isAttendanceExempt)
+                val metadata = details.withPlan(plan).withGrade(grades).withTask(tasks)
+                previous.copy(courseType = metadata.courseType, assessmentMethod = metadata.assessmentMethod,
+                    isRetake = metadata.isRetake, isAttendanceExempt = metadata.isAttendanceExempt)
+            }
+        }
+        val metadataChanges = enriched.filter { fresh ->
+            val previous = firstByIdentity.getValue(fresh.identityKey)
+            previous.courseType != fresh.courseType || previous.assessmentMethod != fresh.assessmentMethod ||
+                previous.isRetake != fresh.isRetake || previous.isAttendanceExempt != fresh.isAttendanceExempt
+        }.associateBy { it.identityKey }
         progress("正在写入课表…")
-        // 后续只更新接口课程，不重复删除本地增删改记录。
-        val (message, finalSnapshot) = db.withTransaction {
+        val finalSnapshot = if (metadataChanges.isEmpty()) baseSnapshot else db.withTransaction {
             requireCurrentSession()
-            val written = applyBulk(code, enriched, calendar)
-            val count = courses.countVisible(code)
-            val finalSnapshot = scheduleSnapshot(code)
-            val changed = before.entries != finalSnapshot.entries
-            courses.upsertSemester(SemesterInfo(code, label, true, count,
-                if (changed || previousSync == 0L) System.currentTimeMillis() else previousSync))
-            "同步完成：$written 课次，共 $count 门课程" to finalSnapshot
+            for (row in courses.apiRows(code)) {
+                val fresh = metadataChanges[row.identityKey] ?: continue
+                if (row.userState == StoredCourse.STATE_UNTOUCHED) courses.update(row.withCourseMetadata(fresh))
+            }
+            scheduleSnapshot(code).also {
+                if (baseSnapshot.entries != it.entries) recordTimetableSync(code, label, owner, true)
+            }
         }
         if (baseSnapshot.entries != finalSnapshot.entries || previousLabel != label || previousSync == 0L) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
                 examCourseHintsChanged = baseSnapshot.examHints != finalSnapshot.examHints))
         }
-        return message
+        // 成功但无课程变化也通知设置页重读时间，不触发课表重绘和后台排程。
+        publishChange(AcademicDataChange(semesterMetadataChanged = true))
+        return "同步完成，共 ${courses.countVisible(code)} 门课程"
     }
 
-    /** 在一个事务中写入整个学期，并展开为逐周课程。 */
-    private fun applyBulk(semester: String, bulk: List<BulkCourse>, calendar: PortalWeekCalendar): Int {
-        val repo = courses
-        require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
-        require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
-        val incoming = PortalCourseExpansion.expand(semester, bulk, calendar)
-        db.withTransaction { _ ->
-            // 在同一事务内读取，避免覆盖并发编辑。
-            val existing = repo.apiRows(semester)
-            val plan = SyncMerger.merge(existing, incoming)
-            plan.insert.forEach { repo.insert(it) }
-            plan.update.forEach { repo.update(it) }
-            plan.deleteIds.forEach { repo.deleteById(it) }
-        }
-        return repo.apiRows(semester).count { it.userState != StoredCourse.STATE_DELETED }
+    private fun recordTimetableSync(code: String, label: String, owner: String, changed: Boolean) {
+        val time = System.currentTimeMillis()
+        if (changed) prefs.putString("scheduleContentChangedAt:$owner:$code", time.toString())
+        courses.upsertSemester(SemesterInfo(code, label, true, courses.countVisible(code), time))
     }
+
+    private fun mergeRows(existing: List<StoredCourse>, incoming: List<StoredCourse>) {
+        require(incoming.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        val plan = SyncMerger.merge(existing, incoming)
+        plan.insert.forEach { courses.insert(it) }
+        plan.update.forEach { courses.update(it) }
+        plan.deleteIds.forEach { courses.deleteById(it) }
+    }
+
+    private fun carryCourseMetadata(saved: List<StoredCourse>, rows: List<StoredCourse>): List<StoredCourse> {
+        val existing = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }.associateBy(CourseKeys::upgradedIdentity)
+        return rows.map { row ->
+            val previous = existing[row.identityKey] ?: return@map row
+            row.withCourseMetadata(row.copy(courseType = row.courseType.ifBlank { previous.courseType },
+                assessmentMethod = row.assessmentMethod.ifBlank { previous.assessmentMethod },
+                isRetake = row.isRetake || previous.isRetake,
+                isAttendanceExempt = row.isAttendanceExempt ?: previous.isAttendanceExempt))
+        }
+    }
+
+    private fun StoredCourse.withCourseMetadata(meta: StoredCourse): StoredCourse = copy(
+        courseType = meta.courseType, assessmentMethod = meta.assessmentMethod, isRetake = meta.isRetake,
+        isAttendanceExempt = meta.isAttendanceExempt,
+        contentHash = CourseKeys.contentHash(periodEnd, teacher, location, startTime, endTime, periodsCsv(),
+            meta.courseType, meta.isRetake, meta.assessmentMethod))
 
     /** 用第一周日期加七天推算后续周。 */
     private fun seedWeekDates(semester: String, anchor: LocalDate, maxWeek: Int) {

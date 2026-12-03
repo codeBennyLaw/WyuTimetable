@@ -242,6 +242,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyAcademicDataChange(change: AcademicDataChange) = runOnUiThread {
         if (isFinishing || isDestroyed) return@runOnUiThread
+        if (change.semesterMetadataChanged) settingsPage?.rebuildSemesters()
         val semesters = change.timetableSemesters + change.examSemesters
         if (semesters.isNotEmpty()) {
             timetablePage?.refreshSemesters(semesters)
