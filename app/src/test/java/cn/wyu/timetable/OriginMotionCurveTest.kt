@@ -10,14 +10,14 @@ class OriginMotionCurveTest {
         val wave = OriginAppearance::dialogWave
         assertEquals(0f, wave(0f), 0f)
         assertEquals(0f, wave(1f), 0f)
-        assertTrue(wave(.36f) < -.11f)
-        assertTrue(wave(.92f) > .08f)
+        assertTrue(wave(.30f) < -.21f)
+        assertTrue(wave(.82f) > .17f)
         for (step in 0..1000) {
             val progress = step / 1000f
-            assertTrue(wave(progress) in -.115f.. .087f)
+            assertTrue(wave(progress) in -.215f.. .175f)
             assertEquals(wave(progress), wave(progress + .0001f), .0002f)
         }
-        for (join in listOf(.07f, .36f, .73f, .92f, 1f)) {
+        for (join in listOf(.045f, .30f, .63f, .82f, 1f)) {
             assertEquals(wave(join), wave(join - .001f), .0001f)
             assertEquals(wave(join), wave(join + .001f), .0001f)
         }

@@ -14,10 +14,10 @@ internal object OriginAppearance {
         return (t * t * t * (10f + t * (-15f + 6f * t))).coerceIn(0f, 1f)
     }
 
-    fun dialogWave(progress: Float): Float = if (progress < .73f) {
-        -.115f * pulse(progress, start = .07f, peak = .36f, end = .73f)
+    fun dialogWave(progress: Float): Float = if (progress < .63f) {
+        -.215f * pulse(progress, start = .045f, peak = .30f, end = .63f)
     } else {
-        .087f * pulse(progress, start = .73f, peak = .92f, end = 1f)
+        .175f * pulse(progress, start = .63f, peak = .82f, end = 1f)
     }
 
     fun dropletBackdrop(progress: Float): Float {
