@@ -40,12 +40,6 @@ data class Exam(
     fun signature(): String = listOf(semester, name, kind, date, startTime, endTime, location, seat).joinToString("\u001f")
 }
 
-internal fun examChangedDates(before: List<Exam>, after: List<Exam>): Set<String> {
-    val old = before.groupBy(Exam::date).mapValues { (_, rows) -> rows.toSet() }
-    val fresh = after.groupBy(Exam::date).mapValues { (_, rows) -> rows.toSet() }
-    return (old.keys + fresh.keys).filterTo(linkedSetOf()) { old[it] != fresh[it] }
-}
-
 class ExamRepository(private val db: TimetableDb) {
     private val owned = "owner = ${TimetableDb.CURRENT_OWNER}"
 
@@ -100,26 +94,42 @@ class ExamRepository(private val db: TimetableDb) {
 
     private fun Cursor.text(key: String) = getString(getColumnIndexOrThrow(key)).orEmpty()
 
-    internal fun replaceWithDates(semester: String, snapshot: List<Exam>): Set<String> = db.withTransaction {
-        val changed = examChangedDates(forSemester(semester), snapshot)
-        if (changed.isNotEmpty()) replace(semester, snapshot)
-        changed
-    }
-
-    fun replace(semester: String, snapshot: List<Exam>) = db.withTransaction { writable ->
+    internal fun replaceWithDates(semester: String, snapshot: List<Exam>): Set<String> = db.withTransaction { writable ->
         require(snapshot.all { it.semester == semester })
+        val incoming = snapshot.associateBy(Exam::id)
+        require(incoming.size == snapshot.size) { "考试安排含有重复标识，已保留本地数据" }
+        val existing = forSemester(semester).associateBy(Exam::id)
         val owner = db.currentOwner()
-        writable.delete("exams", "$owned AND semester = ?", arrayOf(semester))
-        snapshot.forEach { exam ->
-            writable.insertOrThrow("exams", null, ContentValues().apply {
-                put("owner", owner)
-                put("id", exam.id); put("semester", exam.semester); put("name", exam.name)
-                put("kind", exam.kind); put("date", exam.date)
+        val selection = "owner = ? AND semester = ? AND id = ?"
+        val dates = linkedSetOf<String>()
+        for ((id, previous) in existing) {
+            if (incoming.containsKey(id)) continue
+            check(writable.delete("exams", selection, arrayOf(owner, semester, id)) == 1)
+            dates += previous.date
+        }
+        for ((id, exam) in incoming) {
+            val previous = existing[id]
+            if (previous == exam) continue
+            val values = ContentValues().apply {
+                put("name", exam.name); put("kind", exam.kind); put("date", exam.date)
                 put("start_time", exam.startTime); put("end_time", exam.endTime)
                 put("location", exam.location); put("seat", exam.seat); put("raw", exam.raw)
+            }
+            if (previous == null) writable.insertOrThrow("exams", null, values.apply {
+                put("owner", owner); put("semester", semester); put("id", id)
             })
+            else {
+                check(writable.update("exams", values, selection, arrayOf(owner, semester, id)) == 1)
+                dates += previous.date
+            }
+            dates += exam.date
         }
-        db.eventsChanged()
+        if (dates.isNotEmpty()) db.eventsChanged()
+        dates
+    }
+
+    fun replace(semester: String, snapshot: List<Exam>) {
+        replaceWithDates(semester, snapshot)
     }
 }
 
