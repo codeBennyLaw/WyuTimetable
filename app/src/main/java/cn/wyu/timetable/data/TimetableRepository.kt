@@ -89,22 +89,39 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         includeConflicts: Boolean = false,
         swapPlan: DaySwapPlan? = null
     ): List<StoredCourse> {
-        val dateCache = mutableMapOf<Triple<String, Int, Int>, String>()
         val swaps = swapPlan ?: if (applySwaps) daySwaps.load() else DaySwapPlan()
-        return db.readableDatabase.query(
+        return projectDatedCourses(readDatedCourseInputs(), swaps, fromDate, includeConflicts)
+    }
+
+    internal class DatedCourseInputs(val rows: List<StoredCourse>, val manualSchedules: Map<Long, StoredCourse>,
+                                     val conflictSelections: Map<String, String>)
+
+    internal fun readDatedCourseInputs(): DatedCourseInputs {
+        val rows = db.readableDatabase.query(
             "courses", null, "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
-        ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
-            val projection = projectionFor(source)
+        ).use { it.readList() }
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        val manual = rows.asSequence().filter { it.origin == StoredCourse.ORIGIN_MANUAL }
+            .associate { it.id to completeManualSchedule(it, dates) }
+        return DatedCourseInputs(rows, manual, conflictSelections())
+    }
+
+    internal fun projectDatedCourses(inputs: DatedCourseInputs, swaps: DaySwapPlan,
+        fromDate: LocalDate? = null, includeConflicts: Boolean = false): List<StoredCourse> {
+        val start = fromDate?.toString()
+        return inputs.rows.groupBy { it.semester }.values.flatMap { source ->
+            val projection = projectionFor(source, inputs.conflictSelections)
             val displayed = projection.all()
             if (includeConflicts) {
                 val preferred = displayed.map { it.course.id }.toSet()
                 source.map { it.copy(conflictGroup = projection.groupKey(it), preferredInConflict = it.id in preferred) }
             } else displayed.map { it.course }
-        }.map { completeManualSchedule(it, dateCache) }
-            .map(swaps::project)
-            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
-            (fromDate == null || it.date >= fromDate.toString()) }
+        }.map { row ->
+            val manual = inputs.manualSchedules[row.id]
+            if (manual == null) row else row.copy(date = manual.date, startTime = manual.startTime, endTime = manual.endTime)
+        }.map(swaps::project)
+            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() && (start == null || it.date >= start) }
             .sortedWith(compareBy<StoredCourse> { it.date }.thenBy { it.startTime })
     }
 
@@ -199,12 +216,11 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             arrayOf(semester, StoredCourse.STATE_DELETED), null, null, "day_of_week, period_start, id"
         ).use { it.readList() }
 
-    private fun projectionFor(source: List<StoredCourse>): SemesterConflictProjection {
-        val variant: (StoredCourse) -> String = { CourseKeys.portalVariant(it.raw) }
-        val snapshot = SemesterConflictProjection(source, stableVariant = variant)
-        val preferences = snapshot.groups.associate { it.key to conflictPrefs.getString(it.key) }
-        return if (preferences.values.all { it.isEmpty() }) snapshot
-        else SemesterConflictProjection(source, preferences, variant)
+    private fun conflictSelections(): Map<String, String> = db.preferenceCache.snapshot().filterKeys { it.startsWith("conflict.v1.") }
+
+    private fun projectionFor(source: List<StoredCourse>, preferences: Map<String, String> = conflictSelections()): SemesterConflictProjection {
+        val variants = mutableMapOf<String, String>()
+        return SemesterConflictProjection(source, preferences) { row -> variants.getOrPut(row.raw) { CourseKeys.portalVariant(row.raw) } }
     }
 
 /** 获取学期全部接口课程，包括删除项和编辑项。 */

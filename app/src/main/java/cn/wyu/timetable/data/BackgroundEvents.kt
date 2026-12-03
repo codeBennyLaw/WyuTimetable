@@ -8,13 +8,15 @@ internal class BackgroundEvents(private val db: TimetableDb, private val courses
             tasks.mapNotNull(AgendaEvent::from)).sortedBy(AgendaEvent::start) }
     }
 
+    private data class Inputs(val owner: String, val courses: TimetableRepository.DatedCourseInputs,
+                              val exams: List<Exam>, val tasks: List<ManualAgenda>)
     private data class Key(val owner: String, val courses: Long, val events: Long, val swaps: List<Pair<String, String>>)
     private data class Cached(val key: Key, val snapshot: Snapshot)
     private var cached: Cached? = null
     private val lock = Any()
 
     fun read(): Snapshot {
-        if (db.readableDatabase.inTransaction()) return collect(swaps.load())
+        if (db.readableDatabase.inTransaction()) return project(collect(), swaps.load())
         return synchronized(lock) { readCommitted() }
     }
 
@@ -22,14 +24,15 @@ internal class BackgroundEvents(private val db: TimetableDb, private val courses
         val plan = swaps.load()
         val key = Key(db.currentOwner(), db.courseRevision.get(), db.eventRevision.get(), plan.pairs)
         cached?.takeIf { it.key == key }?.let { return it.snapshot }
-        return db.withTransaction {
-            val snapshot = collect(plan)
-            if (snapshot.owner == key.owner && db.courseRevision.get() == key.courses &&
-                db.eventRevision.get() == key.events) cached = Cached(key, snapshot)
-            snapshot
-        }
+        val inputs = db.withTransaction { collect() }
+        val snapshot = project(inputs, plan)
+        if (snapshot.owner == key.owner && db.courseRevision.get() == key.courses &&
+            db.eventRevision.get() == key.events) cached = Cached(key, snapshot)
+        return snapshot
     }
 
-    private fun collect(plan: DaySwapPlan) = Snapshot(db.currentOwner(),
-        courses.displayedDatedCourses(swapPlan = plan), exams.all(), tasks.all())
+    private fun collect() = Inputs(db.currentOwner(), courses.readDatedCourseInputs(), exams.all(), tasks.all())
+
+    private fun project(inputs: Inputs, plan: DaySwapPlan) =
+        Snapshot(inputs.owner, courses.projectDatedCourses(inputs.courses, plan), inputs.exams, inputs.tasks)
 }
