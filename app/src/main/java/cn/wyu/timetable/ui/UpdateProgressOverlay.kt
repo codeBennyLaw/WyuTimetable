@@ -25,6 +25,7 @@ import androidx.core.content.FileProvider
 import cn.wyu.timetable.R
 import cn.wyu.timetable.update.UpdateDownloads
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
 class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {

@@ -35,10 +35,10 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.InitialContentReveal
 import cn.wyu.timetable.ui.MoreTab
-import cn.wyu.timetable.ui.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.ThemePalette
-import cn.wyu.timetable.ui.shortFailureMessage
+import cn.wyu.timetable.ui.feedback.shortFailureMessage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

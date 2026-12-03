@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.feedback
 
 import android.app.Activity
 import android.app.Dialog
@@ -13,8 +13,14 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.sync.RefreshCancellation
-import com.qmdeve.liquidglass.widget.LiquidGlassView
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.BottomPillBar
+import cn.wyu.timetable.ui.DockPlacement
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
     message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE

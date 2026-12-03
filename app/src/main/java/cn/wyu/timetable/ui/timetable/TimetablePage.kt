@@ -44,7 +44,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.GlassSceneColumn
 import cn.wyu.timetable.ui.InitialContentReveal
-import cn.wyu.timetable.ui.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.ThemePalette
