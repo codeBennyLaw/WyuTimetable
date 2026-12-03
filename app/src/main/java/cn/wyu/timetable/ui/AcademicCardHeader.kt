@@ -20,9 +20,10 @@ internal class AcademicCardHeader(context: Context, private val primary: View,
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val showResult = result.visibility != GONE
-        if (showResult) result.measure(MeasureSpec.makeMeasureSpec(available / 2, MeasureSpec.AT_MOST),
+        val limitedSpace = available < dp(250) || resources.configuration.fontScale > 1.2f
+        if (showResult && !limitedSpace) result.measure(MeasureSpec.makeMeasureSpec(available / 2, MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val useStack = showResult && (available < dp(250) || resources.configuration.fontScale > 1.2f ||
+        val useStack = showResult && (limitedSpace ||
             Layout.getDesiredWidth(title.text, title.paint) > (available - result.measuredWidth - dp(10)).coerceAtLeast(1) * 2.5f)
         if (stacked != useStack) {
             stacked = useStack

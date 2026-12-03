@@ -106,7 +106,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
-        clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20), dp(184))
+        val side = listSidePadding()
+        clipToPadding = false; setPadding(side, dp(if (tab == MoreTab.EXAMS) 64 else 72), side, dp(184))
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
     }
@@ -209,6 +210,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private fun dp(value: Int) = Glass.dp(context, value)
 
+    private fun pageWidth(): Int = width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)
+
+    private fun listSidePadding(): Int = dp(if (pageWidth() < dp(350)) 14 else 20)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w == oldw || w <= 0) return
+        val side = listSidePadding()
+        if (list.paddingLeft != side) list.setPadding(side, list.paddingTop, side, list.paddingBottom)
+        if (tab == MoreTab.EXAMS) filter.updateText(filterCaption(effectiveSemester()), animate = false)
+    }
+
     private fun filterSlot(chip: View) = FrameLayout(context).apply {
         // 入口保留独立留白，不把周边空位扩成点击区域。
         setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -265,7 +278,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20),
+        val side = listSidePadding()
+        list.setPadding(side, systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), side,
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
 
@@ -347,7 +361,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun filterCaption(semester: String): String {
         if (semester.isEmpty()) return "全部学期 ▾"
-        val available = (width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)) - dp(40)
+        val available = pageWidth() - 2 * listSidePadding()
         val slot = semesterSlotWidth(available)
         val full = "${semesterLabel(semester)} ▾"
         if (!semester.matches(Regex("20\\d{4}"))) return full
