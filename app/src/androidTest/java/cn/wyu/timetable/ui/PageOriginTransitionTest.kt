@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
 
 /** 真实页面与入口坐标、连续切页及转场；同时检查可见性与缓存表单。 */
 @RunWith(AndroidJUnit4::class)

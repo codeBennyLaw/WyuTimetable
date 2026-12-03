@@ -35,6 +35,7 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import cn.wyu.timetable.ui.timetable.CourseEditDialog
 
 /** 用真实 GPU 截图检查边缘扩散，单纯的透明渐变无法通过此检查。 */
 @RunWith(AndroidJUnit4::class)

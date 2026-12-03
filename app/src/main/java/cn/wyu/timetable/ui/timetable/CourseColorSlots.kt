@@ -1,4 +1,4 @@
-package cn.wyu.timetable
+package cn.wyu.timetable.ui.timetable
 
 /** 保留已出现课程的颜色；新课使用空槽，冲突切换不会给其他课重新上色。 */
 object CourseColorSlots {

@@ -28,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
 
 @RunWith(AndroidJUnit4::class)
 class MoreRefinementsTest {

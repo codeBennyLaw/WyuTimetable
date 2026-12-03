@@ -22,7 +22,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -30,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 /** 覆盖独立字号配置、真实滑条输入及压缩后的课卡命中。 */
 @RunWith(AndroidJUnit4::class)

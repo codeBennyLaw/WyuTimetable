@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.timetable
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -26,11 +26,29 @@ import androidx.core.text.buildSpannedString
 import androidx.core.text.scale
 import androidx.core.view.updateLayoutParams
 import cn.wyu.timetable.AppCore
-import cn.wyu.timetable.CourseColorSlots
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.DaySwapEditor.Rejection
 import cn.wyu.timetable.data.TimetableWeekSnapshot
 import cn.wyu.timetable.net.WeekMath
+import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.CalendarDatePicker
+import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.DockActionHost
+import cn.wyu.timetable.ui.DockPlacement
+import cn.wyu.timetable.ui.DockRefreshButton
+import cn.wyu.timetable.ui.DockReturnButtonMotion
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.GlassSceneColumn
+import cn.wyu.timetable.ui.InitialContentReveal
+import cn.wyu.timetable.ui.RefreshFeedback
+import cn.wyu.timetable.ui.SurfaceOpacity
+import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.setOnDialogClickListener
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -135,9 +153,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setPaddingRelative(Glass.dp(context, 30), 0, Glass.dp(context, 30), Glass.dp(context, 6))
     }
     private var weekdayHeaders = arrayOf(
-        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
-        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true },
-        cn.wyu.timetable.TimetableGridView(context).apply { headerOnly = true }
+        cn.wyu.timetable.ui.timetable.TimetableGridView(context).apply { headerOnly = true },
+        cn.wyu.timetable.ui.timetable.TimetableGridView(context).apply { headerOnly = true },
+        cn.wyu.timetable.ui.timetable.TimetableGridView(context).apply { headerOnly = true }
     )
     // 和底栏液滴一样，整体轻微跟手并柔和回弹。
     private val fabPull by lazy {

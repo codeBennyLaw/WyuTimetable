@@ -23,6 +23,8 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 /** 通过真实学期、周次列表切换，检查不同过渡、周次恢复及并发刷新的最终数据。 */
 @RunWith(AndroidJUnit4::class)

@@ -26,6 +26,8 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 @RunWith(AndroidJUnit4::class)
 class TimetableLessonCountTest {

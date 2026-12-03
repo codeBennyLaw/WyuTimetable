@@ -581,7 +581,7 @@ class UpdateFlowTest {
 
     @Test fun cachedCourseTextSurvivesRedrawAndUpdatesWithDataAndWidth() {
         main {
-            val grid = cn.wyu.timetable.TimetableGridView(activity)
+            val grid = cn.wyu.timetable.ui.timetable.TimetableGridView(activity)
             val courses = (1..7).flatMap { day -> (1..9 step 2).map { period ->
                 cn.wyu.timetable.Course(day, period, period + 1, "课程$day-$period SoftwareEngineering",
                     "教师 Teacher", "北主楼101", sourceId = (day * 10 + period).toLong(),
