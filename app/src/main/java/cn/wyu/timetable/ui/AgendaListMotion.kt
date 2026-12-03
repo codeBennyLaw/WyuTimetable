@@ -28,6 +28,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
     private var animator: ValueAnimator? = null
     private var cleanup: (() -> Unit)? = null
     private var generation = 0
+    private val rootPosition = IntArray(2)
+    private val viewPosition = IntArray(2)
 
     fun finish() {
         generation++
@@ -41,6 +43,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
         val rows = namedViews().filterKeys { !it.startsWith("agenda:section:") }
         val sections = namedViews().filterKeys { it.startsWith("agenda:section:") }
         val viewport = Rect().also { root.getLocalVisibleRect(it) }
+        root.getLocationInWindow(rootPosition)
         val positions = rows.mapValues { bounds(it.value) }
         val colors = rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }
         val alphas = rows.mapValues { (_, view) -> view.alpha }
@@ -55,6 +58,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
         cleanup = {
             root.minimumHeight = minimumHeight
         }
+        root.getLocationInWindow(rootPosition)
         return Before(positions, sections.mapValues { bounds(it.value) }, ghosts,
             sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap(),
             colors, alphas, minimumHeight, viewport)
@@ -66,33 +70,25 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             if (token != generation || !root.isAttachedToWindow) return@doOnPreDraw
             val views = namedViews()
             val viewport = Rect().apply { root.getLocalVisibleRect(this); union(before.viewport) }
+            root.getLocationInWindow(rootPosition)
             val targets = views.filterKeys { !it.startsWith("agenda:section:") }.mapValues { bounds(it.value) }
             val rows = targets.filter { (name, target) ->
                 val previous = before.rows[name]
                 val swept = Rect(target).apply { previous?.let(::union) }
                 Rect.intersects(swept, viewport)
             }.mapValues { views.getValue(it.key) }
-            val tinted = rows.filter { (name, view) ->
-                val oldColor = before.textColors[name]?.firstOrNull()?.second
-                val color = textViews(view).firstOrNull()?.currentTextColor
-                oldColor != null && color != null && oldColor != color
-            }.values.toSet()
-            val updated = rows.filter { (name, view) ->
-                before.textColors[name]?.map { it.first }?.let { old ->
-                    old != textViews(view).map { it.text.toString() }
-                } == true
-            }.values.toSet()
             val replacesEmpty = (EMPTY_ROW in before.rows) != (EMPTY_ROW in targets)
             val moves = rows.mapNotNull { (name, view) ->
                 val previous = before.rows[name]
                 val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() }
                     ?: if (replacesEmpty) 0f else Glass.dp(root.context, 8).toFloat()
                 val alpha = before.alphas[name] ?: 0f
-                if (previous != null && offset == 0f && alpha >= 1f && view !in updated && view !in tinted) null
+                if (previous != null && offset == 0f && alpha >= 1f) null
                 else Move(view, offset, previous == null, alpha)
             }
             val textColors = rows.flatMap { (name, row) ->
-                textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
+                val original = before.textColors[name] ?: return@flatMap emptyList()
+                textViews(row).zip(original).mapNotNull { (view, old) ->
                     if (view.text.toString() != old.first || view.currentTextColor == old.second) null
                     else Triple(view, old.second, view.currentTextColor)
                 }
@@ -127,6 +123,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 }
                 removedSurfaces.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.alpha = 255 }
             }
+            val exitTravel = Glass.dp(root.context, 5).toFloat()
             fun frame(fraction: Float) {
                 textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
                 moves.forEach { (view, offset, added, alpha) ->
@@ -144,11 +141,11 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 }
                 before.ghosts.forEach { (view, _) ->
                     view.alpha = if (replacesEmpty) 1f - fraction else (1f - fraction * 1.65f).coerceAtLeast(0f)
-                    if (!replacesEmpty) view.translationY = -Glass.dp(root.context, 5) * fraction
+                    if (!replacesEmpty) view.translationY = -exitTravel * fraction
                 }
                 removedSurfaces.forEach { (drawable, rect) ->
                     drawable.alpha = (255 * (1f - fraction)).roundToInt()
-                    drawable.bounds = Rect(rect.left, rect.top, rect.right,
+                    drawable.setBounds(rect.left, rect.top, rect.right,
                         rect.top + (rect.height() * (1f - fraction)).roundToInt())
                 }
             }
@@ -170,9 +167,9 @@ internal class AgendaListMotion(private val root: ViewGroup) {
     private data class Move(val view: View, val offset: Float, val added: Boolean, val alpha: Float)
 
     private fun bounds(view: View): Rect {
-        val rootPosition = IntArray(2); val position = IntArray(2)
-        root.getLocationInWindow(rootPosition); view.getLocationInWindow(position)
-        val x = position[0] - rootPosition[0]; val y = position[1] - rootPosition[1]
+        view.getLocationInWindow(viewPosition)
+        val x = viewPosition[0] - rootPosition[0]
+        val y = viewPosition[1] - rootPosition[1]
         return Rect(x, y, x + view.width, y + view.height)
     }
 
