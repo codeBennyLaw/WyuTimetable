@@ -184,11 +184,11 @@ object LiveNotificationManager {
 
     private fun loadPlan(settings: LiveSettings, now: Long, owner: String): LivePlan? {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val snapshot = AppCore.backgroundEvents.read()
+        val snapshot = AppCore.backgroundEvents.read(today)
         if (snapshot.owner != owner) return null
         val entries = buildList {
             val courses = if (settings.classStart != null || settings.classEndEnabled)
-                snapshot.courses.asSequence().filter { it.date >= today.toString() } else emptySequence()
+                snapshot.courses else emptyList()
             courses.forEach { course ->
                 val start = startEpochMillis(course) ?: return@forEach
                 val event = courseEvent(course)

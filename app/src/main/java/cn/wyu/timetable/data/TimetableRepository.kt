@@ -96,10 +96,27 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     internal class DatedCourseInputs(val rows: List<StoredCourse>, val manualSchedules: Map<Long, StoredCourse>,
                                      val conflictSelections: Map<String, String>)
 
-    internal fun readDatedCourseInputs(): DatedCourseInputs {
+    internal fun readDatedCourseInputs(fromDate: LocalDate? = null, swaps: DaySwapPlan = DaySwapPlan()): DatedCourseInputs {
+        val active = "$visible AND user_state != ?"
+        val args = mutableListOf(StoredCourse.STATE_DELETED)
+        val scope = if (fromDate == null) active else {
+            val threshold = fromDate.toString()
+            val swappedIn = swaps.pairs.mapNotNull { (a, b) ->
+                when {
+                    a < threshold && b >= threshold -> a
+                    b < threshold && a >= threshold -> b
+                    else -> null
+                }
+            }
+            args += listOf(StoredCourse.STATE_DELETED, threshold)
+            args += swappedIn
+            val swapped = if (swappedIn.isEmpty()) "" else " OR date IN (${swappedIn.joinToString(",") { "?" }})"
+            // 冲突首选项跨周生效，有候选课的学期保留完整冲突关系。
+            "$active AND semester IN (SELECT semester FROM courses WHERE $active AND " +
+                "(date >= ? OR (origin = 'manual' AND trim(date) = '')$swapped))"
+        }
         val rows = db.readableDatabase.query(
-            "courses", null, "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
-            null, null, "semester, date, start_time"
+            "courses", null, scope, args.toTypedArray(), null, null, "semester, date, start_time"
         ).use { it.readList() }
         val dates = mutableMapOf<Triple<String, Int, Int>, String>()
         val manual = rows.asSequence().filter { it.origin == StoredCourse.ORIGIN_MANUAL }
@@ -112,7 +129,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         val start = fromDate?.toString()
         return inputs.rows.groupBy { it.semester }.values.flatMap { source ->
             val projection = projectionFor(source, inputs.conflictSelections)
-            val displayed = projection.all()
+            val displayed = if (start == null || includeConflicts) projection.all() else {
+                source.asSequence().filter { row ->
+                    val date = inputs.manualSchedules[row.id]?.date ?: row.date
+                    (swaps.partner(date) ?: date) >= start
+                }.map { it.week }.distinct().flatMap { projection.week(it).asSequence() }.distinctBy { it.course }.toList()
+            }
             if (includeConflicts) {
                 val preferred = displayed.map { it.course.id }.toSet()
                 source.map { it.copy(conflictGroup = projection.groupKey(it), preferredInConflict = it.id in preferred) }
@@ -144,6 +166,13 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             val preferred = if (row.week == 0 && row.date.isBlank()) projection.all() else projection.week(row.week)
             displayed.copy(conflictGroup = projection.groupKey(row), preferredInConflict = preferred.any { it.course.id == row.id })
         }
+    }
+
+    internal fun projectedDatedCourseNames(semester: String): Set<String> {
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        return semesterConflictProjection(semester).all().asSequence()
+            .map { completeManualSchedule(it.course, dates) }
+            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() }.map { it.name }.toSet()
     }
 
     internal fun swappedDates(dates: Set<String>): Set<String> {
