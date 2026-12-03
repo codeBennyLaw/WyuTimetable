@@ -98,8 +98,9 @@ object WidgetData {
 
     /** 获取未来最近一个仍有未结束日程的日期。 */
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
-                 exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList()): List<Item> {
-        val events = AgendaEvent.fromRecords(courses, exams, tasks)
+                 exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList(),
+                 classifyExams: ((List<Exam>) -> Map<String, String>)? = null): List<Item> {
+        val events = AgendaEvent.fromRecords(courses, exams, tasks, emptyMap())
         val nearestDate = events.asSequence()
             .filter { it.end > nowMillis && it.date >= today.toString() }
             .map { LocalDate.parse(it.date) }
@@ -112,8 +113,11 @@ object WidgetData {
             2L -> "后天"
             else -> "${days}天后"
         }
-        val rows = events.filter { it.date == dateText && it.end > nowMillis }
-            .sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
+        val dayExams = exams.filter { it.date == dateText }
+        val tags = if (dayExams.isEmpty()) emptyMap() else classifyExams?.invoke(dayExams)
+            ?: ExamClassification.tagsForCourses(exams, courses)
+        val rows = (events.filter { !it.exam && it.date == dateText } + dayExams.mapNotNull { AgendaEvent.from(it, tags[it.id]) })
+            .filter { it.end > nowMillis }.sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
             .map { event ->
                 val start = java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneId.of("Asia/Shanghai"))
                 val end = java.time.Instant.ofEpochMilli(event.end).atZone(java.time.ZoneId.of("Asia/Shanghai"))

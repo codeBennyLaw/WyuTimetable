@@ -5,6 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -33,10 +35,12 @@ class ScopedAgendaReadTest {
         assertEquals(listOf("跨周调入"), window.getValue(first).map { it.title })
         assertTrue(window.getValue("2026-09-08").any { it.title == "旧版手动课" })
         val snapshots = BackgroundEvents(db, courses, exams, tasks, swaps)
-        val previous = snapshots.read()
-        assertSame(previous, snapshots.read())
+        val firstDate = LocalDate.parse(first)
+        val previous = snapshots.read(firstDate)
+        assertSame(previous, snapshots.read(firstDate))
+        assertTrue(previous.tasks.any { it.id == task })
         tasks.delete(task)
-        val afterEdit = snapshots.read()
+        val afterEdit = snapshots.read(firstDate)
         assertNotSame(previous, afterEdit)
         assertFalse(afterEdit.tasks.any { it.id == task })
         val refreshed = reader.refreshDates(window, setOf(first, last))
@@ -45,10 +49,62 @@ class ScopedAgendaReadTest {
         assertEquals(window.getValue(first), refreshed.getValue(first))
 
         AccountRepository(db).save("fixture-B", "另一账号", null, null)
-        val switched = snapshots.read()
+        val switched = snapshots.read(firstDate)
         assertEquals("fixture-B", switched.owner)
         assertTrue(switched.exams.isEmpty())
         assertFalse(switched.courses.any { it.name == "跨周调入" })
+    }
+
+    @Test fun futureSnapshotSkipsHistoryAndKeepsSwapsAndFarAwayExams() = withDb { db, swaps ->
+        val courses = TimetableRepository(db, swaps)
+        val exams = ExamRepository(db)
+        val tasks = ManualAgendaRepository(db)
+        AccountRepository(db).save("fixture-A", "测试账号", null, null)
+        val today = LocalDate.parse("2026-09-07")
+        val later = today.plusMonths(4)
+        val old = StoredCourse(semester = "202401", week = 1, dayOfWeek = 1, periodStart = 1, periodEnd = 2,
+            periods = setOf(1, 2), date = "2024-09-09", name = "历史课程", startTime = "08:15", endTime = "09:50")
+        val pastMonday = LocalDate.parse(old.date)
+        courses.insertAll((0 until 800).map { index ->
+            val week = index % 20
+            val day = index / 20 % 7
+            old.copy(week = week + 1, dayOfWeek = day + 1,
+                date = pastMonday.plusWeeks(week.toLong()).plusDays(day.toLong()).toString(),
+                identityKey = "history-$index", name = "历史课$index")
+        })
+        val swapped = old.copy(semester = "202503", date = "2026-08-31", name = "跨周调入", identityKey = "swap")
+        val current = old.copy(semester = semester, date = today.toString(), name = "今日日程课程", identityKey = "today")
+        courses.insertAll(listOf(swapped, current))
+        val movedTo = today.plusDays(1)
+        val plan = checkNotNull(DaySwapPlan().add(swapped.date, movedTo.toString()))
+        swaps.save(plan)
+        exams.replace("202401", (1..120).map { exam("2024-12-01").copy(semester = "202401", id = "exam-$it",
+            kind = "缓考") })
+        val futureExam = exam(later.toString()).copy(id = "future")
+        exams.replace(semester, listOf(futureExam))
+        tasks.save(ManualAgenda(title = "历史日程", date = "2024-09-09", startTime = "09:00", endTime = "10:00"))
+        val sources = courses.readDatedCourseInputs()
+        val scoped = courses.readDatedCourseInputs(today, plan)
+        assertEquals(802, sources.rows.size)
+        assertEquals(2, scoped.rows.size)
+        assertEquals(121, exams.all().size)
+        assertEquals(1, exams.fromDate(today.toString()).size)
+
+        val store = BackgroundEvents(db, courses, exams, tasks, swaps)
+        val snapshot = store.read(today)
+        val expected = courses.displayedDatedCourses().filter { it.date >= today.toString() }
+        assertEquals(expected, snapshot.courses)
+        assertEquals(listOf(today.toString(), movedTo.toString()), snapshot.courses.map { it.date })
+        assertEquals(listOf(futureExam), snapshot.exams)
+        assertTrue(snapshot.tasks.isEmpty())
+        assertEquals(3, snapshot.timeline.size)
+        val noon = today.atTime(12, 0).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        assertEquals("距离下一次上课", AgendaCountdown.select(snapshot.timeline, noon)?.label)
+        val nextDay = store.read(movedTo)
+        assertEquals(listOf("跨周调入"), nextDay.courses.map { it.name })
+        assertEquals(listOf(futureExam), nextDay.exams)
+        val tags = ExamClassification.tagsForIds(exams.classificationRows(), setOf(futureExam.id)) { emptySet() }
+        assertEquals("缓考", tags[futureExam.id])
     }
 
     @Test fun examHintsDeduplicateWeeksAndKeepUncommittedRowsOutOfCache() = withDb { db, swaps ->

@@ -78,6 +78,17 @@ class ExamRepository(private val db: TimetableDb) {
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
         query("semester = ? AND date BETWEEN ? AND ?", arrayOf(semester, start, end))
+    internal fun fromDate(start: String): List<Exam> = query("date >= ?", arrayOf(start))
+
+    internal fun classificationRows(): List<Exam> = db.readableDatabase.query("exams",
+        arrayOf("id", "semester", "name", "kind", "date", "raw"), owned, null, null, null, null
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(Exam(cursor.text("id"), cursor.text("semester"), cursor.text("name"),
+                cursor.text("kind"), cursor.text("date"), "", "", raw = cursor.text("raw")))
+        }
+    }
+
     internal fun between(start: String, end: String): List<Exam> = query("date BETWEEN ? AND ?", arrayOf(start, end))
     fun onDate(date: String): List<Exam> = query("date = ?", arrayOf(date))
 
@@ -150,11 +161,15 @@ object ExamClassification {
     internal fun tagsForCourses(exams: List<Exam>, courses: List<StoredCourse>): Map<String, String> =
         tags(exams, courses.groupBy({ it.semester }, { it.name }).mapValues { (_, names) -> names.toSet() })
 
-    fun tags(exams: List<Exam>, courseNamesBySemester: Map<String, Set<String>> = emptyMap()): Map<String, String> {
+    fun tags(exams: List<Exam>, courseNamesBySemester: Map<String, Set<String>> = emptyMap()): Map<String, String> =
+        tagsForIds(exams, null) { courseNamesBySemester[it].orEmpty() }
+
+    internal fun tagsForIds(exams: List<Exam>, ids: Set<String>?, courseNames: (String) -> Set<String>): Map<String, String> {
         val result = mutableMapOf<String, String>()
         exams.groupBy { normalizeName(it.name) }.forEach { (_, group) ->
             val ordered = group.sortedWith(compareBy<Exam> { semesterOrder(it.semester) }.thenBy { it.date }.thenBy { it.id })
-            ordered.forEach { exam ->
+            for (exam in ordered) {
+                if (ids != null && exam.id !in ids) continue
                 val previous = ordered.filter {
                     semesterOrder(it.semester) < semesterOrder(exam.semester)
                 }
@@ -166,7 +181,7 @@ object ExamClassification {
                     exam.deferred && previous.isNotEmpty() -> result[exam.id] = "缓考"
                     previous.any { it.deferred } -> result[exam.id] = "缓考"
                     exam.deferred && next.isNotEmpty() -> result[exam.id] = "已缓考"
-                    next.isNotEmpty() && courseNamesBySemester[exam.semester].orEmpty()
+                    next.isNotEmpty() && courseNames(exam.semester)
                         .none { normalizeName(it) == normalizeName(exam.name) } -> result[exam.id] = "补考"
                 }
             }
