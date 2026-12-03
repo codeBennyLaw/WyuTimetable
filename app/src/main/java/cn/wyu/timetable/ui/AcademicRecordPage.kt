@@ -58,7 +58,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private data class Binding(val id: Long, val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
         val examState: ExamPresentation? = null, val semesterLabel: String? = null)
     private val bindings = java.util.WeakHashMap<View, Binding>()
-    private data class ReadingPosition(val id: Long?, val index: Int, val offset: Int)
+    private data class ReadingPosition(val id: Long?, val index: Int, val offset: Int, val following: List<Long> = emptyList())
     private val positions = mutableMapOf<String, ReadingPosition>()
     private var hostActive = false
     private val timer = android.os.Handler(android.os.Looper.getMainLooper())
@@ -253,7 +253,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     fun refreshClock() {
         if (!hostActive || !isShown) return
         val now = currentTime()
-        if (now < examTime || now >= nextExamBoundary) render(false) else scheduleExamTick(now)
+        if (now < examTime || now >= nextExamBoundary) render(false, preserveReading = true) else scheduleExamTick(now)
     }
 
     private fun clearRowsIfOwnerChanged() {
@@ -336,15 +336,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    private fun readingPosition(): ReadingPosition {
+    private fun readingPosition(rememberFollowing: Boolean = false): ReadingPosition {
         val index = list.firstVisiblePosition - list.headerViewsCount
         val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
-        return ReadingPosition(visibleRows.getOrNull(index)?.let(::stableId), index, offset)
+        val following = if (rememberFollowing) visibleRows.asSequence().drop((index + 1).coerceAtLeast(0))
+            .filter { it.section == null }.map(::stableId).toList() else emptyList()
+        return ReadingPosition(visibleRows.getOrNull(index)?.let(::stableId), index, offset, following)
     }
 
     private fun restoreReading(position: ReadingPosition) {
-        val matched = position.id?.let { id -> visibleRows.indexOfFirst { stableId(it) == id } } ?: -1
-        val index = if (matched >= 0) matched else position.index.coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
+        val indexes = visibleRows.withIndex().associate { (index, row) -> stableId(row) to index }
+        val matched = indexes[position.id] ?: position.following.firstNotNullOfOrNull { indexes[it] }
+        val index = matched ?: position.index.coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
         list.setSelectionFromTop(index + list.headerViewsCount, position.offset)
     }
 
@@ -377,11 +380,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return listOf(full, compact, shortest).firstOrNull { filter.fitsLabel(it, slot - dp(16)) } ?: shortest
     }
 
-    private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false) {
+    private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false) {
         val now = currentTime()
         val semester = effectiveSemester(now)
         val today = examDate(now)
         val previousRows = visibleRows
+        val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
@@ -456,6 +460,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
         if (restoreScroll) positions[semester]?.let(::restoreReading) ?: list.setSelection(0)
+        else if (changed && anchor != null) restoreReading(anchor)
+        pruneRowIds()
         renderStatus()
         if (animateUpdate && changed) initialReveal.finish()
     }
@@ -616,7 +622,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
                         fitnessGraduation = graduation
                         loaded = true; loading = false; updateRefreshAvailability()
-                        render(false, animateUpdate = animateUpdate)
+                        render(false, animateUpdate = animateUpdate, preserveReading = !changedOwner)
                         retryDeferredRead()
                     }
                 }
@@ -671,7 +677,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val updatedExams = data.mapNotNull { row -> alternateExamKey(row)?.let { it to row } }.groupBy({ it.first }, { it.second })
         val available = rows.groupBy { it }.mapValues { ArrayDeque(it.value) }
         val usedIds = hashSetOf<Long>()
-        val next = data.map { row ->
+        return data.map { row ->
             val key = rowKey(row)
             val exact = available[row]?.removeFirstOrNull()
             val prior = exact ?: originals[key]?.singleOrNull()?.takeIf { updated[key]?.size == 1 }
@@ -684,10 +690,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }
             exact ?: row
         }
+    }
+
+    private fun pruneRowIds() {
         val retained = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Row, Boolean>())
-        retained.addAll(next)
+        retained.addAll(rows)
         rowIds.keys.retainAll(retained)
-        return next
     }
 
     private fun updateRefreshAvailability() { refresh.setBusy(loading || AppCore.syncEngine.isRunning) }
