@@ -239,7 +239,10 @@ object GlassDialog {
         }
 
         val contour = if (origin != null) DialogLiquidContour(glass, surfaceTint) else null
-        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow, dialogContour = contour)
+        val fromDroplet = origin?.isDroplet() == true
+        val originMotion = DialogOriginMotion(glass, origin, { progress ->
+            backdrop.follow(if (fromDroplet) OriginAppearance.dropletBackdrop(progress) else progress)
+        }, dialogContour = contour)
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }

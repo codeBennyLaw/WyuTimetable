@@ -23,6 +23,15 @@ class OriginMotionCurveTest {
         }
     }
 
+    @Test fun theDropletBackdropKeepsTheButtonVisibleUntilSeparation() {
+        val backdrop = OriginAppearance::dropletBackdrop
+        assertEquals(0f, backdrop(0f), 0f)
+        assertEquals(1f, backdrop(1f), .00001f)
+        assertTrue(backdrop(.42f) < .07f)
+        assertEquals(.9f, backdrop(.9f), .00001f)
+        for (i in 0..99) assertTrue(backdrop(i / 100f) <= backdrop((i + 1) / 100f))
+    }
+
     @Test fun visibleTravelUsesTheWholeDurationInsteadOfRushingThenWaiting() {
         for (reverse in listOf(false, true)) {
             val motion = OriginMotionCurve(floatArrayOf(if (reverse) 1000f else 0f))

@@ -20,6 +20,12 @@ internal object OriginAppearance {
         .087f * pulse(progress, start = .73f, peak = .92f, end = 1f)
     }
 
+    fun dropletBackdrop(progress: Float): Float {
+        val phase = ((progress - .39f) / .48f).coerceIn(0f, 1f)
+        val fade = phase * phase * (3f - 2f * phase)
+        return progress * (.13f + .87f * fade)
+    }
+
     private fun pulse(progress: Float, start: Float, peak: Float, end: Float): Float {
         val t = (if (progress < peak) (progress - start) / (peak - start)
             else (end - progress) / (end - peak)).coerceIn(0f, 1f)
