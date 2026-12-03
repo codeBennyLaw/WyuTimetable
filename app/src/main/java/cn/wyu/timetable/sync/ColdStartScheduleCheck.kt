@@ -17,7 +17,7 @@ data class ScheduleChangeSnapshot(val semester: String, val label: String, val f
 }
 
 data class CapturedSchedule(val baseline: List<StoredCourse>, val rows: List<StoredCourse>, val calendar: PortalWeekCalendar,
-    val lastWeek: Int)
+    val lastWeek: Int, val baselineMonday: String?)
 
 /** 冷启动只读对照当前学期；不写入课表，也不改变“最近刷新”。 */
 object ColdStartScheduleCheck {
@@ -28,6 +28,7 @@ object ColdStartScheduleCheck {
         val semester = SemesterDiscovery.candidateCodes(today).first()
         val saved = courses.apiRows(semester)
         if (saved.isEmpty()) return null
+        val baselineMonday = courses.weekDates(semester, 1)[1]
         val bulk = client.fetchSemesterBulk(semester)
         require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "课表为空或不完整" }
         val calendar = requireNotNull(WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
@@ -48,7 +49,7 @@ object ColdStartScheduleCheck {
             .joinToString("") { "%02x".format(it) }
         requireOwner()
         return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, owner,
-            CapturedSchedule(saved, rows, calendar, bulk.maxOf { it.weeks.max() }))
+            CapturedSchedule(saved, rows, calendar, bulk.maxOf { it.weeks.max() }, baselineMonday))
     }
 
     /** 已校验并排除本地编辑的来源快照；新增、取消与字段变更独立归类。 */
