@@ -87,6 +87,9 @@ class TimetableGridView(context: Context) : View(context) {
     private data class CardText(val name: StaticLayout, val teacher: StaticLayout?, val place: StaticLayout?)
     private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?,
         var text: CardText? = null)
+    private val previousDetails = java.util.IdentityHashMap<CardHit, CardHit>()
+    private var detailsAnimator: ValueAnimator? = null
+    private var detailsProgress = 1f
     private var outgoingHits: List<CardHit> = emptyList()
     private val sectionLabels = (1..SECTION_COUNT).map(Int::toString)
     private val startLabels = (1..SECTION_COUNT).map(::sectionTime)
@@ -351,12 +354,16 @@ class TimetableGridView(context: Context) : View(context) {
         value: List<Course>,
         animateConflict: Boolean = false,
         colorScope: String = courseColorScope,
-        sharedColorSlots: Map<String, Int>? = null
+        sharedColorSlots: Map<String, Int>? = null,
+        animateUpdate: Boolean = false
     ) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
         if (next == courses && colorScope == courseColorScope) return
         val previous = courses
+        val oldHits = if (animateUpdate && !animateConflict && isShown && isLaidOut &&
+            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()) cardHits.toList() else emptyList()
+        finishDetailsTransition()
         finishCardTransition()
         courses = next
         // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
@@ -367,6 +374,7 @@ class TimetableGridView(context: Context) : View(context) {
         )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
+        if (oldHits.isNotEmpty()) beginDetailsTransition(oldHits)
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         if (animateConflict && width > 0 && height > 0) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
@@ -417,7 +425,42 @@ class TimetableGridView(context: Context) : View(context) {
         cardProgress = 1f
     }
 
+    internal fun finishDetailsTransition() {
+        val running = detailsAnimator
+        detailsAnimator = null
+        running?.cancel()
+        previousDetails.clear()
+        detailsProgress = 1f
+        invalidate()
+    }
+
+    private fun beginDetailsTransition(oldHits: List<CardHit>) {
+        val bySource = oldHits.filter { it.course.sourceId != 0L }.groupBy { it.course.sourceId }
+        cardHits.forEach { hit ->
+            val old = bySource[hit.course.sourceId]?.singleOrNull() ?: return@forEach
+            if (old.rect == hit.rect && (old.course.teacher != hit.course.teacher ||
+                    old.course.location != hit.course.location)) previousDetails[hit] = old
+        }
+        if (previousDetails.isEmpty()) return
+        detailsProgress = 0f
+        val animation = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            addUpdateListener {
+                detailsProgress = it.animatedFraction
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (detailsAnimator === animation) finishDetailsTransition()
+                }
+            })
+        }
+        detailsAnimator = animation
+        animation.start()
+    }
+
     override fun onDetachedFromWindow() {
+        finishDetailsTransition()
         finishCardTransition()
         super.onDetachedFromWindow()
     }
@@ -678,17 +721,35 @@ class TimetableGridView(context: Context) : View(context) {
         val textTop = rect.top + (if (course.isRetake) 24f else 6f) * density
         canvas.translate(rect.left + 5f * density, textTop)
         text.name.draw(canvas)
-        var y = text.name.height.toFloat()
-        text.teacher?.let {
-            canvas.translate(0f, y + 1.5f * density)
-            it.draw(canvas)
-            y = it.height + 1.5f * density
-        }
-        text.place?.let {
-            canvas.translate(0f, y + 2f * density)
-            it.draw(canvas)
-        }
+        val old = previousDetails[hit]
+        val oldText = old?.let { it.text ?: buildCardText(it.course, textWidth).also { cache -> it.text = cache } }
+        val teacherY = text.name.height + 1.5f * density
+        drawDetail(canvas, oldText?.teacher, text.teacher, teacherY, teacherY,
+            old != null && old.course.teacher != course.teacher)
+        val placeY = text.name.height + (text.teacher?.let { it.height + 1.5f * density } ?: 0f) + 2f * density
+        val oldPlaceY = text.name.height + (oldText?.teacher?.let { it.height + 1.5f * density } ?: 0f) + 2f * density
+        drawDetail(canvas, oldText?.place, text.place, oldPlaceY, placeY,
+            old != null && old.course.location != course.location)
         canvas.restoreToCount(save)
+    }
+
+    private fun drawDetail(
+        canvas: Canvas, old: StaticLayout?, current: StaticLayout?,
+        oldY: Float, newY: Float, changed: Boolean
+    ) {
+        fun draw(layout: StaticLayout?, y: Float, opacity: Float) {
+            if (layout == null || opacity <= 0f) return
+            val saved = canvas.save()
+            canvas.translate(0f, y)
+            val alpha = layout.paint.alpha
+            layout.paint.alpha = (alpha * opacity).toInt()
+            layout.draw(canvas)
+            layout.paint.alpha = alpha
+            canvas.restoreToCount(saved)
+        }
+        if (changed) draw(old, oldY, 1f - detailsProgress)
+        val y = if (old == null && !changed) newY else oldY + (newY - oldY) * detailsProgress
+        draw(current, y, if (changed) detailsProgress else 1f)
     }
 
     /** 文字排版随卡片数据和宽度缓存，绘制与玻璃采样复用；每份排版持有独立画笔。 */
