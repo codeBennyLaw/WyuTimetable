@@ -56,7 +56,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }, minimumHeight, viewport)
     }
 
-    fun play(before: Before, reordered: Boolean = false) {
+    fun play(before: Before) {
         val token = generation
         root.doOnPreDraw {
             if (token != generation || !root.isAttachedToWindow) return@doOnPreDraw
@@ -68,7 +68,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val swept = Rect(target).apply { previous?.let(::union) }
                 Rect.intersects(swept, viewport)
             }.mapValues { views.getValue(it.key) }
-            val phaseChanges = rows.filter { (name, view) ->
+            val tinted = rows.filter { (name, view) ->
                 val oldColor = before.textColors[name]?.firstOrNull()?.second
                 val color = textViews(view).firstOrNull()?.currentTextColor
                 oldColor != null && color != null && oldColor != color
@@ -81,7 +81,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             val moves = rows.mapNotNull { (name, view) ->
                 val previous = before.rows[name]
                 val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
-                if (offset == 0f && view !in updated && view !in phaseChanges) null else Triple(view, offset, previous == null)
+                if (offset == 0f && view !in updated && view !in tinted) null else Triple(view, offset, previous == null)
             }
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
@@ -115,7 +115,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 before.ghosts.forEach { (view, _) ->
                     root.overlay.remove(view)
                     view.alpha = 1f
-                    view.translationX = 0f
+                    view.translationY = 0f
                 }
                 removedSurfaces.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.alpha = 255 }
             }
@@ -123,15 +123,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
                 moves.forEach { (view, offset, added) ->
                     view.translationY = offset * (1f - fraction)
-                    // 位移完成大部分后再显示新文字，继续共享同一时间线。
-                    if (added) view.alpha = ((fraction - 0.80f) / 0.20f).coerceIn(0f, 1f)
-                    else if (reordered && view !in phaseChanges && kotlin.math.abs(offset) > 1f) {
-                        // 在淡出中点交换位置，避免两行文字移动时相互穿过。
-                        view.translationY = if (fraction < 0.5f) offset else 0f
-                        view.alpha = (kotlin.math.abs(fraction - 0.5f) * 2f).coerceIn(0f, 1f)
-                        view.translationX = kotlin.math.sign(offset) * Glass.dp(root.context, 8) *
-                            kotlin.math.sin(Math.PI * fraction).toFloat()
-                    } else if (view in updated) view.alpha = .72f + .28f * fraction
+                    if (added) view.alpha = ((fraction - .22f) / .78f).coerceIn(0f, 1f)
+                    else if (view in updated) view.alpha = .85f + .15f * fraction
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
                     val (from, to) = rectangles
@@ -140,8 +133,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                     surface.invalidateSelf()
                 }
                 before.ghosts.forEach { (view, _) ->
-                    view.alpha = (1f - fraction * 3f).coerceAtLeast(0f)
-                    view.translationX = -Glass.dp(root.context, 8) * fraction
+                    view.alpha = (1f - fraction * 1.65f).coerceAtLeast(0f)
+                    view.translationY = -Glass.dp(root.context, 5) * fraction
                 }
                 removedSurfaces.forEach { (drawable, rect) ->
                     drawable.alpha = (255 * (1f - fraction)).roundToInt()
