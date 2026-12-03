@@ -9,7 +9,8 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 /** 在真实视图上裁切轮廓，再对内容和表面应用同一变换。 */
-internal class SurfaceViewport(private val view: View, private val corner: Float, private val expandedCorner: Float) {
+internal class SurfaceViewport(private val view: View, private val corner: Float, private val expandedCorner: Float,
+    private val dialogContour: DialogLiquidContour? = null) {
     private val originalOutline = view.outlineProvider
     private val originalClip = view.clipToOutline
     private val originalBounds = view.clipBounds
@@ -26,7 +27,7 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
         }
     }
 
-    fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float, stretch: Float = 0f) {
+    fun render(centerX: Float, centerY: Float, width: Float, height: Float, progress: Float) {
         val blend = OriginAppearance.shapeBlend(progress)
         // 同一个等比变换用于窗口与裁切：真实内容覆盖当前轮廓，再裁掉超出的部分。
         // 分别使用 fit/cover 会二次缩窄可见范围，宽胶囊甚至退化成入口内部的一小块。
@@ -43,8 +44,8 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
             ceil(view.width / 2f + halfWidth).toInt(), ceil(view.height / 2f + halfHeight).toInt())
         view.pivotX = view.width / 2f
         view.pivotY = view.height / 2f
-        view.scaleX = scale * (1f + stretch)
-        view.scaleY = scale * (1f - stretch)
+        view.scaleX = scale
+        view.scaleY = scale
         view.translationX = centerX - view.left - view.width / 2f
         view.translationY = centerY - view.top - view.height / 2f
         // 手势停住、重复进度以及相同整数裁切，不再重复更新 RenderNode 的轮廓。
@@ -54,14 +55,16 @@ internal class SurfaceViewport(private val view: View, private val corner: Float
             view.clipBounds = clip
             appliedClip.set(clip)
         }
+        val clipToOutline = dialogContour?.apply(clip, radius, progress) != true
         if (view.outlineProvider !== outline) view.outlineProvider = outline
-        if (!view.clipToOutline) view.clipToOutline = true
+        if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
         if (outlineChanged) view.invalidateOutline()
         appliedRadius = radius
         applied = true
     }
 
     fun reset() {
+        dialogContour?.clear()
         view.scaleX = 1f; view.scaleY = 1f
         view.translationX = 0f; view.translationY = 0f
         if (applied) view.clipBounds = originalBounds

@@ -49,6 +49,7 @@ uniform float chromaMultiplier;
 uniform float3 tintColor;
 uniform float tintAlpha;
 uniform float surfaceAlpha;
+uniform float customContour;
 
 const half3 rgbToY = half3(0.2126, 0.7152, 0.0722);
 
@@ -121,10 +122,10 @@ half4 main(float2 coord) {
     // The RenderNode is deliberately larger than the host so edge refraction
     // can sample surrounding pixels. Those margin pixels are a sampling buffer,
     // not part of the glass surface; drawing them creates a rectangular mask.
-    if (sd > 0.0) {
+    if (sd > 0.0 && customContour == 0.0) {
         return half4(0.0);
     }
-    if (-sd >= refractionHeight) {
+    if (sd > 0.0 || -sd >= refractionHeight) {
         half4 baseColor = content.eval(coord);
 
         baseColor = saturateColor(baseColor, chromaMultiplier);

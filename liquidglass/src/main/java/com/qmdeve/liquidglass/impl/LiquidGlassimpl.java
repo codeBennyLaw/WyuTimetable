@@ -58,6 +58,7 @@ public final class LiquidGlassimpl implements Impl {
     private final View host, target;
     private final RenderNode node;
     private RenderEffect cachedBlurEffect;
+    private boolean lastCustomContour;
     private final Matrix hostToScreen = new Matrix();
     private final Matrix sourceToScreen = new Matrix();
     private final Matrix screenToHost = new Matrix();
@@ -181,6 +182,7 @@ public final class LiquidGlassimpl implements Impl {
                         lastTintBlue != tintBlue ||
                         lastTintAlpha != tintAlpha ||
                         lastSurfaceAlpha != surfaceAlpha ||
+                        lastCustomContour != config.CUSTOM_CONTOUR ||
                         needsUpdate;
 
         if (paramsChanged) {
@@ -199,6 +201,7 @@ public final class LiquidGlassimpl implements Impl {
             lastTintBlue = tintBlue;
             lastTintAlpha = tintAlpha;
             lastSurfaceAlpha = surfaceAlpha;
+            lastCustomContour = config.CUSTOM_CONTOUR;
             needsUpdate = false;
             applyRenderEffect();
         }
@@ -320,6 +323,7 @@ public final class LiquidGlassimpl implements Impl {
         liquidShader.setFloatUniform("tintColor", new float[]{tintRed, tintGreen, tintBlue});
         liquidShader.setFloatUniform("tintAlpha", tintAlpha);
         liquidShader.setFloatUniform("surfaceAlpha", surfaceAlpha);
+        liquidShader.setFloatUniform("customContour", config.CUSTOM_CONTOUR ? 1f : 0f);
 
         RenderEffect shaderEffect = RenderEffect.createRuntimeShaderEffect(liquidShader, "content");
         RenderEffect finalEffect = (contentEffect != null)
