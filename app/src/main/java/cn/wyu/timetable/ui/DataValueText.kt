@@ -16,30 +16,29 @@ import androidx.core.view.doOnPreDraw
 /** 交叠变化的文字，尺寸、点击范围和读屏文本以新值为准。 */
 internal class DataValueText(context: Context) : TextView(context) {
     private var animation: ValueAnimator? = null
-    private var outgoing: Layout? = null
-    private var previous: CharSequence? = null
+    private data class Glyphs(val layout: Layout, val alpha: Float)
+    private var outgoing = emptyList<Glyphs>()
     private var progress = 1f
     private var revision = 0
 
     fun show(value: CharSequence, old: CharSequence?, delay: Long = 0) {
+        if (old != null && TextUtils.equals(text, value)) return
+        val previousLayout = layout
+        val carry = if (outgoing.isEmpty() || !TextUtils.equals(text, old) || previousLayout == null) emptyList()
+            else (outgoing.map { Glyphs(it.layout, it.alpha * (1f - progress)) } +
+                Glyphs(makeLayout(text, previousLayout), progress)).filter { it.alpha > .01f }
+                .sortedByDescending { it.alpha }.take(2)
         finish()
         if (!TextUtils.equals(text, value)) text = value
         if (old == null || TextUtils.equals(value, old) || !isAttachedToWindow ||
             !ValueAnimator.areAnimatorsEnabled()) return
-        previous = old
         progress = 0f
         val request = revision
         doOnPreDraw {
             if (revision != request) return@doOnPreDraw
             val target = layout
             if (!isShown || target == null || target.width <= 0) { finish(); return@doOnPreDraw }
-            outgoing = StaticLayout.Builder.obtain(old, 0, old.length, TextPaint(paint), target.width)
-                .setAlignment(target.alignment)
-                .setIncludePad(includeFontPadding)
-                .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
-                .setMaxLines(maxLines.takeIf { it > 0 } ?: Int.MAX_VALUE)
-                .setTextDirection(textDirectionHeuristic)
-                .build()
+            outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(old, target), 1f)) }
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 startDelay = delay
                 duration = 170L
@@ -59,15 +58,24 @@ internal class DataValueText(context: Context) : TextView(context) {
         invalidate()
     }
 
+    private fun makeLayout(value: CharSequence, target: Layout): Layout =
+        StaticLayout.Builder.obtain(value, 0, value.length, TextPaint(paint), target.width)
+            .setAlignment(target.alignment)
+            .setIncludePad(includeFontPadding)
+            .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
+            .setMaxLines(maxLines.takeIf { it > 0 } ?: Int.MAX_VALUE)
+            .setTextDirection(textDirectionHeuristic)
+            .build()
+
     override fun onDraw(canvas: Canvas) {
-        val old = outgoing
-        if (old == null) { super.onDraw(canvas); return }
-        val inset = firstBaselinePadding(old)
-        val layer = canvas.save()
-        canvas.translate(compoundPaddingLeft.toFloat(), inset)
-        old.paint.alpha = ((currentTextColor ushr 24) * (1f - progress)).toInt()
-        old.draw(canvas)
-        canvas.restoreToCount(layer)
+        if (outgoing.isEmpty()) { super.onDraw(canvas); return }
+        outgoing.forEach { glyphs ->
+            val layer = canvas.save()
+            canvas.translate(compoundPaddingLeft.toFloat(), firstBaselinePadding(glyphs.layout))
+            glyphs.layout.paint.alpha = ((currentTextColor ushr 24) * glyphs.alpha * (1f - progress)).toInt()
+            glyphs.layout.draw(canvas)
+            canvas.restoreToCount(layer)
+        }
         if (progress <= 0f) return
         val current = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255f * progress).toInt())
         super.onDraw(canvas)
@@ -85,8 +93,7 @@ internal class DataValueText(context: Context) : TextView(context) {
         val running = animation
         animation = null
         running?.cancel()
-        outgoing = null
-        previous = null
+        outgoing = emptyList()
         progress = 1f
         invalidate()
     }

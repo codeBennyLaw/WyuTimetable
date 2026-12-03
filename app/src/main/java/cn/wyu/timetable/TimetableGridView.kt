@@ -404,7 +404,11 @@ class TimetableGridView(context: Context) : View(context) {
         if (next == courses && colorScope == courseColorScope) return
         val previous = courses
         val oldHits = if (animateUpdate && !animateConflict && isShown && isLaidOut &&
-            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()) cardHits.toList() else emptyList()
+            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()) cardHits.map { hit ->
+                val from = previousDetails[hit] ?: return@map hit
+                hit.copy(rect = RectF(interpolateRect(from.rect, hit.rect, movingRect)),
+                    switchRect = hit.switchRect?.let { RectF(interpolateRect(from.switchRect, it, movingSwitchRect)) })
+            } else emptyList()
         finishDetailsTransition()
         finishCardTransition()
         courses = next
