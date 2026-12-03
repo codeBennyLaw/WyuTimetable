@@ -79,16 +79,31 @@ class ExamRepository(private val db: TimetableDb) {
         db.requireOwner(owner)
         val changed = linkedSetOf<String>()
         val dates = linkedSetOf<String>()
+        val failures = staged.failures.toMutableMap()
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation.current()
+        var refreshed = 0
         for ((semester, snapshot) in staged.snapshots) {
-            cn.wyu.timetable.sync.RefreshCancellation.current()?.checkActive()
+            cancellation?.checkActive()
+            if (conflictsWithOtherSemester(semester, snapshot)) {
+                failures[semester] = IllegalArgumentException("考试安排含有跨学期重复标识，已保留本地数据")
+                continue
+            }
             val replaced = replaceWithDates(semester, snapshot)
+            refreshed++
             if (replaced.isNotEmpty()) {
                 changed += semester
                 dates += replaced
             }
         }
-        RefreshResult(changed, dates, staged.failures, staged.snapshots.size)
+        RefreshResult(changed, dates, failures, refreshed)
     }
+
+    private fun conflictsWithOtherSemester(semester: String, snapshot: List<Exam>): Boolean =
+        snapshot.chunked(500).any { batch ->
+            val selection = "$owned AND semester <> ? AND id IN (${batch.joinToString(",") { "?" }})"
+            db.readableDatabase.query("exams", arrayOf("id"), selection,
+                arrayOf(semester) + batch.map(Exam::id), null, null, null, "1").use { it.moveToFirst() }
+        }
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
         query("semester = ? AND date BETWEEN ? AND ?", arrayOf(semester, start, end))
