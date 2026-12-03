@@ -490,6 +490,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         try {
             agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) { saved ->
                 val dates = listOfNotNull(existing?.date, saved?.date).toSet()
+                val id = saved?.id ?: existing?.id
+                val window = loadedDays
+                if (id != null && window != null) {
+                    val visibleDates = dates.filterTo(hashSetOf()) {
+                        it in window.start.toString()..window.endInclusive.toString()
+                    }
+                    eventsByDate = AppCore.agendaEvents.applyManualEdit(eventsByDate, visibleDates, id,
+                        saved?.let(AgendaEvent::from))
+                    if (running && !pager.isMoving()) renderList()
+                    else contentDirty = true
+                }
                 val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
                 onDataChanged?.invoke(dates, examsChanged)
                 refresh(dates)

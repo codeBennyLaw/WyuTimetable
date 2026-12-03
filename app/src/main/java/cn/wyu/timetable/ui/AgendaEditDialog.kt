@@ -167,10 +167,17 @@ object AgendaEditDialog {
         fun submit(task: ManualAgenda?, deleteId: Long? = null) {
             if (saving) return; saving = true
             io.execute {
-                val result = runCatching { if (deleteId != null) AppCore.agendaTasks.delete(deleteId) else AppCore.agendaTasks.save(task!!) }
+                val result = runCatching {
+                    if (deleteId != null) {
+                        AppCore.agendaTasks.delete(deleteId)
+                        null
+                    } else {
+                        checkNotNull(task).let { it.copy(id = AppCore.agendaTasks.save(it)) }
+                    }
+                }
                 activity.runOnUiThread {
                     saving = false
-                    if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved(task) }
+                    if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved(result.getOrThrow()) }
                     else Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
                 }
             }
