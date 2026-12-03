@@ -9,7 +9,6 @@ import android.content.Intent
 import android.util.Log
 import cn.wyu.timetable.reminder.Alarms
 import cn.wyu.timetable.AppCore
-import cn.wyu.timetable.data.AgendaEvent
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -58,10 +57,9 @@ object WidgetUpdater {
         Alarms.cancel(context, pending)
         AppCore.init(context)
         val now = System.currentTimeMillis()
-        val next = (AppCore.courses.displayedDatedCourses().mapNotNull(AgendaEvent::from) +
-            AppCore.exams.all().mapNotNull(AgendaEvent::from) +
-            AppCore.agendaTasks.all().mapNotNull(AgendaEvent::from))
-            .flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: return
+        val snapshot = AppCore.backgroundEvents.read()
+        if (snapshot.owner != AppCore.db.currentOwner()) return
+        val next = snapshot.timeline.asSequence().flatMap { sequenceOf(it.start, it.end) }.filter { it > now }.minOrNull() ?: return
         Alarms.setExact(context, next, pending)
     }
 

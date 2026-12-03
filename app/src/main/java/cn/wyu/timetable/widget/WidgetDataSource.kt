@@ -11,19 +11,22 @@ internal object WidgetDataSource {
     fun week(context: Context): List<WidgetData.Item> {
         AppCore.init(context)
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val snapshot = AppCore.backgroundEvents.read()
         val semester = AppCore.prefs.selectedSemester.ifBlank { WeekMath.defaultSemesterCode(today) }
         val week = WeekMath.currentWeekFor(today, AppCore.courses.datesByWeek(semester))
             ?: AppCore.prefs.lastWeek(semester).takeIf { it > 0 } ?: 1
-        return WidgetData.groupByDay(
-            AppCore.courses.displayedWeekCoursesWithSwaps(semester, week), AppCore.exams.all(),
+        val items = WidgetData.groupByDay(
+            AppCore.courses.displayedWeekCoursesWithSwaps(semester, week), snapshot.exams,
             AppCore.courses.weekDates(semester, week), AppCore.courses.allDatedCourses().groupBy { it.semester }
                 .mapValues { (_, rows) -> rows.map { it.name }.toSet() })
+        return if (AppCore.db.currentOwner() == snapshot.owner) items else emptyList()
     }
 
     fun upcoming(context: Context): List<WidgetData.Item> {
         AppCore.init(context)
-        return WidgetData.upcoming(AppCore.courses.displayedDatedCourses(),
-            LocalDate.now(ZoneId.of("Asia/Shanghai")), System.currentTimeMillis(),
-            AppCore.exams.all(), AppCore.agendaTasks.all())
+        val snapshot = AppCore.backgroundEvents.read()
+        if (snapshot.owner != AppCore.db.currentOwner()) return emptyList()
+        return WidgetData.upcoming(snapshot.courses, LocalDate.now(ZoneId.of("Asia/Shanghai")),
+            System.currentTimeMillis(), snapshot.exams, snapshot.tasks)
     }
 }

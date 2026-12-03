@@ -35,16 +35,17 @@ object ReminderScheduler {
 
     @Synchronized internal fun rebuildFromLocalData(context: Context, force: Boolean = false) {
         val prefs = AppCore.prefs
-        val owner = AppCore.db.currentOwner()
+        val snapshot = AppCore.backgroundEvents.read()
+        val owner = snapshot.owner
         val now = System.currentTimeMillis()
         val courseMinutes = prefs.reminderMinutes
         val examMinutes = prefs.examReminderMinutes
-        val courses = if (!prefs.reminderEnabled) emptyMap() else AppCore.courses.displayedDatedCourses().mapNotNull { course ->
+        val courses = if (!prefs.reminderEnabled) emptyMap() else snapshot.courses.mapNotNull { course ->
             val trigger = trigger(course.date, course.startTime.substringBefore('-').trim(), courseMinutes, now) ?: return@mapNotNull null
             course.id.toString() to Entry(trigger, mapOf(EXTRA_OWNER to owner,
                 EXTRA_COURSE to course.name, EXTRA_LOCATION to course.location))
         }.toMap()
-        val exams = if (!prefs.examReminderEnabled) emptyMap() else AppCore.exams.all().mapNotNull { exam ->
+        val exams = if (!prefs.examReminderEnabled) emptyMap() else snapshot.exams.mapNotNull { exam ->
             val trigger = trigger(exam.date, exam.startTime, examMinutes, now) ?: return@mapNotNull null
             "${exam.semester}/${exam.id}" to Entry(trigger, mapOf(EXTRA_OWNER to owner, EXTRA_EXAM to exam.name,
                 EXTRA_EXAM_TIME to "${exam.startTime}-${exam.endTime}", EXTRA_LOCATION to exam.location, EXTRA_SEAT to exam.seat))

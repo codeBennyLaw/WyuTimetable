@@ -66,6 +66,7 @@ class ManualAgendaRepository(private val db: TimetableDb) {
             put("location", task.location.trim()); put("notes", task.notes.trim()); put("tags_csv", JSONArray(task.tags.distinct()).toString())
         }
         return db.withTransaction { writable ->
+            db.eventsChanged()
             if (task.id > 0) {
                 check(writable.update("agenda_tasks", values, "id = ?", arrayOf(task.id.toString())) == 1)
                 task.id
@@ -73,5 +74,7 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         }
     }
 
-    fun delete(id: Long) = db.writableDatabase.delete("agenda_tasks", "id = ?", arrayOf(id.toString()))
+    fun delete(id: Long) = db.withTransaction { writable ->
+        writable.delete("agenda_tasks", "id = ?", arrayOf(id.toString())).also { if (it > 0) db.eventsChanged() }
+    }
 }
