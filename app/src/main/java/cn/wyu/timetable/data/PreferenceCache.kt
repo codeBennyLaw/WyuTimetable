@@ -8,13 +8,14 @@ internal class PreferenceCache(
 ) {
     @Volatile private var values: Map<String, String>? = null
 
-    fun get(key: String, default: String): String {
+    fun get(key: String, default: String): String = snapshot()[key] ?: default
+
+    fun snapshot(): Map<String, String> {
         // 事务读自己的写入；只把已提交的记录发布到进程缓存。
-        if (inTransaction()) return load()[key] ?: default
-        val snapshot = values ?: synchronized(this) {
+        if (inTransaction()) return load()
+        return values ?: synchronized(this) {
             values ?: load().toMap().also { values = it }
         }
-        return snapshot[key] ?: default
     }
 
     fun put(key: String, value: String) {
