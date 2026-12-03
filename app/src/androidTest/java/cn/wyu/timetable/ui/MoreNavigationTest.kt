@@ -835,7 +835,7 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun semesterAndSortChipsKeepTheirWidthWhileTextAndContentCrossfade() {
+    @Test fun semesterAndSortChipsKeepTheirWidthAndPreserveListOpacity() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 62 && settled(page) && list(page).alpha == 1f }
@@ -859,7 +859,7 @@ class MoreNavigationTest {
                 assertEquals(initialWidth, chip.width)
                 assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == initialWidth })
                 assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
-                assertTrue("列表更换范围或排序时有过渡", listAlpha.any { it in .01f.. .99f })
+                assertTrue("筛选和排序保持整张列表不透明", listAlpha.isNotEmpty() && listAlpha.all { it == 1f })
             }
         } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
     }
@@ -967,12 +967,16 @@ class MoreNavigationTest {
                 cn.wyu.timetable.data.Exam("sort-future", "202601", "待考样例", "", day.plusDays(2).toString(), "09:00", "11:00"),
                 cn.wyu.timetable.data.Exam("sort-ended", "202601", "已结束样例", "", day.minusDays(2).toString(), "09:00", "11:00"),
                 cn.wyu.timetable.data.Exam("sort-unscheduled", "202601", "时间待定样例", "", "", "", "")))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":3,"rows":[
+                {"kcmc":"甲课程","xnxqdm":"202601","zcj":90},
+                {"kcmc":"乙课程","xnxqdm":"202601","zcj":80},
+                {"kcmc":"丙课程","xnxqdm":"202601","zcj":70}]}""")
         }
         try {
             select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
-            await { settled(page) && field(page, "loading") == false && dataAdapter(page).count > 60 }
+            await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 3 }
             var prefix = emptyList<Any>()
-            var first = 0; var top = 0; var frames = 0; var faded = false
+            var first = 0; var top = 0; var frames = 0; var moved = false
             main {
                 prefix = (field(page, "visibleRows") as List<*>).take(field(page, "endedStartPosition") as Int).filterNotNull()
                 // 保持时间待定卡片尾部与已结束分区同时在可见区内。
@@ -981,15 +985,17 @@ class MoreNavigationTest {
             instrumentation.waitForIdleSync()
             main { first = list(page).firstVisiblePosition; top = list(page).getChildAt(0).top }
             val observer = android.view.ViewTreeObserver.OnPreDrawListener {
-                if (field(requireNotNull(field(page, "endedTransition")), "animator") != null) {
+                if (field(requireNotNull(field(page, "rowMotion")), "running") != null) {
                     frames++
                     assertEquals("整个列表不参与排序淡出", 1f, list(page).alpha, 0f)
                     assertEquals("顶部统计不参与排序淡出", 1f, (field(page, "summary") as View).alpha, 0f)
                     for (index in 0 until list(page).childCount) {
                         val position = list(page).firstVisiblePosition + index - list(page).headerViewsCount
                         val child = list(page).getChildAt(index)
-                        if (position < (field(page, "endedStartPosition") as Int)) assertEquals("非已结束内容保持不透明", 1f, child.alpha, 0f)
-                        else if (child.alpha in .01f.. .99f) faded = true
+                        if (position < (field(page, "endedStartPosition") as Int)) {
+                            assertEquals("非已结束内容保持原位", 0f, child.translationY, 0f)
+                            assertEquals(1f, child.alpha, 0f)
+                        } else if (kotlin.math.abs(child.translationY) > 1f) moved = true
                     }
                 }
                 true
@@ -1001,7 +1007,7 @@ class MoreNavigationTest {
                     assertEquals(prefix, (field(page, "visibleRows") as List<*>).take(prefix.size))
                     assertEquals(first, list(page).firstVisiblePosition)
                     assertEquals(top, list(page).getChildAt(0).top)
-                    assertTrue("捕获实际局部分区动画", frames >= 2 && faded)
+                    assertTrue("捕获实际局部分区动画", frames >= 2 && moved)
                     assertTrue("排序沿用稳定标识", dataAdapter(page).hasStableIds())
                 }
                 screenshot("more400-sort-ended-only")

@@ -808,9 +808,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val resultFields = arrangement?.fields?.let { fields ->
             if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
         } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
-        return AcademicCardContent(grade.name, arrangement?.badge ?: status,
+        return AcademicCardContent(grade.name, arrangement?.badge ?: status.takeUnless { pending }.orEmpty(),
             if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
-            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "" else "总评成绩", color,
+            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
             resultFields,
             footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
                 listOfNotNull(status.takeIf { arrangement != null && !pending && score != null && score < 60 }))
@@ -822,13 +822,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val assessment = row.assessment
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
-            ExamPresentation.Phase.ACTIVE, ExamPresentation.Phase.COMPLETED, ExamPresentation.Phase.UNSCHEDULED -> ""
+            ExamPresentation.Phase.COMPLETED -> "—"
+            ExamPresentation.Phase.ACTIVE, ExamPresentation.Phase.UNSCHEDULED -> ""
         }
         val date = row.date?.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E", java.util.Locale.CHINA)) ?: "日期待定"
         val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
         return AcademicCardContent(exam.name, state.phase.label, hero,
             when (state.phase) {
                 ExamPresentation.Phase.UPCOMING -> "距离考试"
+                ExamPresentation.Phase.COMPLETED -> "暂无成绩"
                 else -> ""
             }, phaseColor(state.phase),
             buildList {
