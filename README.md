@@ -28,7 +28,7 @@
 
 ## SQLite 数据库
 
-应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **11**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
+应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **12**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
 
 | 表名 | 用途 | 主键或唯一约束 |
 | --- | --- | --- |

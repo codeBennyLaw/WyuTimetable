@@ -27,7 +27,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 11
+        const val DATABASE_VERSION = 12
         internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1), '')"
     }
 
@@ -88,6 +88,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         createCookies(db)
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
+        createExamReadIndexes(db)
         createAgendaTasks(db)
         createAcademicReadCache(db)
     }
@@ -126,6 +127,13 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 9) createAcademicReadCache(db)
         if (oldVersion < 10) migrateAcademicOwners(db)
         if (oldVersion < 11) migrateCookieOwners(db)
+        if (oldVersion < 12) createExamReadIndexes(db)
+    }
+
+    private fun createExamReadIndexes(db: SQLiteDatabase) {
+        db.execSQL("DROP INDEX IF EXISTS idx_exams_date")
+        db.execSQL("CREATE INDEX idx_exams_owner_date ON exams(owner, date, start_time, name)")
+        db.execSQL("CREATE INDEX idx_exams_owner_sem_date ON exams(owner, semester, date, start_time, name)")
     }
 
     private fun createOwnedCourseIndex(db: SQLiteDatabase) = db.execSQL("""
