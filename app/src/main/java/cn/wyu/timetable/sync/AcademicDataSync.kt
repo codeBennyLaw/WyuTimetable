@@ -95,9 +95,9 @@ internal object AcademicDataSync {
                 val exams = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(expectedOwner)).fetchExams(code)
                 val changed = AppCore.db.withTransaction {
                     requireOwner(expectedOwner)
-                    AppCore.exams.replaceIfChanged(code, exams)
+                    AppCore.exams.replaceWithDates(code, exams)
                 }
-                if (changed) onChanged(AcademicDataChange(examSemesters = setOf(code)))
+                if (changed.isNotEmpty()) onChanged(AcademicDataChange(examSemesters = setOf(code), affectedDates = changed))
             }.onFailure { failed += "考试（$code）" }
         }
         return failed

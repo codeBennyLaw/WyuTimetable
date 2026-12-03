@@ -59,6 +59,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private var teachingWeeks: Map<String, Map<Int, List<LocalDate>>> = emptyMap()
     private var eventsByDate: Map<String, List<AgendaEvent>> = emptyMap()
     private var readSnapshot: AgendaSnapshot? = null
+    private var loadedDays: ClosedRange<LocalDate>? = null
+    private var requestedDay: LocalDate? = null
+    private var pendingJump: LocalDate? = null
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
     private var day = LocalDate.now(zone)
     private var running = false
@@ -93,8 +96,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private data class BadgeTone(val resource: Int?, val fixedColor: Int)
     private data class BoundRow(val event: AgendaEvent, val view: View, val time: TextView)
-    private data class AgendaSnapshot(val owner: String, val eventsByDate: Map<String, List<AgendaEvent>>,
-        val weeks: Map<String, Map<Int, List<LocalDate>>>)
+    private data class AgendaSnapshot(val owner: String, val days: ClosedRange<LocalDate>,
+        val eventsByDate: Map<String, List<AgendaEvent>>, val weeks: Map<String, Map<Int, List<LocalDate>>>)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
@@ -110,14 +113,17 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         @Synchronized
         fun prewarm() {
             if (prewarmed != null) return
-            prewarmed = warmExecutor.submit<AgendaSnapshot> { readAgenda(AppCore.db.currentOwner()) }
+            prewarmed = warmExecutor.submit<AgendaSnapshot> { readAgenda(AppCore.db.currentOwner(), LocalDate.now(ZoneId.of("Asia/Shanghai"))) }
         }
 
         @Synchronized
         private fun takePrewarm(): Future<AgendaSnapshot>? = prewarmed.also { prewarmed = null }
 
-        private fun readAgenda(owner: String): AgendaSnapshot = AgendaSnapshot(
-            owner, AppCore.agendaEvents.read().groupBy { it.date }, AppCore.courses.teachingWeeks())
+        private fun readAgenda(owner: String, date: LocalDate): AgendaSnapshot {
+            val window = date.minusDays(7)..date.plusDays(7)
+            return AgendaSnapshot(owner, window, AppCore.agendaEvents.readBetween(window.start.toString(), window.endInclusive.toString()),
+                AppCore.courses.teachingWeeks())
+        }
     }
     private val countdown = text(12, R.color.countdown_next).apply {
         minHeight = Glass.dp(context, 48)
@@ -302,6 +308,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             target = null
                             panes[1].scroll.scrollTo(0, 0)
                             render()
+                            ensureDayWindow(day)
                         } else if (contentDirty) render()
                         positionPages()
                         animator = null
@@ -411,36 +418,54 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     fun refresh() = refresh(emptySet())
 
-    internal fun refresh(dates: Set<String>) {
+    internal fun refresh(dates: Set<String>, manualOnly: Boolean = true) {
         if (executor.isShutdown) return
         val token = generation.incrementAndGet()
+        val center = pendingJump ?: pager.pendingDay() ?: day
+        requestedDay = center
         executor.execute {
             val owner = AppCore.db.currentOwner()
             val snapshot = runCatching {
                 val cached = readSnapshot?.takeIf { it.owner == owner }
-                if (dates.isNotEmpty() && cached != null) {
-                    cached.copy(eventsByDate = AppCore.agendaEvents.refreshManualDates(cached.eventsByDate, dates))
+                if (dates.isNotEmpty() && cached != null && center in cached.days) {
+                    val within = dates.filterTo(mutableSetOf()) { it in cached.days.start.toString()..cached.days.endInclusive.toString() }
+                    val updated = if (manualOnly) AppCore.agendaEvents.refreshManualDates(cached.eventsByDate, within)
+                        else AppCore.agendaEvents.refreshDates(cached.eventsByDate, within)
+                    cached.copy(eventsByDate = updated)
                 } else {
                     val warmed = runCatching { takePrewarm()?.get() }.getOrNull()
-                    warmed?.takeIf { it.owner == owner } ?: readAgenda(owner)
+                    warmed?.takeIf { it.owner == owner && center in it.days } ?: readAgenda(owner, center)
                 }
-            }.getOrNull() ?: return@execute
+            }.getOrElse {
+                post { if (token == generation.get()) requestedDay = null }
+                return@execute
+            }
             if (AppCore.db.currentOwner() != owner) return@execute
             // 每次改期都先更新后台快照，后来一笔编辑可以接上前一笔的日期变化。
             readSnapshot = snapshot
             if (token != generation.get()) return@execute
-            val ordered = snapshot.eventsByDate.values.sortedBy { it.first().start }.flatten()
+            val timeline = AppCore.backgroundEvents.read()
+            if (timeline.owner != owner) return@execute
             post {
                 if (token == generation.get()) {
+                    requestedDay = null
                     val firstLoad = !initialDataReady
                     initialDataReady = true
-                    if (firstLoad || snapshot.eventsByDate != eventsByDate || snapshot.weeks != teachingWeeks) {
-                        teachingWeeks = snapshot.weeks
-                        events = ordered
-                        eventsByDate = snapshot.eventsByDate
-                        contentDirty = true
-                        // 保留手势中的页面内容，数据到达后在过渡结束时统一刷新。
-                        if (!pager.isMoving()) render(animateContent = !firstLoad)
+                    events = timeline.timeline
+                    val layoutChanged = firstLoad || loadedDays != snapshot.days ||
+                        snapshot.eventsByDate != eventsByDate || snapshot.weeks != teachingWeeks
+                    loadedDays = snapshot.days
+                    teachingWeeks = snapshot.weeks
+                    eventsByDate = snapshot.eventsByDate
+                    val jump = pendingJump
+                    pendingJump = null
+                    when {
+                        jump != null && jump in snapshot.days && jump != day -> pager.jumpTo(jump)
+                        layoutChanged -> {
+                            contentDirty = true
+                            if (!pager.isMoving()) render(animateContent = !firstLoad)
+                        }
+                        running -> updateCountdown()
                     }
                 }
             }
@@ -487,12 +512,25 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val activity = context as? Activity ?: return
         val picker = CalendarDatePicker(context, day)
         GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
-            pager.jumpTo(picker.selectedDate)
+            jumpToDate(picker.selectedDate)
         }, maxHeightRatio = 0.92f)
     }
 
     fun jumpToDate(date: LocalDate) {
-        pager.jumpTo(date)
+        if (loadedDays?.contains(date) == true) {
+            pendingJump = null
+            pager.jumpTo(date)
+        } else {
+            pendingJump = date
+            refresh()
+        }
+    }
+
+    private fun ensureDayWindow(date: LocalDate) {
+        val range = loadedDays
+        val request = requestedDay
+        if (request != null && date in request.minusDays(5)..request.plusDays(5)) return
+        if (range == null || date.minusDays(2) !in range || date.plusDays(2) !in range) refresh()
     }
 
     internal fun selectedDate(): LocalDate = day
@@ -500,8 +538,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     /** 页面进入前准备目标日期，页面滑入时就展示正确的日程。 */
     fun prepareDate(date: LocalDate) {
         pager.stop()
+        pendingJump = null
         day = date
         panes[1].scroll.scrollTo(0, 0)
+        ensureDayWindow(date)
         render()
     }
 
@@ -632,7 +672,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val list = pane.list
         val now = System.currentTimeMillis()
         val rows = eventsByDate[selected.toString()].orEmpty()
-        val state = AgendaTimeline.stateKey(rows, now)
+        val reading = loadedDays?.contains(selected) != true
+        val state = if (reading) "reading" else AgendaTimeline.stateKey(rows, now)
         if (selected == day) nextBoundary = AgendaTimeline.nextBoundary(rows, now)
         if (pane.renderedDate == selected && pane.renderedRows == rows && pane.renderedState == state) return
         val previousRows = pane.renderedRows
@@ -680,6 +721,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
         }
         val children = if (rows.isNotEmpty()) sections else listOf(pane.empty.apply {
+            text = if (reading) "正在读取日程…" else "当天没有任务哦"
             setTextColor(theme.color(R.color.on_surface_muted, toneFraction, toneFromNight, toneNight))
         })
         syncChildren(list, children)

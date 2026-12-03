@@ -19,7 +19,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
     var onAgendaChanged: ((Set<String>) -> Unit)? = null
-    var onExamsChanged: ((Set<String>) -> Unit)? = null
+    var onExamsChanged: ((Set<String>, Set<String>) -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
     val agenda = AgendaPage(context)
     // 联网刷新由 SyncEngine 互斥，各子页读取本地缓存时可以独立执行。
@@ -93,7 +93,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
                 MoreTab.AGENDA -> agenda
                 else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { Executors.newSingleThreadExecutor() },
                     { date -> openAgenda(date) },
-                    { semesters -> onExamsChanged?.invoke(semesters) }, { onOpenSettings?.invoke() })
+                    { semesters, dates -> onExamsChanged?.invoke(semesters, dates) }, { onOpenSettings?.invoke() })
             }
             page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
             (page as? AcademicRecordPage)?.let {

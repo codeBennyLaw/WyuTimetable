@@ -6,6 +6,7 @@ import android.util.Log
 import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.data.examChangedDates
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
@@ -22,7 +23,8 @@ internal data class AcademicDataChange(
     val examSemesters: Set<String> = emptySet(),
     val recordKinds: Set<String> = emptySet(),
     val examCourseHintsChanged: Boolean = false,
-    val semesterMetadataChanged: Boolean = false
+    val semesterMetadataChanged: Boolean = false,
+    val affectedDates: Set<String>? = null
 )
 
 /** 后台同步学期课表，并按周保存和合并。 */
@@ -191,6 +193,8 @@ class SyncEngine internal constructor(
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
     internal fun syncStartupChanges(changes: StartupChanges, today: String): Boolean = enqueue {
         val expectedOwner = db.currentOwner().takeIf(String::isNotBlank) ?: error("请先登录教务系统")
+        val affected = linkedSetOf<String>()
+        var fullRefresh = false
         db.withTransaction {
             db.requireOwner(expectedOwner)
             AcademicDataSync.requireCurrent(changes.academic, db)
@@ -208,13 +212,18 @@ class SyncEngine internal constructor(
                 check(current.associateBy { it.id } == captured.baseline.associateBy { it.id }) {
                     "课表已在其他操作中更新，请重新检查"
                 }
+                val before = scheduleSnapshot(code)
+                val previousMonday = courses.weekDates(code, 1)[1]
                 seedWeekDates(code, captured.calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, captured.lastWeek))
                 mergeRows(current, carryCourseMetadata(current, captured.rows))
+                val dates = agendaDates(code, before, scheduleSnapshot(code), previousMonday != captured.calendar.firstMonday.toString())
+                if (dates == null) fullRefresh = true else affected += dates
                 recordTimetableSync(code, courses.semesterLabel(code) ?: snapshot.label, expectedOwner, true)
                 prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
                 prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, code), "")
                 true
             }, saveExams = { snapshot ->
+                affected += examChangedDates(exams.forSemester(snapshot.semester), snapshot.exams)
                 exams.replace(snapshot.semester, snapshot.exams)
                 prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, snapshot.semester), today)
                 prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, snapshot.semester), "")
@@ -223,7 +232,7 @@ class SyncEngine internal constructor(
         publishChange(AcademicDataChange(timetableSemesters = setOfNotNull(changes.schedule?.semester),
             examSemesters = changes.examSnapshots.map { it.semester }.toSet(),
             recordKinds = changes.academic.map { it.kind }.toSet(), examCourseHintsChanged = changes.schedule != null,
-            semesterMetadataChanged = changes.schedule != null))
+            semesterMetadataChanged = changes.schedule != null, affectedDates = affected.takeUnless { fullRefresh }))
         notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
     }
@@ -336,12 +345,12 @@ class SyncEngine internal constructor(
     private fun refreshSemesterExams(code: String, owner: String) {
         val active = session.engineForOwner(owner)
         val remote = AcademicApiClient(active).fetchExams(code)
-        val changed = db.withTransaction {
+        val dates = db.withTransaction {
             db.requireOwner(owner)
             check(session.engine === active) { "登录会话已变化" }
-            exams.replaceIfChanged(code, remote)
+            exams.replaceWithDates(code, remote)
         }
-        if (changed) publishChange(AcademicDataChange(examSemesters = setOf(code)))
+        if (dates.isNotEmpty()) publishChange(AcademicDataChange(examSemesters = setOf(code), affectedDates = dates))
     }
 
     private class ScheduleSnapshot(rows: List<StoredCourse>) {
@@ -353,6 +362,11 @@ class SyncEngine internal constructor(
                 row.isAttendanceExempt.toString())
         }.sortedBy { it.joinToString("\u0001") }
 
+        private val dates by lazy(LazyThreadSafetyMode.NONE) { entries.groupBy { it[11] } }
+        fun changedDates(other: ScheduleSnapshot): Set<String> = (dates.keys + other.dates.keys).filterTo(linkedSetOf()) {
+            dates[it] != other.dates[it]
+        }
+
         val examHints by lazy(LazyThreadSafetyMode.NONE) {
             rows.asSequence().filter { it.userState != StoredCourse.STATE_DELETED }
                 .map { Triple(it.name, it.raw, it.isRetake) }.distinct()
@@ -361,6 +375,14 @@ class SyncEngine internal constructor(
     }
 
     private fun scheduleSnapshot(code: String) = ScheduleSnapshot(courses.allRows(code))
+
+    private fun agendaDates(code: String, before: ScheduleSnapshot, after: ScheduleSnapshot,
+                            calendarChanged: Boolean = false): Set<String>? {
+        val changed = before.changedDates(after)
+        // 跨周冲突组的首选项可能变化，需要让整个日程窗口重新投影。
+        if (calendarChanged || "" in changed || changed.isNotEmpty() && courses.hasSemesterConflicts(code)) return null
+        return courses.swappedDates(changed)
+    }
 
     private fun run(code: String, label: String, owner: String,
         clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient,
@@ -406,7 +428,8 @@ class SyncEngine internal constructor(
         if (before.entries != baseSnapshot.entries || previousDates.size != 7 ||
             previousDates[1] != calendar.firstMonday.toString()) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
-                examCourseHintsChanged = before.examHints != baseSnapshot.examHints))
+                examCourseHintsChanged = before.examHints != baseSnapshot.examHints,
+                affectedDates = agendaDates(code, before, baseSnapshot, previousDates[1] != calendar.firstMonday.toString())))
         }
         progress("课表已显示，正在补全课程信息…")
         // 上课任务带本人实际的选中方式，优先用它判断是否重修。
@@ -470,7 +493,8 @@ class SyncEngine internal constructor(
         }
         if (baseSnapshot.entries != finalSnapshot.entries || previousLabel != label || previousSync == 0L) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
-                examCourseHintsChanged = baseSnapshot.examHints != finalSnapshot.examHints))
+                examCourseHintsChanged = baseSnapshot.examHints != finalSnapshot.examHints,
+                affectedDates = agendaDates(code, baseSnapshot, finalSnapshot).takeUnless { previousLabel != label || previousSync == 0L }))
         }
         // 成功但无课程变化也通知设置页重读时间，不触发课表重绘和后台排程。
         publishChange(AcademicDataChange(semesterMetadataChanged = true))

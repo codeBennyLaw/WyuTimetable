@@ -235,9 +235,9 @@ class MainActivity : AppCompatActivity() {
         reminderRefresh.request()
     }
 
-    private fun refreshAgendaData() {
+    private fun refreshAgendaData(dates: Set<String>? = null) {
         AgendaPage.discardPrewarm()
-        agendaPage?.refresh()
+        if (dates == null) agendaPage?.refresh() else if (dates.isNotEmpty()) agendaPage?.refresh(dates, manualOnly = false)
     }
 
     private fun applyAcademicDataChange(change: AcademicDataChange) = runOnUiThread {
@@ -245,9 +245,11 @@ class MainActivity : AppCompatActivity() {
         if (change.semesterMetadataChanged) settingsPage?.rebuildSemesters()
         val semesters = change.timetableSemesters + change.examSemesters
         if (semesters.isNotEmpty()) {
-            timetablePage?.refreshSemesters(semesters)
-            refreshAgendaData()
-            refreshSystemSurfaces()
+            val dates = change.affectedDates
+            if (dates == null) timetablePage?.refreshSemesters(semesters) else timetablePage?.refreshAgendaMarkers(dates)
+            refreshAgendaData(dates)
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+            if (dates == null || dates.any { it >= today }) refreshSystemSurfaces()
         }
         if (change.examSemesters.isNotEmpty() || change.examCourseHintsChanged || "GRADES" in change.recordKinds)
             morePage?.refreshRecord(MoreTab.EXAMS)
@@ -658,10 +660,8 @@ class MainActivity : AppCompatActivity() {
                         timetablePage?.refreshAgendaMarkers(dates)
                         refreshSystemSurfaces()
                     }
-                    it.onExamsChanged = { semesters ->
-                        timetablePage?.refreshSemesters(semesters)
-                        refreshAgendaData()
-                        refreshSystemSurfaces()
+                    it.onExamsChanged = { semesters, dates ->
+                        applyAcademicDataChange(AcademicDataChange(examSemesters = semesters, affectedDates = dates))
                     }
                     it.onOpenSettings = { show(BottomPillBar.Tab.SETTINGS) }
                     it.alignWithDock(dockPlacement())

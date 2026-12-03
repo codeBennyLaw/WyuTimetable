@@ -195,7 +195,7 @@ class RefreshAdmissionTest {
         val executor = Executors.newSingleThreadExecutor().apply { shutdownNow() }
         lateinit var page: AcademicRecordPage
         main {
-            page = AcademicRecordPage(activity, MoreTab.CREDITS, executor, {}, {}, {})
+            page = AcademicRecordPage(activity, MoreTab.CREDITS, executor, {}, { _, _ -> }, {})
             (field(activity, "rootView") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
             page.javaClass.getDeclaredMethod("load", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(page, true)
         }

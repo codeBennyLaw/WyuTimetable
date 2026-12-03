@@ -14,6 +14,18 @@ internal class AgendaEventReader(
         return sorted(events)
     }
 
+    fun readBetween(first: String, last: String): Map<String, List<AgendaEvent>> =
+        AgendaEvent.fromRecords(courses.agendaCoursesBetween(first, last), exams.between(first, last), tasks.between(first, last))
+            .groupBy(AgendaEvent::date).mapValues { (_, events) -> sorted(events) }
+
+    fun refreshDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> =
+        eventsByDate.toMutableMap().apply {
+            for (date in dates) {
+                val events = readBetween(date, date)[date]
+                if (events.isNullOrEmpty()) remove(date) else put(date, events)
+            }
+        }
+
     fun refreshManualDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> {
         val manual = tasks.onDates(dates).mapNotNull(AgendaEvent::from).groupBy { it.date }
         return eventsByDate.toMutableMap().apply {

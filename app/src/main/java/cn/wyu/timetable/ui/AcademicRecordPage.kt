@@ -35,7 +35,7 @@ import java.util.concurrent.ExecutorService
 
 /** 考试安排与成绩合并阅读，体测沿用可复用的原生列表。 */
 internal class AcademicRecordPage(context: Context, val tab: MoreTab, private val executor: ExecutorService,
-    private val onDate: (LocalDate) -> Unit, private val onExamsChanged: (Set<String>) -> Unit,
+    private val onDate: (LocalDate) -> Unit, private val onExamsChanged: (Set<String>, Set<String>) -> Unit,
     private val onLogin: () -> Unit, private val currentTime: () -> Long = System::currentTimeMillis) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
     init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
@@ -577,7 +577,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     else -> error("Unsupported record page")
                 }
                 if (snapshot.changedExamSemesters.isNotEmpty()) post {
-                    if (AppCore.db.currentOwner() == accountOwner) onExamsChanged(snapshot.changedExamSemesters)
+                    if (AppCore.db.currentOwner() == accountOwner) onExamsChanged(snapshot.changedExamSemesters, snapshot.changedExamDates)
                 }
                 deliver(snapshot.rows, snapshot.semesters, snapshot.updated, snapshot.error,
                     snapshot.fromNetwork, snapshot.needsLogin, snapshot.retryOnResume)

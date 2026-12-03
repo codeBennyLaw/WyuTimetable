@@ -39,7 +39,9 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     private val conflictPrefs = PrefsRepository(db)
 
-    private data class WeekProjectionCache(val semester: String, val owner: String, val revision: Long, val projection: SemesterConflictProjection)
+    private class WeekProjectionCache(val owner: String, val revision: Long) {
+        val projections = java.util.concurrent.ConcurrentHashMap<String, SemesterConflictProjection>()
+    }
     @Volatile private var weekProjectionCache: WeekProjectionCache? = null
 
 /** 完整学期快照，冲突判断不依赖当前周。 */
@@ -59,10 +61,9 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         if (db.readableDatabase.inTransaction()) return semesterConflictProjection(semester)
         val owner = db.currentOwner()
         val revision = db.courseRevision.get()
-        weekProjectionCache?.takeIf { it.semester == semester && it.owner == owner && it.revision == revision }?.let { return it.projection }
-        val projection = semesterConflictProjection(semester)
-        if (db.courseRevision.get() == revision) weekProjectionCache = WeekProjectionCache(semester, owner, revision, projection)
-        return projection
+        val cache = weekProjectionCache?.takeIf { it.owner == owner && it.revision == revision }
+            ?: WeekProjectionCache(owner, revision).also { weekProjectionCache = it }
+        return cache.projections.getOrPut(semester) { semesterConflictProjection(semester) }
     }
 
     /** 一周桌面组件使用与日程相同的前端调课投影。 */
@@ -105,6 +106,32 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
             (fromDate == null || it.date >= fromDate.toString()) }
             .sortedWith(compareBy<StoredCourse> { it.date }.thenBy { it.startTime })
+    }
+
+    internal fun agendaCoursesBetween(start: String, end: String): List<StoredCourse> {
+        val swap = daySwaps.load()
+        val outside = swap.pairs.flatMap { (first, second) -> listOf(first to second, second to first) }
+            .filter { (source, target) -> source !in start..end && target in start..end }.map { it.first }
+        val live = "$visible AND user_state != ?"
+        fun rows(where: String, args: Array<String>) = db.readableDatabase.query("courses", null,
+            "$live AND ($where)", arrayOf(StoredCourse.STATE_DELETED) + args, null, null, null).use { it.readList() }
+        val dated = rows("date BETWEEN ? AND ?", arrayOf(start, end))
+        val swapped = if (outside.isEmpty()) emptyList() else rows(
+            "date IN (${outside.joinToString(",") { "?" }})", outside.toTypedArray())
+        val undated = rows("origin = 'manual' AND date = ''", emptyArray())
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        return (dated + swapped + undated).mapNotNull { row ->
+            val displayed = swap.project(completeManualSchedule(row, dates))
+            if (displayed.date !in start..end || displayed.startTime.isBlank()) return@mapNotNull null
+            val projection = cachedWeekProjection(row.semester)
+            val preferred = if (row.week == 0 && row.date.isBlank()) projection.all() else projection.week(row.week)
+            displayed.copy(conflictGroup = projection.groupKey(row), preferredInConflict = preferred.any { it.course.id == row.id })
+        }
+    }
+
+    internal fun swappedDates(dates: Set<String>): Set<String> {
+        val swaps = daySwaps.load()
+        return dates + dates.mapNotNull(swaps::partner)
     }
 
     fun hasDisplayedCourseOnDates(semester: String, dates: Set<String>): Boolean =
