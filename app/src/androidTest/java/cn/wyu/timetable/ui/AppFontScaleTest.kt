@@ -2,10 +2,10 @@ package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.RectF
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.util.TypedValue
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,6 +31,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import cn.wyu.timetable.ui.timetable.WeekPager
 import cn.wyu.timetable.ui.dialog.GlassDialog
 
@@ -96,9 +97,33 @@ class AppFontScaleTest {
                 val dialog = GlassDialog.show(activity, title = "字号预览", message = "示例文字", positive = "完成")
                 assertEquals(1f, dialog.context.resources.configuration.fontScale, 0f)
                 val message = text(dialog.window!!.decorView, "示例文字")!!
-                val expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, activity.resources.displayMetrics)
+                val expected = 14f * activity.resources.displayMetrics.density
                 assertEquals(expected, message.textSize, 0.01f)
                 dialog.dismiss()
+            }
+        }
+    }
+
+    @Test fun appTextUsesItsOwnScaleEvenInContextsWithDifferentSystemFontMetrics() {
+        main {
+            for (systemFontScale in listOf(.85f, 2f)) {
+                val configuration = Configuration(activity.resources.configuration).apply { fontScale = systemFontScale }
+                val context = activity.createConfigurationContext(configuration)
+                assertEquals(systemFontScale, context.resources.configuration.fontScale, 0f)
+                val density = context.resources.displayMetrics.density
+                for (percent in listOf(100, 130)) {
+                    AppCore.prefs.appFontPercent = percent
+                    val pixelsPerUnit = density * (percent / 100f)
+                    val label = TextView(context).apply { setAppTextSize(16f) }
+                    assertEquals(16f * pixelsPerUnit, label.textSize, .01f)
+                    val input = android.widget.EditText(context).apply { Widgets.styleField(this) }
+                    assertEquals(15f * pixelsPerUnit, input.textSize, .01f)
+                    val dockLabel = TextView(context).apply { setAppAutoSize(10..15) }
+                    assertEquals((15f * pixelsPerUnit).roundToInt(), dockLabel.autoSizeMaxTextSize)
+                    val grid = TimetableGridView(context)
+                    val header = field(grid, "headerPaint") as android.graphics.Paint
+                    assertEquals(13f * pixelsPerUnit, header.textSize, .01f)
+                }
             }
         }
     }
@@ -175,7 +200,7 @@ class AppFontScaleTest {
             assertEquals(9, input.progress)
             assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
             assertTrue((field(settings, "fontSizePreview") as TextView).textSize > oldPreview)
-            val target = AppFontScale.previewSize(activity, 16f, 125)
+            val target = AppFontScale.textSizePx(activity, 16f, 125)
             assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
                 it > oldPreview + 0.01f && it < target - 0.01f
             })
@@ -207,7 +232,7 @@ class AppFontScaleTest {
             main {
                 assertSame("调字号不能重建页面", old, activity)
                 assertSame(settings, field(activity, "settingsPage"))
-                val target = AppFontScale.previewSize(activity, 13f, 125)
+                val target = AppFontScale.textSizePx(activity, 13f, 125)
                 assertTrue("正文应连续缩放，不能直接切换字号", appliedSizes.any {
                     it > originalSize + 0.01f && it < target - 0.01f
                 })
@@ -216,11 +241,11 @@ class AppFontScaleTest {
                 assertTrue("字号变化时滑条应固定在原处", sliderPositions.max() - sliderPositions.min() <= 2)
                 val page = field(activity, "timetablePage")!!
                 val grid = (field(page, "pager") as WeekPager).currentGrid
-                assertEquals(AppFontScale.previewSize(activity, 13f, 125),
+                assertEquals(AppFontScale.textSizePx(activity, 13f, 125),
                     (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
                 val dialog = GlassDialog.show(activity, "字号预览", message = "原位缩放", positive = "完成")
                 assertEquals(1.25f, dialog.context.resources.configuration.fontScale, 0f)
-                assertEquals(AppFontScale.previewSize(activity, 14f, 125),
+                assertEquals(AppFontScale.textSizePx(activity, 14f, 125),
                     text(dialog.window!!.decorView, "原位缩放")!!.textSize, 0.01f)
                 dialog.dismiss()
             }
@@ -281,7 +306,7 @@ class AppFontScaleTest {
             assertEquals(1.05f, activity.resources.configuration.fontScale, 0f)
             assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
             val page = field(activity, "settingsPage") as SettingsPage
-            assertEquals(AppFontScale.previewSize(activity, 16f, 105),
+            assertEquals(AppFontScale.textSizePx(activity, 16f, 105),
                 (field(page, "fontSizePreview") as TextView).textSize, 0.01f)
         }
     }
@@ -327,7 +352,7 @@ class AppFontScaleTest {
             assertEquals(originalSize, label.textSize, 0.01f)
             val timetable = field(activity, "timetablePage")!!
             val grid = (field(timetable, "pager") as WeekPager).currentGrid
-            assertEquals(AppFontScale.previewSize(activity, 13f, 100),
+            assertEquals(AppFontScale.textSizePx(activity, 13f, 100),
                 (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
         }
     }
