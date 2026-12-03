@@ -211,9 +211,12 @@ class PortalRefreshEntryTest {
                     publish("第一次刷新教室")
                     run(true) { engine.syncSemester(semester, "样例", refreshExams = true) }
                     assertLocal("第一次刷新教室")
+                    val firstChange = prefs.getString("scheduleContentChangedAt:fixture:$semester")
+                    assertTrue(firstChange.isNotBlank())
                     courses.upsertSemester(SemesterInfo(semester, "样例", true, 3, 1L))
                     run(true) { engine.syncSemester(semester, "样例") }
                     assertTrue(courses.semesterLastSync(semester) > 1L)
+                    assertEquals(firstChange, prefs.getString("scheduleContentChangedAt:fixture:$semester"))
                     publish("每日确认教室")
                     val snapshot = checkNotNull(ColdStartScheduleCheck.compare(monday, "fixture", courses,
                         AcademicApiClient(session.engineForOwner("fixture"))) { db.requireOwner("fixture") })

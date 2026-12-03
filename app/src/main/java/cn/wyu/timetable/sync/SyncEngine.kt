@@ -359,15 +359,16 @@ class SyncEngine internal constructor(
     }
 
     private class ScheduleSnapshot(private val rows: List<StoredCourse>) {
+        internal data class Entry(val date: String, val fields: List<String>)
         val entries = rows.map { row ->
-            listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
+            Entry(row.date, listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
                 row.dayOfWeek.toString(), row.periodStart.toString(), row.periodEnd.toString(),
                 row.periodsCsv(), row.name, row.teacher, row.location, row.date,
                 row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod,
-                row.isAttendanceExempt.toString())
-        }.sortedBy { it.joinToString("\u0001") }
+                row.isAttendanceExempt.toString()))
+        }.sortedBy { it.fields.joinToString("\u0001") }
 
-        private val dates by lazy(LazyThreadSafetyMode.NONE) { entries.groupBy { it[11] } }
+        private val dates by lazy(LazyThreadSafetyMode.NONE) { entries.groupBy(Entry::date) }
         fun changedDates(other: ScheduleSnapshot): Set<String> = (dates.keys + other.dates.keys).filterTo(linkedSetOf()) {
             dates[it] != other.dates[it]
         }
