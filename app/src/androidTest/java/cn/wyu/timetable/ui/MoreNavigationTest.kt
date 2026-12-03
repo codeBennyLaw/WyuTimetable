@@ -261,8 +261,7 @@ class MoreNavigationTest {
         seedReadCache()
         select(MoreTab.FITNESS)
         val page = records(MoreTab.FITNESS)
-        val summary = field(page, "summary") as TextView
-        val motion = field(page, "contentTransition") as ReadingContentTransition
+        val summary = field(page, "summary") as DataValueText
         await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 1 }
         val originalToken = field(page, "token") as Int
         val originalRow = dataAdapter(page).getItem(0)
@@ -282,14 +281,14 @@ class MoreNavigationTest {
                 "rows":[{"xnmc":"2026学年","bzzf":96,"zcj":65,"dj":"及格","bzzfdjmc":"优秀","fhl":4200}]}""")
             AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("FITNESS")))
         }
-        await { !motion.isRunning && field(page, "loading") == false && summary.text.startsWith("已获折算分  16 分") }
+        await { !summary.isTransitioning && field(page, "loading") == false && summary.text.startsWith("已获折算分  16 分") }
         select(MoreTab.FITNESS)
         await { settled(page) && texts(page).contains("96") }
         main {
             assertEquals(originalToken + 1, field(page, "token"))
             val card = descendants(page).filterIsInstance<FitnessCardView>().single()
             assertEquals("优秀", (field(card, "grade") as TextView).text.toString())
-            assertFalse(motion.isRunning)
+            assertFalse(summary.isTransitioning)
         }
     }
 
@@ -1063,8 +1062,7 @@ class MoreNavigationTest {
         await { dialogs().isNotEmpty() }
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
-        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null &&
-            field(requireNotNull(field(page, "endedTransition")), "animator") == null && list(page).alpha == 1f &&
+        await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
     private fun entryView(tab: MoreTab): View? {
@@ -1539,8 +1537,7 @@ class MoreNavigationTest {
         select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
         val credits = AcademicReadRepository(AppCore.db)
-        val motion = field(page, "contentTransition") as ReadingContentTransition
-        val summary = field(page, "summary") as TextView
+        val summary = field(page, "summary") as DataValueText
         fun publish(title: String, amount: Int) = main {
             credits.put(fixtureOwner, "CREDITS",
                 """{"total":1,"rows":[{"xmmc":"$title","rdxf":$amount,"shztmc":"审核通过"}]}""")
@@ -1550,12 +1547,12 @@ class MoreNavigationTest {
         val examsToken = field(exams, "token")
         val fitnessToken = field(fitness, "token")
         publish("前台学分记录", 2)
-        await { motion.isRunning && "前台学分记录" in texts(page) && list(page).alpha < 1f }
+        await { summary.isTransitioning && "前台学分记录" in texts(page) && list(page).alpha == 1f }
         main {
             assertEquals("学分更新不触发考试读取", examsToken, field(exams, "token"))
             assertEquals("学分更新不触发体测读取", fitnessToken, field(fitness, "token"))
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
-            assertFalse("离开后立即结束内容过渡", motion.isRunning)
+            assertFalse("离开后立即结束内容过渡", summary.isTransitioning)
             assertEquals(1f, list(page).alpha, 0f)
         }
         await { !more.isShown }
@@ -1563,7 +1560,7 @@ class MoreNavigationTest {
         await { summary.text.toString() == "累计学分  3" && field(page, "loading") == false }
         val hiddenUpdateToken = field(page, "token")
         main {
-            assertFalse("隐藏期间已经更新且未启动动画", motion.isRunning)
+            assertFalse("隐藏期间已经更新且未启动动画", summary.isTransitioning)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
             assertEquals("累计学分  3", summary.text.toString())
             assertEquals(1f, list(page).alpha, 0f)
@@ -1572,7 +1569,7 @@ class MoreNavigationTest {
         main { assertEquals("切回时使用后台更新的结果，无需重读", hiddenUpdateToken, field(page, "token")) }
         publish("后台学分记录", 3)
         await { field(page, "loading") == false }
-        main { assertFalse("同一份缓存不重播内容过渡", motion.isRunning) }
+        main { assertFalse("同一份缓存不重播内容过渡", summary.isTransitioning) }
     }
 
     private fun assertOtherTabCachesWhileRefreshing(source: MoreTab) {
@@ -1819,7 +1816,7 @@ class MoreNavigationTest {
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == text }.performClick()
         }
         await { dialogs().isEmpty() }
-        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f &&
+        await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
     }
     @Test fun graduationFitnessUpdatesPartialAndCompleteScoresAndClearsOnLogout() {

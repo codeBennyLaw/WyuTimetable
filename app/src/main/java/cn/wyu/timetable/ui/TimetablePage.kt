@@ -218,7 +218,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(layer) }
         }
     }.apply {
-        val digits = kotlin.math.ceil((0..9).maxOf { lessonCount.paint.measureText(it.toString()) } * 2.0).toInt()
+        val digits = kotlin.math.ceil((0..9).maxOf { lessonCount.paint.measureText(it.toString()) } * 2.0).toInt() + 1
         addView(previousLessonCount, LayoutParams(digits, -2))
         addView(lessonCount, LayoutParams(digits, -2))
     }

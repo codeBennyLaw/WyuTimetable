@@ -146,9 +146,32 @@ class HeaderAgendaNavigationTest {
         assertAgenda(6)
     }
 
+    @Test fun timetableAppliesFieldAndPeriodChangesWithSystemAnimationsDisabled() {
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+        val scale = shell("settings get global animator_duration_scale")
+        try {
+            shell("settings put global animator_duration_scale 0")
+            await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            main {
+                val grid = (field(timetable, "pager") as WeekPager).currentGrid
+                val sample = Course(1, 1, 2, "课表动效测试", teacher = "原教师", location = "原教室", sourceId = 42)
+                grid.setCourses(listOf(sample))
+                grid.setCourses(listOf(sample.copy(teacher = "新教师", location = "新教室", periodEnd = 3)),
+                    animateUpdate = true)
+                val rows = (field(grid, "courses") as List<*>).filterIsInstance<Course>()
+                assertEquals(3, rows.single().periodEnd)
+                assertEquals("新教室", rows.single().location)
+                assertFalse(grid.isUpdatingDetails)
+            }
+        } finally {
+            shell(if (scale == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $scale")
+        }
+    }
+
     @Test fun timetableBindsNewCoursesBeforeReturningAndOnlyAnimatesVisibleRefreshes() {
         val column = field(timetable, "column") as View
-        val motion = field(timetable, "refreshTransition") as ReadingContentTransition
+        fun moving() = (field(timetable, "pager") as WeekPager).currentGrid.isUpdatingDetails
         val course = StoredCourse(semester = semester, week = 1, dayOfWeek = today.dayOfWeek.value,
             periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "课表同步样例",
             date = today.toString(), startTime = "08:15", endTime = "09:50", location = "初始教室")
@@ -167,10 +190,10 @@ class HeaderAgendaNavigationTest {
             AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "前台教室"))
             AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
-        await { appliedRoom() == "前台教室" && motion.isRunning && column.alpha < 1f }
+        await { appliedRoom() == "前台教室" && moving() && column.alpha == 1f }
         main {
             rootTab(BottomPillBar.Tab.SETTINGS)
-            assertFalse(motion.isRunning)
+            assertFalse(moving())
         }
         await { !timetable.isShown }
         main {
@@ -179,13 +202,13 @@ class HeaderAgendaNavigationTest {
         }
         await { appliedRoom() == "后台教室" }
         main {
-            assertFalse(motion.isRunning)
+            assertFalse(moving())
             rootTab(BottomPillBar.Tab.TIMETABLE)
             assertEquals("切回当下已绑定新教室", "后台教室", appliedRoom())
             assertEquals(1f, column.alpha, 0f)
         }
         await { settled(timetable) }
-        main { assertFalse(motion.isRunning) }
+        main { assertFalse(moving()) }
     }
 
     @Test fun timetableSkipsUpdatesFromOtherSemestersAndRecords() {

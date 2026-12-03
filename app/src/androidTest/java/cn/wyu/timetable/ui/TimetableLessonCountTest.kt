@@ -163,7 +163,7 @@ class TimetableLessonCountTest {
                 instrumentation.uiAutomation.waitForIdle(100, 3_000)
                 val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
                 val bounds = Rect()
-                main { assertTrue(count.getGlobalVisibleRect(bounds)) }
+                main { assertTrue((field(page, "lessonCountPrefix") as View).getGlobalVisibleRect(bounds)) }
                 java.io.File(activity.getExternalFilesDir(null), "$trace-pulse-$path-$night-$stage.png")
                     .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 return image to bounds
@@ -193,8 +193,7 @@ class TimetableLessonCountTest {
                 assertTrue("必须截到真实的动画中间帧", frozen.await(3, java.util.concurrent.TimeUnit.SECONDS))
                 val (image, bounds) = capture("middle")
                 middle = image
-                var prefixWidth = 0
-                main { prefixWidth = count.paint.measureText("· 共 ").toInt() }
+                val prefixWidth = minOf(beforeBounds.width(), bounds.width())
                 val background = before.getPixel(beforeBounds.left, beforeBounds.top)
                 fun difference(a: Int, b: Int) = kotlin.math.abs(Color.red(a) - Color.red(b)) +
                     kotlin.math.abs(Color.green(a) - Color.green(b)) + kotlin.math.abs(Color.blue(a) - Color.blue(b))
@@ -394,7 +393,7 @@ class TimetableLessonCountTest {
     }
 
     private fun awaitCount(value: Int, week: Int? = null) = await {
-        count.text == "· 共 $value 节" && count.alpha == 1f && count.isShown &&
+        count.text == value.toString() && count.alpha == 1f && count.isShown &&
             count.width > 0 && !count.isLayoutRequested && page.alpha == 1f && (field(page, "column") as View).alpha == 1f &&
             (week == null || field(page, "viewedWeek") == week) && field(page, "lessonCountAnimator") == null
     }
