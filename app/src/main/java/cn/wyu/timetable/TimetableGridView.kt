@@ -87,6 +87,8 @@ class TimetableGridView(context: Context) : View(context) {
     private data class CardText(val name: StaticLayout, val teacher: StaticLayout?, val place: StaticLayout?)
     private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?,
         var text: CardText? = null)
+    private val movingRect = RectF()
+    private val movingSwitchRect = RectF()
     private val previousDetails = java.util.IdentityHashMap<CardHit, CardHit>()
     private var detailsAnimator: ValueAnimator? = null
     private var detailsProgress = 1f
@@ -437,9 +439,10 @@ class TimetableGridView(context: Context) : View(context) {
     private fun beginDetailsTransition(oldHits: List<CardHit>) {
         val bySource = oldHits.filter { it.course.sourceId != 0L }.groupBy { it.course.sourceId }
         cardHits.forEach { hit ->
-            val old = bySource[hit.course.sourceId]?.singleOrNull() ?: return@forEach
-            if (old.rect == hit.rect && (old.course.teacher != hit.course.teacher ||
-                    old.course.location != hit.course.location)) previousDetails[hit] = old
+            val candidates = bySource[hit.course.sourceId].orEmpty()
+            val old = candidates.singleOrNull() ?: candidates.firstOrNull { it.rect == hit.rect } ?: return@forEach
+            if (old.rect != hit.rect || old.course.teacher != hit.course.teacher ||
+                old.course.location != hit.course.location) previousDetails[hit] = old
         }
         if (previousDetails.isEmpty()) return
         detailsProgress = 0f
@@ -662,7 +665,10 @@ class TimetableGridView(context: Context) : View(context) {
 
     private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
         if (opacity <= 0f) return
-        val (course, rect, switchRect) = hit
+        val course = hit.course
+        val old = previousDetails[hit]
+        val rect = interpolateRect(old?.rect, hit.rect, movingRect)
+        val switchRect = hit.switchRect?.let { interpolateRect(old?.switchRect, it, movingSwitchRect) }
         val layer = if (opacity < 1f) canvas.saveLayerAlpha(rect, (opacity * 255).toInt()) else canvas.save()
         canvas.clipRect(rect)
         val flipped = kotlin.math.abs(rotationY) > 0.01f
@@ -685,7 +691,7 @@ class TimetableGridView(context: Context) : View(context) {
             ))
         }
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
-        drawCardText(canvas, hit)
+        drawCardText(canvas, hit, rect, switchRect)
         if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
             val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
@@ -710,9 +716,17 @@ class TimetableGridView(context: Context) : View(context) {
         blockPaint.color = oldColor
     }
 
+    private fun interpolateRect(old: RectF?, current: RectF, out: RectF): RectF {
+        if (old == null || old == current) return current
+        fun mix(a: Float, b: Float) = a + (b - a) * detailsProgress
+        out.set(mix(old.left, current.left), mix(old.top, current.top),
+            mix(old.right, current.right), mix(old.bottom, current.bottom))
+        return out
+    }
+
     /** 绘制课程名称和地点，文字过长时自动缩小。 */
-    private fun drawCardText(canvas: Canvas, hit: CardHit) {
-        val (course, rect, switchRect) = hit
+    private fun drawCardText(canvas: Canvas, hit: CardHit, rect: RectF, switchRect: RectF?) {
+        val course = hit.course
         val textWidth = (rect.width() - 10f * density).toInt()
         if (textWidth <= 0) return
         val text = hit.text ?: buildCardText(course, textWidth).also { hit.text = it }
