@@ -6,20 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OriginMotionCurveTest {
-    @Test fun dialogStretchHasTwoSoftPulsesAndRestsAtBothEnds() {
-        val stretch = OriginAppearance::dialogStretch
-        assertEquals(0f, stretch(0f), 0f)
-        assertEquals(0f, stretch(1f), 0f)
-        assertTrue(stretch(.64f) < -.03f)
-        assertTrue(stretch(.96f) > .04f)
+    @Test fun dialogContourBendsThenRecoilsAndRestsAtBothEnds() {
+        val wave = OriginAppearance::dialogWave
+        assertEquals(0f, wave(0f), 0f)
+        assertEquals(0f, wave(1f), 0f)
+        assertTrue(wave(.36f) < -.11f)
+        assertTrue(wave(.92f) > .08f)
         for (step in 0..1000) {
             val progress = step / 1000f
-            assertTrue(stretch(progress) in -.032f.. .042f)
-            assertEquals(stretch(progress), stretch(progress + .0001f), .0002f)
+            assertTrue(wave(progress) in -.115f.. .087f)
+            assertEquals(wave(progress), wave(progress + .0001f), .0002f)
         }
-        for (join in listOf(.35f, .64f, .86f, .96f, 1f)) {
-            assertEquals(stretch(join), stretch(join - .001f), .0001f)
-            assertEquals(stretch(join), stretch(join + .001f), .0001f)
+        for (join in listOf(.07f, .36f, .73f, .92f, 1f)) {
+            assertEquals(wave(join), wave(join - .001f), .0001f)
+            assertEquals(wave(join), wave(join + .001f), .0001f)
         }
     }
 

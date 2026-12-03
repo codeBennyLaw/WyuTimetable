@@ -1,6 +1,9 @@
 package cn.wyu.timetable.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RectF
@@ -186,44 +189,75 @@ class OriginShapeTest {
         } finally { main { (host.parent as ViewGroup).removeView(host) } }
     }
 
-    @Test fun elasticWindowKeepsItsCurrentShapeWhenTheGestureReverses() {
+    @Test fun liquidWindowKeepsItsCurrentContourWhenTheGestureReverses() {
         val host = FrameLayout(activity)
         val entry = View(activity)
-        val panel = View(activity)
+        val panel = DialogFlatSurface(activity)
+        val tint = DialogSurfaceTint(Color.BLUE, 28f, 1f)
         main {
             activity.addContentView(host, FrameLayout.LayoutParams(-1, -1))
             host.addView(entry, FrameLayout.LayoutParams(48, 48).apply { leftMargin = 20; topMargin = 90 })
+            panel.background = tint
             host.addView(panel, FrameLayout.LayoutParams(240, 320, android.view.Gravity.CENTER))
         }
         await { entry.isShown && entry.width > 0 && panel.width > 0 }
         try {
             main {
                 val origin = DialogOrigin(entry)
-                val motion = DialogOriginMotion(panel, origin, elastic = true)
+                val motion = DialogOriginMotion(panel, origin, dialogContour = DialogLiquidContour(panel, tint))
                 motion.showImmediately()
                 val expanded = panel.surfaceBounds()
                 val source = origin.boundsIn(host)!!
-                fun ratioAt(gesture: Float): Float {
+                fun clipAt(gesture: Float): Rect {
                     motion.updateBack(gesture)
                     val bounds = panel.surfaceBounds()
                     val travel = .8f * gesture
                     assertEquals(expanded.centerX() + (source.centerX() - expanded.centerX()) * travel, bounds.centerX(), 1f)
                     assertEquals(expanded.centerY() + (source.centerY() - expanded.centerY()) * travel, bounds.centerY(), 1f)
-                    return panel.scaleX / panel.scaleY
+                    assertEquals(panel.scaleX, panel.scaleY, .0001f)
+                    assertFalse(panel.clipToOutline)
+                    return Rect(panel.clipBounds!!)
                 }
                 motion.beginBack()
-                val recoil = ratioAt(.05f)
-                val stretch = ratioAt(.45f)
-                assertTrue(recoil > 1.075f)
-                assertTrue(stretch < .95f)
-                assertEquals(recoil, ratioAt(.05f), .0001f)
+                val recoil = clipAt(.05f)
+                assertNotEquals(recoil, clipAt(.45f))
+                assertEquals(recoil, clipAt(.05f))
                 motion.cancelBack()
-                assertEquals(recoil, panel.scaleX / panel.scaleY, .0001f)
+                assertEquals(recoil, panel.clipBounds)
                 motion.showImmediately()
+                assertNull(panel.clipBounds)
                 assertEquals(1f, panel.scaleX, 0f)
                 assertEquals(1f, panel.scaleY, 0f)
             }
         } finally { main { (host.parent as ViewGroup).removeView(host) } }
+    }
+
+    @Test fun dropletConnectionDrawsAcrossTheGapAndClearsAfterDetaching() = main {
+        val panel = DialogFlatSurface(activity)
+        val tint = DialogSurfaceTint(Color.BLUE, 36f, 1f)
+        panel.background = tint
+        panel.layout(0, 0, 320, 300)
+        val contour = DialogLiquidContour(panel, tint)
+        val body = Rect(20, 60, 300, 300)
+        val droplet = RectF(134f, 326f, 186f, 378f)
+        val frame = Bitmap.createBitmap(320, 368, Bitmap.Config.ARGB_8888)
+        fun frameAt(progress: Float, source: RectF?) {
+            frame.eraseColor(Color.TRANSPARENT)
+            contour.apply(body, 36f, progress, source, 160f, 150f, 1f)
+            panel.draw(Canvas(frame))
+        }
+        try {
+            frameAt(.42f, droplet)
+            for (y in 284..331) assertTrue("连接在 y=$y 连续", Color.alpha(frame.getPixel(160, y)) > 100)
+            assertEquals("保留按钮中心", 0, Color.alpha(frame.getPixel(160, 352)))
+            assertEquals("连接中段收窄", 0, Color.alpha(frame.getPixel(176, 317)))
+            frameAt(.72f, droplet)
+            assertEquals("脱离后恢复间隙", 0, Color.alpha(frame.getPixel(160, 317)))
+            frameAt(.42f, droplet)
+            assertTrue("回融使用同一条连接", Color.alpha(frame.getPixel(160, 317)) > 100)
+            frameAt(.42f, null)
+            assertEquals("普通入口没有液滴连接", 0, Color.alpha(frame.getPixel(160, 317)))
+        } finally { frame.recycle() }
     }
 
     private fun field(value:Any,name:String)=value.javaClass.getDeclaredField(name).apply { isAccessible=true }.get(value)

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.RectF
 import android.os.Bundle
@@ -26,6 +27,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -158,6 +160,60 @@ class DialogSurfaceTransitionTest {
     @Test fun narrowCardMorphKeepsTheMaterialAcrossBothSideEdges() {
         val dialog = show(DialogOrigin(card))
         assertMaterialDuringReturn(dialog, card, "card")
+    }
+
+    @Test fun liquidConnectionSamplesGlassPastThePanelsLayoutEdge() {
+        lateinit var panel: LiquidGlassView
+        lateinit var contour: DialogLiquidContour
+        main {
+            val layer = FrameLayout(activity).apply { clipChildren = false }
+            activity.addContentView(layer, FrameLayout.LayoutParams(-1, -1))
+            val tint = DialogSurfaceTint(Color.TRANSPARENT, 36f, 1f)
+            panel = LiquidGlassView(activity).apply {
+                GlassMaterial.applyDialog(this, activity)
+                // A pure tint makes any pixel drawn by the glass shader identifiable.
+                setTintAlpha(1f)
+                setTintColorRed(1f); setTintColorGreen(0f); setTintColorBlue(1f)
+                setSurfaceAlpha(1f)
+                clipToOutline = false
+                Glass.bind(this, scene)
+            }
+            panel.addView(View(activity).apply { background = tint }, FrameLayout.LayoutParams(-1, -1))
+            layer.addView(panel, FrameLayout.LayoutParams(320, 300).apply { leftMargin = 70; topMargin = 130 })
+            contour = DialogLiquidContour(panel, tint)
+        }
+        await { panel.width == 320 }
+        val location = IntArray(2)
+        val bounds = Rect(20, 60, 300, 300)
+        fun render(progress: Float) = main {
+            panel.getLocationInWindow(location)
+            val cx = panel.left + 160f
+            val cy = panel.top + 150f
+            val source = RectF(cx - 26f, cy + 176f, cx + 26f, cy + 228f)
+            val active = contour.apply(bounds, 36f, progress, source, cx, cy, 1f)
+            panel.clipBounds = if (active) contour.clip else null
+        }
+        fun samples(): List<Int> {
+            val frame = Bitmap.createBitmap(48, 140, Bitmap.Config.ARGB_8888)
+            val area = Rect(location[0] + 140, location[1] + 178, location[0] + 188, location[1] + 318)
+            val done = CountDownLatch(1)
+            var result = -1
+            main { PixelCopy.request(activity.window, area, frame, { result = it; done.countDown() }, Handler(Looper.getMainLooper())) }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertEquals(PixelCopy.SUCCESS, result)
+            return try { listOf(frame.getPixel(20, 2), frame.getPixel(20, 139), frame.getPixel(40, 139)) }
+            finally { frame.recycle() }
+        }
+        render(.42f)
+        instrumentation.waitForIdleSync()
+        val joined = samples()
+        val colors = joined.map { Integer.toHexString(it) }
+        assertTrue("面板内绘制玻璃采样 $colors", Color.red(joined[0]) > 170)
+        assertTrue("超出面板布局尺寸的连接也绘制玻璃采样 $colors", Color.red(joined[1]) > 170)
+        assertTrue("连接两侧保持透明 $colors", Color.red(joined[2]) < 100)
+        render(.73f)
+        instrumentation.waitForIdleSync()
+        assertTrue("脱离后间隙恢复", Color.red(samples()[1]) < 100)
     }
 
     @Test fun roundEndpointFramesKeepTheMaterialInsideTheirActualCurvedOutline() {
