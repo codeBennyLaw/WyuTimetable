@@ -73,7 +73,17 @@ class UpdateDownloadService : Service() {
                         report(selected, percent, requestedTask)
                     }
                     null
-                } else ReleaseUpdates.download(applicationContext, selected) { report(selected, it, requestedTask) }
+                } else {
+                    var reported = -1
+                    ReleaseUpdates.download(applicationContext, selected) { percent ->
+                        if (!UpdateDownloads.isCurrentTask(requestedTask) || Thread.currentThread().isInterrupted)
+                            throw InterruptedException()
+                        if (percent > reported) {
+                            reported = percent
+                            report(selected, percent, requestedTask)
+                        }
+                    }
+                }
             }
             main.post {
                 if (!running || task != requestedTask || !UpdateDownloads.isCurrentTask(requestedTask)) return@post
