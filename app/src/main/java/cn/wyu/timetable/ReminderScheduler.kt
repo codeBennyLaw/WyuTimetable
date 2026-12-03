@@ -65,7 +65,10 @@ object ReminderScheduler {
 
     private fun reconcile(context: Context, name: String, receiver: Class<*>, desired: Map<String, Entry>, force: Boolean) {
         val registry = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        val exact = android.os.Build.VERSION.SDK_INT < 31 ||
+            context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
         val stored = registry.all
+        val exactChanged = stored["exact"] != exact
         val previous = stored.mapNotNull { (key, value) -> (value as? String)?.let { key to it } }.toMap()
         fun intent(id: String) = Intent(context, receiver).setData(
             Uri.Builder().scheme("wyu-reminder").authority(name).appendPath(id).build())
@@ -78,6 +81,7 @@ object ReminderScheduler {
         }
 
         val edit = registry.edit()
+        if (exactChanged) edit.putBoolean("exact", exact)
         val legacy = registry.getStringSet("ids", emptySet()).orEmpty()
         for (request in legacy.mapNotNull(String::toIntOrNull)) cancel(request, Intent(context, receiver))
         if ("ids" in stored) edit.remove("ids")
@@ -86,10 +90,10 @@ object ReminderScheduler {
             cancel(0, intent(id))
             edit.remove(id)
         }
-        var updated = removed.isNotEmpty() || "ids" in stored
+        var updated = removed.isNotEmpty() || "ids" in stored || exactChanged
         for ((id, entry) in desired) {
             val fingerprint = entry.fingerprint()
-            if (!force && previous[id] == fingerprint && PendingIntent.getBroadcast(context, 0, intent(id),
+            if (!force && !exactChanged && previous[id] == fingerprint && PendingIntent.getBroadcast(context, 0, intent(id),
                     PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) != null) continue
             val broadcast = intent(id).apply { entry.extras.forEach { (key, value) -> putExtra(key, value) } }
             val pending = PendingIntent.getBroadcast(context, 0, broadcast,
