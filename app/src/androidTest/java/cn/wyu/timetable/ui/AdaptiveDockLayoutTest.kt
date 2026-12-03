@@ -155,6 +155,36 @@ class AdaptiveDockLayoutTest {
         assertAligned(refresh)
     }
 
+    @Test fun switchingBackDuringTimetableRefreshDoesNotLeaveAddAboveTodaysBaseline() {
+        val add = holder("addHolder")
+        val back = holder("fabHolder")
+        main { agenda.prepareDate(today.plusDays(1)) }
+        await { back.visibility == View.VISIBLE && resting(back) && add.translationY == -dp(72).toFloat() &&
+            field(agenda, "requestedDay") == null }
+        main { agenda.jumpToDate(today) }
+        await { agenda.selectedDate() == today && add.translationY > -dp(72) && add.translationY < 0f }
+        lateinit var table: TimetablePage
+        main {
+            dock.onTab!!(BottomPillBar.Tab.TIMETABLE)
+            table = field(activity, "timetablePage") as TimetablePage
+        }
+        await { resting(table) }
+        val feedback = refreshFeedbackOf(table)
+        main {
+            feedback.show("正在更新课表", busy = true)
+            dock.onTab!!(BottomPillBar.Tab.AGENDA)
+        }
+        try {
+            await { resting(agenda) && feedback.isShown && back.visibility == View.GONE }
+            assertAligned(add)
+            main { feedback.show("课表已更新", busy = false, autoDismissMillis = 400L) }
+            await { !feedback.isShown }
+            assertAligned(add)
+        } finally {
+            main { feedback.hideImmediately() }
+        }
+    }
+
     @Test fun hidingTheTimetableDuringTheMoveSettlesBothActionLayers() {
         lateinit var table: TimetablePage
         main { dock.onTab!!(BottomPillBar.Tab.TIMETABLE); table = field(activity, "timetablePage") as TimetablePage }
