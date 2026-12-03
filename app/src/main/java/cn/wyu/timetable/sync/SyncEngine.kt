@@ -7,6 +7,7 @@ import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.data.VisibleCourseCount
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
 import cn.wyu.timetable.net.withTask
@@ -212,17 +213,19 @@ class SyncEngine internal constructor(
                 check(snapshot.owner == expectedOwner) { "账号已变化" }
                 val captured = checkNotNull(snapshot.captured) { "课表检查结果已失效，请重新检查" }
                 val code = snapshot.semester
-                val current = courses.apiRows(code)
+                val rows = courses.allRows(code)
+                val current = sourceRows(rows)
                 val previousMonday = courses.weekDates(code, 1)[1]
                 check(previousMonday == captured.baselineMonday && current.associateBy { it.id } == captured.baseline.associateBy { it.id }) {
                     "课表已在其他操作中更新，请重新检查"
                 }
-                val before = scheduleSnapshot(code)
                 seedWeekDates(code, captured.calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, captured.lastWeek))
-                mergeRows(current, carryCourseMetadata(current, captured.rows))
-                val dates = agendaDates(before, scheduleSnapshot(code), previousMonday != captured.calendar.firstMonday.toString())
+                val merged = mergeRows(rows, current, carryCourseMetadata(current, captured.rows))
+                val before = ScheduleSnapshot(rows)
+                val after = if (merged === rows) before else ScheduleSnapshot(merged)
+                val dates = agendaDates(before, after, previousMonday != captured.calendar.firstMonday.toString())
                 if (dates == null) fullRefresh = true else affected += dates
-                recordTimetableSync(code, courses.semesterLabel(code) ?: snapshot.label, expectedOwner, true)
+                recordTimetableSync(code, courses.semesterLabel(code) ?: snapshot.label, expectedOwner, true, after.visibleCount)
                 prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
                 prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, code), "")
                 true
@@ -366,6 +369,8 @@ class SyncEngine internal constructor(
                 row.isAttendanceExempt.toString()))
         }.sortedBy { it.fields.joinToString("\u0001") }
 
+        val visibleCount by lazy(LazyThreadSafetyMode.NONE) { VisibleCourseCount.count(rows) }
+
         private val dates by lazy(LazyThreadSafetyMode.NONE) { entries.groupBy(Entry::date) }
         fun changedDates(other: ScheduleSnapshot): Set<String> = (dates.keys + other.dates.keys).filterTo(linkedSetOf()) {
             dates[it] != other.dates[it]
@@ -389,7 +394,10 @@ class SyncEngine internal constructor(
         }
     }
 
-    private fun scheduleSnapshot(code: String) = ScheduleSnapshot(courses.allRows(code))
+    private data class RefreshResult(val before: ScheduleSnapshot, val after: ScheduleSnapshot, val calendarChanged: Boolean,
+                                     val semesterLabelChanged: Boolean)
+
+    private fun sourceRows(rows: List<StoredCourse>) = rows.filter { it.origin == StoredCourse.ORIGIN_API }
 
     private fun agendaDates(before: ScheduleSnapshot, after: ScheduleSnapshot,
                             calendarChanged: Boolean = false): Set<String>? {
@@ -417,10 +425,6 @@ class SyncEngine internal constructor(
         val bulk = client.fetchSemesterBulk(code)
         if (skipEmpty && bulk.isEmpty()) return null
         require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "服务器返回空课表，已保留本地数据" }
-        val before = scheduleSnapshot(code)
-        val previousSync = courses.semesterLastSync(code)
-        val previousLabel = courses.semesterLabel(code)
-        val previousDates = courses.weekDates(code, 1)
         progress("正在获取学期周次…")
         // 批量课表已经打开过 week.page，日期接口直接复用上下文，避免重复 GET。
         val firstDates = client.fetchWeekDates(code, 1,
@@ -433,19 +437,25 @@ class SyncEngine internal constructor(
         val lessons = client.resolveSemesterLessons(code, bulk, calendar)
         val base = PortalCourseExpansion.expand(code, lessons, calendar)
         lateinit var firstPass: List<StoredCourse>
-        val baseSnapshot = db.withTransaction { _ ->
+        val initial = db.withTransaction {
             requireCurrentSession()
+            val rows = courses.allRows(code)
+            val before = ScheduleSnapshot(rows)
+            val previousDates = courses.weekDates(code, 1)
+            val calendarChanged = previousDates.size != 7 || previousDates[1] != calendar.firstMonday.toString()
+            val labelChanged = courses.semesterLabel(code) != label || courses.semesterLastSync(code) == 0L
             seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            val existing = courses.apiRows(code)
+            val existing = sourceRows(rows)
             firstPass = carryCourseMetadata(existing, base)
-            mergeRows(existing, firstPass)
-            scheduleSnapshot(code).also { recordTimetableSync(code, label, owner, before.entries != it.entries) }
+            val merged = mergeRows(rows, existing, firstPass)
+            val after = if (merged === rows) before else ScheduleSnapshot(merged)
+            recordTimetableSync(code, label, owner, before.entries != after.entries, after.visibleCount)
+            RefreshResult(before, after, calendarChanged, labelChanged)
         }
-        if (before.entries != baseSnapshot.entries || previousDates.size != 7 ||
-            previousDates[1] != calendar.firstMonday.toString()) {
+        if (initial.before.entries != initial.after.entries || initial.calendarChanged) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
-                examCourseHintsChanged = before.examHints != baseSnapshot.examHints,
-                affectedDates = agendaDates(before, baseSnapshot, previousDates[1] != calendar.firstMonday.toString())))
+                examCourseHintsChanged = initial.before.examHints != initial.after.examHints,
+                affectedDates = agendaDates(initial.before, initial.after, initial.calendarChanged)))
         }
         progress("课表已显示，正在补全课程信息…")
         // 上课任务带本人实际的选中方式，优先用它判断是否重修。
@@ -483,7 +493,7 @@ class SyncEngine internal constructor(
             lesson.weeks.map { week ->
                 val key = CourseKeys.sourceIdentity(code, week, lesson.dayOfWeek, lesson.periodStart, lesson.name, lesson.raw)
                 val previous = firstByIdentity.getValue(key)
-                val details = lesson.copy( courseType = previous.courseType,
+                val details = lesson.copy(courseType = previous.courseType,
                     assessmentMethod = previous.assessmentMethod, isRetake = previous.isRetake,
                     isAttendanceExempt = previous.isAttendanceExempt)
                 val metadata = details.withPlan(plan).withGrade(grades).withTask(tasks)
@@ -497,38 +507,47 @@ class SyncEngine internal constructor(
                 previous.isRetake != fresh.isRetake || previous.isAttendanceExempt != fresh.isAttendanceExempt
         }.associateBy { it.identityKey }
         progress("正在写入课表…")
-        val finalSnapshot = if (metadataChanges.isEmpty()) baseSnapshot else db.withTransaction {
+        val metadata = if (metadataChanges.isEmpty()) null else db.withTransaction {
             requireCurrentSession()
-            for (row in courses.apiRows(code)) {
-                val fresh = metadataChanges[row.identityKey] ?: continue
-                if (row.userState == StoredCourse.STATE_UNTOUCHED) courses.update(row.withCourseMetadata(fresh))
+            // 补全请求期间可能有独立的本地写入，在新事务中读取当前版本。
+            val rows = courses.allRows(code)
+            val before = ScheduleSnapshot(rows)
+            val updated = rows.map { row ->
+                val fresh = metadataChanges[row.identityKey]
+                if (fresh == null || row.origin != StoredCourse.ORIGIN_API || row.userState != StoredCourse.STATE_UNTOUCHED)
+                    row
+                else row.withCourseMetadata(fresh).also { if (it != row) courses.updateSourceMetadata(it) }
             }
-            scheduleSnapshot(code).also {
-                if (baseSnapshot.entries != it.entries) recordTimetableSync(code, label, owner, true)
-            }
+            val after = ScheduleSnapshot(updated)
+            if (before.entries != after.entries) recordTimetableSync(code, label, owner, true, before.visibleCount)
+            before to after
         }
-        if (baseSnapshot.entries != finalSnapshot.entries || previousLabel != label || previousSync == 0L) {
+        if (metadata?.let { (before, after) -> before.entries != after.entries } == true || initial.semesterLabelChanged) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
-                examCourseHintsChanged = baseSnapshot.examHints != finalSnapshot.examHints,
-                affectedDates = agendaDates(baseSnapshot, finalSnapshot).takeUnless { previousLabel != label || previousSync == 0L }))
+                examCourseHintsChanged = metadata?.let { (before, after) -> before.examHints != after.examHints } == true,
+                affectedDates = metadata?.let { (before, after) -> agendaDates(before, after) }.takeUnless { initial.semesterLabelChanged }))
         }
         // 成功但无课程变化也通知设置页重读时间，不触发课表重绘和后台排程。
         publishChange(AcademicDataChange(semesterMetadataChanged = true))
-        return "同步完成，共 ${courses.countVisible(code)} 门课程"
+        return "同步完成，共 ${(metadata?.first ?: initial.after).visibleCount} 门课程"
     }
 
-    private fun recordTimetableSync(code: String, label: String, owner: String, changed: Boolean) {
+    private fun recordTimetableSync(code: String, label: String, owner: String, changed: Boolean, count: Int) {
         val time = System.currentTimeMillis()
         if (changed) prefs.putString("scheduleContentChangedAt:$owner:$code", time.toString())
-        courses.upsertSemester(SemesterInfo(code, label, true, courses.countVisible(code), time))
+        courses.upsertSemester(SemesterInfo(code, label, true, count, time))
     }
 
-    private fun mergeRows(existing: List<StoredCourse>, incoming: List<StoredCourse>) {
+    private fun mergeRows(rows: List<StoredCourse>, existing: List<StoredCourse>, incoming: List<StoredCourse>): List<StoredCourse> {
         require(incoming.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
         val plan = SyncMerger.merge(existing, incoming)
-        plan.insert.forEach { courses.insert(it) }
+        if (plan.insert.isEmpty() && plan.update.isEmpty() && plan.deleteIds.isEmpty()) return rows
+        val inserted = courses.insertAll(plan.insert)
         plan.update.forEach { courses.update(it) }
         plan.deleteIds.forEach { courses.deleteById(it) }
+        val updated = plan.update.associateBy(StoredCourse::id)
+        val removed = plan.deleteIds.toSet()
+        return rows.asSequence().filterNot { it.id in removed }.map { updated[it.id] ?: it }.toList() + inserted
     }
 
     private fun carryCourseMetadata(saved: List<StoredCourse>, rows: List<StoredCourse>): List<StoredCourse> {
