@@ -109,6 +109,7 @@ class ExamRepository(private val db: TimetableDb) {
                 put("location", exam.location); put("seat", exam.seat); put("raw", exam.raw)
             })
         }
+        db.eventsChanged()
     }
 }
 

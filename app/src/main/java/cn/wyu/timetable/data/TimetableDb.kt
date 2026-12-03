@@ -10,13 +10,19 @@ import java.util.concurrent.atomic.AtomicLong
 class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
 
     internal val courseRevision = AtomicLong()
+    internal val eventRevision = AtomicLong()
     private val courseWritePending = ThreadLocal<Boolean>()
-    private class TransactionChanges { var prefsChanged = false; var committing = false }
+    private class TransactionChanges { var prefsChanged = false; var eventsChanged = false; var committing = false }
     private val transactionChanges = ThreadLocal<TransactionChanges>()
 
     internal fun coursesChanged() {
         if (writableDatabase.inTransaction()) courseWritePending.set(true)
         else courseRevision.incrementAndGet()
+    }
+
+    internal fun eventsChanged() {
+        val transaction = transactionChanges.get()
+        if (transaction != null) transaction.eventsChanged = true else eventRevision.incrementAndGet()
     }
 
     companion object {
@@ -218,7 +224,10 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         } finally {
             try {
                 db.endTransaction()
-                if (changes?.committing == true && changes.prefsChanged) preferenceCache.invalidate()
+                if (changes?.committing == true) {
+                    if (changes.prefsChanged) preferenceCache.invalidate()
+                    if (changes.eventsChanged) eventRevision.incrementAndGet()
+                }
             } finally {
                 if (outermost) transactionChanges.remove()
                 if (outermost && courseWritePending.get() == true) {

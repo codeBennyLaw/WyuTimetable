@@ -85,10 +85,11 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedDatedCourses(
         fromDate: LocalDate? = null,
         applySwaps: Boolean = true,
-        includeConflicts: Boolean = false
+        includeConflicts: Boolean = false,
+        swapPlan: DaySwapPlan? = null
     ): List<StoredCourse> {
         val dateCache = mutableMapOf<Triple<String, Int, Int>, String>()
-        val swaps = if (applySwaps) daySwaps.load() else DaySwapPlan()
+        val swaps = swapPlan ?: if (applySwaps) daySwaps.load() else DaySwapPlan()
         return db.readableDatabase.query(
             "courses", null, "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
             null, null, "semester, date, start_time"
@@ -298,6 +299,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     fun saveWeekDates(semester: String, week: Int, dates: List<Pair<Int, String>>) {
         db.withTransaction { w ->
+            if (weekDates(semester, week) == dates.toMap()) return@withTransaction
             val owner = db.currentOwner()
             w.delete("week_dates", "$owned AND semester = ? AND week = ?", arrayOf(semester, week.toString()))
             dates.forEach { (day, date) ->
@@ -307,6 +309,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
                     put("day", day); put("date", date)
                 })
             }
+            db.coursesChanged()
         }
     }
 
