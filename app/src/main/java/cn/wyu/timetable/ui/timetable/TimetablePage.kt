@@ -82,7 +82,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     /** 课表滚动时降低底栏玻璃强度。 */
     var onScrolling: ((Boolean) -> Unit)? = null
 
-    private data class BootSnapshot(val semester: String, val week: Int, val snapshot: TimetableWeekSnapshot, val capturedDate: LocalDate)
+    private data class BootSnapshot(val semester: String, val snapshot: TimetableWeekSnapshot, val capturedDate: LocalDate)
 
     companion object {
         private val warmExecutor = Executors.newSingleThreadExecutor()
@@ -98,8 +98,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
                 val defaultSemester = WeekMath.defaultSemesterCode(today)
                 val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
-                val week = reader.initialWeek(semester, prefs.lastWeek(semester), today)
-                BootSnapshot(semester, week, reader.load(semester, week), today)
+                val savedWeek = prefs.lastWeek(semester).takeIf { it in 1..WeekMath.MAX_WEEK }
+                BootSnapshot(semester, reader.load(semester, savedWeek, today = today), today)
             }
         }
     }
@@ -520,17 +520,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 ?.takeIf { it.capturedDate == LocalDate.now(ZoneId.of("Asia/Shanghai")) }
             prewarmed = null
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
-            val savedWeek = prefs.lastWeek(selectedSemester)
-            val initialWeek = savedWeek.takeIf { it in 1..WeekMath.MAX_WEEK }
-                ?: warmed?.takeIf { it.semester == selectedSemester }?.week
-                ?: weekReader.initialWeek(selectedSemester, savedWeek)
-            val snapshot = if (warmed?.semester == selectedSemester && warmed.week == initialWeek) warmed.snapshot
-                else runCatching { weekReader.load(selectedSemester, initialWeek) }.getOrNull()
+            val savedWeek = prefs.lastWeek(selectedSemester).takeIf { it in 1..WeekMath.MAX_WEEK }
+            val snapshot = warmed?.takeIf { it.semester == selectedSemester &&
+                (savedWeek == null || it.snapshot.week == savedWeek) }?.snapshot
+                ?: runCatching { weekReader.load(selectedSemester, savedWeek) }.getOrNull()
             post {
                 // 首屏读取期间已选择其他学期时，由最新的选择完成首屏。
                 if (semester.isNotBlank()) return@post
                 semester = selectedSemester
-                viewedWeek = initialWeek
+                viewedWeek = snapshot?.week ?: savedWeek ?: 1
+                needsInitialWeek = snapshot == null && savedWeek == null
                 if (snapshot != null) applySnapshot(snapshot, recenter = true, animateConflict = false)
                 else refresh()
             }
@@ -578,9 +577,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         refreshExecutor.execute {
             if (generation != refreshGeneration.get()) return@execute
             val snapshot = runCatching {
-                val target = if (resolveInitialWeek) weekReader.initialWeek(requestedSemester, 0)
-                    else requestedWeek
-                weekReader.load(requestedSemester, target)
+                weekReader.load(requestedSemester, requestedWeek.takeUnless { resolveInitialWeek })
             }.getOrNull() ?: return@execute
             val moves = findMoveDestinations(original, snapshot, requestedSemester)
             post {
