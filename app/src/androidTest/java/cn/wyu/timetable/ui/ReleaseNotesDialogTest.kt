@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.data.PrefsRepository
 import io.noties.markwon.image.AsyncDrawableSpan
 import org.junit.After
 import org.junit.Assert.*
@@ -268,7 +269,7 @@ class ReleaseNotesDialogTest {
     }
 
     @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsUseAFixedViewport() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             lateinit var row: View
             main {
@@ -313,7 +314,7 @@ class ReleaseNotesDialogTest {
     }
 
     @Test fun detailedVersionsKeepTheSameBoundsForShortLongAndWideMarkdown() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             val bodies = listOf("修复已知问题。", markdown + "\n\n- 完整更新内容。".repeat(150),
                 "```text\n" + "wide_content_".repeat(50) + "\n```")
@@ -408,7 +409,7 @@ class ReleaseNotesDialogTest {
     @Test fun versionDirectoryDefersBodiesAndDetailKeepsAllMarkdownAndTheParentsScrollPosition() {
         val tail = "最后一条完整说明"
         val body = markdown + "\n\n" + "- 完整日志内容。\n".repeat(180) + "\n$tail"
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             lateinit var scroll: ScrollView
             lateinit var detailScroll: ScrollView

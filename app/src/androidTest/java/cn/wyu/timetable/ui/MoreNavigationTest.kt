@@ -18,6 +18,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.SemesterDiscovery
+import cn.wyu.timetable.data.PrefsRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -627,7 +628,7 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         var page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 62 && settled(page) }
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main { AppCore.prefs.appFontPercent = font }
                 val previous = activity
@@ -1280,7 +1281,7 @@ class MoreNavigationTest {
     @Test fun largeFontExamCardKeepsItsTitleFieldsAndFloatingActionsInsideThePage() {
         seedReadCache()
         main {
-            AppCore.prefs.appFontPercent = 150
+            AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
             val cache = AcademicReadRepository(AppCore.db)
             val snapshot = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
             val grades = snapshot.getJSONArray("rows")
@@ -1309,7 +1310,7 @@ class MoreNavigationTest {
             assertEquals(dp(60), sort.width); assertEquals(refresh.right, sort.right)
             assertTrue(sort.bottom < refresh.top)
         }
-        screenshot("merged-exams-font150-${activity.resources.configuration.screenWidthDp}dp")
+        screenshot("merged-exams-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp")
     }
 
     @Test fun mergedExamCardsShowScheduleScoreAndRetakeInBothThemes() {
@@ -1752,7 +1753,7 @@ class MoreNavigationTest {
 
     @Test fun largeFontCreditsKeepTitlesValuesAndFourDockEntriesInsideTheWindow() {
         seedReadCache()
-        main { AppCore.prefs.appFontPercent = 150 }
+        main { AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT }
         val original = activity
         main { original.recreate() }
         await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
@@ -1763,7 +1764,7 @@ class MoreNavigationTest {
         for (position in 0..1) {
             main { list(page).setSelectionFromTop(list(page).headerViewsCount + position, list(page).paddingTop) }
             instrumentation.waitForIdleSync()
-            screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp-$position")
+            screenshot("credits-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp-$position")
             main {
                 descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
                     val title = field(card, "title") as TextView
@@ -1781,7 +1782,7 @@ class MoreNavigationTest {
                 assertTrue(dock.left >= 0 && dock.right <= more.width)
             }
         }
-        screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp")
+        screenshot("credits-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp")
     }
 
     @Test fun failedCreditRefreshKeepsTheLastSnapshotAndUsesGlobalFeedback() {

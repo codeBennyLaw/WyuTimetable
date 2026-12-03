@@ -19,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.ManualAgenda
+import cn.wyu.timetable.data.PrefsRepository
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -170,7 +171,7 @@ class AgendaEditDialogTest {
     }
 
     @Test fun nativeWheelsStepByOneMinuteAndCommitFocusedDigitsInBothThemes() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var root: View
             lateinit var picker: TimePicker
             lateinit var minuteWheel: NumberPicker

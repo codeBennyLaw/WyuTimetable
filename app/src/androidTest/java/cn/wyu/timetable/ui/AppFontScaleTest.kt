@@ -22,6 +22,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.ui.timetable.TimetableGridView
 import org.junit.After
 import org.junit.Assert.*
@@ -102,6 +103,26 @@ class AppFontScaleTest {
         }
     }
 
+    @Test fun legacyFontPreferenceIsCappedAtTheCurrentSliderMaximum() {
+        val previous = activity
+        main {
+            AppCore.prefs.putInt("appFontPercent", 150)
+            activity.recreate()
+        }
+        awaitRecreated(previous)
+        main {
+            assertEquals(130, AppCore.prefs.appFontPercent)
+            assertEquals(1.3f, activity.resources.configuration.fontScale, 0f)
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            val settings = field(activity, "settingsPage") as SettingsPage
+            val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+            assertEquals(10, slider.max)
+            assertEquals(slider.max, slider.progress)
+            assertEquals("应用字号：130%", (field(settings, "fontSizeLabel") as TextView).text.toString())
+        }
+    }
+
     @Test fun sliderAboveThemeButtonsPreviewsThenAppliesAndKeepsSizeAfterThemeAndRecreation() {
         lateinit var settings: SettingsPage
         lateinit var input: SeekBar
@@ -136,8 +157,8 @@ class AppFontScaleTest {
         var y = 0f
         main {
             input.getLocationOnScreen(origin)
-            startX = origin[0] + input.width * 4f / 14f
-            endX = origin[0] + input.width * 9f / 14f
+            startX = origin[0] + input.width * 4f / input.max
+            endX = origin[0] + input.width * 9f / input.max
             y = origin[1] + input.height / 2f
             val themeY = IntArray(2)
             text(settings, "浅色")!!.getLocationOnScreen(themeY)
@@ -292,7 +313,7 @@ class AppFontScaleTest {
         }
         change(KeyEvent.KEYCODE_DPAD_RIGHT, 10)
         Thread.sleep(80L)
-        change(KeyEvent.KEYCODE_DPAD_LEFT, 14)
+        change(KeyEvent.KEYCODE_DPAD_LEFT, input.max)
         Thread.sleep(80L)
         change(KeyEvent.KEYCODE_DPAD_RIGHT, 4)
         Thread.sleep(650L)
@@ -393,7 +414,7 @@ class AppFontScaleTest {
     }
 
     @Test fun personalizationLayoutRemainsReadableInBothThemesAndLargeAppText() {
-        for (mode in listOf("light", "dark")) for (font in listOf(100, 150)) {
+        for (mode in listOf("light", "dark")) for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             main {
                 activity.finish()
                 AppCore.prefs.themeMode = mode

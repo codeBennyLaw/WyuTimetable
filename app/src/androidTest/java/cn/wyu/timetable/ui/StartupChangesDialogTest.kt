@@ -15,6 +15,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.sync.*
+import cn.wyu.timetable.data.PrefsRepository
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -129,7 +130,7 @@ class StartupChangesDialogTest {
     @Test fun longSectionsScrollTogetherAndActionsFitNarrowScreensAndLargeText() {
         val longChanges = StartupChanges(schedule.copy(lines = (1..18).map { "变更：课程 $it 的教师或教室已调整" }),
             exams.copy(changes = ExamChanges((1..18).map { exam.copy(id = "fixture-$it", name = "考试 $it") }, emptyList(), emptyList())))
-        for ((theme, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((theme, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             main {
                 activity.finish()
                 AppCore.prefs.themeMode = theme
