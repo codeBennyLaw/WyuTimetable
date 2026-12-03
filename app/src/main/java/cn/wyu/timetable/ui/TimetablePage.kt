@@ -106,7 +106,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val refreshGeneration = AtomicLong()
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
-    private data class PendingSnapshot(val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
+    private data class PendingSnapshot(val generation: Long, val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
         val animateConflict: Boolean, val animateUpdate: Boolean)
     private var pendingSnapshot: PendingSnapshot? = null
     private data class PreparedJump(val semester: String, val generation: Long, val snapshot: TimetableWeekSnapshot)
@@ -152,7 +152,19 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         orientation = LinearLayout.VERTICAL
     }
     private val initialReveal = InitialContentReveal(column)
-    private val gridScroll = AppScrollView(context)
+    private var verticalScrolling = false
+    private var gridTouched = false
+    private val gridScroll = object : AppScrollView(context) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) gridTouched = true
+            val handled = super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                gridTouched = false
+                if (verticalScrolling) scheduleScrollStop()
+            }
+            return handled
+        }
+    }
     private val fixedHeader = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
@@ -283,7 +295,18 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             manualRefreshSemester = null
         }
     }
-    private val scrollStop = Runnable { onScrolling?.invoke(false) }
+    private val scrollStop = Runnable {
+        if (!gridTouched) {
+            verticalScrolling = false
+            onScrolling?.invoke(false)
+            flushPendingSnapshot()
+        }
+    }
+
+    private fun scheduleScrollStop() {
+        removeCallbacks(scrollStop)
+        postDelayed(scrollStop, 120L)
+    }
     init {
         val pageContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         addView(pageContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -359,9 +382,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         pager.onSettledWithoutChange = { flushPendingSnapshot() }
         gridScroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            if (scrollY != oldScrollY) onScrolling?.invoke(true)
-            removeCallbacks(scrollStop)
-            postDelayed(scrollStop, 120L)
+            if (scrollY != oldScrollY) {
+                verticalScrolling = true
+                onScrolling?.invoke(true)
+                scheduleScrollStop()
+            }
         }
         pager.setOnGridCallbacks(
             onCourse = { course, origin -> handleCourseTap(course, origin) },
@@ -416,10 +441,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun flushPendingSnapshot() {
-        if (pager.isMoving) return
+        if (pager.isMoving || verticalScrolling) return
         val pending = pendingSnapshot ?: return
         pendingSnapshot = null
-        if (pending.snapshot.week == viewedWeek) {
+        if (pending.generation == refreshGeneration.get() && pending.snapshot.week == viewedWeek) {
             applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate)
         }
     }
@@ -534,8 +559,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     viewedWeek = snapshot.week
                     needsInitialWeek = false
                 }
-                if (pager.isMoving) {
-                    pendingSnapshot = PendingSnapshot(snapshot, recenter, animateConflict, showUpdate)
+                if (pager.isMoving || (showUpdate && verticalScrolling)) {
+                    pendingSnapshot = PendingSnapshot(generation, snapshot, recenter, animateConflict, showUpdate)
                 } else {
                     applySnapshot(snapshot, recenter, animateConflict, showUpdate)
                 }
@@ -643,7 +668,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clearHeaderLongPress()
         headerTapDate = null
         removeCallbacks(scrollStop)
+        gridTouched = false
+        verticalScrolling = false
         pager.reset()
+        flushPendingSnapshot()
         setFabVisible(returnButtonMotion.shown, animate = false)
     }
 
