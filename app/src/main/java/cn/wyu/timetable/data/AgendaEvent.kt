@@ -14,7 +14,7 @@ data class AgendaEvent(
     val attendanceExempt: Boolean = false,
     val conflictGroup: String = "", val preferredInConflict: Boolean = false,
     val courseId: Long? = null,
-    val examId: Long? = null
+    val examId: String? = null
 ) {
     val labels: List<String> get() = buildList {
         if (manualId == null) add(if (exam) "考试" else "课程")
@@ -67,7 +67,7 @@ data class AgendaEvent(
             val end = millis(exam.date, exam.endTime) ?: return null
             val resolvedTag = examTag ?: exam.intrinsicTag
             return if (end > start) AgendaEvent(exam.date, exam.name, exam.location, start, end,
-                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag, examId = exam.id.takeIf { it > 0L }) else null
+                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag, examId = exam.id.takeIf(String::isNotBlank)) else null
         }
     }
 }

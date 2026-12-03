@@ -34,11 +34,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val footer = label(12).apply { setLineSpacing(dp(2).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val fieldLabels = List(4) { label(12) }
-    private val fieldValues = List(4) { label(14).apply { setLineSpacing(dp(2).toFloat(), 1f) } }
+    private val fieldValues = List(4) { DataValueText(context).apply { textSize = 14f; includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
     private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
     private val divider = View(context)
     private val fields = LinearLayout(context).apply { orientation = VERTICAL }
-    private var boundContent: AcademicCardContent? = null
+    var boundContent: AcademicCardContent? = null
+        private set
     private var agendaDate: LocalDate? = null
     private var agendaButton: AcademicFilterChip? = null
     private var agendaSlot: FrameLayout? = null
@@ -62,7 +63,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(5) })
     }
 
-    fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
+    fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean,
+        before: AcademicCardContent? = null) {
         if (boundContent == content) { retheme(t, from, to); return }
         boundContent = content
         title.text = content.title; badge.text = content.badge; hero.text = content.hero
@@ -84,6 +86,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         }
         divider.visibility = if (content.fields.isEmpty()) GONE else VISIBLE
         fields.visibility = divider.visibility
+        val originalTime = before?.fields?.firstOrNull { it.first == "时间" }?.second
+        val timeChanged = originalTime != null && originalTime != content.fields.firstOrNull { it.first == "时间" }?.second
         fieldValues.forEachIndexed { index, view ->
             val item = content.fields.getOrNull(index)
             fieldRows[index].visibility = if (item == null) GONE else VISIBLE
@@ -92,7 +96,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
                 val target = dp((48 * resources.configuration.fontScale).toInt())
                 if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
             }
-            view.text = item?.second.orEmpty()
+            val previous = before?.fields?.firstOrNull { it.first == item?.first }?.second
+            view.show(item?.second.orEmpty(), previous, delay = if (timeChanged) 85L else 0L)
         }
         agendaDate = content.agendaDate
         if (agendaDate != null) {

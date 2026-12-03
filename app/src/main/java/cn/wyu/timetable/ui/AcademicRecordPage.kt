@@ -124,6 +124,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val initialReveal = InitialContentReveal(list)
     private val contentTransition = ReadingContentTransition(list)
+    private var priorExamCards = emptyMap<String, AcademicCardContent>()
     private val endedTransition = ListSectionTransition(list) { endedStartPosition }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
@@ -150,7 +151,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply { text = "${row.title} · ${row.value}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
-                    bind(richCard(row), fraction, fromNight, toNight)
+                    bind(richCard(row), fraction, fromNight, toNight, priorExamCards[row.exam?.id])
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
                     bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
@@ -377,6 +378,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val semester = effectiveSemester(now)
         val today = examDate(now)
         val previousRows = visibleRows
+        if (tab == MoreTab.EXAMS && animateUpdate && hostActive && isShown) captureExamCards()
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
@@ -445,7 +447,22 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         renderStatus()
         if (animateUpdate && changed) {
             initialReveal.finish()
-            contentTransition.revealUpdate()
+            if (tab != MoreTab.EXAMS) contentTransition.revealUpdate()
+        }
+    }
+
+    private fun captureExamCards() {
+        val captured = buildMap {
+            for (index in 0 until list.childCount) {
+                val card = list.getChildAt(index) as? AcademicCardView ?: continue
+                val row = bindings[card]?.row ?: continue
+                val exam = row.exam ?: continue
+                card.boundContent?.let { put(exam.id, it) }
+            }
+        }
+        priorExamCards = captured
+        androidx.core.view.OneShotPreDrawListener.add(list) {
+            if (priorExamCards === captured) priorExamCards = emptyMap()
         }
     }
 
@@ -716,7 +733,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val room = exam.location.takeIf(String::isNotBlank)
                 val seat = exam.seat.takeIf(String::isNotBlank)?.let { "$it 号座" }
                 if (room != null || seat != null || state.phase != ExamPresentation.Phase.COMPLETED)
-                    add("考场" to listOfNotNull(room ?: "地点待定", seat).joinToString(" · "))
+                    add("考场" to (room ?: "地点待定"))
+                if (seat != null) add("座位" to seat)
             },
             listOf(visibleSemesterLabel(exam.semester).orEmpty(), kind.takeUnless {
                 (row.examTag.isNotBlank() && it.contains(row.examTag)) || it == "${assessment.label}考试" || it == assessment.label
