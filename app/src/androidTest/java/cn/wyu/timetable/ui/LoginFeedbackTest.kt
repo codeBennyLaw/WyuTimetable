@@ -29,6 +29,7 @@ import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
 
 /** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
 @RunWith(AndroidJUnit4::class)

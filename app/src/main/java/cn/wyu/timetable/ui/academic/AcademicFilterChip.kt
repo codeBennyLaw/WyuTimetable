@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.content.Context
 import android.text.TextUtils
@@ -6,10 +6,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.TextView
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.setOnDialogClickListener
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */

@@ -32,6 +32,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicCardContent
+import cn.wyu.timetable.ui.academic.AcademicCardView
+import cn.wyu.timetable.ui.academic.AcademicFilterChip
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.academic.DataValueText
+import cn.wyu.timetable.ui.academic.FitnessCardView
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {

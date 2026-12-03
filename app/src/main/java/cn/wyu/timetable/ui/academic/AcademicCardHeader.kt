@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.content.Context
 import android.text.Layout
@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import cn.wyu.timetable.ui.Glass
 
 /** 宽屏并列标题和结果；窄屏、大字号或长标题时上下排列，不压缩完整名称。 */
 internal class AcademicCardHeader(context: Context, private val primary: View,

@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.academic
 
 import android.app.Activity
 import android.content.Context
@@ -19,15 +19,26 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordLoader
 import cn.wyu.timetable.data.AcademicRecordRow as Row
+import cn.wyu.timetable.data.ExamAssessment
+import cn.wyu.timetable.data.ExamPresentation
+import cn.wyu.timetable.data.ExamResultOrdering
+import cn.wyu.timetable.data.FitnessGraduation
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
-import cn.wyu.timetable.data.FitnessGraduation
 import cn.wyu.timetable.net.CreditRecord
-import cn.wyu.timetable.data.ExamPresentation
-import cn.wyu.timetable.data.ExamAssessment
-import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
+import cn.wyu.timetable.ui.DockPlacement
+import cn.wyu.timetable.ui.DockRefreshButton
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.GlassSceneLayout
+import cn.wyu.timetable.ui.InitialContentReveal
+import cn.wyu.timetable.ui.MoreTab
+import cn.wyu.timetable.ui.RefreshFeedback
+import cn.wyu.timetable.ui.SurfaceOpacity
+import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.shortFailureMessage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
