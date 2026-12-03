@@ -189,19 +189,19 @@ class DialogSurfaceTransitionTest {
             panel.getLocationInWindow(location)
             val cx = panel.left + 160f
             val cy = panel.top + 150f
-            val source = RectF(cx - 26f, cy + 176f, cx + 26f, cy + 228f)
+            val source = RectF(cx - 86f, cy + 274f, cx + 86f, cy + 446f)
             val active = contour.apply(bounds, 36f, progress, source, cx, cy, 1f)
             panel.clipBounds = if (active) contour.clip else null
         }
         fun samples(): List<Int> {
-            val frame = Bitmap.createBitmap(48, 140, Bitmap.Config.ARGB_8888)
-            val area = Rect(location[0] + 140, location[1] + 178, location[0] + 188, location[1] + 318)
+            val frame = Bitmap.createBitmap(84, 266, Bitmap.Config.ARGB_8888)
+            val area = Rect(location[0] + 140, location[1] + 178, location[0] + 224, location[1] + 444)
             val done = CountDownLatch(1)
             var result = -1
             main { PixelCopy.request(activity.window, area, frame, { result = it; done.countDown() }, Handler(Looper.getMainLooper())) }
             assertTrue(done.await(5, TimeUnit.SECONDS))
             assertEquals(PixelCopy.SUCCESS, result)
-            return try { listOf(frame.getPixel(20, 2), frame.getPixel(20, 139), frame.getPixel(40, 139)) }
+            return try { listOf(frame.getPixel(20, 2), frame.getPixel(20, 262), frame.getPixel(75, 262)) }
             finally { frame.recycle() }
         }
         render(.42f)
@@ -211,7 +211,7 @@ class DialogSurfaceTransitionTest {
         assertTrue("面板内绘制玻璃采样 $colors", Color.red(joined[0]) > 170)
         assertTrue("超出面板布局尺寸的连接也绘制玻璃采样 $colors", Color.red(joined[1]) > 170)
         assertTrue("连接两侧保持透明 $colors", Color.red(joined[2]) < 100)
-        render(.73f)
+        render(.79f)
         instrumentation.waitForIdleSync()
         assertTrue("脱离后间隙恢复", Color.red(samples()[1]) < 100)
     }

@@ -3,11 +3,13 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -20,8 +22,11 @@ import kotlin.math.hypot
 internal class DialogLiquidContour(private val panel: ViewGroup, private val tint: DialogSurfaceTint) {
     private val path = Path()
     private val neck = Path()
+    private val neckMatrix = Matrix()
     private val extents = RectF()
-    private val sampleMargin = Glass.dp(panel.context, 65).toFloat()
+    private val baseSampleMargin = Glass.dp(panel.context, 56)
+    private val sampleStep = Glass.dp(panel.context, 32)
+    private val sampleMargin = Glass.dp(panel.context, 144).toFloat()
     private val maxInnerBend = Glass.dp(panel.context, 11).toFloat()
     val clip = Rect()
     private var active = false
@@ -46,6 +51,10 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         val vertical = if (wave > 0f) depth else depth * .18f
         val horizontal = if (wave < 0f) depth else depth * .18f
         val crest = .28f + .44f * progress
+        val parent = panel.parent as? View
+        val leftRoom = (centerX / scale - (panel.width * .5f - left)).coerceAtLeast(0f)
+        val bottomRoom = parent?.let { ((it.height - centerY) / scale - (bottom - panel.height * .5f)).coerceAtLeast(0f) }
+            ?: vertical
 
         path.rewind()
         path.moveTo(left + corner, top)
@@ -53,9 +62,9 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         path.cubicTo(right - control, top, right, top + control, right, top + corner)
         side(right, top + corner, right, bottom - corner, -minOf(horizontal, maxInnerBend), 0f, 1f - crest)
         path.cubicTo(right, bottom - control, right - control, bottom, right - corner, bottom)
-        side(right - corner, bottom, left + corner, bottom, 0f, vertical, 1f - crest)
+        side(right - corner, bottom, left + corner, bottom, 0f, minOf(vertical, bottomRoom), 1f - crest)
         path.cubicTo(left + control, bottom, left, bottom - control, left, bottom - corner)
-        side(left, bottom - corner, left, top + corner, -horizontal, 0f, crest)
+        side(left, bottom - corner, left, top + corner, -minOf(horizontal, leftRoom), 0f, crest)
         path.cubicTo(left, top + control, left + control, top, left + corner, top)
         path.close()
 
@@ -63,14 +72,16 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         path.computeBounds(extents, true)
         clip.set(floor(extents.left).toInt(), floor(extents.top).toInt(), ceil(extents.right).toInt(), ceil(extents.bottom).toInt())
         clip.union(bounds)
-        show(path, (abs(wave) * 9f + if (joined) .24f else 0f).coerceAtMost(1f))
+        val overflow = maxOf(-clip.left, -clip.top, clip.right - panel.width, clip.bottom - panel.height)
+        val extraSample = if (overflow > baseSampleMargin) (overflow / sampleStep + 1) * sampleStep else 0
+        show(path, (abs(wave) * 7f + if (joined) .72f else 0f).coerceAtMost(1f), extraSample)
         return true
     }
 
     /** Join the button's near rim to the body with a waist that pinches away as the gap grows. */
     private fun buildNeck(body: Rect, corner: Float, progress: Float, source: RectF, centerX: Float,
         centerY: Float, scale: Float): Boolean {
-        if (progress <= .015f || progress >= .69f) return false
+        if (progress <= .012f || progress >= .76f) return false
         val sx = panel.width * .5f + (source.centerX() - centerX) / scale
         val sy = panel.height * .5f + (source.centerY() - centerY) / scale
         val radius = minOf(source.width(), source.height()) * .5f / scale
@@ -85,8 +96,8 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         val length = distance - edge - buttonContact
         val room = minOf(sx + sampleMargin, sy + sampleMargin,
             panel.width + sampleMargin - sx, panel.height + sampleMargin - sy)
-        val reach = smooth((room + radius * .45f) / radius) * (1f - smooth(length / (radius * 2.2f)))
-        val phase = smooth((progress - .015f) / .13f) * (1f - smooth((progress - .31f) / .38f))
+        val reach = smooth((room + radius * .45f) / radius) * (1f - smooth((length / radius - .52f) / 2.8f))
+        val phase = smooth((progress - .012f) / .14f) * (1f - smooth((progress - .48f) / .28f))
         val amount = reach * phase
         val shoulder = minOf(edge * .72f, corner * .64f + radius * .51f)
         val span = length + shoulder
@@ -94,26 +105,23 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
 
         val tipX = sx + ux * buttonContact
         val tipY = sy + uy * buttonContact
-        val px = -uy
-        val py = ux
-        val mouth = radius * .58f * amount
-        val waist = radius * .20f * amount
-        val root = minOf(radius * .95f, minOf(body.width(), body.height()) * .26f) * amount
-        val endX = tipX + ux * span
-        val endY = tipY + uy * span
+        val mouth = radius * .63f * amount
+        val waist = radius * (.10f + .30f * amount) * amount
+        val root = minOf(radius * 1.15f, minOf(body.width(), body.height()) * .33f) * amount
         // Narrow in the middle, with shoulders curved into the button and the live dialog.
         neck.rewind()
-        neck.moveTo(tipX + px * mouth, tipY + py * mouth)
-        neck.cubicTo(tipX + ux * span * .28f + px * waist, tipY + uy * span * .28f + py * waist,
-            tipX + ux * span * .56f + px * waist, tipY + uy * span * .56f + py * waist,
-            endX + px * root, endY + py * root)
-        neck.lineTo(endX - px * root, endY - py * root)
-        neck.cubicTo(tipX + ux * span * .56f - px * waist, tipY + uy * span * .56f - py * waist,
-            tipX + ux * span * .28f - px * waist, tipY + uy * span * .28f - py * waist,
-            tipX - px * mouth, tipY - py * mouth)
-        neck.quadTo(tipX - ux * mouth * .46f, tipY - uy * mouth * .46f,
-            tipX + px * mouth, tipY + py * mouth)
+        val pinch = span * .46f
+        neck.moveTo(0f, mouth)
+        neck.cubicTo(span * .17f, mouth, span * .29f, waist, pinch, waist)
+        neck.cubicTo(span * .64f, waist, span * .83f, root, span, root)
+        neck.lineTo(span, -root)
+        neck.cubicTo(span * .83f, -root, span * .64f, -waist, pinch, -waist)
+        neck.cubicTo(span * .29f, -waist, span * .17f, -mouth, 0f, -mouth)
+        neck.quadTo(-mouth * .64f, 0f, 0f, mouth)
         neck.close()
+        neckMatrix.setSinCos(uy, ux)
+        neckMatrix.postTranslate(tipX, tipY)
+        neck.transform(neckMatrix)
         return true
     }
 
@@ -136,10 +144,10 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
             endX - dx * tail, endY - dy * tail, endX, endY)
     }
 
-    private fun show(contour: Path?, highlight: Float) {
+    private fun show(contour: Path?, highlight: Float, sampleMargin: Int = 0) {
         active = contour != null
         when (panel) {
-            is LiquidGlassView -> panel.setSurfaceContour(contour)
+            is LiquidGlassView -> panel.setSurfaceContour(contour, sampleMargin)
             is DialogFlatSurface -> panel.setSurfaceContour(contour)
         }
         tint.useContour(contour, highlight)
@@ -155,7 +163,7 @@ internal class DialogSurfaceTint(color: Int, radius: Float, density: Float) : Gr
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = Color.WHITE
         style = Paint.Style.STROKE
-        strokeWidth = 1.45f * density
+        strokeWidth = 2.3f * density
         strokeJoin = Paint.Join.ROUND
     }
     private var path: Path? = null

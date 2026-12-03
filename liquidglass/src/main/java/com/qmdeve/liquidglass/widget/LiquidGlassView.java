@@ -84,6 +84,7 @@ public class LiquidGlassView extends ViewGroup {
 
     private final Path clipPath = new Path();
     private @Nullable Path surfaceContour;
+    private int contourSampleMargin;
     private final RectF clipRect = new RectF();
     private int clipWidth = -1, clipHeight = -1;
     private float clipRadius = Float.NaN;
@@ -187,12 +188,14 @@ public class LiquidGlassView extends ViewGroup {
     }
 
     /** The caller owns the path and updates it on the UI thread. */
-    public void setSurfaceContour(@Nullable Path contour) {
+    public void setSurfaceContour(@Nullable Path contour, int sampleMargin) {
         boolean enabled = contour != null;
-        boolean changed = enabled != (surfaceContour != null);
+        boolean changed = enabled != (surfaceContour != null) || contourSampleMargin != sampleMargin;
         surfaceContour = contour;
+        contourSampleMargin = sampleMargin;
         if (changed && glass != null) {
             config.CUSTOM_CONTOUR = enabled;
+            config.CONTOUR_SAMPLE_MARGIN = sampleMargin;
             glass.updateParameters();
         }
         invalidate();
@@ -502,6 +505,7 @@ public class LiquidGlassView extends ViewGroup {
 
         config = new Config();
         config.CUSTOM_CONTOUR = surfaceContour != null;
+        config.CONTOUR_SAMPLE_MARGIN = contourSampleMargin;
         config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.configure(new Config.Overrides()
                 .noFilter()

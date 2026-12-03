@@ -124,7 +124,7 @@ public final class LiquidGlassimpl implements Impl {
      * the rim would sample empty pixels and the edge would look like a hole.
      */
     private int margin() {
-        return (int) Math.ceil(Math.abs(config.REFRACTION_OFFSET) * 1.9f);
+        return Math.max(config.CONTOUR_SAMPLE_MARGIN, (int) Math.ceil(Math.abs(config.REFRACTION_OFFSET) * 1.9f));
     }
 
     private void applyNodePosition() {
@@ -147,6 +147,7 @@ public final class LiquidGlassimpl implements Impl {
         if (wanted != margin) {
             margin = wanted;
             applyNodePosition();
+            needsUpdate = true;
         }
         record();
 
