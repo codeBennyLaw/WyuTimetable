@@ -15,31 +15,46 @@ internal class AgendaEventReader(
     }
 
     fun readBetween(first: String, last: String): Map<String, List<AgendaEvent>> =
-        AgendaEvent.fromRecords(courses.agendaCoursesBetween(first, last), exams.between(first, last), tasks.between(first, last))
-            .groupBy(AgendaEvent::date).mapValues { (_, events) -> sorted(events) }
-
-    fun refreshDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> =
-        eventsByDate.toMutableMap().apply {
-            for (date in dates) {
-                val events = readBetween(date, date)[date]
-                if (events.isNullOrEmpty()) remove(date) else put(date, events)
-            }
+        readWindow(first, last).groupBy(AgendaEvent::date).let { grouped ->
+            val order = eventOrder()
+            grouped.mapValues { (_, events) -> sorted(events, order) }
         }
 
+    private fun readWindow(first: String, last: String) =
+        AgendaEvent.fromRecords(courses.agendaCoursesBetween(first, last), exams.between(first, last), tasks.between(first, last))
+
+    fun refreshDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> {
+        if (dates.isEmpty()) return eventsByDate
+        // 调用方已将变化限制在当前日程窗口，批量读取后只替换实际变化的日期。
+        val grouped = readWindow(dates.min(), dates.max()).filter { it.date in dates }.groupBy(AgendaEvent::date)
+        val order = eventOrder()
+        return eventsByDate.toMutableMap().apply {
+            for (date in dates) {
+                val day = grouped[date]
+                if (day.isNullOrEmpty()) remove(date) else put(date, sorted(day, order))
+            }
+        }
+    }
+
     fun refreshManualDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> {
+        if (dates.isEmpty()) return eventsByDate
         val manual = tasks.onDates(dates).mapNotNull(AgendaEvent::from).groupBy { it.date }
+        val order = eventOrder()
         return eventsByDate.toMutableMap().apply {
             for (date in dates) {
                 val existing = get(date).orEmpty().filter { it.manualId == null }
-                val events = sorted(existing + manual[date].orEmpty())
+                val events = sorted(existing + manual[date].orEmpty(), order)
                 if (events.isEmpty()) remove(date) else put(date, events)
             }
         }
     }
 
-    private fun sorted(events: List<AgendaEvent>): List<AgendaEvent> {
+    private fun sorted(events: List<AgendaEvent>, order: Comparator<AgendaEvent> = eventOrder()): List<AgendaEvent> =
+        AgendaConflictOrder.promote(events.sortedWith(order))
+
+    private fun eventOrder(): Comparator<AgendaEvent> {
         val collator = Collator.getInstance(Locale.CHINA).apply { strength = Collator.PRIMARY }
-        val order = compareBy<AgendaEvent> { it.start }
+        return compareBy<AgendaEvent> { it.start }
             .thenBy {
                 when {
                     it.exam -> 0
@@ -50,6 +65,5 @@ internal class AgendaEventReader(
             .thenComparator { left, right -> collator.compare(left.title.take(1), right.title.take(1)) }
             .thenComparator { left, right -> collator.compare(left.title, right.title) }
             .thenBy { it.end }
-        return AgendaConflictOrder.promote(events.sortedWith(order))
     }
 }

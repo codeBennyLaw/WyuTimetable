@@ -39,7 +39,10 @@ class ScopedAgendaReadTest {
         val afterEdit = snapshots.read()
         assertNotSame(previous, afterEdit)
         assertFalse(afterEdit.tasks.any { it.id == task })
-        assertFalse(reader.refreshDates(window, setOf(last)).containsKey(last))
+        val refreshed = reader.refreshDates(window, setOf(first, last))
+        assertFalse(refreshed.containsKey(last))
+        assertSame(window.getValue("2026-09-08"), refreshed.getValue("2026-09-08"))
+        assertEquals(window.getValue(first), refreshed.getValue(first))
 
         AccountRepository(db).save("fixture-B", "另一账号", null, null)
         val switched = snapshots.read()
