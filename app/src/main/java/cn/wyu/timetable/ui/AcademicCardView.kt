@@ -67,6 +67,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         before: AcademicCardContent? = null) {
         if (boundContent == content) { retheme(t, from, to); return }
         boundContent = content
+        badge.animate().cancel()
+        badge.alpha = 1f
         title.text = content.title; badge.text = content.badge; hero.text = content.hero
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
@@ -116,6 +118,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
         retheme(t, from, to)
+        if (before != null && before.badge != content.badge && badge.visibility == VISIBLE &&
+            isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            badge.animate().cancel()
+            badge.alpha = .55f
+            badge.animate().alpha(1f).setDuration(170L).start()
+        }
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
