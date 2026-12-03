@@ -39,6 +39,7 @@ import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.updates.ReleaseNotesDialog
 
 /** 从真实入口观察渲染轨迹，覆盖异步结果、嵌套选择、长按和文件契约。 */
 @RunWith(AndroidJUnit4::class)

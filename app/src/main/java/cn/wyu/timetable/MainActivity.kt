@@ -44,7 +44,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.timetable.TimetablePage
-import cn.wyu.timetable.ui.UpdateProgressOverlay
+import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.util.PriorityQueue

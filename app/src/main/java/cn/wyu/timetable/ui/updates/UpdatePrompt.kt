@@ -1,10 +1,10 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.updates
 
 import android.app.Activity
-import cn.wyu.timetable.update.ReleaseUpdates
-import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.update.UpdateDownloads
 
 /** 启动检查与手动检查共用同一份更新信息。 */
 object UpdatePrompt {

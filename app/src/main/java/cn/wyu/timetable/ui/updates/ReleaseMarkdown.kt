@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.updates
 
 import android.content.Context
 import android.content.Intent
@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.TextView
 import android.widget.Toast
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.update.ReleaseUpdates
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
@@ -16,8 +17,8 @@ import io.noties.markwon.ext.tables.TableAwareMovementMethod
 import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.ext.tables.TableTheme
 import io.noties.markwon.ext.tasklist.TaskListPlugin
-import io.noties.markwon.image.ImagesPlugin
 import io.noties.markwon.image.DefaultDownScalingMediaDecoder
+import io.noties.markwon.image.ImagesPlugin
 import io.noties.markwon.image.destination.ImageDestinationProcessor
 import io.noties.markwon.linkify.LinkifyPlugin
 import java.net.URI

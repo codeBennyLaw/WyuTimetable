@@ -6,7 +6,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.UpdateProgressOverlay
+import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 
 /** 同一窗口中的提示各自管理任务，只协调显示位置；下载在下，刷新按实际高度向上排列。 */
 internal class FeedbackOverlayLayout private constructor(private val root: View) : ViewTreeObserver.OnPreDrawListener {

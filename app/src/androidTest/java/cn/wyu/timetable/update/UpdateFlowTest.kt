@@ -101,7 +101,7 @@ class UpdateFlowTest {
         val detected = selected.copy(version = "9.9.9", notes = "后来发现的版本")
         var starts = 0
         main {
-            cn.wyu.timetable.ui.UpdatePrompt.show(activity, detected) { starts++ }
+            cn.wyu.timetable.ui.updates.UpdatePrompt.show(activity, detected) { starts++ }
             UpdateDownloads.start(context, selected)
         }
         // 在服务首个进度回调前就确认旧弹窗，也应按已经建立的下载任务处理。
