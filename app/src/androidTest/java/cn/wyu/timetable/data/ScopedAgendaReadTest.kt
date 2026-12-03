@@ -16,7 +16,7 @@ class ScopedAgendaReadTest {
         val reader = AgendaEventReader(courses, exams, tasks)
         AccountRepository(db).save("fixture-A", "测试账号", null, null)
         courses.saveWeekDates(semester, 1, listOf(1 to "2026-09-07", 2 to "2026-09-08"))
-        val outside = StoredCourse(semester = semester, week = 3, dayOfWeek = 1, periodStart = 3, periodEnd = 4,
+        val outside = StoredCourse(semester = semester, week = 3, dayOfWeek = 1, periodStart = 3, periodEnd = 4, periods = setOf(3, 4),
             date = "2026-09-21", name = "跨周调入", startTime = "10:10", endTime = "11:45")
         courses.insert(outside.copy(identityKey = "fixture-source"))
         courses.insert(outside.copy(week = 1, dayOfWeek = 2, date = "", name = "旧版手动课",
