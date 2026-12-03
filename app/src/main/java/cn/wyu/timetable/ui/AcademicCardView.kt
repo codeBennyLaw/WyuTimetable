@@ -31,7 +31,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         orientation = VERTICAL; gravity = Gravity.END
         addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
-    private val footer = label(12).apply { setLineSpacing(dp(2).toFloat(), 1f) }
+    private val footer = DataValueText(context).apply { textSize = 12f; includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val fieldLabels = List(4) { label(12) }
     private val fieldValues = List(4) { DataValueText(context).apply { textSize = 14f; includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
@@ -74,7 +74,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.show(content.heroCaption, before?.heroCaption)
-        footer.text = content.footer
+        footer.show(content.footer, before?.footer)
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE

@@ -126,8 +126,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
     private val initialReveal = InitialContentReveal(list)
-    private val contentTransition = ReadingContentTransition(list)
-    private var priorExamCards = emptyMap<Long, AcademicCardContent>()
+    private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
     private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
     private val rowMotion = AcademicRowMotion(list) { visibleRows.getOrNull(it)?.let(::stableId) }
     private val adapter = object : BaseAdapter() {
@@ -151,7 +150,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply { text = "${row.title} · ${row.value}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
-                    bind(richCard(row), fraction, fromNight, toNight, priorExamCards[binding.id])
+                    bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
                     bind(requireNotNull(row.fitness), fraction, fromNight, toNight, priorFitnessCards[binding.id])
@@ -239,9 +238,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         hostActive = false
         timer.removeCallbacks(examTick)
         initialReveal.finish()
-        contentTransition.finish()
         rowMotion.finish()
-        priorExamCards = emptyMap()
+        priorRecordCards = emptyMap()
         priorFitnessCards = emptyMap()
         summary.finish()
         filter.finishText()
@@ -260,9 +258,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun clearRowsIfOwnerChanged() {
         if (!loaded || owner == AppCore.db.currentOwner().ifBlank { null }) return
-        contentTransition.finish()
         rowMotion.finish()
-        priorExamCards = emptyMap()
+        priorRecordCards = emptyMap()
         priorFitnessCards = emptyMap()
         summary.finish()
         loaded = false
@@ -391,7 +388,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && (animateUpdate || clockChanged || (scopeChanged && restoreScroll))
         val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
-        if (animateRows) captureExamCards()
+        if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
         if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
         examTime = now; examDay = today; presentedSemester = semester
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
@@ -442,7 +439,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             else -> ""
         }
         if (!android.text.TextUtils.equals(summary.text, nextSummary)) {
-            val previous = summary.text.takeIf { tab == MoreTab.FITNESS && animateUpdate }
+            val previous = summary.text.takeIf { tab in listOf(MoreTab.FITNESS, MoreTab.CREDITS) && animateUpdate }
             summary.show(nextSummary, previous)
         }
         if (changed || scopeChanged) {
@@ -460,10 +457,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
         if (restoreScroll) positions[semester]?.let(::restoreReading) ?: list.setSelection(0)
         renderStatus()
-        if (animateUpdate && changed) {
-            initialReveal.finish()
-            if (tab == MoreTab.CREDITS) contentTransition.revealUpdate()
-        }
+        if (animateUpdate && changed) initialReveal.finish()
     }
 
     private fun captureFitnessCards() {
@@ -480,7 +474,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    private fun captureExamCards() {
+    private fun captureRecordCards() {
         val captured = buildMap {
             for (index in 0 until list.childCount) {
                 val card = list.getChildAt(index) as? AcademicCardView ?: continue
@@ -488,9 +482,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 card.boundContent?.let { put(binding.id, it) }
             }
         }
-        priorExamCards = captured
+        priorRecordCards = captured
         androidx.core.view.OneShotPreDrawListener.add(list) {
-            if (priorExamCards === captured) priorExamCards = emptyMap()
+            if (priorRecordCards === captured) priorRecordCards = emptyMap()
         }
     }
 
@@ -505,7 +499,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val row = visibleRows.getOrNull(list.firstVisiblePosition + index - list.headerViewsCount) ?: continue
             val binding = bindingFor(row)
             if (bindings[view] == binding) continue
-            view.bind(richCard(row), fraction, fromNight, toNight, priorExamCards[binding.id])
+            view.bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
             bindings[view] = binding
         }
     }
@@ -617,7 +611,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                             return@post
                         }
                         val animateUpdate = loaded && !changedOwner && hostActive && isShown
-                        contentTransition.finish()
                         if (changedOwner) { positions.clear(); selectedSemester = null; bindings.clear() }
                         val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
                         owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
