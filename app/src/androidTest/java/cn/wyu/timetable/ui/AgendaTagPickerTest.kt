@@ -21,6 +21,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.AgendaTags
 import cn.wyu.timetable.data.ManualAgenda
+import cn.wyu.timetable.data.PrefsRepository
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -401,7 +402,7 @@ class AgendaTagPickerTest {
 
     @Test fun fixedTagPickerSupportsBothThemesAndLargeText() {
         main { AppCore.prefs.putString("agendaTags", (library() + listOf("学习", "项目", "运动")).distinct().joinToString("|")) }
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             main {
                 AppCore.prefs.themeMode = mode
                 AppCore.prefs.appFontPercent = font

@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
@@ -70,7 +71,7 @@ class DialogFrostTest {
         val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
             periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
             teacher = "王柱", location = "北主楼401", date = "2026-10-16", assessmentMethod = "考查")
-        listOf("dark" to 100, "light" to 100, "dark" to 150).forEach { (mode, font) ->
+        listOf("dark" to 100, "light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT).forEach { (mode, font) ->
             lateinit var column: DialogFrostedColumn
             lateinit var scroll: ScrollView
             main {
@@ -161,7 +162,7 @@ class DialogFrostTest {
             lateinit var fields: List<EditText>
             main {
                 AppCore.prefs.themeMode = mode
-                AppCore.prefs.appFontPercent = 150
+                AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
                 activity.applyThemeInPlace(mode == "dark")
                 val detail = CourseEditDialog.create(activity, course.semester, course) {}
                 descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
@@ -343,7 +344,7 @@ class DialogFrostTest {
     }
 
     @Test fun shortDialogsBalanceBodyGapsAndCenterShortResultsInsideFixedHeight() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             for (kind in listOf("static", "natural", "fixed")) {
                 lateinit var marker: View
                 main {
@@ -390,7 +391,7 @@ class DialogFrostTest {
     }
 
     @Test fun expandableFormsKeepNativeScrollingAndTheirViewportWhenErrorsAppear() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             val examples: List<() -> Dialog> = listOf(
                 { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} },
                 { CourseEditDialog.create(activity, "202601", null, presetDay = 1, presetPeriod = 1) {} }
@@ -758,7 +759,7 @@ class DialogFrostTest {
             lateinit var panel: View
             main {
                 AppCore.prefs.themeMode = mode
-                AppCore.prefs.appFontPercent = 150
+                AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
                 activity.applyThemeInPlace(mode == "dark")
                 val detail = CourseEditDialog.create(activity, course.semester, course) {}
                 descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
@@ -848,7 +849,7 @@ class DialogFrostTest {
     }
 
     @Test fun pullingFromEitherEndKeepsLiveContentBeyondTheOppositeViewportEdge() {
-        for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
+        for ((mode, font) in listOf("dark" to 100, "light" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var scroll: ScrollView
             lateinit var column: DialogFrostedColumn
             var green = false
@@ -944,7 +945,7 @@ class DialogFrostTest {
     }
 
     @Test fun markdownEndsStayClearAndScrollingStaysBelowTheHeaderInBothThemes() {
-        for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
+        for ((mode, font) in listOf("dark" to 100, "light" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var scroll: ScrollView
             lateinit var column: DialogFrostedColumn
             lateinit var markdown: TextView
