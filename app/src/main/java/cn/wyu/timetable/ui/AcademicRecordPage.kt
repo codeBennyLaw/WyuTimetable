@@ -736,14 +736,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val phase = if (arrangement != null) examState(row).phase else null
         val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
         val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
-            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
-            grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
+            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" }).joinToString(" · ")
+        val pendingHero = if (pending) status else grade.score
+        val resultFields = arrangement?.fields?.let { fields ->
+            if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
+        } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
         return AcademicCardContent(grade.name, arrangement?.badge ?: status,
-            if (showCountdown) requireNotNull(arrangement).hero else grade.score.takeUnless { pending }.orEmpty(),
+            if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
             if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "" else "总评成绩", color,
-            arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
+            resultFields,
             footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
-                listOfNotNull(status.takeIf { arrangement != null && (pending && !showCountdown || !pending && score != null && score < 60) }))
+                listOfNotNull(status.takeIf { arrangement != null && !pending && score != null && score < 60 }))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
