@@ -92,6 +92,11 @@ class ExamRepository(private val db: TimetableDb) {
     internal fun between(start: String, end: String): List<Exam> = query("date BETWEEN ? AND ?", arrayOf(start, end))
     fun onDate(date: String): List<Exam> = query("date = ?", arrayOf(date))
 
+    internal fun onDates(dates: Set<String>): List<Exam> {
+        if (dates.isEmpty()) return emptyList()
+        return query("date IN (${dates.joinToString(",") { "?" }})", dates.toTypedArray())
+    }
+
     private fun query(where: String?, args: Array<String>?): List<Exam> =
         db.readableDatabase.query("exams", null, where?.let { "$owned AND ($it)" } ?: owned, args, null, null, "date, start_time, name")
             .use { cursor -> buildList { while (cursor.moveToNext()) add(read(cursor)) } }

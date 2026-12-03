@@ -71,9 +71,10 @@ object WidgetData {
     /** 按星期分组本周课程。 */
     fun groupByDay(courses: List<StoredCourse>, exams: List<Exam> = emptyList(),
                    weekDates: Map<Int, String> = emptyMap(),
-                   courseNamesBySemester: Map<String, Set<String>> = emptyMap()): List<Item> {
+                   courseNamesBySemester: Map<String, Set<String>> = emptyMap(),
+                   examTags: Map<String, String>? = null): List<Item> {
         val out = mutableListOf<Item>()
-        val tags = ExamClassification.tags(exams, courseNamesBySemester)
+        val tags = examTags ?: ExamClassification.tags(exams, courseNamesBySemester)
         (1..7).forEach { day ->
             val rows = courses.filter { it.dayOfWeek == day }.map { course ->
                 course.startTime to Item.CourseRow(
