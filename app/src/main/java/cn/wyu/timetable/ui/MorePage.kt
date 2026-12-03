@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
 internal class MorePage(context: Context) : FrameLayout(context) {

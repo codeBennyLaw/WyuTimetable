@@ -18,13 +18,13 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AnchoredTouch
-import cn.wyu.timetable.ui.CalendarDatePicker
-import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.Widgets
-import cn.wyu.timetable.ui.setOnDialogClickListener
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter

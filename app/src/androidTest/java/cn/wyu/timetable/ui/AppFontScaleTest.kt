@@ -31,6 +31,7 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 覆盖独立字号配置、真实滑条输入及压缩后的课卡命中。 */
 @RunWith(AndroidJUnit4::class)

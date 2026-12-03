@@ -23,6 +23,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.CourseEditDialog
 import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class CourseEditDialogTest {

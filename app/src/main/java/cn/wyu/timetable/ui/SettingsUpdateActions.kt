@@ -8,6 +8,8 @@ import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.update.UpdateDownloads
 import java.time.Instant
 import java.util.concurrent.Executor
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 处理设置页底部的版本检查与更新日志，结果在原窗口展示。 */
 internal class SettingsUpdateActions(

@@ -38,6 +38,10 @@ import kotlin.math.abs
 import cn.wyu.timetable.ui.timetable.CourseEditDialog
 import cn.wyu.timetable.ui.agenda.AgendaEditDialog
 import cn.wyu.timetable.ui.agenda.AgendaTagChip
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 用真实 GPU 截图检查边缘扩散，单纯的透明渐变无法通过此检查。 */
 @RunWith(AndroidJUnit4::class)

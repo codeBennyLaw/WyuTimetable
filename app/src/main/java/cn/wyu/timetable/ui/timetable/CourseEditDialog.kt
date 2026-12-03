@@ -16,10 +16,10 @@ import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AnchoredTouch
-import cn.wyu.timetable.ui.CalendarDatePicker
-import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.Widgets
 import java.time.LocalDate
 import java.time.ZoneId

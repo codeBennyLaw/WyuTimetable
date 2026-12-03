@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
+import cn.wyu.timetable.ui.Glass
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 

@@ -1,7 +1,7 @@
 package cn.wyu.timetable
 
-import cn.wyu.timetable.ui.OriginAppearance
-import cn.wyu.timetable.ui.OriginMotionCurve
+import cn.wyu.timetable.ui.dialog.OriginAppearance
+import cn.wyu.timetable.ui.dialog.OriginMotionCurve
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs

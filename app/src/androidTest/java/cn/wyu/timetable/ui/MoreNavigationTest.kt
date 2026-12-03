@@ -38,6 +38,9 @@ import cn.wyu.timetable.ui.academic.AcademicFilterChip
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.academic.FitnessCardView
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {

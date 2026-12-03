@@ -29,6 +29,8 @@ import org.junit.runner.RunWith
 import java.io.FileInputStream
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 真实返回事件与生命周期：退出当前标签页，弹窗则逐层处理返回。 */
 @RunWith(AndroidJUnit4::class)

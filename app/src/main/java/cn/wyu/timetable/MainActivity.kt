@@ -40,7 +40,7 @@ import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSceneLayout
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.timetable.TimetablePage

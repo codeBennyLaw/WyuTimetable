@@ -26,6 +26,10 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.agenda.AgendaEditDialog
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 从实际窗口检查栈的输入、遮罩、生命周期、采样，以及内容测量的开销。 */
 @RunWith(AndroidJUnit4::class)

@@ -44,6 +44,8 @@ import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,

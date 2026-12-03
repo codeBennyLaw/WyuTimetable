@@ -30,13 +30,13 @@ import cn.wyu.timetable.data.AgendaTimeline
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.AppScrollView
-import cn.wyu.timetable.ui.CalendarDatePicker
-import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.DockActionHost
 import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.DockReturnButtonMotion
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.GlassSceneColumn
 import cn.wyu.timetable.ui.GlassSceneLayout
@@ -45,8 +45,8 @@ import cn.wyu.timetable.ui.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.ThemePalette
-import cn.wyu.timetable.ui.setOnDialogClickListener
-import cn.wyu.timetable.ui.setOnDialogLongClickListener
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

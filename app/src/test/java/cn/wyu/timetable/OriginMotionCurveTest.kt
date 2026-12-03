@@ -1,6 +1,6 @@
 package cn.wyu.timetable
 
-import cn.wyu.timetable.ui.OriginMotionCurve
+import cn.wyu.timetable.ui.dialog.OriginMotionCurve
 import org.junit.Assert.*
 import org.junit.Test
 

@@ -31,6 +31,7 @@ import java.time.ZoneId
 import java.util.UUID
 import cn.wyu.timetable.ui.agenda.AgendaEditDialog
 import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 检查日期和分钟选择、取消与时间顺序校验，以及保存后的数据库记录。 */
 @RunWith(AndroidJUnit4::class)

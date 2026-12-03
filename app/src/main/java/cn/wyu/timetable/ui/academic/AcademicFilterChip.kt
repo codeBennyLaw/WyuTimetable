@@ -14,7 +14,7 @@ import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
-import cn.wyu.timetable.ui.setOnDialogClickListener
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */

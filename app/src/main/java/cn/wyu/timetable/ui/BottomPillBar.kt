@@ -16,6 +16,7 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import cn.wyu.timetable.ui.dialog.DialogOrigin
 
 /** 顶部子标签和底部主导航共用的玻璃底座、液滴与手势，只配置标签和尺寸。 */
 class BottomPillBar(context: Context, private val appearance: Appearance = Appearance()) : LiquidGlassView(context) {

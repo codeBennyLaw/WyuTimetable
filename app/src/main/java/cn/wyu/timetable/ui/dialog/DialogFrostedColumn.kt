@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.content.Context
 import android.graphics.BlendMode
@@ -15,10 +15,11 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
 import android.view.View
-import android.widget.LinearLayout
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
+import cn.wyu.timetable.ui.Glass
 import kotlin.math.min
 
 /** 将实时正文绘制为清晰视口和两端的渐进模糊。 */

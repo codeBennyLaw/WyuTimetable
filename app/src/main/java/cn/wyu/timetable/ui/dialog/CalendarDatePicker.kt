@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.content.Context
 import android.graphics.Paint
@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.Glass
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs

@@ -1,10 +1,10 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
@@ -20,6 +20,10 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.Widgets
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */

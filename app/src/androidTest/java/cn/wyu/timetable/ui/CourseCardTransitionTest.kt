@@ -29,6 +29,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 真实点击网格卡片，记录最终渲染边界，覆盖展开、回收和来源失效。 */
 @RunWith(AndroidJUnit4::class)
