@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.animation.ValueAnimator
 import android.graphics.RectF
@@ -8,6 +8,8 @@ import android.provider.Settings
 import android.view.Choreographer
 import android.view.View
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.SurfaceViewport
 import kotlin.math.abs
 
 /** 页面、菜单与弹窗共用的实时视图收放；所有维度各自保留速度，入口移动也能连续转向。 */

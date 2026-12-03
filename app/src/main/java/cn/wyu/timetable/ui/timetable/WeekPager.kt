@@ -9,7 +9,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.view.updatePadding
-import cn.wyu.timetable.ui.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOrigin
 import kotlin.math.abs
 
 /** 三页课表横向分页，中心页始终保持当前周。 */

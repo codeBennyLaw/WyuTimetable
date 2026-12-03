@@ -21,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 只在独立模拟器发布下载状态，不联网、不生成安装包，也不改动用户的教务记录。 */
 @RunWith(AndroidJUnit4::class)

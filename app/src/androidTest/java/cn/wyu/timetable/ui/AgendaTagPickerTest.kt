@@ -34,6 +34,8 @@ import java.util.UUID
 import cn.wyu.timetable.ui.agenda.AgendaEditDialog
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.agenda.AgendaTagChip
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class AgendaTagPickerTest {

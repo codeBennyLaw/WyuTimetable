@@ -8,6 +8,7 @@ import android.widget.TextView
 import android.widget.Toast
 import cn.wyu.timetable.R
 import cn.wyu.timetable.sync.StartupChanges
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 一轮教务检查只使用一个窗口，课程与考试在同一滚动正文内分区阅读。 */
 internal object StartupChangesDialog {

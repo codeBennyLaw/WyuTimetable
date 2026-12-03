@@ -23,6 +23,9 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.update.ReleaseUpdates
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {

@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import kotlin.math.abs
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
 
 @RunWith(AndroidJUnit4::class)
 class CalendarDatePickerLayoutTest {

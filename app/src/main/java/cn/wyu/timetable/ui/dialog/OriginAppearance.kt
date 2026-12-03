@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import cn.wyu.timetable.data.PrefsRepository
 

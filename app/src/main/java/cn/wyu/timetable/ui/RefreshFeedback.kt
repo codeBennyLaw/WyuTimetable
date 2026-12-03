@@ -14,6 +14,7 @@ import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.sync.RefreshCancellation
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
     message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE

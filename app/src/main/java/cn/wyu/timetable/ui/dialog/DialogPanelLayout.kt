@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.content.Context
 import android.graphics.Canvas
@@ -6,12 +6,13 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.ViewConfiguration
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
+import cn.wyu.timetable.ui.Glass
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 

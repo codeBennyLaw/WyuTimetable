@@ -24,6 +24,8 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 仅在测试模拟器运行：保存并恢复检查标记，不访问教务网络、不修改课程和考试。 */
 @RunWith(AndroidJUnit4::class)

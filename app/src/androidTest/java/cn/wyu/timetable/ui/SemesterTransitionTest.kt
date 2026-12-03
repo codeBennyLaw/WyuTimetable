@@ -25,6 +25,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 通过真实学期、周次列表切换，检查不同过渡、周次恢复及并发刷新的最终数据。 */
 @RunWith(AndroidJUnit4::class)

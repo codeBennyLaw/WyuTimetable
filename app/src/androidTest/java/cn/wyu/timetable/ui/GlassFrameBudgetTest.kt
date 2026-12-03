@@ -26,6 +26,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 检查静止窗口的实际遍历次数，以及没有定时重绘后的跨窗口采样。 */
 @RunWith(AndroidJUnit4::class)

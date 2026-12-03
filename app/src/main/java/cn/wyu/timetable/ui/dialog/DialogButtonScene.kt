@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.graphics.Canvas
 import android.graphics.Matrix

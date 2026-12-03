@@ -31,7 +31,7 @@ import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.InitialContentReveal
 import cn.wyu.timetable.ui.MoreTab

@@ -1,14 +1,18 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.dialog
 
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Color
+import android.graphics.Matrix
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.ThemePalette
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 

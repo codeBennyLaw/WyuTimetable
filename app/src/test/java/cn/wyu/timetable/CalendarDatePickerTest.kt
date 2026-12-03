@@ -1,6 +1,6 @@
 package cn.wyu.timetable
 
-import cn.wyu.timetable.ui.monthDays
+import cn.wyu.timetable.ui.dialog.monthDays
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

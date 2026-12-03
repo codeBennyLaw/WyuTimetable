@@ -14,7 +14,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaTags
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.Widgets
 import java.util.concurrent.Executor
