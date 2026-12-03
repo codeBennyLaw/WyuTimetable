@@ -10,7 +10,7 @@ class PrefsRepository(private val db: TimetableDb) {
         const val THEME_DARK = "dark"
         const val THEME_SYSTEM = "system"
         const val MIN_FONT_PERCENT = 80
-        const val MAX_FONT_PERCENT = 150
+        const val MAX_FONT_PERCENT = 130
         const val FONT_PERCENT_STEP = 5
         const val DEFAULT_FONT_PERCENT = 100
         const val MIN_ANIMATION_DURATION_MILLIS = 100
