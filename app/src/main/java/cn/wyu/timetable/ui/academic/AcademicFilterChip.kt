@@ -15,6 +15,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */
@@ -24,7 +25,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     private val material = if (glass) Glass.surface(context, 18) else null
     private val palette = ThemePalette(context)
     private val label = TextView(context).apply {
-        textSize = size.toFloat(); gravity = Gravity.CENTER_VERTICAL or if (alignEnd) Gravity.END else Gravity.START
+        setAppTextSize(size.toFloat()); gravity = Gravity.CENTER_VERTICAL or if (alignEnd) Gravity.END else Gravity.START
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         minHeight = Glass.dp(context, 36)
         setPaddingRelative(Glass.dp(context, if (glass) 10 else 12), Glass.dp(context, if (glass) 0 else 8),

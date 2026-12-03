@@ -49,7 +49,7 @@ object Widgets {
         )
         field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        field.textSize = 15f
+        field.setAppTextSize(15f)
         FieldTouchFeedback.install(field)
     }
 
@@ -62,7 +62,7 @@ object Widgets {
         button.backgroundTintList = null
         androidx.core.view.ViewCompat.setBackgroundTintList(button, null)
         button.setTextColor(ContextCompat.getColor(context, R.color.accent))
-        button.textSize = 13f
+        button.setAppTextSize(13f)
         button.isAllCaps = false
         button.stateListAnimator = null
         button.elevation = 0f
@@ -96,7 +96,7 @@ object Widgets {
         val accent = ContextCompat.getColor(box.context, R.color.accent)
         box.buttonTintList = ColorStateList.valueOf(accent)
         box.setTextColor(ContextCompat.getColor(box.context, R.color.on_surface))
-        box.textSize = 15f
+        box.setAppTextSize(15f)
     }
 
     fun styleSlider(slider: SeekBar) {

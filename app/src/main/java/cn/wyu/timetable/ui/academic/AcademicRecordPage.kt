@@ -39,6 +39,7 @@ import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -108,7 +109,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var systemTopInset = 0
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = DataValueText(context).apply {
-        textSize = 12f
+        setAppTextSize(12f)
         tag = R.color.on_surface_muted
         setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
     }
@@ -195,7 +196,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                summary.textSize = 13f
+                summary.setAppTextSize(13f)
                 summary.includeFontPadding = false
                 addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -230,7 +231,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun label(value: String, size: Int, color: Int) = TextView(context).apply {
-        text = value; textSize = size.toFloat(); tag = color
+        text = value; setAppTextSize(size.toFloat()); tag = color
         setTextColor(palette.color(color, fraction, fromNight, toNight))
     }
     private fun dp(value: Int) = Glass.dp(context, value)

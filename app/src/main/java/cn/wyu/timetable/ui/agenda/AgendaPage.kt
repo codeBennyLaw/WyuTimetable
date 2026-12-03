@@ -47,6 +47,7 @@ import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -535,7 +536,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private fun text(size: Int, color: Int) = TextView(context).apply {
         tag = color
-        textSize = size.toFloat()
+        setAppTextSize(size.toFloat())
         setTextColor(theme.color(color, toneFraction, toneFromNight, toneNight))
     }
 
@@ -722,7 +723,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         CountdownMode.values().forEach { mode ->
             val row = TextView(context).apply {
                 text = mode.label
-                textSize = 15f
+                setAppTextSize(15f)
                 gravity = Gravity.CENTER_VERTICAL
                 minHeight = Glass.dp(context, 48)
                 setPadding(Glass.dp(context, 14), Glass.dp(context, 10), Glass.dp(context, 14), Glass.dp(context, 10))

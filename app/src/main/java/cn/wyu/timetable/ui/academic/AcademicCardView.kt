@@ -14,6 +14,7 @@ import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
@@ -29,16 +30,16 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = TagFlowLayout(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
-    private val hero = DataValueText(context).apply { textSize = 24f; includeFontPadding = false }.apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
-    private val heroCaption = DataValueText(context).apply { textSize = 12f; includeFontPadding = false }.apply { gravity = Gravity.END }
+    private val hero = DataValueText(context).apply { setAppTextSize(24f); includeFontPadding = false }.apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
+    private val heroCaption = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { gravity = Gravity.END }
     private val result = LinearLayout(context).apply {
         orientation = VERTICAL; gravity = Gravity.END
         addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
-    private val footer = DataValueText(context).apply { textSize = 12f; includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
+    private val footer = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val fieldLabels = List(4) { label(12) }
-    private val fieldValues = List(4) { DataValueText(context).apply { textSize = 14f; includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
+    private val fieldValues = List(4) { DataValueText(context).apply { setAppTextSize(14f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
     private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
     private val divider = View(context)
     private val fields = LinearLayout(context).apply { orientation = VERTICAL }
@@ -168,6 +169,6 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         }
     }
 
-    private fun label(size: Int) = TextView(context).apply { textSize = size.toFloat(); includeFontPadding = false }
+    private fun label(size: Int) = TextView(context).apply { setAppTextSize(size.toFloat()); includeFontPadding = false }
     private fun dp(value: Int) = Glass.dp(context, value)
 }

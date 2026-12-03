@@ -25,6 +25,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -44,7 +45,7 @@ object AgendaEditDialog {
             clipToPadding = false
         }
         fun label(value: String, host: LinearLayout = form) = TextView(activity).apply {
-            text = value; textSize = 13f
+            text = value; setAppTextSize(13f)
             setTextColor(activity.getColor(R.color.on_surface_muted))
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         }.also(host::addView)
@@ -59,7 +60,7 @@ object AgendaEditDialog {
         label("日期")
         val dateButton = TextView(activity).apply {
             minHeight = Glass.dp(activity, 48); gravity = Gravity.CENTER_VERTICAL
-            textSize = 15f; setTextColor(activity.getColor(R.color.accent))
+            setAppTextSize(15f); setTextColor(activity.getColor(R.color.accent))
             setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
             setBackgroundResource(R.drawable.glass_button)
             text = date.toString()
@@ -92,7 +93,7 @@ object AgendaEditDialog {
             val input = Button(activity).apply {
                 Widgets.styleButton(this)
                 minHeight = Glass.dp(activity, 48)
-                textSize = 17f
+                setAppTextSize(17f)
                 setSingleLine()
                 text = LocalTime.parse(value).format(timeFormat)
                 contentDescription = caption

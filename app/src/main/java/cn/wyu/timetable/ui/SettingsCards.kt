@@ -26,7 +26,7 @@ internal object SettingsCards {
                 Glass.dp(context, 16), Glass.dp(context, 12))
         }
         val headingTitle = TextView(context).apply {
-            text = title; textSize = 16f
+            text = title; setAppTextSize(16f)
             setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         }
         if (expanded == null) {

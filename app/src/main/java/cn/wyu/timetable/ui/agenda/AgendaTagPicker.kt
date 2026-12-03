@@ -17,6 +17,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.setAppTextSize
 import java.util.concurrent.Executor
 
 /** 标签库独立于待确认的选择，保护保存的引用和打开弹窗时的表单标签。 */
@@ -34,7 +35,7 @@ internal object AgendaTagPicker {
             minimumWidth = (activity.resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(activity, 40)
         }
         fun text(value: String, size: Float = 13f, color: Int = R.color.on_surface_muted) = TextView(activity).apply {
-            text = value; textSize = size; setTextColor(activity.getColor(color))
+            text = value; setAppTextSize(size); setTextColor(activity.getColor(color))
         }
         val summary = text("").also(content::addView)
         val search = EditText(activity).apply {

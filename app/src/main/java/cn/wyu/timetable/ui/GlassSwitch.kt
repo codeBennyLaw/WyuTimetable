@@ -23,7 +23,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val labelView = TextView(context).apply {
         text = label
-        textSize = 15f
+        setAppTextSize(15f)
         gravity = Gravity.CENTER_VERTICAL
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
     }

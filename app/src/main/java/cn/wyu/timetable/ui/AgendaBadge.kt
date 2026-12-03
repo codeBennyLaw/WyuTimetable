@@ -65,7 +65,7 @@ internal object AgendaBadge {
     }
 
     fun label(context: Context, value: String, color: Int) = TextView(context).apply {
-        text = value; textSize = 11f
+        text = value; setAppTextSize(11f)
         setSingleLine()
         ellipsize = android.text.TextUtils.TruncateAt.END
         contentDescription = value

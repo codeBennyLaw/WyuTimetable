@@ -8,6 +8,7 @@ import android.widget.Toast
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.ui.setAppTextSize
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
@@ -62,7 +63,7 @@ internal object ReleaseMarkdown {
                 }
             }).build()
         return TextView(context).apply {
-            textSize = 14f
+            setAppTextSize(14f)
             setTextColor(context.getColor(R.color.on_surface))
             setLinkTextColor(accent)
             setLineSpacing(Glass.dp(context, 3).toFloat(), 1f)

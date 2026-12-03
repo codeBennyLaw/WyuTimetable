@@ -18,6 +18,7 @@ import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.data.FitnessMetric
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.setAppTextSize
 
 /** 总成绩与评级上下对应，室内、室外项目分组排成双列，滚动复用槽位。 */
 internal class FitnessCardView(context: Context) : LinearLayout(context) {
@@ -184,8 +185,8 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
     }
     private companion object { val DURATION = Regex("\\d{2,}'\\d{2}(?:\\.\\d+)?″") }
     private fun valueLabel(size: Int, color: Int) = DataValueText(context).apply {
-        textSize = size.toFloat(); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false
+        setAppTextSize(size.toFloat()); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false
     }
-    private fun label(size: Int, color: Int) = TextView(context).apply { textSize = size.toFloat(); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false }
+    private fun label(size: Int, color: Int) = TextView(context).apply { setAppTextSize(size.toFloat()); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false }
     private fun dp(value: Int) = Glass.dp(context, value)
 }
