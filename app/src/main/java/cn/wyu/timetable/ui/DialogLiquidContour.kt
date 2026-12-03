@@ -43,18 +43,19 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         val cornerOffset = (shortSide * wave * .65f).coerceIn(-maxInnerBend, maxInnerBend)
         val corner = (radius + cornerOffset).coerceIn(0f, shortSide * .5f)
         val control = corner * (1f - .55228475f)
-        val vertical = if (wave > 0f) depth else depth * .22f
-        val horizontal = if (wave < 0f) depth else depth * .22f
+        val vertical = if (wave > 0f) depth else depth * .18f
+        val horizontal = if (wave < 0f) depth else depth * .18f
+        val crest = .28f + .44f * progress
 
         path.rewind()
         path.moveTo(left + corner, top)
-        side(left + corner, top, right - corner, top, 0f, minOf(vertical, maxInnerBend))
+        side(left + corner, top, right - corner, top, 0f, minOf(vertical, maxInnerBend), crest)
         path.cubicTo(right - control, top, right, top + control, right, top + corner)
-        side(right, top + corner, right, bottom - corner, -minOf(horizontal, maxInnerBend), 0f)
+        side(right, top + corner, right, bottom - corner, -minOf(horizontal, maxInnerBend), 0f, 1f - crest)
         path.cubicTo(right, bottom - control, right - control, bottom, right - corner, bottom)
-        side(right - corner, bottom, left + corner, bottom, 0f, vertical * .70f)
+        side(right - corner, bottom, left + corner, bottom, 0f, vertical, 1f - crest)
         path.cubicTo(left + control, bottom, left, bottom - control, left, bottom - corner)
-        side(left, bottom - corner, left, top + corner, -horizontal * .70f, 0f)
+        side(left, bottom - corner, left, top + corner, -horizontal, 0f, crest)
         path.cubicTo(left, top + control, left + control, top, left + corner, top)
         path.close()
 
@@ -121,14 +122,18 @@ internal class DialogLiquidContour(private val panel: ViewGroup, private val tin
         return fraction * fraction * (3f - 2f * fraction)
     }
 
-    private fun side(x: Float, y: Float, endX: Float, endY: Float, bendX: Float, bendY: Float) {
-        val dx = (endX - x) / 6f
-        val dy = (endY - y) / 6f
-        val px = bendX.coerceIn(-abs(dy), abs(dy))
-        val py = bendY.coerceIn(-abs(dx), abs(dx))
-        path.cubicTo(x + dx, y + dy, x + 2f * dx + px, y + 2f * dy + py,
-            x + 3f * dx + px, y + 3f * dy + py)
-        path.cubicTo(x + 4f * dx + px, y + 4f * dy + py, x + 5f * dx, y + 5f * dy, endX, endY)
+    private fun side(x: Float, y: Float, endX: Float, endY: Float, bendX: Float, bendY: Float, crest: Float) {
+        val dx = endX - x
+        val dy = endY - y
+        val px = bendX.coerceIn(-abs(dy) * .24f, abs(dy) * .24f)
+        val py = bendY.coerceIn(-abs(dx) * .24f, abs(dx) * .24f)
+        val cx = x + dx * crest
+        val cy = y + dy * crest
+        path.cubicTo(x + dx * crest / 3f, y + dy * crest / 3f,
+            cx - dx * crest / 3f + px, cy - dy * crest / 3f + py, cx + px, cy + py)
+        val tail = (1f - crest) / 3f
+        path.cubicTo(cx + dx * tail + px, cy + dy * tail + py,
+            endX - dx * tail, endY - dy * tail, endX, endY)
     }
 
     private fun show(contour: Path?, highlight: Float) {
