@@ -21,10 +21,10 @@ import cn.wyu.timetable.data.FitnessMetric
 internal class FitnessCardView(context: Context) : LinearLayout(context) {
     private data class Slot(val root: LinearLayout, val name: TextView, val value: TextView, val details: TextView, val fill: GradientDrawable)
     private val palette = ThemePalette(context)
-    private val fill = GradientDrawable().apply { cornerRadius = dp(20).toFloat() }
-    private val title = label(18, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
+    private val title = label(16, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
     private val grade = label(12, R.color.on_surface_muted).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
-    private val total = label(30, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
+    private val total = label(24, R.color.accent).apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD) }
     private val caption = label(12, R.color.on_surface_muted).apply { gravity = Gravity.END }
     private val basicTitle = label(13, R.color.accent).apply { text = "室内项目"; setTypeface(typeface, Typeface.BOLD) }
     private val projectTitle = label(13, R.color.accent).apply { text = "室外项目"; setTypeface(typeface, Typeface.BOLD) }
@@ -34,15 +34,15 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
 
     init {
         orientation = VERTICAL; background = fill
-        setPadding(dp(18), dp(18), dp(18), dp(16))
+        setPadding(dp(13), dp(10), dp(13), dp(9))
         val result = LinearLayout(context).apply {
-            orientation = VERTICAL; addView(total); addView(caption, LayoutParams(-1, -2).apply { topMargin = dp(3) })
-            addView(grade, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            orientation = VERTICAL; addView(total); addView(caption, LayoutParams(-1, -2).apply { topMargin = dp(1) })
+            addView(grade, LayoutParams(-1, -2).apply { topMargin = dp(1) })
         }
         addView(AcademicCardHeader(context, title, title, result), LayoutParams(-1, -2))
-        addView(basicTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(basics, LayoutParams(-1, -2))
-        addView(projectTitle, LayoutParams(-1, -2).apply { topMargin = dp(16) }); addView(projects, LayoutParams(-1, -2))
-        addView(notes, LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        addView(basicTitle, LayoutParams(-1, -2).apply { topMargin = dp(7) }); addView(basics, LayoutParams(-1, -2))
+        addView(projectTitle, LayoutParams(-1, -2).apply { topMargin = dp(7) }); addView(projects, LayoutParams(-1, -2))
+        addView(notes, LayoutParams(-1, -2).apply { topMargin = dp(7) })
     }
 
     fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean) {
@@ -66,13 +66,13 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         fun bind(values: List<FitnessMetric>, t: Float, from: Boolean, to: Boolean) {
             while (slots.size < values.size) {
                 val name = label(12, R.color.on_surface_muted)
-                val value = label(20, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
+                val value = label(17, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
                 val detail = label(12, R.color.on_surface_muted).apply { setLineSpacing(dp(2).toFloat(), 1f) }
                 val inset = GradientDrawable().apply { cornerRadius = dp(12).toFloat() }
                 val cell = LinearLayout(context).apply {
-                    orientation = VERTICAL; setPadding(dp(12), dp(12), dp(12), dp(12)); background = inset
-                    addView(name); addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
-                    addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                    orientation = VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6)); background = inset
+                    addView(name); addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+                    addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
                 }
                 slots += Slot(cell, name, value, detail, inset)
                 addView(cell, ViewGroup.LayoutParams(-1, -2))
@@ -92,26 +92,26 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = MeasureSpec.getSize(widthMeasureSpec)
             columns = if (width < dp(260) || resources.configuration.fontScale > 1.2f) 1 else 2
-            val cellWidth = (width - dp(8) * (columns - 1)) / columns
+            val cellWidth = (width - dp(5) * (columns - 1)) / columns
             val visible = slots.filter { it.root.visibility != GONE }
             var height = 0
             visible.chunked(columns).forEach { row ->
                 row.forEach { it.root.measure(MeasureSpec.makeMeasureSpec(cellWidth, MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)) }
-                height += row.maxOf { it.root.measuredHeight } + dp(8)
+                height += row.maxOf { it.root.measuredHeight } + dp(5)
             }
             setMeasuredDimension(width, resolveSize(height, heightMeasureSpec))
         }
 
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-            var y = dp(8)
+            var y = dp(5)
             slots.filter { it.root.visibility != GONE }.chunked(columns).forEach { row ->
                 val height = row.maxOf { it.root.measuredHeight }
                 row.forEachIndexed { index, slot ->
-                    val x = index * (slot.root.measuredWidth + dp(8))
+                    val x = index * (slot.root.measuredWidth + dp(5))
                     slot.root.layout(x, y, x + slot.root.measuredWidth, y + height)
                 }
-                y += height + dp(8)
+                y += height + dp(5)
             }
         }
     }
