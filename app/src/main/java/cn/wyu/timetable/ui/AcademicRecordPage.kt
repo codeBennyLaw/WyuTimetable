@@ -601,21 +601,23 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    private fun load(force: Boolean) {
+    private fun load(force: Boolean, allowNetwork: Boolean = true) {
         if (loading) return
         val manualPermit = if (force) AppCore.syncEngine.acquireReadRefresh() ?: return else null
+        val cancellation = if (force) cn.wyu.timetable.sync.RefreshCancellation() else null
         val request = ++token
         loading = true
         updateRefreshAvailability()
         renderStatus()
         if (force) {
             manualRefreshPending = true; manualRefreshError = null
-            refreshFeedback.show("正在更新${tab.label}", true)
+            refreshFeedback.show("正在更新${tab.label}", true, cancelRefresh = cancellation)
         }
         try { executor.execute {
             var permit = manualPermit
             var waiting = false
             fun tryNetwork(): Boolean {
+                if (!allowNetwork) return false
                 if (permit == null) permit = AppCore.syncEngine.acquireReadRefresh()
                 if (permit == null) waiting = true
                 return permit != null
@@ -669,17 +671,33 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     }
                 }
                 val loader = AcademicRecordLoader(accountOwner, force, ::tryNetwork)
-                val snapshot = when (tab) {
+                fun readSnapshot() = when (tab) {
                     MoreTab.EXAMS -> loader.exams(currentSemester())
                     MoreTab.FITNESS -> loader.fitness()
                     MoreTab.CREDITS -> loader.credits()
                     else -> error("Unsupported record page")
                 }
+                val snapshot = if (cancellation == null) readSnapshot() else cancellation.run(::readSnapshot)
                 if (snapshot.changedExamSemesters.isNotEmpty()) post {
                     if (AppCore.db.currentOwner() == accountOwner) onExamsChanged(snapshot.changedExamSemesters, snapshot.changedExamDates)
                 }
                 deliver(snapshot.rows, snapshot.semesters, snapshot.updated, snapshot.error,
                     snapshot.fromNetwork, snapshot.needsLogin, snapshot.retryOnResume)
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                if (cancellation?.isCancelled != true) throw cancelled
+                post {
+                    if (request != token || !isAttachedToWindow) return@post
+                    manualRefreshPending = false
+                    manualRefreshError = null
+                    loading = false
+                    refreshFeedback.show("已取消刷新", false)
+                    updateRefreshAvailability()
+                    renderStatus()
+                    if (reloadAfterLoad) {
+                        reloadAfterLoad = false
+                        load(force = false, allowNetwork = false)
+                    }
+                }
             } catch (error: Exception) {
                 post {
                     if (request == token && isAttachedToWindow) {

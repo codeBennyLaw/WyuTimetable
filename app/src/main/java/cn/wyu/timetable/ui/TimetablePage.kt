@@ -276,6 +276,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 refreshFeedback.show("课表已更新", false)
             }
         }
+        override fun onManualRefreshCancelled(semester: String) {
+            if (manualRefreshSemester == semester) {
+                manualRefreshSemester = null
+                refreshFeedback.show("已取消刷新", false)
+            }
+        }
         override fun onFailed(message: String) {
             if (manualRefreshSemester != null) {
                 manualRefreshSemester = null
@@ -290,8 +296,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
-        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code)) {
-            refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
+        if (AppCore.syncEngine.syncManualSemester(code, repo.semesterLabel(code) ?: code, cancellation)) {
+            refreshAction.setBusy(true)
+            refreshFeedback.show("正在更新课表", true, cancelRefresh = cancellation)
         } else {
             manualRefreshSemester = null
         }
