@@ -42,11 +42,12 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             AppCore.exams.refreshSemesters(owner, codes, client::fetchExams)
         }
         val readGrades = owner != null && (force || previousGrades == null) && tryNetwork()
+        var gradesUpdated = previous?.updatedAt ?: 0L
         val refreshedGrades = runCatching {
             if (!readGrades) return@runCatching previousGrades.orEmpty()
             val account = requireNotNull(owner)
             val body = AcademicReadClient(authenticated(account)).grades()
-            AcademicContent.grades(body).also { cache.put(account, "GRADES", body) }
+            AcademicContent.grades(body).also { gradesUpdated = cache.put(account, "GRADES", body).updatedAt }
         }
         val grades = refreshedGrades.getOrElse { previousGrades.orEmpty() }
         val exams = AppCore.exams.all()
@@ -74,7 +75,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         val partial = force && ((refreshed?.refreshed ?: 0) > 0 || (readGrades && refreshedGrades.isSuccess))
         val error = if (errors.isNotEmpty()) errors.joinToString("\n", prefix = if (partial) "部分更新失败\n" else "")
             else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
-        return Snapshot(mapped, options, owner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L, error,
+        return Snapshot(mapped, options, gradesUpdated, error,
             fromNetwork = force && owner != null,
             needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
                 .any { it is HttpEngine.SessionExpired },
@@ -100,12 +101,13 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         val saved = cache.get(account, kind)
         val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
         if ((!force && previous != null) || !tryNetwork()) return Snapshot(previous.orEmpty(), updated = saved?.updatedAt ?: 0)
+        var updated = saved?.updatedAt ?: 0L
         val result = runCatching {
             val body = fetch(AcademicReadClient(authenticated(account)), saved?.body)
-            decode(body).also { cache.put(account, kind, body) }
+            decode(body).also { updated = cache.put(account, kind, body).updatedAt }
         }
         val error = result.exceptionOrNull()
-        return Snapshot(result.getOrElse { previous.orEmpty() }, updated = cache.get(account, kind)?.updatedAt ?: 0,
+        return Snapshot(result.getOrElse { previous.orEmpty() }, updated = updated,
             error = error?.let { (it.message ?: "读取失败") + if (previous != null) "；显示上次结果" else "" },
             fromNetwork = true, needsLogin = error is HttpEngine.SessionExpired,
             retryOnResume = previous == null && error != null)
