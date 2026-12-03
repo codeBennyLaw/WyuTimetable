@@ -642,7 +642,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (choice == 0) showSwapPicker(date)
                 else refreshExecutor.execute {
                     AppCore.daySwapEditor.cancel(date)
-                    post { refresh(); onDataChanged?.invoke(false) }
+                    post { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
                 }
             })
         }
@@ -665,7 +665,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     }
                     post {
                         if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
-                        else { refresh(); onDataChanged?.invoke(false) }
+                        else { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
                     }
                 }
             }, maxHeightRatio = 0.92f))
