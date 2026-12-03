@@ -193,7 +193,42 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private inner class DayPane : LinearLayout(context) {
         val list = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false; clipToPadding = false }
         val motion = AgendaListMotion(list)
-        val scroll = AppScrollView(context)
+        var scrolling = false
+            private set
+        private var touched = false
+        private val settleScroll = Runnable {
+            if (!touched) {
+                scrolling = false
+                if (this === panes[1] && contentDirty && running && !pager.isMoving()) render()
+            }
+        }
+        val scroll = object : AppScrollView(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) touched = true
+                val handled = super.dispatchTouchEvent(event)
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    touched = false
+                    if (scrolling) deferScrollSettlement()
+                }
+                return handled
+            }
+        }.apply {
+            setOnScrollChangeListener { _, _, y, _, oldY ->
+                if (y != oldY) { scrolling = true; deferScrollSettlement() }
+            }
+        }
+
+        private fun deferScrollSettlement() {
+            removeCallbacks(settleScroll)
+            postDelayed(settleScroll, 120L)
+        }
+
+        fun clearScrollMotion() {
+            removeCallbacks(settleScroll)
+            touched = false
+            scrolling = false
+        }
+
         var renderedDate: LocalDate? = null
         var renderedRows: List<AgendaEvent> = emptyList()
         var renderedState = ""
@@ -307,6 +342,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                             day = selected
                             target = null
                             panes[1].scroll.scrollTo(0, 0)
+                            panes[1].clearScrollMotion()
                             render()
                             ensureDayWindow(day)
                         } else if (contentDirty) render()
@@ -338,7 +374,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             } else if (!pager.isMoving()) {
                 val now = System.currentTimeMillis()
                 if (contentDirty) render()
-                else if (now < lastTimelineTick || now >= nextBoundary) renderList()
+                else if (now < lastTimelineTick || now >= nextBoundary) {
+                    if (panes[1].scrolling) contentDirty = true else renderList()
+                }
                 lastTimelineTick = now
             }
             timer.postDelayed(this, 1_000L - System.currentTimeMillis() % 1_000L)
@@ -502,7 +540,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     }
                     eventsByDate = AppCore.agendaEvents.applyManualEdit(eventsByDate, visibleDates, id,
                         saved?.let(AgendaEvent::from))
-                    if (running && !pager.isMoving()) renderList()
+                    if (running && !pager.isMoving() && !panes[1].scrolling) renderList()
                     else contentDirty = true
                 }
                 val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
@@ -599,6 +637,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
 
     private fun render(animateContent: Boolean = true) {
+        if (running && panes[1].scrolling && panes[1].renderedDate == day) { contentDirty = true; return }
         contentDirty = false
         val week = teachingWeeks.values.firstNotNullOfOrNull {
             cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
@@ -909,7 +948,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         running = false
         timer.removeCallbacks(tick)
         initialReveal.finish()
-        panes.forEach { it.motion.finish() }
+        panes.forEach { it.motion.finish(); it.clearScrollMotion() }
     }
     fun onHostHidden() {
         onHostPause()

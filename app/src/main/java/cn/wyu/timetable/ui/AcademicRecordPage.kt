@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -51,6 +52,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     // null 跟随当前学期，空串为全部学期，其余值为手动选择。
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
+    private var appliedGradeSort = gradeSort
+    private var readingScroll = false
+    private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
+    private var pendingProjection: PendingProjection? = null
     private var endedStartPosition = Int.MAX_VALUE
     private var completedRows = emptyList<Row>()
     private var nextRowId = 1L
@@ -188,6 +193,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
         list.addHeaderView(column, null, false)
         list.adapter = adapter
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) {
+                readingScroll = scrollState != SCROLL_STATE_IDLE
+                if (readingScroll) rowMotion.finish()
+                else list.post { if (!readingScroll) flushProjection() }
+            }
+
+            override fun onScroll(view: AbsListView, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) = Unit
+        })
         bodyScene.addView(listViewport, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
@@ -236,6 +250,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     fun pause() {
         hostActive = false
+        readingScroll = false
+        flushProjection()
         timer.removeCallbacks(examTick)
         initialReveal.finish()
         rowMotion.finish()
@@ -262,6 +278,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         priorRecordCards = emptyMap()
         priorFitnessCards = emptyMap()
         summary.finish()
+        pendingProjection = null
         loaded = false
         retryReadOnResume = false
         networkDeferred = false
@@ -306,18 +323,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map { it.label }, cancelLabel = null) { index ->
             val choice = GradeSort.entries[index]
             if (choice == gradeSort) return@showList
-            val ordered = ExamResultOrdering.sorted(completedRows, choice)
             gradeSort = choice
             sort.describe("排序：${gradeSort.label}")
-            if (visibleRows.takeLast(ordered.size) == ordered) return@showList
-            val previous = rowMotion.capture(endedStartPosition)
-            val first = list.firstVisiblePosition
-            val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
-            visibleRows = visibleRows.dropLast(ordered.size) + ordered
-            adapter.notifyDataSetChanged()
-            list.setSelectionFromTop(first, offset)
-            rowMotion.play(previous)
+            if (!readingScroll) applyCompletedSort()
         }
+    }
+
+    private fun applyCompletedSort() {
+        if (gradeSort == appliedGradeSort) return
+        val ordered = ExamResultOrdering.sorted(completedRows, gradeSort)
+        appliedGradeSort = gradeSort
+        if (visibleRows.takeLast(ordered.size) == ordered) return
+        val previous = if (hostActive) rowMotion.capture(endedStartPosition) else emptyMap()
+        val first = list.firstVisiblePosition
+        val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+        visibleRows = visibleRows.dropLast(ordered.size) + ordered
+        adapter.notifyDataSetChanged()
+        list.setSelectionFromTop(first, offset)
+        rowMotion.play(previous)
     }
 
     private fun chooseSemester() {
@@ -380,7 +403,20 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return listOf(full, compact, shortest).firstOrNull { filter.fitsLabel(it, slot - dp(16)) } ?: shortest
     }
 
+    private fun flushProjection() {
+        val pending = pendingProjection
+        pendingProjection = null
+        if (pending != null) render(pending.restore, pending.animate && hostActive, pending.preserve)
+        else applyCompletedSort()
+    }
+
     private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false) {
+        if (readingScroll && (restoreScroll || preserveReading)) {
+            val pending = pendingProjection
+            pendingProjection = PendingProjection(restoreScroll || pending?.restore == true,
+                animateUpdate || pending?.animate == true, preserveReading || pending?.preserve == true)
+            return
+        }
         val now = currentTime()
         val semester = effectiveSemester(now)
         val today = examDate(now)
@@ -422,8 +458,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }
             val heading = if (results.isEmpty()) emptyList() else listOf(Row(
                 "已结束", "${results.size} $unit", "", section = ExamPresentation.Phase.COMPLETED))
-            val ordered = if (results == completedRows) previousRows.takeLast(results.size) else ExamResultOrdering.sorted(results, gradeSort)
-            if (results != completedRows) completedRows = results
+            val ordered = if (results == completedRows && appliedGradeSort == gradeSort) previousRows.takeLast(results.size)
+                else ExamResultOrdering.sorted(results, gradeSort)
+            completedRows = results
+            appliedGradeSort = gradeSort
             heading + ordered
         } else filtered
         val changed = previousRows != projectedRows
@@ -617,7 +655,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                             return@post
                         }
                         val animateUpdate = loaded && !changedOwner && hostActive && isShown
-                        if (changedOwner) { positions.clear(); selectedSemester = null; bindings.clear() }
+                        if (changedOwner) { pendingProjection = null; positions.clear(); selectedSemester = null; bindings.clear() }
                         val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
                         owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
                         fitnessGraduation = graduation
