@@ -42,6 +42,7 @@ class SyncEngine internal constructor(
         fun onProgress(stage: String) {}
         fun onDone(semester: String, message: String) {}
         fun onFailed(message: String) {}
+        fun onManualRefreshCancelled(semester: String) {}
         fun onReLoginNeeded(username: String) {}
         fun onRunningChanged(running: Boolean) {}
         fun onBatchDone(summary: SemesterSyncSummary) {}
@@ -246,16 +247,25 @@ class SyncEngine internal constructor(
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
     fun syncSemester(code: String, label: String,
-        refreshExams: Boolean = false): Boolean = enqueue {
+        refreshExams: Boolean = false): Boolean = startSemester(code, label, refreshExams, null)
+
+    internal fun syncManualSemester(code: String, label: String, cancellation: RefreshCancellation): Boolean =
+        startSemester(code, label, refreshExams = false, cancellation)
+
+    private fun startSemester(code: String, label: String, refreshExams: Boolean,
+                              cancellation: RefreshCancellation?): Boolean = enqueue {
         try {
             val owner = db.currentOwner()
-            val message = checkNotNull(run(code, label, owner, progress = ::postProgress))
+            val sync = { checkNotNull(run(code, label, owner, cancellation = cancellation, progress = ::postProgress)) }
+            val message = if (cancellation == null) sync() else cancellation.run(sync)
             if (refreshExams) refreshSemesterExams(code, owner)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
                 notifyListeners { it.onDone(code, message) }
             }
+        } catch (_: java.util.concurrent.CancellationException) {
+            finish { notifyListeners { it.onManualRefreshCancelled(code) } }
         } catch (_: HttpEngine.SessionExpired) {
             val username = db.currentOwner().takeIf(String::isNotBlank).orEmpty()
             finish { notifyListeners { it.onReLoginNeeded(username) } }
@@ -410,7 +420,8 @@ class SyncEngine internal constructor(
 
     private fun run(code: String, label: String, owner: String,
         clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient,
-        authenticated: HttpEngine? = null, skipEmpty: Boolean = false, progress: (String) -> Unit): String? {
+        authenticated: HttpEngine? = null, skipEmpty: Boolean = false,
+        cancellation: RefreshCancellation? = null, progress: (String) -> Unit): String? {
         val active = authenticated ?: run {
             if (!session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
             session.engineForOwner(owner)
@@ -432,12 +443,13 @@ class SyncEngine internal constructor(
         val calendar = requireNotNull(WeekMath.portalCalendar(firstDates)) {
             "学期日期不完整，已保留本地数据"
         }
-        // 先展示课程安排。刷新旧课表时沿用已获取的元数据，避免后台补全期间字段闪空。
+        // 计算基础课表，旧记录中的元数据可在合并时复用。
         progress("正在核对分周教师与教室…")
         val lessons = client.resolveSemesterLessons(code, bulk, calendar)
         val base = PortalCourseExpansion.expand(code, lessons, calendar)
         lateinit var firstPass: List<StoredCourse>
-        val initial = db.withTransaction {
+        fun saveSchedule(enrich: ((List<StoredCourse>) -> List<StoredCourse>)? = null): RefreshResult = db.withTransaction {
+            cancellation?.checkActive()
             requireCurrentSession()
             val rows = courses.allRows(code)
             val before = ScheduleSnapshot(rows)
@@ -447,61 +459,85 @@ class SyncEngine internal constructor(
             seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
             val existing = sourceRows(rows)
             firstPass = carryCourseMetadata(existing, base)
-            val merged = mergeRows(rows, existing, firstPass)
+            val merged = mergeRows(rows, existing, enrich?.invoke(firstPass) ?: firstPass)
             val after = if (merged === rows) before else ScheduleSnapshot(merged)
             recordTimetableSync(code, label, owner, before.entries != after.entries, after.visibleCount)
-            RefreshResult(before, after, calendarChanged, labelChanged)
+            RefreshResult(before, after, calendarChanged, labelChanged).also { cancellation?.seal() }
         }
+
+        fun publishSchedule(result: RefreshResult) {
+            if (result.before.entries == result.after.entries && !result.calendarChanged && !result.semesterLabelChanged) return
+            publishChange(AcademicDataChange(timetableSemesters = setOf(code),
+                examCourseHintsChanged = result.before.examHints != result.after.examHints,
+                affectedDates = agendaDates(result.before, result.after, result.calendarChanged).takeUnless { result.semesterLabelChanged }))
+        }
+
+        fun fetchEnrichment(): (List<StoredCourse>) -> List<StoredCourse> {
+            // 上课任务带本人实际的选中方式，优先用它判断是否重修。
+            progress("正在获取上课任务…")
+            val tasks = try {
+                client.fetchTaskMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                Log.w("WyuTimetable", "Course tasks unavailable", error)
+                emptyMap()
+            }
+            // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
+            progress("正在获取课程大类与考核方式…")
+            val plan = try {
+                client.fetchPlanMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                Log.w("WyuTimetable", "Plan metadata unavailable", error)
+                emptyMap()
+            }
+            // 成绩接口只包含已经登记的课程，失败不影响课表。
+            progress("正在补全课程信息…")
+            val grades = try {
+                client.fetchGradeMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                Log.w("WyuTimetable", "Grade metadata unavailable", error)
+                emptyMap()
+            }
+            cancellation?.checkActive()
+            return { baseline ->
+                val firstByIdentity = baseline.associateBy { it.identityKey }
+                lessons.flatMap { lesson ->
+                    lesson.weeks.map { week ->
+                        val key = CourseKeys.sourceIdentity(code, week, lesson.dayOfWeek, lesson.periodStart, lesson.name, lesson.raw)
+                        val previous = firstByIdentity.getValue(key)
+                        val details = lesson.copy(courseType = previous.courseType,
+                            assessmentMethod = previous.assessmentMethod, isRetake = previous.isRetake,
+                            isAttendanceExempt = previous.isAttendanceExempt)
+                        val metadata = details.withPlan(plan).withGrade(grades).withTask(tasks)
+                        previous.copy(courseType = metadata.courseType, assessmentMethod = metadata.assessmentMethod,
+                            isRetake = metadata.isRetake, isAttendanceExempt = metadata.isAttendanceExempt)
+                    }
+                }
+            }
+        }
+        if (cancellation != null) {
+            val enrich = fetchEnrichment()
+            progress("正在写入课表…")
+            val result = saveSchedule(enrich)
+            publishSchedule(result)
+            publishChange(AcademicDataChange(semesterMetadataChanged = true))
+            return "同步完成，共 ${result.after.visibleCount} 门课程"
+        }
+
+        val initial = saveSchedule()
         if (initial.before.entries != initial.after.entries || initial.calendarChanged) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
                 examCourseHintsChanged = initial.before.examHints != initial.after.examHints,
                 affectedDates = agendaDates(initial.before, initial.after, initial.calendarChanged)))
         }
         progress("课表已显示，正在补全课程信息…")
-        // 上课任务带本人实际的选中方式，优先用它判断是否重修。
-        progress("正在获取上课任务…")
-        val tasks = try {
-            client.fetchTaskMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Course tasks unavailable", error)
-            emptyMap()
-        }
-        // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
-        progress("正在获取课程大类与考核方式…")
-        val plan = try {
-            client.fetchPlanMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Plan metadata unavailable", error)
-            emptyMap()
-        }
-        // 成绩接口只包含已经登记的课程，失败不影响课表。
-        progress("正在补全课程信息…")
-        val grades = try {
-            client.fetchGradeMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Grade metadata unavailable", error)
-            emptyMap()
-        }
         val firstByIdentity = firstPass.associateBy { it.identityKey }
-        val enriched = lessons.flatMap { lesson ->
-            lesson.weeks.map { week ->
-                val key = CourseKeys.sourceIdentity(code, week, lesson.dayOfWeek, lesson.periodStart, lesson.name, lesson.raw)
-                val previous = firstByIdentity.getValue(key)
-                val details = lesson.copy(courseType = previous.courseType,
-                    assessmentMethod = previous.assessmentMethod, isRetake = previous.isRetake,
-                    isAttendanceExempt = previous.isAttendanceExempt)
-                val metadata = details.withPlan(plan).withGrade(grades).withTask(tasks)
-                previous.copy(courseType = metadata.courseType, assessmentMethod = metadata.assessmentMethod,
-                    isRetake = metadata.isRetake, isAttendanceExempt = metadata.isAttendanceExempt)
-            }
-        }
-        val metadataChanges = enriched.filter { fresh ->
+        val metadataChanges = fetchEnrichment()(firstPass).filter { fresh ->
             val previous = firstByIdentity.getValue(fresh.identityKey)
             previous.courseType != fresh.courseType || previous.assessmentMethod != fresh.assessmentMethod ||
                 previous.isRetake != fresh.isRetake || previous.isAttendanceExempt != fresh.isAttendanceExempt
