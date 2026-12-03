@@ -49,6 +49,19 @@ internal class AgendaEventReader(
         }
     }
 
+    fun applyManualEdit(
+        current: Map<String, List<AgendaEvent>>, dates: Set<String>, id: Long, replacement: AgendaEvent?
+    ): Map<String, List<AgendaEvent>> {
+        val order = eventOrder()
+        return current.toMutableMap().apply {
+            dates.forEach { date ->
+                val entries = get(date).orEmpty().filterNot { it.manualId == id }
+                val updated = sorted(entries + listOfNotNull(replacement?.takeIf { it.date == date }), order)
+                if (updated.isEmpty()) remove(date) else put(date, updated)
+            }
+        }
+    }
+
     private fun sorted(events: List<AgendaEvent>, order: Comparator<AgendaEvent> = eventOrder()): List<AgendaEvent> =
         AgendaConflictOrder.promote(events.sortedWith(order))
 
