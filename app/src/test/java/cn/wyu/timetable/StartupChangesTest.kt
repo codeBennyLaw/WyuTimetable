@@ -21,7 +21,7 @@ class StartupChangesTest {
         assertNull(batch.completeAcademic(emptyList()))
         val saved = mutableListOf<String>()
         assertTrue(combined.update({ true }, { saved += it.semester }, { saved += it.single().kind }))
-        assertEquals(listOf("202502", "GRADES"), saved)
+        assertEquals(listOf("202601", "202502", "GRADES"), saved)
     }
     private val schedule = ScheduleChangeSnapshot("202601", "本学期", "schedule", listOf("变更：课程教室"))
     private val exam = Exam("exam", "202601", "数据库", "期末考试", "2027-01-04", "08:15", "09:50")

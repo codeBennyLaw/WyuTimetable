@@ -913,7 +913,7 @@ class MoreNavigationTest {
                 previous = AppCore.exams.forSemester(otherSemester)
                 AppCore.exams.replace(otherSemester, listOf(cn.wyu.timetable.data.Exam("other-active", otherSemester,
                     "跨学期考试", "", "2026-11-13", "09:00", "11:00")))
-                page = AcademicRecordPage(activity, MoreTab.EXAMS, executor, {}, {}, {}, { now })
+                page = AcademicRecordPage(activity, MoreTab.EXAMS, executor, {}, { _, _ -> }, {}, { now })
                 added = true
                 (field(more, "host") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
                 page.resume()

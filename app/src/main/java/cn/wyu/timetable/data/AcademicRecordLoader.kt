@@ -25,7 +25,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
     data class Snapshot(val rows: List<AcademicRecordRow>, val semesters: List<String> = emptyList(),
                         val updated: Long = 0, val error: String? = null, val fromNetwork: Boolean = false,
                         val needsLogin: Boolean = false, val retryOnResume: Boolean = false,
-                        val changedExamSemesters: Set<String> = emptySet())
+                        val changedExamSemesters: Set<String> = emptySet(), val changedExamDates: Set<String> = emptySet())
 
     private val cache = AcademicReadRepository(AppCore.db)
 
@@ -79,7 +79,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
                 .any { it is HttpEngine.SessionExpired },
             retryOnResume = owner != null && previousGrades == null && refreshedGrades.isFailure,
-            changedExamSemesters = refreshed?.changed.orEmpty())
+            changedExamSemesters = refreshed?.changed.orEmpty(), changedExamDates = refreshed?.dates.orEmpty())
     }
 
     fun fitness(): Snapshot = loadCached("FITNESS", AcademicReadClient::fitness) { body ->

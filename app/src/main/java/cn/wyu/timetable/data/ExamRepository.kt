@@ -40,6 +40,12 @@ data class Exam(
     fun signature(): String = listOf(semester, name, kind, date, startTime, endTime, location, seat).joinToString("\u001f")
 }
 
+internal fun examChangedDates(before: List<Exam>, after: List<Exam>): Set<String> {
+    val old = before.groupBy(Exam::date).mapValues { (_, rows) -> rows.toSet() }
+    val fresh = after.groupBy(Exam::date).mapValues { (_, rows) -> rows.toSet() }
+    return (old.keys + fresh.keys).filterTo(linkedSetOf()) { old[it] != fresh[it] }
+}
+
 class ExamRepository(private val db: TimetableDb) {
     private val owned = "owner = ${TimetableDb.CURRENT_OWNER}"
 
@@ -48,10 +54,11 @@ class ExamRepository(private val db: TimetableDb) {
         true, "exams", arrayOf("semester"), owned, null, null, null, null, null
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
 
-    internal data class RefreshResult(val changed: Set<String>, val failures: Map<String, Exception>, val refreshed: Int)
+    internal data class RefreshResult(val changed: Set<String>, val dates: Set<String>, val failures: Map<String, Exception>, val refreshed: Int)
 
     internal fun refreshSemesters(owner: String, semesters: List<String>, fetch: (String) -> List<Exam>): RefreshResult {
         val changed = linkedSetOf<String>()
+        val dates = linkedSetOf<String>()
         val failures = linkedMapOf<String, Exception>()
         var refreshed = 0
         for (semester in semesters.distinct()) {
@@ -60,20 +67,24 @@ class ExamRepository(private val db: TimetableDb) {
                 val snapshot = fetch(semester)
                 val replaced = db.withTransaction {
                     db.requireOwner(owner)
-                    replaceIfChanged(semester, snapshot)
+                    replaceWithDates(semester, snapshot)
                 }
-                if (replaced) changed += semester
+                if (replaced.isNotEmpty()) {
+                    changed += semester
+                    dates += replaced
+                }
                 refreshed++
             } catch (failure: Exception) {
                 db.requireOwner(owner)
                 failures[semester] = failure
             }
         }
-        return RefreshResult(changed, failures, refreshed)
+        return RefreshResult(changed, dates, failures, refreshed)
     }
     fun forSemester(semester: String): List<Exam> = query("semester = ?", arrayOf(semester))
     internal fun forSemesterBetween(semester: String, start: String, end: String): List<Exam> =
         query("semester = ? AND date BETWEEN ? AND ?", arrayOf(semester, start, end))
+    internal fun between(start: String, end: String): List<Exam> = query("date BETWEEN ? AND ?", arrayOf(start, end))
     fun onDate(date: String): List<Exam> = query("date = ?", arrayOf(date))
 
     private fun query(where: String?, args: Array<String>?): List<Exam> =
@@ -89,11 +100,10 @@ class ExamRepository(private val db: TimetableDb) {
 
     private fun Cursor.text(key: String) = getString(getColumnIndexOrThrow(key)).orEmpty()
 
-    internal fun replaceIfChanged(semester: String, snapshot: List<Exam>): Boolean = db.withTransaction {
-        val previous = forSemester(semester)
-        if (previous.size == snapshot.size && previous.toSet() == snapshot.toSet()) return@withTransaction false
-        replace(semester, snapshot)
-        true
+    internal fun replaceWithDates(semester: String, snapshot: List<Exam>): Set<String> = db.withTransaction {
+        val changed = examChangedDates(forSemester(semester), snapshot)
+        if (changed.isNotEmpty()) replace(semester, snapshot)
+        changed
     }
 
     fun replace(semester: String, snapshot: List<Exam>) = db.withTransaction { writable ->
