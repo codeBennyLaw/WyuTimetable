@@ -38,6 +38,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
     private val divider = View(context)
     private val fields = LinearLayout(context).apply { orientation = VERTICAL }
+    private var boundContent: AcademicCardContent? = null
     private var agendaDate: LocalDate? = null
     private var agendaButton: AcademicFilterChip? = null
     private var agendaSlot: FrameLayout? = null
@@ -62,6 +63,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     }
 
     fun bind(content: AcademicCardContent, t: Float, from: Boolean, to: Boolean) {
+        if (boundContent == content) { retheme(t, from, to); return }
+        boundContent = content
         title.text = content.title; badge.text = content.badge; hero.text = content.hero
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
@@ -69,38 +72,27 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
-        val accent = palette.color(content.color, t, from, to)
-        val text = palette.color(R.color.on_surface, t, from, to)
-        val muted = palette.color(R.color.on_surface_muted, t, from, to)
-        val stateColor = palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to)
-        title.setTextColor(text); badge.setTextColor(stateColor); hero.setTextColor(accent)
-        badge.background = AgendaBadge.surface(context, stateColor)
-        while (stateTags.size < content.tags.size) stateTags += AgendaBadge.create(context, "", accent).also { badges.addView(it) }
+        while (stateTags.size < content.tags.size) {
+            stateTags += AgendaBadge.create(context, "", context.getColor(R.color.accent)).also { badges.addView(it) }
+        }
         stateTags.forEachIndexed { index, tag ->
             val value = content.tags.getOrNull(index)
             tag.visibility = if (value == null) GONE else VISIBLE
             if (value != null) {
-                val color = palette.color(AgendaBadge.resource(value) ?: R.color.accent, t, from, to)
-                tag.text = value; tag.contentDescription = value; tag.setTextColor(color)
-                tag.background = AgendaBadge.surface(context, color)
+                tag.text = value; tag.contentDescription = value
             }
         }
-        heroCaption.setTextColor(muted); footer.setTextColor(muted)
-        fill.setColor(palette.color(R.color.surface, t, from, to))
-        fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
-        divider.setBackgroundColor(palette.color(R.color.grid_line, t, from, to))
         divider.visibility = if (content.fields.isEmpty()) GONE else VISIBLE
         fields.visibility = divider.visibility
         fieldValues.forEachIndexed { index, view ->
             val item = content.fields.getOrNull(index)
             fieldRows[index].visibility = if (item == null) GONE else VISIBLE
             fieldLabels[index].apply {
-                this.text = item?.first.orEmpty(); setTextColor(muted)
+                this.text = item?.first.orEmpty()
                 val target = dp((48 * resources.configuration.fontScale).toInt())
                 if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
             }
             view.text = item?.second.orEmpty()
-            view.setTextColor(text)
         }
         agendaDate = content.agendaDate
         if (agendaDate != null) {
@@ -113,12 +105,37 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
                 agendaButton = button
             }
             agendaSlot?.visibility = VISIBLE
-            button.contentDescription = "查看日程：${content.title}，$agendaDate"; button.retheme(t, from, to)
+            button.contentDescription = "查看日程：${content.title}，$agendaDate"
         } else agendaSlot?.visibility = GONE
         footerBar.visibility = if (content.footer.isBlank() && agendaDate == null) GONE else VISIBLE
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
+        retheme(t, from, to)
     }
+
+    fun retheme(t: Float, from: Boolean, to: Boolean) {
+        val content = boundContent ?: return
+        val text = palette.color(R.color.on_surface, t, from, to)
+        val muted = palette.color(R.color.on_surface_muted, t, from, to)
+        val grid = palette.color(R.color.grid_line, t, from, to)
+        title.setTextColor(text)
+        hero.setTextColor(palette.color(content.color, t, from, to))
+        heroCaption.setTextColor(muted); footer.setTextColor(muted)
+        if (badge.visibility == VISIBLE)
+            AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to))
+        content.tags.forEachIndexed { index, tag ->
+            AgendaBadge.retheme(stateTags[index], palette.color(AgendaBadge.resource(tag) ?: R.color.accent, t, from, to))
+        }
+        for (index in content.fields.indices.take(fieldRows.size)) {
+            fieldLabels[index].setTextColor(muted)
+            fieldValues[index].setTextColor(text)
+        }
+        fill.setColor(palette.color(R.color.surface, t, from, to))
+        fill.setStroke(dp(1), grid)
+        divider.setBackgroundColor(grid)
+        if (agendaDate != null) agendaButton?.retheme(t, from, to)
+    }
+
     private fun label(size: Int) = TextView(context).apply { textSize = size.toFloat(); includeFontPadding = false }
     private fun dp(value: Int) = Glass.dp(context, value)
 }

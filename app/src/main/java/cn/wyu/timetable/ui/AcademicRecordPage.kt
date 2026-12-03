@@ -721,7 +721,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
-        bindings.clear()
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
@@ -730,12 +729,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
-            val row = visibleRows.getOrNull(list.firstVisiblePosition + i - list.headerViewsCount) ?: continue
-            when (val view = list.getChildAt(i)) {
-                is AcademicCardView -> view.bind(richCard(row), t, from, to)
-                is FitnessCardView -> view.bind(requireNotNull(row.fitness), t, from, to)
-                is TextView -> row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
+            val view = list.getChildAt(i)
+            val binding = bindings[view] ?: continue
+            when (view) {
+                is AcademicCardView -> view.retheme(t, from, to)
+                is FitnessCardView -> view.retheme(t, from, to)
+                is TextView -> binding.row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
             }
+            bindings[view] = binding.copy(fraction = t, from = from, to = to)
         }
     }
 
