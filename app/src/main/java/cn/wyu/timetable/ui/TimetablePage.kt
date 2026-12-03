@@ -181,11 +181,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         textSize = 12f
         setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        // 为两位节次数预留宽度，避免新旧层收尾时挤动日期行。
-        minWidth = kotlin.math.ceil((paint.measureText("· 共  节") +
-            (0..9).maxOf { paint.measureText(it.toString()) } * 2).toDouble()).toInt()
+        gravity = Gravity.CENTER
         visibility = GONE
     }
+    private val lessonCountPrefix = lessonCountLabel().apply { text = "· 共 " }
+    private val lessonCountSuffix = lessonCountLabel().apply { text = " 节" }
     private val lessonCount = lessonCountLabel()
     private val previousLessonCount = lessonCountLabel().apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -206,9 +206,22 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(layer) }
         }
     }.apply {
+        val digits = kotlin.math.ceil((0..9).maxOf { lessonCount.paint.measureText(it.toString()) } * 2.0).toInt()
+        addView(previousLessonCount, LayoutParams(digits, -2))
+        addView(lessonCount, LayoutParams(digits, -2))
+    }
+    private val lessonCountRow = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         visibility = GONE
-        addView(previousLessonCount, LayoutParams(-2, -2))
-        addView(lessonCount, LayoutParams(-2, -2))
+        addView(lessonCountPrefix)
+        addView(lessonCountHost)
+        addView(lessonCountSuffix)
+        lessonCountPrefix.visibility = VISIBLE
+        lessonCountSuffix.visibility = VISIBLE
+        lessonCountPrefix.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        lessonCountSuffix.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        lessonCount.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var lessonCountValue: Int? = null
     private var lessonCountAnimator: ValueAnimator? = null
@@ -293,7 +306,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         titles.addView(weekLine)
         titles.addView(TagFlowLayout(context).apply {
             addView(dateLine)
-            addView(lessonCountHost)
+            addView(lessonCountRow)
         })
         // 为周次和日期统计多留一些空间，学期入口仍可按可用宽度换行。
         header.addView(titles, LinearLayout.LayoutParams(
@@ -425,6 +438,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         dateLine.setTextColor(color(R.color.on_surface_muted))
         weekdayHint.setTextColor(color(R.color.timetable_header_hint))
         lessonCount.setTextColor(color(R.color.on_surface_muted))
+        lessonCountPrefix.setTextColor(color(R.color.on_surface_muted))
+        lessonCountSuffix.setTextColor(color(R.color.on_surface_muted))
         previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
         fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
@@ -1032,15 +1047,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (lessonCountValue == count) return
         val animate = hostActive && lessonCountValue != null && lessonCount.isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
         lessonCountValue = count
+        lessonCountRow.contentDescription = "共 $count 节"
         // 连续切周沿用正在进行的交叠，只更新目标文字，避免透明度反复归零。
-        if (lessonCountAnimator != null) { lessonCount.text = "· 共 $count 节"; return }
-        lessonCountHost.visibility = VISIBLE
+        if (lessonCountAnimator != null) { lessonCount.text = count.toString(); return }
+        lessonCountRow.visibility = VISIBLE
         lessonCount.visibility = VISIBLE
         if (!animate) { finishLessonCount(); return }
         previousLessonCount.text = lessonCount.text
         previousLessonCount.alpha = 1f
         previousLessonCount.visibility = VISIBLE
-        lessonCount.text = "· 共 $count 节"
+        lessonCount.text = count.toString()
         lessonCount.alpha = 0f
         val transition = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 180L
@@ -1063,7 +1079,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val previous = lessonCountAnimator
         lessonCountAnimator = null
         previous?.cancel()
-        lessonCountValue?.let { lessonCount.text = "· 共 $it 节" }
+        lessonCountValue?.let { lessonCount.text = it.toString() }
         lessonCount.alpha = 1f
         previousLessonCount.visibility = GONE
     }
