@@ -25,8 +25,14 @@ class AcademicReadRepositoryTest {
             assertEquals("old", cache.get("owner-a", "GRADES")!!.body)
             cache.put("owner-b", "GRADES", "new")
             assertEquals("new", cache.get("owner-b", "GRADES")!!.body)
-            AccountRepository(db).clearAll()
-            assertNull(cache.get("owner-a", "GRADES")); assertNull(cache.get("owner-b", "GRADES"))
+            val account = AccountRepository(db)
+            account.clearAll()
+            assertNull(account.get())
+            assertTrue(runCatching { cache.put("owner-b", "GRADES", "late after logout") }.isFailure)
+            account.save("owner-a", "测试账号", null, null)
+            assertEquals("old", cache.get("owner-a", "GRADES")!!.body)
+            account.save("owner-b", "另一账号", null, null)
+            assertEquals("new", cache.get("owner-b", "GRADES")!!.body)
         } finally { db.close(); context.deleteDatabase(name) }
     }
 
