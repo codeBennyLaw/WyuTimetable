@@ -707,12 +707,9 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             occurrences[base] = count + 1
             if (count == 0) base else "$base:duplicate:$count"
         }
-        var reordered = false
         val motion = if (animateContent && running && isShown && pane.renderedDate == selected && selected == day &&
             list.width > 0 && list.height > 0 && !pager.isMoving() && ValueAnimator.areAnimatorsEnabled() &&
             (pane.renderedState != state || rows.map { it.copy(courseId = null) } != previousRows.map { it.copy(courseId = null) })) {
-            val previousNames = pane.rowsByName.keys.toList()
-            reordered = previousNames != names && previousNames.toSet() == names.toSet()
             pane.motion.capture(names.toSet() + if (rows.isEmpty()) setOf("agenda:empty") else emptySet())
         } else { pane.motion.finish(); null }
         pane.renderedDate = selected
@@ -748,7 +745,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             setTextColor(theme.color(R.color.on_surface_muted, toneFraction, toneFromNight, toneNight))
         })
         syncChildren(list, children)
-        motion?.let { pane.motion.play(it, reordered = reordered) }
+        motion?.let(pane.motion::play)
     }
 
     private fun sectionTone(phase: Int) = when (phase) {
