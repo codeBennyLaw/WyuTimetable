@@ -75,12 +75,12 @@ class StartupChangesTest {
         }
     }
 
-    @Test fun combinedUpdateRefreshesTheSemesterOnceWithoutWritingStaleExamSnapshot() {
+    @Test fun combinedUpdateAppliesBothCapturedSnapshotsForTheSameSemester() {
         val refreshed = mutableListOf<ScheduleChangeSnapshot>()
         val saved = mutableListOf<ExamChangeSnapshot>()
         assertTrue(StartupChanges(schedule, exams).update({ refreshed += it; true }, saved::add))
         assertEquals(listOf(schedule), refreshed)
-        assertTrue(saved.isEmpty())
+        assertEquals(listOf(exams), saved)
     }
 
     @Test fun rejectedRefreshDoesNotSaveExamsOrReportSuccess() {
