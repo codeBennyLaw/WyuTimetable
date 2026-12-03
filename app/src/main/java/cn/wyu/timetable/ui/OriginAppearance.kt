@@ -14,24 +14,6 @@ internal object OriginAppearance {
         return (t * t * t * (10f + t * (-15f + 6f * t))).coerceIn(0f, 1f)
     }
 
-    fun dialogWave(progress: Float): Float = if (progress < .63f) {
-        -.215f * pulse(progress, start = .045f, peak = .30f, end = .63f)
-    } else {
-        .175f * pulse(progress, start = .63f, peak = .82f, end = 1f)
-    }
-
-    fun dropletBackdrop(progress: Float): Float {
-        val phase = ((progress - .39f) / .48f).coerceIn(0f, 1f)
-        val fade = phase * phase * (3f - 2f * phase)
-        return progress * (.13f + .87f * fade)
-    }
-
-    private fun pulse(progress: Float, start: Float, peak: Float, end: Float): Float {
-        val t = (if (progress < peak) (progress - start) / (peak - start)
-            else (end - progress) / (end - peak)).coerceIn(0f, 1f)
-        return t * t * (3f - 2f * t)
-    }
-
     fun opacity(progress: Float): Float {
         // 两端对称：入口附近较早可辨，收回时也持续淡出，而非迟迟保持不透明。
         val p = progress.coerceIn(0f, 1f)

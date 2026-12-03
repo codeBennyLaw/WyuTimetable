@@ -65,7 +65,7 @@ object Glass {
                 info.className = android.widget.Button::class.java.name
             }
         }
-    }.apply { setTag(R.id.glass_droplet_origin, true) }
+    }
 
     /** 创建控件用液滴。 */
     fun droplet(context: Context, widthDp: Int, heightDp: Int = widthDp): ViewGroup {
@@ -73,7 +73,6 @@ object Glass {
             GlassMaterial.applyControlDroplet(view, context, heightDp)
             view.elevation = 0f
         }
-        droplet.setTag(R.id.glass_droplet_origin, true)
         GlassMaterial.updateControlContrast(droplet, GlassMaterial.controlNightFraction(context))
         return droplet
     }

@@ -178,10 +178,6 @@ public class LiquidGlass extends FrameLayout {
     protected void onDraw(@NonNull Canvas canvas) {
         if (impl != null) {
             try {
-                if (config.CUSTOM_CONTOUR) {
-                    impl.draw(canvas);
-                    return;
-                }
                 if (clipWidth != getWidth() || clipHeight != getHeight() || clipRadius != config.CORNER_RADIUS_PX) {
                     clipWidth = getWidth(); clipHeight = getHeight(); clipRadius = config.CORNER_RADIUS_PX;
                     clipRect.set(0, 0, clipWidth, clipHeight);
@@ -206,11 +202,10 @@ public class LiquidGlass extends FrameLayout {
     }
 
     private void updateOutlineProvider() {
-        float radius = config.CUSTOM_CONTOUR ? 0f : config.CORNER_RADIUS_PX;
-        if (outlineRadius == radius) return;
-        outlineRadius = radius;
-        if (radius > 0) {
-            setOutlineProvider(new RoundRectOutlineProvider(radius));
+        if (outlineRadius == config.CORNER_RADIUS_PX) return;
+        outlineRadius = config.CORNER_RADIUS_PX;
+        if (config.CORNER_RADIUS_PX > 0) {
+            setOutlineProvider(new RoundRectOutlineProvider(config.CORNER_RADIUS_PX));
             setClipToOutline(true);
             invalidateOutline();
         } else {

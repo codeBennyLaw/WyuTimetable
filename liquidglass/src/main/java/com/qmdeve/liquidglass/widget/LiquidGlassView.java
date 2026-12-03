@@ -83,8 +83,6 @@ public class LiquidGlassView extends ViewGroup {
     private boolean isTouching = false;
 
     private final Path clipPath = new Path();
-    private @Nullable Path surfaceContour;
-    private int contourSampleMargin;
     private final RectF clipRect = new RectF();
     private int clipWidth = -1, clipHeight = -1;
     private float clipRadius = Float.NaN;
@@ -132,13 +130,6 @@ public class LiquidGlassView extends ViewGroup {
 
     @Override
     public void draw(Canvas canvas) {
-        if (surfaceContour != null) {
-            int save = canvas.save();
-            canvas.clipPath(surfaceContour);
-            super.draw(canvas);
-            canvas.restoreToCount(save);
-            return;
-        }
         if (!clipChildrenToShape) {
             super.draw(canvas);
             return;
@@ -159,9 +150,7 @@ public class LiquidGlassView extends ViewGroup {
         // Children may deliberately overflow the surface (the selection capsule
         // of a tab bar is taller than the bar itself), in which case only the
         // shader output stays clipped to the shape.
-        if (surfaceContour != null) {
-            canvas.clipPath(surfaceContour);
-        } else if (clipChildrenToShape) {
+        if (clipChildrenToShape) {
             canvas.clipPath(clipPath);
         }
 
@@ -185,20 +174,6 @@ public class LiquidGlassView extends ViewGroup {
 
             canvas.restore();
         }
-    }
-
-    /** The caller owns the path and updates it on the UI thread. */
-    public void setSurfaceContour(@Nullable Path contour, int sampleMargin) {
-        boolean enabled = contour != null;
-        boolean changed = enabled != (surfaceContour != null) || contourSampleMargin != sampleMargin;
-        surfaceContour = contour;
-        contourSampleMargin = sampleMargin;
-        if (changed && glass != null) {
-            config.CUSTOM_CONTOUR = enabled;
-            config.CONTOUR_SAMPLE_MARGIN = sampleMargin;
-            glass.updateParameters();
-        }
-        invalidate();
     }
 
     @Override
@@ -504,8 +479,6 @@ public class LiquidGlassView extends ViewGroup {
         if (h <= 0) h = getResources().getDisplayMetrics().heightPixels;
 
         config = new Config();
-        config.CUSTOM_CONTOUR = surfaceContour != null;
-        config.CONTOUR_SAMPLE_MARGIN = contourSampleMargin;
         config.SAMPLE_BACKGROUND_COLOR = sampleBackgroundColor;
         config.configure(new Config.Overrides()
                 .noFilter()

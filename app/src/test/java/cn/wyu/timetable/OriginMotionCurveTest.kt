@@ -1,37 +1,10 @@
 package cn.wyu.timetable
 
-import cn.wyu.timetable.ui.OriginAppearance
 import cn.wyu.timetable.ui.OriginMotionCurve
 import org.junit.Assert.*
 import org.junit.Test
 
 class OriginMotionCurveTest {
-    @Test fun dialogContourBendsThenRecoilsAndRestsAtBothEnds() {
-        val wave = OriginAppearance::dialogWave
-        assertEquals(0f, wave(0f), 0f)
-        assertEquals(0f, wave(1f), 0f)
-        assertTrue(wave(.30f) < -.21f)
-        assertTrue(wave(.82f) > .17f)
-        for (step in 0..1000) {
-            val progress = step / 1000f
-            assertTrue(wave(progress) in -.215f.. .175f)
-            assertEquals(wave(progress), wave(progress + .0001f), .0002f)
-        }
-        for (join in listOf(.045f, .30f, .63f, .82f, 1f)) {
-            assertEquals(wave(join), wave(join - .001f), .0001f)
-            assertEquals(wave(join), wave(join + .001f), .0001f)
-        }
-    }
-
-    @Test fun theDropletBackdropKeepsTheButtonVisibleUntilSeparation() {
-        val backdrop = OriginAppearance::dropletBackdrop
-        assertEquals(0f, backdrop(0f), 0f)
-        assertEquals(1f, backdrop(1f), .00001f)
-        assertTrue(backdrop(.42f) < .07f)
-        assertEquals(.9f, backdrop(.9f), .00001f)
-        for (i in 0..99) assertTrue(backdrop(i / 100f) <= backdrop((i + 1) / 100f))
-    }
-
     @Test fun visibleTravelUsesTheWholeDurationInsteadOfRushingThenWaiting() {
         for (reverse in listOf(false, true)) {
             val motion = OriginMotionCurve(floatArrayOf(if (reverse) 1000f else 0f))

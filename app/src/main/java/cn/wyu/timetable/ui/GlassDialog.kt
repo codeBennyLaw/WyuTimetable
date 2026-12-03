@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
@@ -174,17 +175,19 @@ object GlassDialog {
                 background = null
             }
         } else {
-            DialogFlatSurface(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
+            FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
         }
 
-        val surfaceTint = DialogSurfaceTint(ContextCompat.getColor(context, R.color.dialog_surface),
-            Glass.dp(context, 28).toFloat(), context.resources.displayMetrics.density)
         val column = DialogFrostedColumn(context).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
             setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), 0)
-            background = surfaceTint
+            background = GradientDrawable().apply {
+    // 保持面板透明，让玻璃折射和窗口模糊可见。
+                setColor(ContextCompat.getColor(context, R.color.dialog_surface))
+                cornerRadius = Glass.dp(context, 28).toFloat()
+            }
         }
         val actionSource = if (dialog.agendaSampling) column else glass
         column.addView(TextView(context).apply {
@@ -238,11 +241,7 @@ object GlassDialog {
             })
         }
 
-        val contour = if (origin != null) DialogLiquidContour(glass, surfaceTint) else null
-        val fromDroplet = origin?.isDroplet() == true
-        val originMotion = DialogOriginMotion(glass, origin, { progress ->
-            backdrop.follow(if (fromDroplet) OriginAppearance.dropletBackdrop(progress) else progress)
-        }, dialogContour = contour)
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }

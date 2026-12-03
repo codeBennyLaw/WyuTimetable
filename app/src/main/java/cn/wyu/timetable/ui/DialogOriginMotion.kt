@@ -17,11 +17,10 @@ internal class DialogOriginMotion(
     private val onProgress: (Float) -> Unit = {},
     cornerDp: Int = 28,
     expandedCornerDp: Int = cornerDp,
-    dialogContour: DialogLiquidContour? = null,
     private val onExpanded: () -> Unit = {}
 ) : Choreographer.FrameCallback {
     private val viewport = SurfaceViewport(panel, Glass.dp(panel.context, cornerDp).toFloat(),
-        Glass.dp(panel.context, expandedCornerDp).toFloat(), dialogContour)
+        Glass.dp(panel.context, expandedCornerDp).toFloat())
     private val spring = OriginMotionCurve(FloatArray(5))
     private val opacitySpring = OriginMotionCurve(FloatArray(1))
     private val opaque = floatArrayOf(1f)
@@ -31,7 +30,6 @@ internal class DialogOriginMotion(
     private val collapsed = FloatArray(5)
     private val backStart = FloatArray(5)
     private val sourceBounds = RectF()
-    private var horizontalPull = 0f
     private var ready = false
     private var closing = false
     private var tracking = false
@@ -166,17 +164,11 @@ internal class DialogOriginMotion(
         expanded[4] = 1f
         val source = sourceBounds.takeIf { origin?.boundsIn(parent, it) == true }
         viewport.originRoundness = if (source != null) origin?.roundness() else null
-        viewport.dropletBounds = source?.takeIf { origin?.isDroplet() == true }
         collapsed[0] = source?.centerX() ?: expanded[0]
         collapsed[1] = source?.centerY() ?: expanded[1]
         collapsed[2] = source?.width() ?: expanded[2] * .93f
         collapsed[3] = source?.height() ?: expanded[3] * .93f
         collapsed[4] = 0f
-        if (viewport.dropletBounds != null) {
-            val dx = expanded[0] - collapsed[0]
-            val dy = expanded[1] - collapsed[1]
-            horizontalPull = dx * dx / (dx * dx + dy * dy).coerceAtLeast(1f)
-        }
         return true
     }
 
@@ -222,15 +214,9 @@ internal class DialogOriginMotion(
     private fun frame() {
         val pose = spring.position
         val progress = pose[4].coerceIn(0f, 1f)
-        val fromDroplet = viewport.dropletBounds != null
-        val pull = if (fromDroplet) progress * (1f - progress) else 0f
-        // 液滴先沿运动方向拉长，横向的轮廓稍后铺开。过渡往返共用同一个进度。
-        val width = pose[2] + (expanded[2] - collapsed[2]) * pull * (1.13f * horizontalPull - .76f)
-        val height = pose[3] + (expanded[3] - collapsed[3]) * pull * (.37f - 1.13f * horizontalPull)
-        viewport.render(pose[0], pose[1], width.coerceAtLeast(1f), height.coerceAtLeast(1f), progress)
+        viewport.render(pose[0], pose[1], pose[2].coerceAtLeast(1f), pose[3].coerceAtLeast(1f), progress)
         // 正文和底色作为同一块表面渐入渐出，透明度直接承接当前姿态。
-        val opacity = OriginAppearance.opacity(opacitySpring.position[0])
-        panel.alpha = if (fromDroplet) opacity + .38f * opacity * (1f - opacity) else opacity
+        panel.alpha = OriginAppearance.opacity(opacitySpring.position[0])
         onProgress(progress)
     }
 
