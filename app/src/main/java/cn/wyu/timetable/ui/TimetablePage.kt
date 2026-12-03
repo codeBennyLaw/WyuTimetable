@@ -107,7 +107,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
     private data class PendingSnapshot(val generation: Long, val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
-        val animateConflict: Boolean, val animateUpdate: Boolean)
+        val animateConflict: Boolean, val animateUpdate: Boolean, val moves: Map<Long, String>)
+    private val moveDestinations = linkedSetOf<String>()
     private var pendingSnapshot: PendingSnapshot? = null
     private data class PreparedJump(val semester: String, val generation: Long, val snapshot: TimetableWeekSnapshot)
     private var preparedJump: PreparedJump? = null
@@ -445,7 +446,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val pending = pendingSnapshot ?: return
         pendingSnapshot = null
         if (pending.generation == refreshGeneration.get() && pending.snapshot.week == viewedWeek) {
-            applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate)
+            applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate, pending.moves)
         }
     }
 
@@ -544,6 +545,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val requestedWeek = viewedWeek
         val resolveInitialWeek = needsInitialWeek
         val showUpdate = animateUpdate && hostActive
+        val original = appliedSnapshot?.current.orEmpty().takeIf {
+            showUpdate && displayedSemester == requestedSemester && displayedWeek == requestedWeek
+        }.orEmpty()
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
             if (generation != refreshGeneration.get()) return@execute
@@ -552,6 +556,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     else requestedWeek
                 weekReader.load(requestedSemester, target)
             }.getOrNull() ?: return@execute
+            val moves = findMoveDestinations(original, snapshot, requestedSemester)
             post {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
                     viewedWeek != requestedWeek) return@post
@@ -560,12 +565,33 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     needsInitialWeek = false
                 }
                 if (pager.isMoving || (showUpdate && verticalScrolling)) {
-                    pendingSnapshot = PendingSnapshot(generation, snapshot, recenter, animateConflict, showUpdate)
+                    pendingSnapshot = PendingSnapshot(generation, snapshot, recenter, animateConflict, showUpdate, moves)
                 } else {
-                    applySnapshot(snapshot, recenter, animateConflict, showUpdate)
+                    applySnapshot(snapshot, recenter, animateConflict, showUpdate, moves)
                 }
             }
         }
+    }
+
+    private fun findMoveDestinations(
+        original: List<cn.wyu.timetable.Course>, current: TimetableWeekSnapshot, semester: String
+    ): Map<Long, String> {
+        if (original.isEmpty()) return emptyMap()
+        val old = original.filter { it.sourceId > 0 }.associateBy { it.sourceId }
+        val visible = current.current.mapTo(hashSetOf()) { it.sourceId }
+        val missing = old.keys - visible
+        if (missing.isEmpty()) return emptyMap()
+        val adjacent = (current.previous + current.next).filter { it.sourceId in missing }
+            .associate { it.sourceId to it.date }
+        val nearbyDates = (current.previousDates.values + current.currentDates.values + current.nextDates.values).toSet()
+        val distant = runCatching {
+            repo.findActiveCourses(missing - adjacent.keys).filter { it.semester == semester }.mapNotNull { course ->
+                val date = WeekMath.parseDate(course.date) ?: return@mapNotNull null
+                val shown = AppCore.daySwapEditor.partner(date) ?: course.date
+                if (shown in nearbyDates || shown == old[course.id]?.date) null else course.id to shown
+            }.toMap()
+        }.getOrDefault(emptyMap())
+        return adjacent + distant
     }
 
     private fun handleWeekdayTouch(event: MotionEvent): Boolean {
@@ -660,6 +686,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         hostActive = false
         finishContentTransition()
         finishLessonCount()
+        moveDestinations.clear()
         weekdayHeaders.forEach { it.finishDetailsTransition(); it.finishMarkerAnimation() }
     }
 
@@ -715,7 +742,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             }, maxHeightRatio = 0.92f))
     }
 
-    private fun applySnapshot(snapshot: TimetableWeekSnapshot, recenter: Boolean, animateConflict: Boolean, animateUpdate: Boolean = false) {
+    private fun applySnapshot(snapshot: TimetableWeekSnapshot, recenter: Boolean, animateConflict: Boolean,
+        animateUpdate: Boolean = false, moves: Map<Long, String> = emptyMap()) {
         val firstSnapshot = displayedSemester.isBlank()
         // 切回缓存页仍核对后台数据，但相同内容不重设文字、颜色和三页表头。
         // 强制回中、冲突切换与跨学期操作继续走完整应用流程。
@@ -734,15 +762,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
         val sharedColorSlots = colorSlots(snapshot)
-        val movedOutsideWeek = if (showUpdate) {
-            val visible = snapshot.current.mapTo(hashSetOf()) { it.sourceId }
-            val old = appliedSnapshot?.current.orEmpty().mapNotNull { it.sourceId.takeIf { id -> id != 0L } }.toSet()
-            (snapshot.previous + snapshot.next).filter { it.sourceId in old && it.sourceId !in visible }
-        } else emptyList()
+        if (displayedSemester != semester) moveDestinations.clear()
+        if (showUpdate) moveDestinations.addAll(moves.values)
         pager.currentGrid.setCourses(
             snapshot.current, animateConflict = animateConflict, colorScope = semester,
             sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate,
-            movedOutsideWeek = movedOutsideWeek.mapTo(hashSetOf()) { it.sourceId }
+            movedOutsideWeek = if (showUpdate) moves.keys else emptySet()
         )
         pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
@@ -755,8 +780,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
             header.setAgendaMarkers(agendaMarkers, animate = showUpdate && index == 1)
-            if (movedOutsideWeek.isNotEmpty()) header.highlightMoveDestination(
-                movedOutsideWeek.mapTo(hashSetOf()) { it.date })
+            if (index == 1 && hostActive) {
+                val arrived = headerDates[index].values.filterTo(hashSetOf()) { it in moveDestinations }
+                if (arrived.isNotEmpty()) {
+                    header.highlightMoveDestination(arrived)
+                    moveDestinations.removeAll(arrived)
+                }
+            }
         }
         pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
         weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
