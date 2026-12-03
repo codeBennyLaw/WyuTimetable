@@ -24,6 +24,7 @@ import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
@@ -196,14 +197,14 @@ object GlassDialog {
         val actionSource = if (dialog.agendaSampling) column else glass
         column.addView(TextView(context).apply {
             text = title
-            textSize = 17f
+            setAppTextSize(17f)
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         })
         val messageView = message?.let {
             TextView(context).apply {
                 text = message
-                textSize = 14f
+                setAppTextSize(14f)
                 setPadding(0, if (content != null) Glass.dp(context, 10) else 0, 0, 0)
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
             }
@@ -281,7 +282,7 @@ object GlassDialog {
             val actionColor = colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted
             val button = TextView(context).apply {
                 text = label
-                textSize = 15f
+                setAppTextSize(15f)
                 gravity = Gravity.CENTER
                 minHeight = Glass.dp(context, 40)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
@@ -502,7 +503,7 @@ object GlassDialog {
         items.forEachIndexed { index, label ->
             column.addView(TextView(context).apply {
                 text = label
-                textSize = 15f
+                setAppTextSize(15f)
                 setPadding(Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 14), Glass.dp(context, 12))
                 setTextColor(ContextCompat.getColor(context, R.color.on_surface))
                 background = ContextCompat.getDrawable(context, R.drawable.glass_row)

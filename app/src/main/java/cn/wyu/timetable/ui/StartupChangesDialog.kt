@@ -36,7 +36,7 @@ internal object StartupChangesDialog {
             }
             content.addView(TextView(activity).apply {
                 text = "$name · ${lines.size} 项变化"
-                textSize = 15f
+                setAppTextSize(15f)
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(activity.getColor(R.color.accent))
                 androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
@@ -45,7 +45,7 @@ internal object StartupChangesDialog {
             preview.forEach { line ->
                 content.addView(TextView(activity).apply {
                     text = line
-                    textSize = 14f
+                    setAppTextSize(14f)
                     setTextColor(activity.getColor(R.color.on_surface_muted))
                     setLineSpacing(Glass.dp(activity, 2).toFloat(), 1f)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })

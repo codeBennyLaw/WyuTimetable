@@ -24,13 +24,14 @@ import cn.wyu.timetable.Course
 import cn.wyu.timetable.R
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
+import cn.wyu.timetable.ui.AppFontScale
 
 /** 一周课表网格，每两节课组成一张课程卡片。 */
 class TimetableGridView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
-    private fun sp(value: Float) = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_SP, value, context.resources.displayMetrics)
-    private var textLayoutScale = (sp(13f) / (13f * density)).coerceAtLeast(1f)
+    private var fontScale = AppFontScale.factor
+    private fun textPx(value: Float) = value * density * fontScale
+    private var textLayoutScale = fontScale.coerceAtLeast(1f)
     private var labelWidth = 42f * density
     private var dayWidth = 46f * density
     private var rowHeight = ROW_HEIGHT_DP * density * CARD_HEIGHT_SCALE
@@ -48,26 +49,26 @@ class TimetableGridView(context: Context) : View(context) {
         strokeWidth = 1.5f * density
     }
     private val sessionLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(9.5f)
+        textSize = textPx(9.5f)
         isFakeBoldText = true
     }
     private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(12.5f); isFakeBoldText = true; color = android.graphics.Color.WHITE
+        textSize = textPx(12.5f); isFakeBoldText = true; color = android.graphics.Color.WHITE
     }
     private val placePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(10.5f); color = android.graphics.Color.WHITE; alpha = 232
+        textSize = textPx(10.5f); color = android.graphics.Color.WHITE; alpha = 232
     }
     private val slotPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(13f); isFakeBoldText = true
+        textSize = textPx(13f); isFakeBoldText = true
     }
     private val slotTimePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(8.5f)
+        textSize = textPx(8.5f)
     }
     private val headerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(13f); isFakeBoldText = true
+        textSize = textPx(13f); isFakeBoldText = true
     }
     private val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = sp(11f)
+        textSize = textPx(11f)
     }
     private val agendaMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -77,12 +78,12 @@ class TimetableGridView(context: Context) : View(context) {
     }
     private val switchTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = sp(10f)
+        textSize = textPx(10f)
         isFakeBoldText = true
     }
     private val retakePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
-        textSize = sp(8f)
+        textSize = textPx(8f)
         isFakeBoldText = true
         textAlign = Paint.Align.CENTER
     }
@@ -274,12 +275,14 @@ class TimetableGridView(context: Context) : View(context) {
             slotPaint to 13f, slotTimePaint to 8.5f, headerPaint to 13f, datePaint to 11f,
             switchTextPaint to 10f, retakePaint to 8f)
         val starts = paints.map { it.first.textSize }
-        val targets = paints.map { sp(it.second) }
+        val startScale = fontScale
+        val targetScale = AppFontScale.factor
         return { fraction ->
-            paints.forEachIndexed { index, (paint, _) ->
-                paint.textSize = starts[index] + (targets[index] - starts[index]) * fraction
+            fontScale = startScale + (targetScale - startScale) * fraction
+            paints.forEachIndexed { index, (paint, size) ->
+                paint.textSize = starts[index] + (size * density * targetScale - starts[index]) * fraction
             }
-            textLayoutScale = (slotPaint.textSize / (13f * density)).coerceAtLeast(1f)
+            textLayoutScale = fontScale.coerceAtLeast(1f)
             (cardHits + outgoingHits).forEach { it.text = null }
             requestLayout()
             invalidate()
@@ -891,7 +894,7 @@ class TimetableGridView(context: Context) : View(context) {
     private fun buildCardText(course: Course, width: Int): CardText {
         fun layout(value: String, template: TextPaint, max: Float, min: Float, name: Boolean = false): StaticLayout {
             val size = fitTextSize(value, width, max, min)
-            val paint = TextPaint(template).apply { textSize = sp(size) }
+            val paint = TextPaint(template).apply { textSize = textPx(size) }
             return StaticLayout.Builder.obtain(value, 0, value.length, paint, width)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setIncludePad(false)
@@ -914,7 +917,7 @@ class TimetableGridView(context: Context) : View(context) {
             .map { it.value }.maxByOrNull { it.length } ?: return max
         var size = max
         while (size > min) {
-            namePaint.textSize = sp(size)
+            namePaint.textSize = textPx(size)
             if (namePaint.measureText(longest) <= widthPx) break
             size -= 0.5f
         }

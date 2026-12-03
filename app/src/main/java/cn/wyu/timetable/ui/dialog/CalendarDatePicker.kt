@@ -10,7 +10,9 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
@@ -32,7 +34,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
     private val weeks = mutableListOf<LinearLayout>()
     private var gridHeight = 0
     private val datePaint = Paint()
-    private val preferredDateSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
+    private val preferredDateSize = AppFontScale.textSizePx(context, 15f)
     private val selectedLabel = label(17, R.color.on_surface).apply {
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
@@ -122,7 +124,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
     }
 
     private fun label(size: Int, color: Int) = TextView(context).apply {
-        textSize = size.toFloat()
+        setAppTextSize(size.toFloat())
         setTextColor(ContextCompat.getColor(context, color))
     }
 

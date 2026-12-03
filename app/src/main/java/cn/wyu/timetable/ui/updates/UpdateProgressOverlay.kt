@@ -29,6 +29,7 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TouchGlow
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
+import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
@@ -42,13 +43,13 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
     private val label = TextView(context).apply {
-        textSize = 13f
+        setAppTextSize(13f)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
     }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
     private val action = TextView(context).apply {
-        textSize = 13f
+        setAppTextSize(13f)
         gravity = Gravity.CENTER
         minHeight = Glass.dp(context, 48)
         setPadding(Glass.dp(context, 12), 0, Glass.dp(context, 12), 0)
@@ -63,7 +64,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
     private val close = TextView(context).apply {
         text = "×"
-        textSize = 22f
+        setAppTextSize(22f)
         gravity = Gravity.CENTER
         setOnClickListener {
             if (UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING) UpdateDownloads.cancel(context)

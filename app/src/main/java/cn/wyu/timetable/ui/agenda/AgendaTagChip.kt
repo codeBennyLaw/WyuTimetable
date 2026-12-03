@@ -22,6 +22,7 @@ import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 
 /** 胶囊保留 48dp 触摸区域；勾与锁共用固定位置，切换时不挤动文字。 */
 internal class AgendaTagChip(
@@ -37,7 +38,7 @@ internal class AgendaTagChip(
 ) : FrameLayout(context) {
     private val surface = AgendaBadge.surface(context, color)
     private val label = AgendaBadge.label(context, value, color).apply {
-        textSize = textSizeSp
+        setAppTextSize(textSizeSp)
         maxWidth = (resources.displayMetrics.widthPixels * .92f).toInt() - Glass.dp(context, 100)
     }
     private val icon = StateIcon(context)

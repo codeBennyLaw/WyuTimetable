@@ -124,8 +124,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         appearance.labels.forEachIndexed { index, title ->
             val label = TextView(context).apply {
                 text = title
-                textSize = appearance.textSp.toFloat()
-                setAutoSizeTextTypeUniformWithConfiguration(10, appearance.textSp, 1, TextView.AUTO_SIZE_TEXT_TYPE_UNIFORM)
+                setAppAutoSize(10..appearance.textSp)
                 gravity = Gravity.CENTER
                 isClickable = appearance.accessibilityPrefix != null
                 isFocusable = appearance.accessibilityPrefix != null

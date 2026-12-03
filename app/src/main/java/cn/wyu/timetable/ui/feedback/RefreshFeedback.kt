@@ -21,6 +21,7 @@ import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
@@ -43,10 +44,10 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
     private val material = Glass.surface(context, 20)
-    private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
+    private val label = TextView(context).apply { setAppTextSize(14f); maxLines = 3 }
     private val action = TextView(context).apply {
         text = "查看"
-        textSize = 14f
+        setAppTextSize(14f)
         gravity = Gravity.CENTER
         minHeight = dp(48)
         setPadding(dp(8), 0, dp(8), 0)
@@ -54,7 +55,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     private var confirmation: Dialog? = null
     private val progress = ProgressBar(context).apply { isIndeterminate = true }
-    private val symbol = TextView(context).apply { textSize = 19f; gravity = Gravity.CENTER }
+    private val symbol = TextView(context).apply { setAppTextSize(19f); gravity = Gravity.CENTER }
     private val palette = ThemePalette(context)
     private var tone = R.color.accent
     private var theme = Triple(1f, Glass.isNight(context), Glass.isNight(context))
@@ -202,7 +203,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         action.visibility = if (notice.action != null || cancellation != null) VISIBLE else GONE
         action.isEnabled = true
         action.text = if (cancellation == null) "查看" else "×"
-        action.textSize = if (cancellation == null) 14f else 24f
+        action.setAppTextSize(if (cancellation == null) 14f else 24f)
         action.minWidth = if (cancellation == null) 0 else dp(48)
         action.contentDescription = if (cancellation == null) null else "取消刷新"
         contentRow.setPaddingRelative(dp(14), dp(if (cancellation == null) 11 else 2),

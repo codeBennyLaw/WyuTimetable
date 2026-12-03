@@ -27,6 +27,7 @@ import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.ui.setAppTextSize
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -58,7 +59,7 @@ internal object ReleaseNotesDialog {
             clipToPadding = false
         }
         val status = TextView(activity).apply {
-            textSize = 13f
+            setAppTextSize(13f)
             setTextColor(activity.getColor(R.color.on_surface_muted))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -71,7 +72,7 @@ internal object ReleaseNotesDialog {
                 contentDescription = "正在加载更新日志"
             }, LinearLayout.LayoutParams(Glass.dp(activity, 36), Glass.dp(activity, 36)))
             addView(TextView(activity).apply {
-                text = "正在加载更新日志…"; textSize = 13f
+                text = "正在加载更新日志…"; setAppTextSize(13f)
                 setTextColor(activity.getColor(R.color.on_surface_muted))
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Glass.dp(activity, 14) })
@@ -128,13 +129,13 @@ internal object ReleaseNotesDialog {
                         else -> ""
                     }
                     text = release.version + badge + " ›"
-                    textSize = 15f
+                    setAppTextSize(15f)
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(activity.getColor(R.color.on_surface))
                 })
                 row.addView(TextView(activity).apply {
                     text = ReleaseTime.format(release.publishedAt)
-                    textSize = 12f
+                    setAppTextSize(12f)
                     setTextColor(activity.getColor(R.color.on_surface_muted))
                 })
                 row.setOnDialogClickListener {

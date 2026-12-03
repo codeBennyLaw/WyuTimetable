@@ -47,6 +47,7 @@ import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.widget.WidgetUpdater
+import cn.wyu.timetable.ui.setAppTextSize
 import java.util.PriorityQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -848,7 +849,7 @@ class MainActivity : AppCompatActivity() {
         setBackgroundColor(Color.WHITE)
         addView(TextView(this@MainActivity).apply {
             setPadding(48, 120, 48, 48)
-            textSize = 14f
+            setAppTextSize(14f)
             setTextColor(Color.rgb(180, 30, 30))
             text = buildString {
                 appendLine("启动失败，请把以下信息发给开发者：")

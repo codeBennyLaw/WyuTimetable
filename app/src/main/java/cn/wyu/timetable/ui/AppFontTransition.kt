@@ -3,48 +3,37 @@ package cn.wyu.timetable.ui
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
-import androidx.core.util.TypedValueCompat
 import cn.wyu.timetable.ui.timetable.TimetableGridView
-import java.util.WeakHashMap
-import kotlin.math.roundToInt
 
-/** 原位调整字号；SP 基准独立保存，快速改回或反向调节时不会累积缩放误差。 */
+/** 按控件声明的字号原位缩放，连续调节也使用相同的基准。 */
 class AppFontTransition(private val root: View, private val exclude: (TextView) -> Boolean) {
-    private data class TextSpec(val sp: Float, val autoSizes: List<Float>)
-    private val sizes = WeakHashMap<TextView, TextSpec>()
-    private var metrics = DisplayMetrics().apply { setTo(root.context.resources.displayMetrics) }
     private var animator: ValueAnimator? = null
 
     fun apply(onFinished: () -> Unit) {
         cancel()
-        val targetMetrics = DisplayMetrics().apply { setTo(root.context.resources.displayMetrics) }
+        val pixelsPerUnit = AppFontScale.textSizePx(root.context, 1f)
         val frames = mutableListOf<(Float) -> Unit>()
         val finish = mutableListOf<() -> Unit>()
         fun visit(view: View) {
-            if (view is TextView && !exclude(view)) {
-                val spec = sizes.getOrPut(view) {
-                    TextSpec(TypedValueCompat.pxToSp(view.textSize, metrics),
-                        if (view.autoSizeTextType == TextView.AUTO_SIZE_TEXT_TYPE_NONE) emptyList()
-                        else view.autoSizeTextAvailableSizes.map { TypedValueCompat.pxToSp(it.toFloat(), metrics) })
+            if (view is TextView && !exclude(view)) view.appTextSize?.let { spec ->
+                val start = view.textSize
+                val end = if (spec.autoSizes == null) spec.size * pixelsPerUnit else {
+                    spec.applyAutoSize(view, pixelsPerUnit)
+                    val fittedSize = view.textSize
+                    view.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
+                    view.setTextSize(TypedValue.COMPLEX_UNIT_PX, start)
+                    finish += { spec.applyAutoSize(view, pixelsPerUnit) }
+                    fittedSize
                 }
-                if (spec.autoSizes.isNotEmpty()) view.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
-                val from = view.textSize
-                val to = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, spec.sp, targetMetrics)
                 val frame: (Float) -> Unit = { fraction ->
-                    view.setTextSize(TypedValue.COMPLEX_UNIT_PX, from + (to - from) * fraction)
+                    view.setTextSize(TypedValue.COMPLEX_UNIT_PX, start + (end - start) * fraction)
                 }
                 if (view.isShown) frames += frame else frame(1f)
-                if (spec.autoSizes.isNotEmpty()) finish += {
-                    view.setAutoSizeTextTypeUniformWithPresetSizes(spec.autoSizes.map {
-                        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, it, targetMetrics).roundToInt().coerceAtLeast(1)
-                    }.distinct().toIntArray(), TypedValue.COMPLEX_UNIT_PX)
-                }
             }
             if (view is TimetableGridView) {
                 val frame = view.fontSizeFrame()
@@ -54,7 +43,6 @@ class AppFontTransition(private val root: View, private val exclude: (TextView) 
             if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
         }
         visit(root)
-        metrics = targetMetrics
         fun complete() {
             frames.forEach { it(1f) }
             finish.forEach { it() }

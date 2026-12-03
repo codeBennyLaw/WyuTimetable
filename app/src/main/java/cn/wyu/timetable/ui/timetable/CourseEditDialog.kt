@@ -22,6 +22,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -44,7 +45,7 @@ object CourseEditDialog {
         fun field(parent: LinearLayout, caption: String, value: String) {
             label(activity, parent, caption)
             parent.addView(TextView(activity).apply {
-                text = value.ifBlank { "—" }; textSize = 15f
+                text = value.ifBlank { "—" }; setAppTextSize(15f)
                 contentDescription = caption
                 setTextColor(activity.getColor(R.color.on_surface))
                 setPadding(Glass.dp(activity, 14), Glass.dp(activity, 11), Glass.dp(activity, 14), Glass.dp(activity, 11))
@@ -119,7 +120,7 @@ object CourseEditDialog {
     }
 
     private fun label(activity: Activity, form: LinearLayout, caption: String) = TextView(activity).apply {
-        text = caption; textSize = 12f
+        text = caption; setAppTextSize(12f)
         setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         setTextColor(activity.getColor(R.color.on_surface_muted))
     }.also(form::addView)
@@ -159,7 +160,7 @@ object CourseEditDialog {
         } ?: LocalDate.now(ZoneId.of("Asia/Shanghai"))
         label(activity, form, "日期")
         val dateButton = TextView(activity).apply {
-            text = date.toString(); textSize = 15f; gravity = Gravity.CENTER_VERTICAL
+            text = date.toString(); setAppTextSize(15f); gravity = Gravity.CENTER_VERTICAL
             minHeight = Glass.dp(activity, 48)
             setTextColor(activity.getColor(R.color.accent))
             setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))

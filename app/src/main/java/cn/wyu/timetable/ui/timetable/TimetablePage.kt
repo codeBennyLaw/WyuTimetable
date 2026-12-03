@@ -49,6 +49,7 @@ import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.TagFlowLayout
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -147,7 +148,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private val weekdayHint = TextView(context).apply {
         text = "点日期看日程 · 长按日期调换课表"
-        textSize = 10.5f
+        setAppTextSize(10.5f)
         gravity = Gravity.CENTER_HORIZONTAL
         setTextColor(ContextCompat.getColor(context, R.color.timetable_header_hint))
         setPaddingRelative(Glass.dp(context, 30), 0, Glass.dp(context, 30), Glass.dp(context, 6))
@@ -190,7 +191,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val weekLine = TextView(context).apply {
-        textSize = 21f
+        setAppTextSize(21f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
@@ -204,12 +205,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 heightMeasureSpec)
         }
     }.apply {
-        textSize = 13f
+        setAppTextSize(13f)
         setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private fun lessonCountLabel() = TextView(context).apply {
-        textSize = 12f
+        setAppTextSize(12f)
         setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         gravity = Gravity.CENTER
@@ -257,7 +258,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var lessonCountValue: Int? = null
     private var lessonCountAnimator: ValueAnimator? = null
     private val semesterChip = TextView(context).apply {
-        textSize = 12f
+        setAppTextSize(12f)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         setPaddingRelative(Glass.dp(context, 12), Glass.dp(context, 8), Glass.dp(context, 10), Glass.dp(context, 8))
@@ -274,7 +275,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private val fab: android.view.ViewGroup = Glass.dockButton(context)
     private val fabLabel = TextView(context).apply {
-        text = "本周"; textSize = 14f; gravity = Gravity.CENTER
+        text = "本周"; setAppTextSize(14f); gravity = Gravity.CENTER
         setTextColor(GlassMaterial.floatingLabelColor(context))
         setTypeface(typeface, Typeface.BOLD)
     }
