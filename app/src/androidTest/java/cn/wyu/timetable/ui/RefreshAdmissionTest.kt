@@ -134,7 +134,7 @@ class RefreshAdmissionTest {
                     cancelButton()!!.performClick()
                 }
                 await { dialog()?.window?.decorView?.hasWindowFocus() == true }
-                press("停止刷新")
+                press("确认")
             } finally { gate.countDown() }
             await { !AppCore.syncEngine.isRunning && !loading(page) && feedback.contentDescription == "已取消刷新" }
             main {
