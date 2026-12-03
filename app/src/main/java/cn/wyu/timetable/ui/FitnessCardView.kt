@@ -31,6 +31,8 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
     private val basics = Metrics()
     private val projects = Metrics()
     private val notes = label(12, R.color.on_surface_muted)
+    private var boundContent: FitnessCardContent? = null
+    private var resultTone = R.color.accent
 
     init {
         orientation = VERTICAL; background = fill
@@ -46,24 +48,41 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
     }
 
     fun bind(data: FitnessCardContent, t: Float, from: Boolean, to: Boolean) {
+        if (boundContent == data) { retheme(t, from, to); return }
+        boundContent = data
+        resultTone = AcademicCardColors.fitness(data.total, data.grade)
         title.text = data.title; total.text = data.total; caption.text = data.totalCaption
         grade.text = data.grade; grade.visibility = if (data.grade.isBlank()) GONE else VISIBLE
         basicTitle.visibility = if (data.indoor.isEmpty()) GONE else VISIBLE
         projectTitle.visibility = if (data.outdoor.isEmpty()) GONE else VISIBLE
         notes.text = data.notes; notes.visibility = if (data.notes.isBlank()) GONE else VISIBLE
-        fill.setColor(palette.color(R.color.surface, t, from, to)); fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
-        listOf(title, total, caption, grade, basicTitle, projectTitle, notes).forEach { it.setTextColor(palette.color(it.tag as Int, t, from, to)) }
-        val tone = palette.color(AcademicCardColors.fitness(data.total, data.grade), t, from, to)
-        total.setTextColor(tone); grade.setTextColor(tone)
-        basics.bind(data.indoor, t, from, to); projects.bind(data.outdoor, t, from, to)
+        basics.bind(data.indoor); projects.bind(data.outdoor)
         contentDescription = listOf(data.title, "${data.totalCaption} ${data.total}", data.grade,
             (data.indoor + data.outdoor).joinToString("，") { "${it.name} ${it.value} ${it.details}" }, data.notes).filter { it.isNotBlank() }.joinToString("，")
+        retheme(t, from, to)
+    }
+
+    fun retheme(t: Float, from: Boolean, to: Boolean) {
+        if (boundContent == null) return
+        val text = palette.color(R.color.on_surface, t, from, to)
+        val muted = palette.color(R.color.on_surface_muted, t, from, to)
+        val accent = palette.color(R.color.accent, t, from, to)
+        val inset = palette.color(R.color.academic_inset, t, from, to)
+        val tone = palette.color(resultTone, t, from, to)
+        title.setTextColor(text)
+        total.setTextColor(tone); grade.setTextColor(tone)
+        caption.setTextColor(muted); notes.setTextColor(muted)
+        basicTitle.setTextColor(accent); projectTitle.setTextColor(accent)
+        fill.setColor(palette.color(R.color.surface, t, from, to))
+        fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
+        basics.retheme(text, muted, inset, t, from, to)
+        projects.retheme(text, muted, inset, t, from, to)
     }
 
     private inner class Metrics : ViewGroup(context) {
         private val slots = mutableListOf<Slot>()
         private var columns = 2
-        fun bind(values: List<FitnessMetric>, t: Float, from: Boolean, to: Boolean) {
+        fun bind(values: List<FitnessMetric>) {
             while (slots.size < values.size) {
                 val name = label(12, R.color.on_surface_muted)
                 val value = label(17, R.color.on_surface).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -82,10 +101,19 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
                 slot.root.visibility = if (item == null) GONE else VISIBLE
                 slot.name.text = item?.name.orEmpty(); slot.value.text = durationText(item?.value.orEmpty()); slot.details.text = item?.details.orEmpty()
                 slot.details.visibility = if (item?.details.isNullOrBlank()) GONE else VISIBLE
-                listOf(slot.name, slot.value, slot.details).forEach { it.setTextColor(palette.color(it.tag as Int, t, from, to)) }
-                slot.fill.setColor(palette.color(R.color.academic_inset, t, from, to))
-                if (item?.details?.contains("等级") == true) slot.details.setTextColor(palette.color(
-                    AcademicCardColors.fitness("", item.details.substringAfter("等级")), t, from, to))
+                slot.details.tag = item?.details?.takeIf { "等级" in it }
+                    ?.let { AcademicCardColors.fitness("", it.substringAfter("等级")) } ?: R.color.on_surface_muted
+            }
+        }
+
+        fun retheme(text: Int, muted: Int, inset: Int, t: Float, from: Boolean, to: Boolean) {
+            for (slot in slots) {
+                if (slot.root.visibility == GONE) continue
+                slot.name.setTextColor(muted)
+                slot.value.setTextColor(text)
+                val detailTone = slot.details.tag as Int
+                slot.details.setTextColor(if (detailTone == R.color.on_surface_muted) muted else palette.color(detailTone, t, from, to))
+                slot.fill.setColor(inset)
             }
         }
 

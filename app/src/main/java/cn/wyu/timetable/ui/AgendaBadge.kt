@@ -49,8 +49,19 @@ internal object AgendaBadge {
 
     fun surface(context: Context, color: Int) = GradientDrawable().apply {
         cornerRadius = Glass.dp(context, 8).toFloat()
-        setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
-        setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
+        tint(this, context, color)
+    }
+
+    fun retheme(label: TextView, color: Int) {
+        label.setTextColor(color)
+        val shape = label.background as? GradientDrawable
+        if (shape == null) label.background = surface(label.context, color)
+        else tint(shape, label.context, color)
+    }
+
+    private fun tint(shape: GradientDrawable, context: Context, color: Int) {
+        shape.setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
+        shape.setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
     }
 
     fun label(context: Context, value: String, color: Int) = TextView(context).apply {

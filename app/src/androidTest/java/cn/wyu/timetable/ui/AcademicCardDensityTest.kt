@@ -63,6 +63,26 @@ class AcademicCardDensityTest {
         }
     }
 
+    @Test fun themeFramesReuseRenderedTextAndBadgeShapes() = instrument.runOnMainSync {
+        val context = instrument.targetContext
+        val exam = AcademicCardView(context, FrameLayout(context)) {}
+        val fitness = FitnessCardView(context)
+        exam.bind(examContent(), 1f, false, false)
+        fitness.bind(fitnessContent(), 1f, false, false)
+        val badge = visibleChildren(exam).filterIsInstance<TextView>().first { it.text == "待考" }
+        val duration = visibleChildren(fitness).filterIsInstance<TextView>().single { it.text.toString() == "03'42″" }
+        val shape = badge.background
+        val runText = duration.text
+        val initial = badge.currentTextColor
+        for (step in 1..10) {
+            exam.retheme(step / 10f, false, true)
+            fitness.retheme(step / 10f, false, true)
+        }
+        assertNotEquals(initial, badge.currentTextColor)
+        assertSame(shape, badge.background)
+        assertSame(runText, duration.text)
+    }
+
     private fun measure(view: View, width: Int) {
         view.measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(view.context, width), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
