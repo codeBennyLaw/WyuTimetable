@@ -48,6 +48,37 @@ class ScopedAgendaReadTest {
         assertFalse(switched.courses.any { it.name == "跨周调入" })
     }
 
+    @Test fun examHintsDeduplicateWeeksAndKeepUncommittedRowsOutOfCache() = withDb { db, swaps ->
+        val courses = TimetableRepository(db, swaps)
+        val account = AccountRepository(db)
+        account.save("fixture-A", "测试账号", null, null)
+        courses.saveWeekDates(semester, 1, listOf(2 to "2026-09-08"))
+        val source = StoredCourse(semester = semester, week = 1, dayOfWeek = 1, periodStart = 1, periodEnd = 2,
+            periods = setOf(1, 2), date = "2026-09-07", name = "程序设计", startTime = "08:15", raw = """{"kcrwdm":"task"}""")
+        courses.insert(source.copy(identityKey = "lesson1"))
+        courses.insert(source.copy(week = 2, date = "2026-09-14", identityKey = "lesson2"))
+        courses.insert(source.copy(name = "已删除", identityKey = "deleted", userState = StoredCourse.STATE_DELETED))
+        courses.insert(source.copy(name = "旧版手动课", dayOfWeek = 2, date = "", startTime = "",
+            raw = "", origin = StoredCourse.ORIGIN_MANUAL))
+        val hints = ExamCourseHints(db, courses)
+        val baseline = hints.read()
+        assertEquals(setOf("程序设计", "旧版手动课"), baseline.names[semester])
+        assertEquals(1, baseline.hints.count { it.taskId == "task" })
+        assertEquals(setOf("程序设计"), courses.datedCourseNames()[semester])
+        assertSame(baseline, hints.read())
+        val failure = runCatching {
+            db.withTransaction {
+                courses.insert(source.copy(name = "回滚课程", identityKey = "temporary"))
+                assertTrue(hints.read().hints.any { it.name == "回滚课程" })
+                error("回滚测试")
+            }
+        }.exceptionOrNull()
+        assertEquals("回滚测试", failure?.message)
+        assertEquals(baseline, hints.read())
+        account.save("fixture-B", "另一账号", null, null)
+        assertEquals(listOf("旧版手动课"), hints.read().hints.map { it.name })
+    }
+
     private fun withDb(run: (TimetableDb, DaySwapStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "agenda-scope-${UUID.randomUUID()}"

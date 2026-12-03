@@ -17,8 +17,7 @@ internal object WidgetDataSource {
             ?: AppCore.prefs.lastWeek(semester).takeIf { it > 0 } ?: 1
         val items = WidgetData.groupByDay(
             AppCore.courses.displayedWeekCoursesWithSwaps(semester, week), snapshot.exams,
-            AppCore.courses.weekDates(semester, week), AppCore.courses.allDatedCourses().groupBy { it.semester }
-                .mapValues { (_, rows) -> rows.map { it.name }.toSet() })
+            AppCore.courses.weekDates(semester, week), AppCore.courses.datedCourseNames())
         return if (AppCore.db.currentOwner() == snapshot.owner) items else emptyList()
     }
 

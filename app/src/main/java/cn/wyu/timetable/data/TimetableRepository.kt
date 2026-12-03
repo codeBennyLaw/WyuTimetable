@@ -316,11 +316,46 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             null, null, "date, start_time"
         ).use { it.readList() }
 
-    fun allDatedCourses(): List<StoredCourse> =
-        db.readableDatabase.query(
-            "courses", null, "$visible AND user_state != ? AND date != '' AND start_time != ''",
-            arrayOf(StoredCourse.STATE_DELETED), null, null, "date, start_time"
-        ).use { it.readList() }
+    internal fun courseHintsForExams(): List<ExamRecordProjection.CourseHint> {
+        val taskIds = mutableMapOf<String, String>()
+        return db.readableDatabase.query(true, "courses", arrayOf("semester", "name", "raw", "is_retake"),
+            "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED), null, null, null, null
+        ).use { cursor ->
+            buildSet {
+                while (cursor.moveToNext()) {
+                    val raw = cursor.getString(2).orEmpty()
+                    val task = taskIds.getOrPut(raw) {
+                        runCatching { org.json.JSONObject(raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }
+                            .getOrDefault("")
+                    }
+                    add(ExamRecordProjection.CourseHint(cursor.getString(0), cursor.getString(1), task, cursor.getInt(3) != 0))
+                }
+            }.toList()
+        }
+    }
+
+    /** 仅供考试分类使用，按学期读取课程名，避免为标签投影逐周课次和冲突。 */
+    internal fun datedCourseNames(includeLegacyManual: Boolean = false): Map<String, Set<String>> {
+        val active = "$visible AND user_state != ?"
+        val args = arrayOf(StoredCourse.STATE_DELETED)
+        val names = db.readableDatabase.query(true, "courses", arrayOf("semester", "name"),
+            "$active AND date != '' AND start_time != ''", args, null, null, null, null
+        ).use { cursor ->
+            val result = linkedMapOf<String, MutableSet<String>>()
+            while (cursor.moveToNext()) result.getOrPut(cursor.getString(0)) { linkedSetOf() }.add(cursor.getString(1))
+            result
+        }
+        if (includeLegacyManual) {
+            val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+            db.readableDatabase.query("courses", null, "$active AND origin = 'manual' AND (date = '' OR start_time = '')",
+                args, null, null, null).use { it.readList() }.forEach { course ->
+                val scheduled = completeManualSchedule(course, dates)
+                if (scheduled.date.isNotBlank() && scheduled.startTime.isNotBlank())
+                    names.getOrPut(course.semester) { linkedSetOf() }.add(course.name)
+            }
+        }
+        return names
+    }
 
     // ----- 周日期 -----
 
