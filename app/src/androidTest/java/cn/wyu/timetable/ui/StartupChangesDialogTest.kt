@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Outline
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +28,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 仅在测试模拟器运行：保存并恢复检查标记，不访问教务网络、不修改课程和考试。 */
 @RunWith(AndroidJUnit4::class)
@@ -152,9 +154,19 @@ class StartupChangesDialogTest {
                 val ignore = text(dialog, "忽略")!!
                 assertTrue(ignore.left >= 0)
                 assertTrue("操作按钮不能超出弹窗", update.right <= (update.parent as View).width)
-                val ignoreSurface = ignore.parent as View
-                val updateSurface = update.parent as View
+                val ignoreSurface = ignore.parent as ViewGroup
+                val updateSurface = update.parent as ViewGroup
                 assertTrue(ignoreSurface.right <= updateSurface.left)
+                if (Glass.canGlass()) {
+                    for (action in listOf(ignoreSurface, updateSurface)) {
+                        val glass = action.getChildAt(0) as LiquidGlassView
+                        val outline = Outline()
+                        glass.outlineProvider.getOutline(glass, outline)
+                        assertEquals(minOf(glass.width, glass.height) / 2f, outline.radius, 0f)
+                        assertFalse(action.clipToOutline)
+                        assertNull(glass.background)
+                    }
+                }
             }
             capture("3.2.2-startup-$theme-$font")
             main { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().fullScroll(View.FOCUS_DOWN) }

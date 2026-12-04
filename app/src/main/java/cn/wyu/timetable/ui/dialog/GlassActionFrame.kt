@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui.dialog
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -16,7 +17,7 @@ import cn.wyu.timetable.ui.ThemePalette
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-/** 保留真实按钮及其点击语义，只为页面操作补上与筛选胶囊相同的玻璃材质。 */
+/** 保留真实按钮的点击语义，玻璃从所在页面或弹窗采样。 */
 internal class GlassActionFrame(val button: TextView, private val baseColor: Int,
     private val textColor: Int) : FrameLayout(button.context), GlassSource {
     private val palette = ThemePalette(context)
@@ -61,7 +62,12 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     fun bindDialogSurface(surface: ViewGroup) {
         dialogSurface = java.lang.ref.WeakReference(surface)
         backdrop = null
-        invalidate()
+        // 玻璃自己裁切为胶囊，避免外层固定圆角与反光描边叠成两个轮廓。
+        clipToOutline = false
+        (material as? LiquidGlassView)?.let { GlassMaterial.applyDockButton(it, context) }
+        updateDialogCorners()
+        val night = Glass.isNight(context)
+        retheme(1f, night, night)
     }
 
     fun setSamplingEnabled(enabled: Boolean) {
@@ -116,11 +122,22 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         material.measure(width, height); button.measure(width, height)
     }
 
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (changed && dialogSurface != null) updateDialogCorners()
+    }
+
+    private fun updateDialogCorners() {
+        val radius = minOf(material.width, material.height) / 2f
+        if (material is LiquidGlassView) material.setCornerRadius(radius)
+        else (material.background as GradientDrawable).cornerRadius = radius
+    }
+
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         sourceColor = palette.color(baseColor, t, from, to)
         button.setTextColor(palette.color(textColor, t, from, to))
         (material as? LiquidGlassView)?.let { GlassMaterial.rethemeDockButton(it, sourceColor, t, from, to) }
-            ?: (material.background as? android.graphics.drawable.GradientDrawable)?.setColor(sourceColor)
+            ?: (material.background as? GradientDrawable)?.setColor(sourceColor)
         invalidate()
     }
 
