@@ -848,12 +848,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val resultFields = arrangement?.fields?.let { fields ->
             if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
         } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
-        return AcademicCardContent(grade.name, arrangement?.badge ?: status.takeUnless { pending }.orEmpty(),
+        val badge = arrangement?.badge ?: status.takeUnless { pending }.orEmpty()
+        val published = !pending && (phase == null || phase == ExamPresentation.Phase.COMPLETED)
+        val tags = (arrangement?.tags ?: row.tags) + listOfNotNull(
+            "已出成绩".takeIf { published && badge != it },
+            status.takeIf { arrangement != null && failed })
+        return AcademicCardContent(grade.name, badge,
             if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
             if (showCountdown) requireNotNull(arrangement).heroCaption else if (postponed) "" else if (pending) "成绩状态" else "总评成绩", color,
             resultFields,
-            footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
-                listOfNotNull(status.takeIf { arrangement != null && failed }))
+            footer, agendaDate = row.date, tags = tags)
     }
 
     private fun examCard(row: Row): AcademicCardContent {

@@ -150,7 +150,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         if (badge.visibility == VISIBLE)
             AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to))
         content.tags.forEachIndexed { index, tag ->
-            AgendaBadge.retheme(stateTags[index], palette.color(AgendaBadge.resource(tag) ?: R.color.accent, t, from, to))
+            val color = AgendaBadge.resource(tag) ?: AcademicCardColors.badge(tag, R.color.accent)
+            AgendaBadge.retheme(stateTags[index], palette.color(color, t, from, to))
         }
         for (index in content.fields.indices.take(fieldRows.size)) {
             fieldLabels[index].setTextColor(muted)
