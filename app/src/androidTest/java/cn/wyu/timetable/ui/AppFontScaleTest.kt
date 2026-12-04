@@ -463,6 +463,15 @@ class AppFontScaleTest {
                 assertEquals("当前主题", androidx.core.view.ViewCompat.getStateDescription(selected))
                 assertTrue(options.all { it.compoundDrawablesRelative.first()?.bounds?.width() == Glass.dp(activity, 12) })
                 assertTrue(options.all { it.lineCount == 1 && it.layout.getEllipsisCount(0) == 0 })
+                val footer = listOf("versionFooter", "checkUpdatesButton", "releaseNotesButton")
+                    .map { field(settings, it) as TextView }
+                val textGaps = footer.zipWithNext { before, after ->
+                    val left = IntArray(2).also(after::getLocationInWindow)[0]
+                    val right = IntArray(2).also(before::getLocationInWindow)[0] + before.width
+                    left + after.paddingLeft - (right - before.paddingRight)
+                }
+                val spacing = Glass.dp(activity, 8) + 2 * Glass.dp(activity, 4)
+                assertEquals(listOf(spacing, spacing), textGaps)
             }
             instrumentation.uiAutomation.takeScreenshot()!!.let { bitmap ->
                 try { java.io.File(activity.getExternalFilesDir(null), "410-personalization-$mode-$font.png").outputStream().use {
