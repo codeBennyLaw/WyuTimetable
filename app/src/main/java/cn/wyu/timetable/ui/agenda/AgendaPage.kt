@@ -43,7 +43,7 @@ import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.InitialContentReveal
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
-import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
@@ -854,7 +854,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
         }
-        val meta = TagFlowLayout(context)
+        val meta = WrappingRow(context)
         meta.addView(time)
         val labels = event.labels
         val colors = AgendaBadge.colors(context, labels)

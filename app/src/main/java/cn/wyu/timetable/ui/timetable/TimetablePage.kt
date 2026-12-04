@@ -46,7 +46,7 @@ import cn.wyu.timetable.ui.GlassSceneColumn
 import cn.wyu.timetable.ui.InitialContentReveal
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
-import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
@@ -355,7 +355,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             AnchoredTouch.installGlow(this)
         }
         titles.addView(weekLine)
-        titles.addView(TagFlowLayout(context).apply {
+        titles.addView(WrappingRow(context).apply {
             addView(dateLine)
             addView(lessonCountRow)
         })

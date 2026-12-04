@@ -22,7 +22,7 @@ import cn.wyu.timetable.ui.dialog.CalendarDatePicker
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.GlassDialog
-import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
@@ -139,7 +139,7 @@ object AgendaEditDialog {
         form.addView(times)
         val place = field("地点（可选）", existing?.location.orEmpty())
         label("标签")
-        val tagChips = TagFlowLayout(activity).apply { clipChildren = false; clipToPadding = false }
+        val tagChips = WrappingRow(activity).apply { clipChildren = false; clipToPadding = false }
         form.addView(tagChips)
         lateinit var openTags: () -> Unit
         fun refreshTags() {

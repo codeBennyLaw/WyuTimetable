@@ -24,6 +24,7 @@ import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -269,10 +270,7 @@ object GlassDialog {
             originMotion.cancel()
         }
 
-        val buttons = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            isBaselineAligned = false
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        val buttons = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false).apply {
             // 上下留白统一由操作区管理，按钮在底部遮罩内保持垂直居中。
             setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
             clipChildren = false
@@ -284,7 +282,7 @@ object GlassDialog {
                 text = label
                 setAppTextSize(15f)
                 gravity = Gravity.CENTER
-                minHeight = Glass.dp(context, 40)
+                minHeight = Glass.dp(context, 44)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
                 setTextColor(ContextCompat.getColor(context, actionColor))
@@ -295,11 +293,7 @@ object GlassDialog {
                     DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
                 }
             }
-            buttons.addView(button, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = Glass.dp(context, 8)
-            })
+            buttons.addView(button)
             GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
                 frame.bindDialogSurface(actionSource)
             }

@@ -15,7 +15,7 @@ import cn.wyu.timetable.data.AgendaTags
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.dialog.GlassDialog
-import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
 import java.util.concurrent.Executor
@@ -149,7 +149,7 @@ internal object AgendaTagPicker {
                 fun addGroup(title: String, labels: List<String>, customGroup: Boolean) {
                     if (labels.isEmpty()) return
                     heading("$title · ${labels.size}")
-                    groups.addView(TagFlowLayout(activity).apply {
+                    groups.addView(WrappingRow(activity).apply {
                         labels.forEach { tag ->
                             val chip = AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
                                 onSelect = { toggle(tag) }, textSizeSp = 14f,

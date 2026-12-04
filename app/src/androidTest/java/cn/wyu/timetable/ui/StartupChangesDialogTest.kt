@@ -172,6 +172,37 @@ class StartupChangesDialogTest {
         }
     }
 
+    @Test fun longActionsWrapWithAnIndependentScrollableBodyAtMaximumAppText() {
+        val labels = listOf("仅保留本机的课程安排", "返回查看具体变更详情", "确认更新全部教务数据")
+        lateinit var dialog: Dialog
+        var accepted = false
+        main {
+            AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
+            dialog = GlassDialog.show(activity, "教务信息有变化", message = "正在查看待更新信息\n".repeat(24),
+                neutral = labels[0], negative = labels[1], positive = labels[2],
+                maxHeightRatio = .18f, fixedHeight = true, onPositive = { accepted = true })
+        }
+        await { resting(dialog) }
+        main {
+            val scroll = descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single()
+            val actions = labels.map { text(dialog, it)!! }
+            val frames = actions.map { it.parent as View }
+            assertTrue(scroll.height >= Glass.dp(activity, 104))
+            assertTrue(scroll.canScrollVertically(1))
+            assertTrue(frames.first().top < frames.last().top)
+            actions.forEach { button ->
+                val rect = android.graphics.Rect()
+                assertTrue(button.getGlobalVisibleRect(rect))
+                assertEquals(button.width, rect.width())
+                assertEquals(button.height, rect.height())
+                assertTrue(button.height >= Glass.dp(activity, 44))
+                assertEquals(1, button.lineCount)
+            }
+            actions.last().performClick()
+            assertTrue(accepted)
+        }
+    }
+
     @Test fun addedRemovedAndModifiedCoursesAndExamsUseTheSameConfirmationWindow() {
         val kept = "保留课程 · 2099-12-01 08:15-09:50 · A101"
         val course = "数据库 · 2099-12-01 10:10-11:45 · A101"
