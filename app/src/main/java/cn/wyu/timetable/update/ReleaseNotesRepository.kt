@@ -3,30 +3,24 @@ package cn.wyu.timetable.update
 import org.json.JSONArray
 import java.time.Instant
 
-/** 日志按页读取，由窗口连续加载全部；每页独立缓存，失败保留已加载内容。 */
+/** 每次读取都向 GitHub 确认该页是否变化，未改变时复用已解析的正文。 */
 internal class ReleaseNotesRepository(
-    private val now: () -> Long,
     private val fetch: (page: Int, etag: String?) -> Response
 ) {
     companion object {
         const val PAGE_SIZE = 100
-        private const val CACHE_MS = 2 * 60 * 1000L
     }
 
     data class Response(val body: String? = null, val etag: String? = null, val notModified: Boolean = false)
-    private data class Cached(val page: ReleaseUpdates.NotesPage, val etag: String?, val loadedAt: Long)
+    private data class Cached(val page: ReleaseUpdates.NotesPage, val etag: String?)
     private val cache = mutableMapOf<Int, Cached>()
 
     @Synchronized fun load(page: Int): ReleaseUpdates.NotesPage {
         require(page > 0)
-        val time = now()
         val previous = cache[page]
-        if (previous != null && time - previous.loadedAt in 0 until CACHE_MS) return previous.page
         val response = fetch(page, previous?.etag)
         val result = if (response.notModified) checkNotNull(previous).page else parse(checkNotNull(response.body), page)
-        // 新版本会挤动后续分页的位置，首屏变化后不继续混用旧的后续页。
-        if (page == 1 && previous != null && result != previous.page) cache.clear()
-        cache[page] = Cached(result, if (response.notModified) response.etag ?: previous?.etag else response.etag, time)
+        cache[page] = Cached(result, if (response.notModified) response.etag ?: previous?.etag else response.etag)
         return result
     }
 
