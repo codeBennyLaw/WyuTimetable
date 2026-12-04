@@ -1264,6 +1264,51 @@ class MoreNavigationTest {
         } finally { main { AppCore.exams.replace("202601", previous) } }
     }
 
+    @Test fun postponedOriginalDoesNotPresentAPlaceholderAsAFailedExam() {
+        seedReadCache()
+        val originalSemester = "202501"
+        val deferredSemester = "202502"
+        lateinit var previous: Map<String, List<cn.wyu.timetable.data.Exam>>
+        main {
+            previous = listOf(originalSemester, deferredSemester).associateWith(AppCore.exams::forSemester)
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val names = listOf("缓考通过样例", "缓考未通过样例")
+            AppCore.exams.replace(originalSemester, names.mapIndexed { index, name ->
+                cn.wyu.timetable.data.Exam("defer-old-$index", originalSemester, name, "正常考试",
+                    today.minusDays(60).toString(), "09:00", "11:00")
+            })
+            AppCore.exams.replace(deferredSemester, names.mapIndexed { index, name ->
+                cn.wyu.timetable.data.Exam("defer-new-$index", deferredSemester, name, "缓考",
+                    today.minusDays(2).toString(), "09:00", "11:00")
+            })
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":4,"rows":[
+                {"kcmc":"缓考通过样例","xnxqdm":"202501","zcj":0},
+                {"kcmc":"缓考未通过样例","xnxqdm":"202501","zcj":"不及格"},
+                {"kcmc":"缓考通过样例","xnxqdm":"202502","zcj":84,"ksxzmc":"缓考"},
+                {"kcmc":"缓考未通过样例","xnxqdm":"202502","zcj":50,"ksxzmc":"缓考"}]}""")
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loaded") == true && field(page, "loading") == false }
+            main {
+                val rows = (field(page, "rows") as List<*>).filterIsInstance<cn.wyu.timetable.data.AcademicRecordRow>()
+                val richCard = page.javaClass.getDeclaredMethod("richCard", cn.wyu.timetable.data.AcademicRecordRow::class.java)
+                    .apply { isAccessible = true }
+                fun card(id: String) = (richCard.invoke(page, rows.single { it.exam?.id == id }) as AcademicCardContent)
+                for (index in 0..1) {
+                    val old = card("defer-old-$index")
+                    assertTrue(old.tags.contains("已缓考"))
+                    assertFalse(old.tags.contains("未通过"))
+                    assertEquals("—", old.hero)
+                }
+                assertEquals("84", card("defer-new-0").hero)
+                assertFalse(card("defer-new-0").tags.contains("未通过"))
+                assertEquals("50", card("defer-new-1").hero)
+                assertTrue(card("defer-new-1").tags.contains("未通过"))
+            }
+        } finally { main { previous.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) } } }
+    }
+
     @Test fun oldGradeTabStateRestoresIntoMergedExamWithItsFilterAndSort() {
         seedReadCache()
         main {
