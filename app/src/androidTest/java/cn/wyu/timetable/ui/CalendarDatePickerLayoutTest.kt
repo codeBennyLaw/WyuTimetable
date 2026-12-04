@@ -1,11 +1,13 @@
 package cn.wyu.timetable.ui
 
-import android.content.res.Configuration
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.data.PrefsRepository
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,15 +49,27 @@ class CalendarDatePickerLayoutTest {
     }
 
     @Test fun wideFontAndLargeAppTextKeepTwoDigitDatesOnOneLineWithinTheirCell() = main {
-        val context = base.createConfigurationContext(Configuration(base.resources.configuration).apply { fontScale = 1.5f })
-        val picker = CalendarDatePicker(context, LocalDate.of(2027, 11, 12))
-        // OEM fonts can have wider digits than the emulator's default font.
-        cells(picker).forEach { it.textScaleX = 1.4f }
-        layout(picker, 244)
-        cells(picker).filter { it.text.isNotEmpty() }.forEach { cell ->
-            assertEquals("大字号下日期 ${cell.text} 不应换行", 1, cell.lineCount)
-            val available = cell.width - cell.compoundPaddingLeft - cell.compoundPaddingRight
-            assertTrue("日期 ${cell.text} 不能裁切", cell.layout.getLineWidth(0) <= available + 1f)
+        val oldSize = AppCore.prefs.getString("appFontPercent")
+        try {
+            AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
+            val picker = CalendarDatePicker(base, LocalDate.of(2027, 11, 12))
+            cells(picker).forEach { it.textScaleX = 1.4f }
+            val navigation = picker.getChildAt(1) as ViewGroup
+            val month = navigation.getChildAt(2) as TextView
+            month.textScaleX = 1.4f
+            layout(picker, 220)
+            assertEquals("2027/11", month.text)
+            assertTrue(month.bottom <= navigation.getChildAt(0).top)
+            assertTrue(month.layout.getLineWidth(0) <= month.width)
+            cells(picker).filter { it.text.isNotEmpty() }.forEach { cell ->
+                assertEquals("大字号下日期 ${cell.text} 不应换行", 1, cell.lineCount)
+                val available = cell.width - cell.compoundPaddingLeft - cell.compoundPaddingRight
+                assertTrue("日期 ${cell.text} 不能裁切", cell.layout.getLineWidth(0) <= available + 1f)
+            }
+            layout(picker, 340)
+            assertEquals(navigation.getChildAt(0).top, month.top)
+        } finally {
+            AppCore.prefs.putString("appFontPercent", oldSize)
         }
     }
 
@@ -63,7 +77,7 @@ class CalendarDatePickerLayoutTest {
         val initial = LocalDate.of(2024, 2, 29)
         val picker = CalendarDatePicker(base, initial)
         listOf("下个月", "上个月", "下一年", "上一年").forEach { description ->
-            val navigation = row(picker, 1)
+            val navigation = picker.getChildAt(1) as ViewGroup
             (0 until navigation.childCount).map { navigation.getChildAt(it) }
                 .single { it.contentDescription == description }.performClick()
             layout(picker, 284)
