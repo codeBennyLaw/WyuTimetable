@@ -17,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -93,6 +94,7 @@ class SettingsPage(context: Context,
     private val fontSizePreview = TextView(context).apply {
         text = "课表与日程，按自己的习惯阅读"
         setAppTextSize(16f)
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
     }
     private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
