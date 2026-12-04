@@ -30,14 +30,13 @@ object AppFontScale {
         percent.coerceIn(PrefsRepository.MIN_FONT_PERCENT, PrefsRepository.MAX_FONT_PERCENT) / 100f
 }
 
-internal data class AppTextSize(val size: Float, val autoSizes: IntRange? = null) {
-    fun applyAutoSize(view: TextView, pixelsPerUnit: Float) {
-        val presets = autoSizes ?: return
-        view.setAutoSizeTextTypeUniformWithPresetSizes(
-            presets.map { (it * pixelsPerUnit).roundToInt().coerceAtLeast(1) }.distinct().toIntArray(),
-            TypedValue.COMPLEX_UNIT_PX
-        )
-    }
+internal data class AppTextSize(val size: Float, val autoSizes: IntRange? = null)
+
+internal fun TextView.applyAppAutoSizes(sizes: IntRange, pixelsPerUnit: Float) {
+    setAutoSizeTextTypeUniformWithPresetSizes(
+        sizes.map { (it * pixelsPerUnit).roundToInt() }.toIntArray(),
+        TypedValue.COMPLEX_UNIT_PX
+    )
 }
 
 internal var TextView.appTextSize: AppTextSize?
@@ -50,8 +49,9 @@ internal fun TextView.setAppTextSize(size: Float) {
 }
 
 internal fun TextView.setAppAutoSize(sizes: IntRange) {
-    val spec = AppTextSize(sizes.last.toFloat(), sizes)
-    appTextSize = spec
-    setTextSize(TypedValue.COMPLEX_UNIT_PX, AppFontScale.textSizePx(context, spec.size))
-    spec.applyAutoSize(this, AppFontScale.textSizePx(context, 1f))
+    val maxSize = sizes.last.toFloat()
+    val pixelsPerUnit = AppFontScale.textSizePx(context, 1f)
+    appTextSize = AppTextSize(maxSize, sizes)
+    setTextSize(TypedValue.COMPLEX_UNIT_PX, maxSize * pixelsPerUnit)
+    applyAppAutoSizes(sizes, pixelsPerUnit)
 }

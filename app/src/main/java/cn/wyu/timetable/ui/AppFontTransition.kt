@@ -22,12 +22,13 @@ class AppFontTransition(private val root: View, private val exclude: (TextView) 
         fun visit(view: View) {
             if (view is TextView && !exclude(view)) view.appTextSize?.let { spec ->
                 val start = view.textSize
-                val end = if (spec.autoSizes == null) spec.size * pixelsPerUnit else {
-                    spec.applyAutoSize(view, pixelsPerUnit)
+                val autoSizes = spec.autoSizes
+                val end = if (autoSizes == null) spec.size * pixelsPerUnit else {
+                    view.applyAppAutoSizes(autoSizes, pixelsPerUnit)
                     val fittedSize = view.textSize
                     view.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                     view.setTextSize(TypedValue.COMPLEX_UNIT_PX, start)
-                    finish += { spec.applyAutoSize(view, pixelsPerUnit) }
+                    finish += { view.applyAppAutoSizes(autoSizes, pixelsPerUnit) }
                     fittedSize
                 }
                 val frame: (Float) -> Unit = { fraction ->
