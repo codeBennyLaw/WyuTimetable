@@ -113,11 +113,6 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     init {
         // 底栏使用基础玻璃材质。
         GlassMaterial.applyInteractive(this, GlassMaterial.Tier.BASE, context, cornerDp = appearance.dockHeightDp / 2)
-        runCatching {
-            setElasticEnabled(false)
-            // 触摸反馈由液滴处理。
-            setTouchEffectEnabled(false)
-        }
         // 添加方向高光和阴影。
         liftAsGlass((appearance.dockHeightDp / 2).toFloat(), appearance.elevationDp, resources.displayMetrics.density)
         initCapsule()
@@ -242,13 +237,6 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         // 液滴使用强调玻璃材质。
         GlassMaterial.applyInteractive(capsule, GlassMaterial.Tier.ACCENT, context, cornerDp = appearance.capsuleHeightDp / 2)
         applyCapsuleClarity()
-        runCatching {
-            // 变形由下方弹簧逻辑控制。
-            capsule.setElasticEnabled(false)
-            capsule.setTouchEffectEnabled(false)
-            // 拖动由底栏处理，避免首次移动跳回旧位置。
-            capsule.setDraggableEnabled(false)
-        }
         // 液滴上下溢出区域也需要转发触摸。
         capsule.isClickable = true
         capsule.isFocusable = false
@@ -406,7 +394,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         val capsuleWidth = minOf(Glass.dp(context, 78), tabWidth - Glass.dp(context, 6))
             .coerceAtLeast(Glass.dp(context, 44))
         val params = capsule.layoutParams
-        if (params != null && params.width != capsuleWidth) {
+        if (params.width != capsuleWidth) {
             params.width = capsuleWidth
             params.height = capsuleHeight
             capsule.layoutParams = params

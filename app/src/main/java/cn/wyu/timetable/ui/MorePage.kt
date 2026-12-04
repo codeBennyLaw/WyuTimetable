@@ -47,11 +47,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     fun applyTopInset(inset: Int) {
         systemTopInset = inset
         dock.layoutParams = (dock.layoutParams as LayoutParams).apply { topMargin = inset + Glass.dp(context, 8) }
-        (agenda.layoutParams as? LayoutParams)?.let { params ->
-            if (params.topMargin != inset + Glass.dp(context, 64)) {
-                agenda.layoutParams = params.apply { topMargin = inset + Glass.dp(context, 64) }
-            }
-        }
+        val agendaParams = agenda.layoutParams as LayoutParams
+        val agendaTop = inset + Glass.dp(context, 64)
+        if (agendaParams.topMargin != agendaTop) agenda.layoutParams = agendaParams.apply { topMargin = agendaTop }
         entries.values.forEach { (it.view as? AcademicRecordPage)?.applyTopInset(inset) }
     }
 

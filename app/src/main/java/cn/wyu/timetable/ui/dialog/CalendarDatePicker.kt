@@ -180,7 +180,7 @@ private class CalendarNavigation(context: Context, private val month: TextView) 
         val preferredWidth = actionWidth * 4 + monthWidth
         val width = resolveSize(preferredWidth, widthMeasureSpec)
         separateHeading = width < preferredWidth
-        val buttonWidth = if (separateHeading) minOf(actionWidth, width / 4) else actionWidth
+        val buttonWidth = minOf(actionWidth, width / 4)
         val buttonSpec = MeasureSpec.makeMeasureSpec(buttonWidth, MeasureSpec.EXACTLY)
         val buttonHeight = MeasureSpec.makeMeasureSpec(actionHeight, MeasureSpec.EXACTLY)
         val headingWidth = if (separateHeading) width else width - buttonWidth * 4
