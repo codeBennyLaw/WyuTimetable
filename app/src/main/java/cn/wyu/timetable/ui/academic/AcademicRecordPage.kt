@@ -159,14 +159,20 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val row = visibleRows[position]
             val binding = bindingFor(row)
-            if (recycled != null && bindings[recycled] == binding) {
+            val sectionTop = if (position == 0) 0 else dp(14)
+            if (recycled != null && bindings[recycled] == binding &&
+                (row.section == null || recycled.paddingTop == sectionTop)) {
                 return recycled
             }
             val view = when (getItemViewType(position)) {
                 1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
-                    setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
+                    setTypeface(typeface, Typeface.BOLD)
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-                }).apply { text = "${row.title} · ${row.value}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
+                }).apply {
+                    setPadding(dp(4), sectionTop, dp(4), dp(2))
+                    text = "${row.title} · ${row.value}"
+                    setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight))
+                }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
                 }
