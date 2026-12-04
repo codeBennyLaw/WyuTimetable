@@ -1299,11 +1299,14 @@ class MoreNavigationTest {
                     val old = card("defer-old-$index")
                     assertTrue(old.tags.contains("已缓考"))
                     assertFalse(old.tags.contains("未通过"))
+                    assertFalse(old.tags.contains("已出成绩"))
                     assertEquals("—", old.hero)
                 }
                 assertEquals("84", card("defer-new-0").hero)
+                assertTrue(card("defer-new-0").tags.contains("已出成绩"))
                 assertFalse(card("defer-new-0").tags.contains("未通过"))
                 assertEquals("50", card("defer-new-1").hero)
+                assertTrue(card("defer-new-1").tags.contains("已出成绩"))
                 assertTrue(card("defer-new-1").tags.contains("未通过"))
             }
         } finally { main { previous.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) } } }
@@ -1499,6 +1502,8 @@ class MoreNavigationTest {
                         assertNotNull(grade)
                         assertEquals(if (exam.name.contains("(1)")) "85" else "89", card.hero)
                         assertEquals("总评成绩", card.heroCaption)
+                        assertEquals("已结束", card.badge)
+                        assertTrue(card.tags.contains("已出成绩"))
                         assertFalse(card.tags.contains("期末"))
                     } else {
                         assertNull(grade)
