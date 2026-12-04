@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Outline
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -15,6 +16,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.sync.*
+import cn.wyu.timetable.data.PrefsRepository
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -24,6 +26,9 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 仅在测试模拟器运行：保存并恢复检查标记，不访问教务网络、不修改课程和考试。 */
 @RunWith(AndroidJUnit4::class)
@@ -127,7 +132,7 @@ class StartupChangesDialogTest {
     @Test fun longSectionsScrollTogetherAndActionsFitNarrowScreensAndLargeText() {
         val longChanges = StartupChanges(schedule.copy(lines = (1..18).map { "变更：课程 $it 的教师或教室已调整" }),
             exams.copy(changes = ExamChanges((1..18).map { exam.copy(id = "fixture-$it", name = "考试 $it") }, emptyList(), emptyList())))
-        for ((theme, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((theme, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             main {
                 activity.finish()
                 AppCore.prefs.themeMode = theme
@@ -149,9 +154,19 @@ class StartupChangesDialogTest {
                 val ignore = text(dialog, "忽略")!!
                 assertTrue(ignore.left >= 0)
                 assertTrue("操作按钮不能超出弹窗", update.right <= (update.parent as View).width)
-                val ignoreSurface = ignore.parent as View
-                val updateSurface = update.parent as View
+                val ignoreSurface = ignore.parent as ViewGroup
+                val updateSurface = update.parent as ViewGroup
                 assertTrue(ignoreSurface.right <= updateSurface.left)
+                if (Glass.canGlass()) {
+                    for (action in listOf(ignoreSurface, updateSurface)) {
+                        val glass = action.getChildAt(0) as LiquidGlassView
+                        val outline = Outline()
+                        glass.outlineProvider.getOutline(glass, outline)
+                        assertEquals(minOf(glass.width, glass.height) / 2f, outline.radius, 0f)
+                        assertFalse(action.clipToOutline)
+                        assertNull(glass.background)
+                    }
+                }
             }
             capture("3.2.2-startup-$theme-$font")
             main { descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single().fullScroll(View.FOCUS_DOWN) }
@@ -166,6 +181,39 @@ class StartupChangesDialogTest {
                 text(dialog, "忽略")!!.performClick()
             }
             await { !dialog.isShowing }
+        }
+    }
+
+    @Test fun longActionsWrapWithAnIndependentScrollableBodyAtMaximumAppText() {
+        val labels = listOf("仅保留本机的课程安排", "返回查看具体变更详情", "确认更新全部教务数据")
+        lateinit var dialog: Dialog
+        var accepted = false
+        main {
+            AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
+            dialog = GlassDialog.show(activity, "教务信息有变化", message = "正在查看待更新信息\n".repeat(24),
+                neutral = labels[0], negative = labels[1], positive = labels[2],
+                maxHeightRatio = .18f, fixedHeight = true, onPositive = { accepted = true })
+        }
+        await { resting(dialog) }
+        main {
+            val scroll = descendants(dialog.window!!.decorView).filterIsInstance<ScrollView>().single()
+            val actions = labels.map { text(dialog, it)!! }
+            val frames = actions.map { it.parent as View }
+            assertTrue(scroll.height >= Glass.dp(activity, 104))
+            assertTrue(scroll.canScrollVertically(1))
+            assertTrue(frames.first().top < frames.last().top)
+            actions.forEach { button ->
+                val rect = android.graphics.Rect()
+                assertTrue(button.getGlobalVisibleRect(rect))
+                assertEquals(button.width, rect.width())
+                assertEquals(button.height, rect.height())
+                assertTrue(button.height >= Glass.dp(activity, 44))
+                val layout = button.layout
+                assertEquals(button.text.length, layout.getLineEnd(layout.lineCount - 1))
+                assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
+            }
+            actions.last().performClick()
+            assertTrue(accepted)
         }
     }
 

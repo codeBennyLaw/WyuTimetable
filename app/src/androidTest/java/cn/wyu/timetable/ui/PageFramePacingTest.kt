@@ -19,6 +19,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.Collections
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
+import cn.wyu.timetable.ui.dialog.OriginMotionCurve
 
 /** 不写账号、课程或偏好；分开记录入口附近与中段的真实页面姿态、系统帧耗时。 */
 @RunWith(AndroidJUnit4::class)

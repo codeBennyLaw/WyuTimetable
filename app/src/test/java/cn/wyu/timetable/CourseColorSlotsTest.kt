@@ -2,6 +2,7 @@ package cn.wyu.timetable
 
 import org.junit.Assert.*
 import org.junit.Test
+import cn.wyu.timetable.ui.timetable.CourseColorSlots
 
 class CourseColorSlotsTest {
     @Test fun coursesBeyondThePaletteReceiveDifferentColorsInOneBatch() {

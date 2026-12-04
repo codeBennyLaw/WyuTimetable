@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.DaySwapPlan
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
 import org.junit.After
@@ -26,6 +27,9 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 @RunWith(AndroidJUnit4::class)
 class TimetableLessonCountTest {
@@ -242,7 +246,7 @@ class TimetableLessonCountTest {
     }
 
     @Test fun countFitsBothThemesAndLargeFontsWithoutCoveringTheSemesterEntry() {
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main { AppCore.prefs.appFontPercent = font }
                 scenario.recreate()
@@ -300,7 +304,7 @@ class TimetableLessonCountTest {
                 (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() }) }
             page.selectSemester(dateSemester)
         }
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main {
                     AppCore.prefs.appFontPercent = font

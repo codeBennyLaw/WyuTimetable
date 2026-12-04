@@ -124,10 +124,10 @@ object GlassMaterial {
                 view.setSurfaceAlpha(if (isNight(context)) 0.72f else 0.68f)
                 view.setTintAlpha(if (isNight(context)) 0.14f else 0.10f)
             }
-            view.setDraggableEnabled(false)
-            view.setElasticEnabled(false)
-            view.setTouchEffectEnabled(false)
         }
+        view.setDraggableEnabled(false)
+        view.setElasticEnabled(false)
+        view.setTouchEffectEnabled(false)
         applyInteractiveMotion(view, tier, context, 0f)
     }
 

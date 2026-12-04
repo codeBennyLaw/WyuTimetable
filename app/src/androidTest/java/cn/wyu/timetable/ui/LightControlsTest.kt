@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
 
 @RunWith(AndroidJUnit4::class)
 class LightControlsTest {

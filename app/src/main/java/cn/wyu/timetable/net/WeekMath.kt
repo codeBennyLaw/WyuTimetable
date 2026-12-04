@@ -23,13 +23,12 @@ object WeekMath {
     /** 查找包含当天日期的教学周。 */
     fun currentWeekFor(today: LocalDate, datesByWeek: Map<Int, List<LocalDate>>): Int? =
         datesByWeek.entries.firstOrNull { (_, dates) ->
-            dates.isNotEmpty() && (dates.any { it == today } ||
-                (dates.minOrNull()!! <= today && dates.maxOrNull()!! >= today))
+            dates.isNotEmpty() && today >= dates.min() && today <= dates.max()
         }?.key
 
 /** 获取一周周一到周日的日期范围。 */
     fun rangeOf(dates: List<LocalDate>): Pair<LocalDate, LocalDate>? =
-        dates.takeIf { it.isNotEmpty() }?.let { it.minOrNull()!! to it.maxOrNull()!! }
+        dates.takeIf { it.isNotEmpty() }?.let { it.min() to it.max() }
 
     /** 同时兼容门户的周日开头和周一开头日期表。 */
     fun portalCalendar(dates: List<Pair<Int, String>>): PortalWeekCalendar? {
@@ -40,7 +39,7 @@ object WeekMath {
 /** 校验门户日期表并取得其中的周一；不改变周日实际归属。 */
     fun portalMonday(dates: List<Pair<Int, String>>): LocalDate? {
         if (dates.size != 7 || dates.map { it.first }.toSet() != (1..7).toSet()) return null
-        val monday = dates.firstOrNull { it.first == 1 }?.second?.let(::parseDate) ?: return null
+        val monday = parseDate(dates.first { it.first == 1 }.second) ?: return null
         if (monday.dayOfWeek.value != 1) return null
         val consistent = dates.all { (day, value) ->
             val date = parseDate(value)

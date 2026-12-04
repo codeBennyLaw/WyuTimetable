@@ -13,7 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.ui.BottomPillBar
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -101,7 +101,7 @@ class UpdateFlowTest {
         val detected = selected.copy(version = "9.9.9", notes = "后来发现的版本")
         var starts = 0
         main {
-            cn.wyu.timetable.ui.UpdatePrompt.show(activity, detected) { starts++ }
+            cn.wyu.timetable.ui.updates.UpdatePrompt.show(activity, detected) { starts++ }
             UpdateDownloads.start(context, selected)
         }
         // 在服务首个进度回调前就确认旧弹窗，也应按已经建立的下载任务处理。
@@ -122,7 +122,7 @@ class UpdateFlowTest {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             assertEquals(update, UpdateDownloads.state.update)
         }
-        val notice = (field(activity, "downloadingFeedback\$delegate") as Lazy<*>).value as cn.wyu.timetable.ui.RefreshFeedback
+        val notice = (field(activity, "downloadingFeedback\$delegate") as Lazy<*>).value as cn.wyu.timetable.ui.feedback.RefreshFeedback
         main { assertEquals("正在下载", notice.contentDescription) }
         captureOverlay("411-downloading-short-feedback")
         await(4_000L) { !notice.isShown }
@@ -222,14 +222,43 @@ class UpdateFlowTest {
         val ready = requireNotNull(posted())
         assertEquals(before.key, ready.key)
         assertEquals(before.notification.channelId, ready.notification.channelId)
-        assertEquals("点击返回应用安装", ready.notification.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertEquals("点击返回应用", ready.notification.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertTrue(ready.notification.actions.isNullOrEmpty())
         assertNotNull(ready.notification.contentIntent)
         if (cn.wyu.timetable.reminder.LiveUpdatePlatform.isSupported()) {
             assertEquals(true, cn.wyu.timetable.reminder.LiveUpdatePlatform.isEligible(ready.notification))
-            assertEquals("待安装", android.app.Notification::class.java.getMethod("getShortCriticalText").invoke(ready.notification))
+            assertEquals("已完成", android.app.Notification::class.java.getMethod("getShortCriticalText").invoke(ready.notification))
         }
         main { UpdateDownloads.dismiss(context) }
         await { posted() == null }
+    }
+
+    @Test fun notificationInstallActionRetriesThePendingApkFromTheBackground() {
+        val update = ReleaseUpdates.Update("9.9.9", "测试更新", 0L, 0L, "", null)
+        val directory = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+        val apk = java.io.File.createTempFile("install-action-", ".apk", directory)
+        java.io.File(context.applicationInfo.sourceDir).copyTo(apk, overwrite = true)
+        val allowed = context.packageManager.canRequestPackageInstalls()
+        val target = if (allowed) Intent.ACTION_INSTALL_PACKAGE else android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
+        val filter = android.content.IntentFilter(target).apply {
+            addDataScheme(if (allowed) "content" else "package")
+            if (allowed) addDataType("application/vnd.android.package-archive")
+        }
+        val monitor = instrumentation.addMonitor(filter,
+            android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null), true)
+        try {
+            main {
+                publish(UpdateDownloads.State(UpdateDownloads.Stage.READY, update, 100, apk))
+                assertTrue(activity.moveTaskToBack(true))
+            }
+            val result = UpdateDownloadNotification.create(context, "app_updates", update.version, 100,
+                finished = true, installable = true)
+            result.actions.single().actionIntent.send()
+            await { monitor.hits == 1 }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            apk.delete()
+        }
     }
 
     @Test fun overlayDragMovesGlassAndControlsTogetherWithoutCancellingTheDownload() {
@@ -489,7 +518,7 @@ class UpdateFlowTest {
         main { show(BottomPillBar.Tab.AGENDA) }
         Thread.sleep(350L)
         main {
-            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.AgendaPage
+            val agenda = field(activity, "agendaPage") as cn.wyu.timetable.ui.agenda.AgendaPage
             val host = agenda.parent
             val button = field(agenda, "addButton") as com.qmdeve.liquidglass.widget.LiquidGlassView
             val renderer = field(button, "glass")
@@ -581,7 +610,7 @@ class UpdateFlowTest {
 
     @Test fun cachedCourseTextSurvivesRedrawAndUpdatesWithDataAndWidth() {
         main {
-            val grid = cn.wyu.timetable.TimetableGridView(activity)
+            val grid = cn.wyu.timetable.ui.timetable.TimetableGridView(activity)
             val courses = (1..7).flatMap { day -> (1..9 step 2).map { period ->
                 cn.wyu.timetable.Course(day, period, period + 1, "课程$day-$period SoftwareEngineering",
                     "教师 Teacher", "北主楼101", sourceId = (day * 10 + period).toLong(),

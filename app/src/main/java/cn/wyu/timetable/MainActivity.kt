@@ -17,7 +17,7 @@ import android.widget.TextView
 import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.MorePage
-import cn.wyu.timetable.ui.AgendaPage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -40,13 +40,15 @@ import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSceneLayout
-import cn.wyu.timetable.ui.GlassDialog
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.ui.ThemePalette
-import cn.wyu.timetable.ui.TimetablePage
-import cn.wyu.timetable.ui.UpdateProgressOverlay
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.widget.WidgetUpdater
+import cn.wyu.timetable.ui.setAppTextSize
 import java.util.PriorityQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -146,10 +148,10 @@ class MainActivity : AppCompatActivity() {
         runCatching { WidgetUpdater.updateAll(this) }
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
-    private var academicFeedback: cn.wyu.timetable.ui.RefreshFeedback? = null
-    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.RefreshFeedback>()
-    private val feedbackQueue = cn.wyu.timetable.ui.FeedbackQueue()
-    private val downloadingFeedback by lazy { cn.wyu.timetable.ui.RefreshFeedback(this, scene) }
+    private var academicFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
+    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.feedback.RefreshFeedback>()
+    private val feedbackQueue = cn.wyu.timetable.ui.feedback.FeedbackQueue()
+    private val downloadingFeedback by lazy { cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene) }
     private var updatingStartupInformation = false
     internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
@@ -169,11 +171,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
-        val feedback = academicFeedback ?: cn.wyu.timetable.ui.RefreshFeedback(this, scene).also {
+        val feedback = academicFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene).also {
             academicFeedback = it
         }
         feedback.show(message, busy, success, shortMessage = if (!busy && !success)
-            cn.wyu.timetable.ui.shortFailureMessage(message, "更新失败") else null)
+            cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "更新失败") else null)
     }
 
     /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
@@ -182,16 +184,16 @@ class MainActivity : AppCompatActivity() {
         downloadingFeedback.show("正在下载", busy = true, autoDismissMillis = 1800L)
     }
 
-    internal fun showRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback, message: cn.wyu.timetable.ui.RefreshFeedback.Message) {
+    internal fun showRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, message: cn.wyu.timetable.ui.feedback.RefreshFeedback.Message) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         hostRefreshFeedback(feedback)
         feedbackQueue.show(feedback, message)
     }
 
-    internal fun dismissRefreshProgress(feedback: cn.wyu.timetable.ui.RefreshFeedback, after: () -> Unit) =
+    internal fun dismissRefreshProgress(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, after: () -> Unit) =
         feedbackQueue.dismissProgress(feedback, after)
 
-    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.RefreshFeedback) {
+    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         if (feedback.parent !== rootView) {
             (feedback.parent as? ViewGroup)?.removeView(feedback)
@@ -288,6 +290,11 @@ class MainActivity : AppCompatActivity() {
     private var handledShortcutRequest: String? = null
 
     private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.action == MainActivityLaunch.ACTION_INSTALL_UPDATE) {
+            intent.action = Intent.ACTION_MAIN
+            UpdateDownloads.requestInstallation()
+            return
+        }
         val shortcutTab = LauncherShortcutActivity.tabFor(intent?.action)
         if (shortcutTab != null) {
             val request = intent?.getStringExtra(LauncherShortcutActivity.EXTRA_REQUEST)
@@ -848,7 +855,7 @@ class MainActivity : AppCompatActivity() {
         setBackgroundColor(Color.WHITE)
         addView(TextView(this@MainActivity).apply {
             setPadding(48, 120, 48, 48)
-            textSize = 14f
+            setAppTextSize(14f)
             setTextColor(Color.rgb(180, 30, 30))
             text = buildString {
                 appendLine("启动失败，请把以下信息发给开发者：")
@@ -870,6 +877,7 @@ class MainActivity : AppCompatActivity() {
     private val calendarReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val dateChanged = refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
+            if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.updateClassHighlight(animate = !dateChanged)
             // 同一天的分钟更新也要补查：边界闹钟漏触发后，停留当前页即可恢复。
             if (!dateChanged) liveRefresh.request()
         }

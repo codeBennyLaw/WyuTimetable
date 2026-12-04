@@ -18,6 +18,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.SemesterDiscovery
+import cn.wyu.timetable.data.PrefsRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -31,6 +32,17 @@ import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicCardContent
+import cn.wyu.timetable.ui.academic.AcademicCardView
+import cn.wyu.timetable.ui.academic.AcademicFilterChip
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.academic.DataValueText
+import cn.wyu.timetable.ui.academic.FitnessCardView
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 @RunWith(AndroidJUnit4::class)
 class MoreNavigationTest {
@@ -616,7 +628,7 @@ class MoreNavigationTest {
         seedReadCache(); select(MoreTab.EXAMS)
         var page = records(MoreTab.EXAMS)
         await { dataAdapter(page).count == 62 && settled(page) }
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main { AppCore.prefs.appFontPercent = font }
                 val previous = activity
@@ -975,9 +987,14 @@ class MoreNavigationTest {
         try {
             select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
             await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 3 }
+            screenshot("more400-exam-first-section")
             var prefix = emptyList<Any>()
             var first = 0; var top = 0; var frames = 0; var moved = false
             main {
+                val upcoming = descendants(page).filterIsInstance<TextView>().single { it.text == "待考 · 1 场" }
+                val unscheduled = descendants(page).filterIsInstance<TextView>().single { it.text == "时间待定 · 1 场" }
+                assertEquals("首个分区沿用页头留白", 0, upcoming.paddingTop)
+                assertEquals("后续分区保留组间留白", dp(14), unscheduled.paddingTop)
                 prefix = (field(page, "visibleRows") as List<*>).take(field(page, "endedStartPosition") as Int).filterNotNull()
                 // 保持时间待定卡片尾部与已结束分区同时在可见区内。
                 list(page).setSelectionFromTop((field(page, "endedStartPosition") as Int) - 1 + list(page).headerViewsCount, 0)
@@ -1247,6 +1264,54 @@ class MoreNavigationTest {
         } finally { main { AppCore.exams.replace("202601", previous) } }
     }
 
+    @Test fun postponedOriginalDoesNotPresentAPlaceholderAsAFailedExam() {
+        seedReadCache()
+        val originalSemester = "202501"
+        val deferredSemester = "202502"
+        lateinit var previous: Map<String, List<cn.wyu.timetable.data.Exam>>
+        main {
+            previous = listOf(originalSemester, deferredSemester).associateWith(AppCore.exams::forSemester)
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val names = listOf("缓考通过样例", "缓考未通过样例")
+            AppCore.exams.replace(originalSemester, names.mapIndexed { index, name ->
+                cn.wyu.timetable.data.Exam("defer-old-$index", originalSemester, name, "正常考试",
+                    today.minusDays(60).toString(), "09:00", "11:00")
+            })
+            AppCore.exams.replace(deferredSemester, names.mapIndexed { index, name ->
+                cn.wyu.timetable.data.Exam("defer-new-$index", deferredSemester, name, "缓考",
+                    today.minusDays(2).toString(), "09:00", "11:00")
+            })
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":4,"rows":[
+                {"kcmc":"缓考通过样例","xnxqdm":"202501","zcj":0},
+                {"kcmc":"缓考未通过样例","xnxqdm":"202501","zcj":"不及格"},
+                {"kcmc":"缓考通过样例","xnxqdm":"202502","zcj":84,"ksxzmc":"缓考"},
+                {"kcmc":"缓考未通过样例","xnxqdm":"202502","zcj":50,"ksxzmc":"缓考"}]}""")
+        }
+        try {
+            select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
+            await { settled(page) && field(page, "loaded") == true && field(page, "loading") == false }
+            main {
+                val rows = (field(page, "rows") as List<*>).filterIsInstance<cn.wyu.timetable.data.AcademicRecordRow>()
+                val richCard = page.javaClass.getDeclaredMethod("richCard", cn.wyu.timetable.data.AcademicRecordRow::class.java)
+                    .apply { isAccessible = true }
+                fun card(id: String) = (richCard.invoke(page, rows.single { it.exam?.id == id }) as AcademicCardContent)
+                for (index in 0..1) {
+                    val old = card("defer-old-$index")
+                    assertTrue(old.tags.contains("已缓考"))
+                    assertFalse(old.tags.contains("未通过"))
+                    assertFalse(old.tags.contains("已出成绩"))
+                    assertEquals("—", old.hero)
+                }
+                assertEquals("84", card("defer-new-0").hero)
+                assertTrue(card("defer-new-0").tags.contains("已出成绩"))
+                assertFalse(card("defer-new-0").tags.contains("未通过"))
+                assertEquals("50", card("defer-new-1").hero)
+                assertTrue(card("defer-new-1").tags.contains("已出成绩"))
+                assertTrue(card("defer-new-1").tags.contains("未通过"))
+            }
+        } finally { main { previous.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) } } }
+    }
+
     @Test fun oldGradeTabStateRestoresIntoMergedExamWithItsFilterAndSort() {
         seedReadCache()
         main {
@@ -1269,7 +1334,7 @@ class MoreNavigationTest {
     @Test fun largeFontExamCardKeepsItsTitleFieldsAndFloatingActionsInsideThePage() {
         seedReadCache()
         main {
-            AppCore.prefs.appFontPercent = 150
+            AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
             val cache = AcademicReadRepository(AppCore.db)
             val snapshot = JSONObject(cache.get(fixtureOwner, "GRADES")!!.body)
             val grades = snapshot.getJSONArray("rows")
@@ -1298,7 +1363,7 @@ class MoreNavigationTest {
             assertEquals(dp(60), sort.width); assertEquals(refresh.right, sort.right)
             assertTrue(sort.bottom < refresh.top)
         }
-        screenshot("merged-exams-font150-${activity.resources.configuration.screenWidthDp}dp")
+        screenshot("merged-exams-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp")
     }
 
     @Test fun mergedExamCardsShowScheduleScoreAndRetakeInBothThemes() {
@@ -1437,12 +1502,15 @@ class MoreNavigationTest {
                         assertNotNull(grade)
                         assertEquals(if (exam.name.contains("(1)")) "85" else "89", card.hero)
                         assertEquals("总评成绩", card.heroCaption)
-                        assertTrue(card.tags.contains("期末"))
+                        assertEquals("已结束", card.badge)
+                        assertTrue(card.tags.contains("已出成绩"))
+                        assertFalse(card.tags.contains("期末"))
                     } else {
                         assertNull(grade)
-                        assertTrue(card.hero.isEmpty())
-                        assertTrue(card.heroCaption.isEmpty())
-                        assertTrue(card.tags.contains("期中"))
+                        assertEquals("—", card.hero)
+                        assertEquals("暂无成绩", card.heroCaption)
+                        assertFalse(card.tags.contains("期中"))
+                        assertFalse(card.tags.contains("已出成绩"))
                     }
                 }
             }
@@ -1741,7 +1809,7 @@ class MoreNavigationTest {
 
     @Test fun largeFontCreditsKeepTitlesValuesAndFourDockEntriesInsideTheWindow() {
         seedReadCache()
-        main { AppCore.prefs.appFontPercent = 150 }
+        main { AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT }
         val original = activity
         main { original.recreate() }
         await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
@@ -1752,7 +1820,7 @@ class MoreNavigationTest {
         for (position in 0..1) {
             main { list(page).setSelectionFromTop(list(page).headerViewsCount + position, list(page).paddingTop) }
             instrumentation.waitForIdleSync()
-            screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp-$position")
+            screenshot("credits-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp-$position")
             main {
                 descendants(list(page)).filterIsInstance<AcademicCardView>().forEach { card ->
                     val title = field(card, "title") as TextView
@@ -1770,7 +1838,7 @@ class MoreNavigationTest {
                 assertTrue(dock.left >= 0 && dock.right <= more.width)
             }
         }
-        screenshot("credits-font150-${activity.resources.configuration.screenWidthDp}dp")
+        screenshot("credits-font${PrefsRepository.MAX_FONT_PERCENT}-${activity.resources.configuration.screenWidthDp}dp")
     }
 
     @Test fun failedCreditRefreshKeepsTheLastSnapshotAndUsesGlobalFeedback() {

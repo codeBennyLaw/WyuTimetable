@@ -29,6 +29,11 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogBackdrop
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 用实际缓存页和 GPU 窗口检查：关闭的红色弹窗不得在切页或迟到采样时重新出现。 */
 @RunWith(AndroidJUnit4::class)

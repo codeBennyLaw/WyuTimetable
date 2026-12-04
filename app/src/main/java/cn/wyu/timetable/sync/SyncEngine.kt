@@ -158,7 +158,7 @@ class SyncEngine internal constructor(
             courses.semesters().map { it.code }.filter { it.matches(Regex("20\\d{4}")) } + courses.legacySemesterCodes()
         } else emptyList()
         val progressKey = "initialTimetableImported:$owner"
-        val done = prefs.getString(progressKey).orEmpty().split(',').filter(String::isNotBlank).toMutableSet()
+        val done = prefs.getString(progressKey).split(',').filter(String::isNotBlank).toMutableSet()
         val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
             .filterNot { it.code in done }.map { SemesterSyncTarget(it.code, it.label) }
         val imported = mutableListOf<String>()
@@ -281,8 +281,7 @@ class SyncEngine internal constructor(
         if (targets.isEmpty()) return false
         return enqueue {
             val owner = db.currentOwner()
-            var engine: HttpEngine? = null
-            var batchClient: AcademicApiClient? = null
+            var batchClient: Pair<HttpEngine, AcademicApiClient>? = null
             var prefix = ""
             val summary = SemesterSyncQueue.run(
                 targets,
@@ -292,11 +291,8 @@ class SyncEngine internal constructor(
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
                 val message = run(target.code, target.label, owner, clientFor = { active ->
-                    if (engine !== active) {
-                        engine = active
-                        batchClient = AcademicApiClient(active)
-                    }
-                    checkNotNull(batchClient)
+                    batchClient?.takeIf { it.first === active }?.second
+                        ?: AcademicApiClient(active).also { batchClient = active to it }
                 }) { stage ->
                     postProgress(prefix + stage)
                 }
@@ -456,7 +452,7 @@ class SyncEngine internal constructor(
             val previousDates = courses.weekDates(code, 1)
             val calendarChanged = previousDates.size != 7 || previousDates[1] != calendar.firstMonday.toString()
             val labelChanged = courses.semesterLabel(code) != label || courses.semesterLastSync(code) == 0L
-            seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
+            seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.max() }))
             val existing = sourceRows(rows)
             firstPass = carryCourseMetadata(existing, base)
             val merged = mergeRows(rows, existing, enrich?.invoke(firstPass) ?: firstPass)

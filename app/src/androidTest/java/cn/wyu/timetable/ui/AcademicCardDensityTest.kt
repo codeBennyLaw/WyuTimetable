@@ -14,6 +14,10 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
+import cn.wyu.timetable.ui.academic.AcademicCardContent
+import cn.wyu.timetable.ui.academic.AcademicCardView
+import cn.wyu.timetable.ui.academic.AcademicFilterChip
+import cn.wyu.timetable.ui.academic.FitnessCardView
 
 @RunWith(AndroidJUnit4::class)
 class AcademicCardDensityTest {

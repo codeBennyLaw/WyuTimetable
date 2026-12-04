@@ -1,6 +1,6 @@
 package cn.wyu.timetable
 
-import cn.wyu.timetable.ui.ReleaseTime
+import cn.wyu.timetable.ui.updates.ReleaseTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant

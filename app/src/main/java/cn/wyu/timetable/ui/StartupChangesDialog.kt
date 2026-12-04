@@ -8,6 +8,7 @@ import android.widget.TextView
 import android.widget.Toast
 import cn.wyu.timetable.R
 import cn.wyu.timetable.sync.StartupChanges
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 一轮教务检查只使用一个窗口，课程与考试在同一滚动正文内分区阅读。 */
 internal object StartupChangesDialog {
@@ -35,7 +36,7 @@ internal object StartupChangesDialog {
             }
             content.addView(TextView(activity).apply {
                 text = "$name · ${lines.size} 项变化"
-                textSize = 15f
+                setAppTextSize(15f)
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(activity.getColor(R.color.accent))
                 androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
@@ -44,7 +45,7 @@ internal object StartupChangesDialog {
             preview.forEach { line ->
                 content.addView(TextView(activity).apply {
                     text = line
-                    textSize = 14f
+                    setAppTextSize(14f)
                     setTextColor(activity.getColor(R.color.on_surface_muted))
                     setLineSpacing(Glass.dp(activity, 2).toFloat(), 1f)
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })

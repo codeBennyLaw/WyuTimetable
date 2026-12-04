@@ -17,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -44,6 +45,11 @@ import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
@@ -84,10 +90,11 @@ class SettingsPage(context: Context,
     private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
         ?.let { it.getInt("anchor") to it.getInt("offset") }
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
-    private val fontSizeLabel = TextView(context).apply { textSize = 13f }
+    private val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
     private val fontSizePreview = TextView(context).apply {
         text = "课表与日程，按自己的习惯阅读"
-        textSize = 16f
+        setAppTextSize(16f)
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
     }
     private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
@@ -103,7 +110,7 @@ class SettingsPage(context: Context,
         contentDescription = "应用字号"
         progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
     }
-    private val animationSpeedLabel = TextView(context).apply { textSize = 13f }
+    private val animationSpeedLabel = TextView(context).apply { setAppTextSize(13f) }
     private val animationSpeedSlider = GlassSeekBar(context).apply {
         max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
             PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
@@ -120,7 +127,7 @@ class SettingsPage(context: Context,
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"
-        textSize = 13f
+        setAppTextSize(13f)
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -145,17 +152,17 @@ class SettingsPage(context: Context,
         text = "未登录"
         setSingleLine(true)
         ellipsize = android.text.TextUtils.TruncateAt.END
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val loginHint = TextView(context).apply {
         text = "请使用“统一认证登录”的账号与密码"
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val username = EditText(context).apply { hint = "学号"; textSize = 15f }
+    private val username = EditText(context).apply { hint = "学号"; setAppTextSize(15f) }
     private val password = EditText(context).apply {
-        hint = "密码"; textSize = 15f; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        hint = "密码"; setAppTextSize(15f); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
     private val captchaRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
@@ -163,57 +170,57 @@ class SettingsPage(context: Context,
     private val captchaImage = ImageView(context).apply {
         layoutParams = LinearLayout.LayoutParams(Glass.dp(context, 110), Glass.dp(context, 44))
     }
-    private val captchaInput = EditText(context).apply { hint = "验证码"; textSize = 15f }
+    private val captchaInput = EditText(context).apply { hint = "验证码"; setAppTextSize(15f) }
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
         val summary: TextView, var info: SemesterInfo? = null)
     private val semesterRows = mutableMapOf<String, SemesterRow>()
-    private val emptySemesters = TextView(context).apply { textSize = 13f }
+    private val emptySemesters = TextView(context).apply { setAppTextSize(13f) }
     private var semesterOwner: String? = null
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
-    private val reminderLabel = TextView(context).apply { textSize = 13f }
+    private val reminderLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examReminderEnabled = GlassSwitch(context, "考试提醒")
     private val examReminderSlider = GlassSeekBar(context).apply { max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD }
-    private val examReminderLabel = TextView(context).apply { textSize = 13f }
+    private val examReminderLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveEnabled = GlassSwitch(context, "上课提醒")
     private val liveEndEnabled = GlassSwitch(context, "下课提醒")
     private val examEnabled = GlassSwitch(context, "考试提醒")
-    private val examLeadLabel = TextView(context).apply { textSize = 13f }
+    private val examLeadLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val examDurationLabel = TextView(context).apply { textSize = 13f }
+    private val examDurationLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examDurationSlider = GlassSeekBar(context).apply { max = 1 }
-    private val liveLeadLabel = TextView(context).apply { textSize = 13f }
+    private val liveLeadLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val liveDurationLabel = TextView(context).apply { textSize = 13f }
+    private val liveDurationLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveDurationSlider = GlassSeekBar(context).apply { max = 1 }
     private val liveCapability = TextView(context).apply {
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val exactAlarmButton = Button(context).apply {
         text = "开启准点提醒权限"
-        textSize = 13f
+        setAppTextSize(13f)
         visibility = View.GONE
     }
     private val restoreLiveButton = Button(context).apply {
         text = "恢复本节课胶囊"
-        textSize = 13f
+        setAppTextSize(13f)
     }
     private val promotedSettingsButton = Button(context).apply {
         text = "开启状态栏胶囊权限"
-        textSize = 13f
+        setAppTextSize(13f)
         visibility = View.GONE
     }
     private val notificationSettingsButton = Button(context).apply {
         text = "打开胶囊通知设置"
-        textSize = 13f
+        setAppTextSize(13f)
         visibility = View.GONE
     }
     private val appNotificationSettings = permissionButton("打开系统通知设置") { openNotificationSettings() }
@@ -305,11 +312,17 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 16)
                 bottomMargin = Glass.dp(context, 6)
             })
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+                clipChildren = false
+                clipToPadding = false
+            }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
+                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
                     themeButtons[mode] = this
                     compoundDrawablePadding = Glass.dp(context, 3)
                     setOnClickListener {
@@ -319,17 +332,20 @@ class SettingsPage(context: Context,
                             onThemeChanged?.invoke(mode)
                         }
                     }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        // 三条之间留出间距，避免连成一条。
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     if (index > 0) marginStart = Glass.dp(context, 8)
                 })
             }
             updateThemeSelection(AppCore.prefs.themeMode)
-            card.addView(row)
+            card.addView(row, LinearLayout.LayoutParams(-1, -2))
             card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = Glass.dp(context, 16)
             })
             card.addView(animationSpeedSlider)
+        }
+        val themePadding = Glass.dp(context, 6)
+        themeButtons.values.forEach { button ->
+            button.setPaddingRelative(themePadding, button.paddingTop, themePadding, button.paddingBottom)
         }
         updateAnimationSpeedLabel()
         bindSlider(animationSpeedSlider, preview = { updateAnimationSpeedLabel() }) {
@@ -484,7 +500,7 @@ class SettingsPage(context: Context,
     private fun updateFontSizePreview(animate: Boolean = false) {
         val percent = selectedFontPercent()
         fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
-        val target = AppFontScale.previewSize(context, 16f, percent)
+        val target = AppFontScale.textSizePx(context, 16f, percent)
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
         if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
@@ -616,7 +632,7 @@ class SettingsPage(context: Context,
     }
 
     private fun footerAction(label: String, action: (View) -> Unit) = TextView(context).apply {
-        text = label; textSize = 13f; gravity = Gravity.CENTER
+        text = label; setAppTextSize(13f); gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         isClickable = true; isFocusable = true
         contentDescription = label
@@ -628,29 +644,16 @@ class SettingsPage(context: Context,
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val versionRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val versionRow = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL)
+        val itemPadding = Glass.dp(context, 4)
+        val itemHeight = Glass.dp(context, 48)
+        listOf(versionFooter, checkUpdatesButton, releaseNotesButton).forEach { item ->
+            item.minHeight = itemHeight
+            item.setPadding(itemPadding, 0, itemPadding, 0)
+            versionRow.addView(item)
         }
-        versionRow.addView(versionFooter, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        fun separator() = TextView(context).apply {
-            text = " · "
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            isClickable = false
-        }
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(releaseNotesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -666,7 +669,7 @@ class SettingsPage(context: Context,
         link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
         link.addView(TextView(context).apply {
             text = "GitHub 仓库 ↗"
-            textSize = 13f
+            setAppTextSize(13f)
             setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
@@ -720,7 +723,7 @@ class SettingsPage(context: Context,
         if (!BuildConfig.DEBUG) return null
         return Button(context).apply {
             text = label
-            textSize = 13f
+            setAppTextSize(13f)
             setOnDialogClickListener { if (BuildConfig.DEBUG) action() }
         }
     }
@@ -1014,7 +1017,7 @@ class SettingsPage(context: Context,
     }
 
     private fun createSemesterRow(code: String): SemesterRow {
-        val title = TextView(context).apply { textSize = 15f; setTextColor(semesterColor(R.color.on_surface)) }
+        val title = TextView(context).apply { setAppTextSize(15f); setTextColor(semesterColor(R.color.on_surface)) }
         val action = Button(context).apply {
             text = "课表"
             setOnClickListener {
@@ -1022,7 +1025,7 @@ class SettingsPage(context: Context,
                 onSwitchToTimetable?.invoke()
             }
         }
-        val summary = TextView(context).apply { textSize = 12f; setTextColor(semesterColor(R.color.on_surface_muted)) }
+        val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(semesterColor(R.color.on_surface_muted)) }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 0, 0, Glass.dp(context, 10))

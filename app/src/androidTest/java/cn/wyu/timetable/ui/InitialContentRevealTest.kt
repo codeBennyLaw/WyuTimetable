@@ -18,6 +18,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 使用独立测试模拟器；读取真实 SQLite 页面，检查透明度中间帧，不访问教务网络。 */
 @RunWith(AndroidJUnit4::class)

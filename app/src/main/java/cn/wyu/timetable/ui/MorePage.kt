@@ -11,6 +11,9 @@ import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
 internal class MorePage(context: Context) : FrameLayout(context) {
@@ -44,11 +47,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     fun applyTopInset(inset: Int) {
         systemTopInset = inset
         dock.layoutParams = (dock.layoutParams as LayoutParams).apply { topMargin = inset + Glass.dp(context, 8) }
-        (agenda.layoutParams as? LayoutParams)?.let { params ->
-            if (params.topMargin != inset + Glass.dp(context, 64)) {
-                agenda.layoutParams = params.apply { topMargin = inset + Glass.dp(context, 64) }
-            }
-        }
+        val agendaParams = agenda.layoutParams as LayoutParams
+        val agendaTop = inset + Glass.dp(context, 64)
+        if (agendaParams.topMargin != agendaTop) agenda.layoutParams = agendaParams.apply { topMargin = agendaTop }
         entries.values.forEach { (it.view as? AcademicRecordPage)?.applyTopInset(inset) }
     }
 

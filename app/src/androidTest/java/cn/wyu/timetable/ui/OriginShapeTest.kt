@@ -19,6 +19,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 
 @RunWith(AndroidJUnit4::class)
 class OriginShapeTest {

@@ -35,7 +35,7 @@ object LiveNotificationWindow {
         val lead = leadMinutes.coerceIn(10, 60)
         val duration = durationMinutes.coerceIn(1, lead)
         val opensAt = startMillis - lead * MINUTE
-        return Window(opensAt, minOf(startMillis, opensAt + duration * MINUTE))
+        return Window(opensAt, opensAt + duration * MINUTE)
     }
 
 /** 跳过已过期窗口，即使课程尚未开始。 */
@@ -65,6 +65,6 @@ object LiveNotificationWindow {
     fun migrateDurationMinutes(leadMinutes: Int, oldDismissMinutes: Int): Int {
         val lead = leadMinutes.coerceIn(10, 60)
     // 旧版空窗口按最短一分钟处理。
-        return (lead - oldDismissMinutes.coerceIn(0, lead)).coerceIn(1, lead)
+        return (lead - oldDismissMinutes.coerceIn(0, lead)).coerceAtLeast(1)
     }
 }

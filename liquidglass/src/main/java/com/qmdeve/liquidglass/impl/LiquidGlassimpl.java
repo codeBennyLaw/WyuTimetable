@@ -205,7 +205,6 @@ public final class LiquidGlassimpl implements Impl {
     }
 
     private void record() {
-        if (target == null) return;
         int w = host.getWidth(), h = host.getHeight();
         if (w == 0 || h == 0) return;
         if (target.getWidth() == 0 || target.getHeight() == 0) return;
@@ -262,7 +261,6 @@ public final class LiquidGlassimpl implements Impl {
     }
 
     private void applyRenderEffect() {
-        if (target == null) return;
         int width = host.getWidth();
         int height = host.getHeight();
         if (width == 0 || height == 0) return;

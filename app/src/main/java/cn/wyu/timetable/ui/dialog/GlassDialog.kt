@@ -1,0 +1,521 @@
+package cn.wyu.timetable.ui.dialog
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
+import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.WrappingRow
+import cn.wyu.timetable.ui.setAppTextSize
+import com.qmdeve.liquidglass.widget.LiquidGlassView
+
+/** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
+object GlassDialog {
+
+    private val openDialogs = mutableListOf<java.lang.ref.WeakReference<Dialog>>()
+
+    private val layers = mutableListOf<ManagedDialog>()
+    private val idleWaiters = java.util.WeakHashMap<Activity, MutableList<() -> Unit>>()
+
+    /** 生命周期不依赖可被调用方覆盖的 OnDismissListener。 */
+    private class ManagedDialog(activity: Activity) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar) {
+        var parent: ManagedDialog? = null
+        var closing = false
+        var finished = false
+        var requestClose: () -> Unit = { dismiss() }
+        var cover: (Boolean) -> Unit = {}
+        var cancelMotion: () -> Unit = {}
+        var releaseBackdrop: () -> Unit = {}
+        var scene: DialogPanelLayout? = null
+        var agendaSampling = false
+        private val completions = mutableListOf<() -> Unit>()
+
+        fun afterDismiss(action: () -> Unit) {
+            if (finished) ownerActivity?.window?.decorView?.post(action) else completions += action
+        }
+
+        override fun dismiss() {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                ownerActivity?.runOnUiThread { dismiss() }
+                return
+            }
+            if (finished) return
+            closing = true
+            // Activity 销毁、调用方直接 dismiss 时，同步清理后代，不能留下孤立窗口。
+            layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
+            cancelMotion()
+            scene?.retire()
+            super.dismiss()
+            finish()
+        }
+
+        fun finish() {
+            if (finished) return
+            finished = true
+            closing = true
+            layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
+            cancelMotion()
+            scene?.retire()
+            releaseBackdrop()
+            scene = null
+            parent = null
+            requestClose = {}
+            cover = {}
+            cancelMotion = {}
+            releaseBackdrop = {}
+            layers.remove(this)
+            ownerActivity?.let(::clearInactiveBackdrop)
+            openDialogs.removeAll { it.get() == null || it.get() === this }
+            updateLayers()
+            val callbacks = completions.toList()
+            completions.clear()
+            callbacks.forEach { ownerActivity?.window?.decorView?.post(it) }
+        }
+    }
+
+    private fun top(activity: Activity?): ManagedDialog? = layers.lastOrNull {
+        it.ownerActivity === activity && !it.finished && it.isShowing
+    }
+
+    private fun updateLayers() {
+        layers.toList().forEach { layer -> layer.cover(top(layer.ownerActivity) !== layer) }
+        idleWaiters.keys.toList().filter { top(it) == null }.forEach { activity ->
+            idleWaiters.remove(activity)?.forEach { activity.window.decorView.post(it) }
+        }
+    }
+
+    internal fun hasOpenDialogs(activity: Activity): Boolean = top(activity) != null
+
+    internal fun clearInactiveBackdrop(activity: Activity) {
+        // 包括正在建立及正在退场的窗口，防止切页或子层关闭时清掉仍在使用的背景。
+        if (layers.none { it.ownerActivity === activity && !it.finished }) {
+            DialogBackdrop.clear(activity.window.decorView)
+        }
+    }
+
+    internal fun whenIdle(activity: Activity, action: () -> Unit) {
+        if (top(activity) == null) activity.window.decorView.post(action)
+        else idleWaiters.getOrPut(activity) { mutableListOf() }.add(action)
+    }
+
+    internal fun canInteract(view: View): Boolean {
+        val layer = layers.lastOrNull { it.window?.decorView?.windowToken === view.windowToken }
+            ?: return true
+        return !layer.closing && !layer.finished && top(layer.ownerActivity) === layer
+    }
+
+    internal fun onDismissed(dialog: Dialog, action: () -> Unit) {
+        if (dialog is ManagedDialog) dialog.afterDismiss(action)
+        else dialog.setOnDismissListener { action() }
+    }
+
+    internal fun dismissAll(activity: Activity) {
+        idleWaiters.remove(activity)
+        layers.filter { it.ownerActivity === activity }.asReversed().toList().forEach { it.dismiss() }
+    }
+
+    private const val MAX_HEIGHT_RATIO = 0.62f
+
+    fun show(
+        activity: Activity,
+        title: String,
+        message: CharSequence? = null,
+        content: View? = null,
+        positive: String? = null,
+        onPositive: (() -> Unit)? = null,
+        negative: String? = "取消",
+        onNegative: (() -> Unit)? = null,
+        dismissOnOutside: Boolean = true,
+        neutral: String? = null,
+        onNeutral: (() -> Unit)? = null,
+        neutralColor: Int? = null,
+        maxHeightRatio: Float = MAX_HEIGHT_RATIO,
+        dismissOnPositive: Boolean = true,
+        dismissOnBack: Boolean = true,
+        positiveColor: Int? = null,
+        dismissOnNeutral: Boolean = true,
+        onDismissed: (() -> Unit)? = null,
+        fixedHeight: Boolean = false,
+        origin: DialogOrigin? = DialogOrigin.current
+    ): Dialog {
+        val context = activity
+        origin?.prepare()
+        // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
+        val allowOutsideDismiss = dismissOnOutside && negative != "取消"
+        val allowBackDismiss = dismissOnBack && negative != "取消"
+        val dialog = ManagedDialog(activity)
+        dialog.setOwnerActivity(activity)
+        if (activity.isFinishing || activity.isDestroyed) return dialog
+        val previous = top(activity)
+        val sourceLayer = layers.lastOrNull { it.window?.decorView?.windowToken === origin?.windowToken() }
+            ?: previous
+        dialog.parent = generateSequence(sourceLayer) { it.parent }.firstOrNull { !it.closing && !it.finished }
+        val agendaSource = origin?.agendaContentSource()
+        dialog.agendaSampling = agendaSource != null || dialog.parent?.agendaSampling == true
+        val backdrop = BackdropTransition(dialog,
+            dialog.parent?.scene ?: activity.window.decorView, previous != null && dialog.parent == null)
+        dialog.releaseBackdrop = backdrop::release
+        val glass: ViewGroup = if (Glass.canGlass()) {
+            LiquidGlassView(context).apply {
+                GlassMaterial.applyDialog(this, context, cornerDp = 28)
+    // 实时玻璃已提供表面，避免叠加不透明遮罩。
+                background = null
+            }
+        } else {
+            FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
+        }
+
+        val column = DialogFrostedColumn(context).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            setPadding(Glass.dp(context, 20), Glass.dp(context, 18), Glass.dp(context, 20), 0)
+            background = GradientDrawable().apply {
+    // 保持面板透明，让玻璃折射和窗口模糊可见。
+                setColor(ContextCompat.getColor(context, R.color.dialog_surface))
+                cornerRadius = Glass.dp(context, 28).toFloat()
+            }
+        }
+        val actionSource = if (dialog.agendaSampling) column else glass
+        column.addView(TextView(context).apply {
+            text = title
+            setAppTextSize(17f)
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+        })
+        val messageView = message?.let {
+            TextView(context).apply {
+                text = message
+                setAppTextSize(14f)
+                setPadding(0, if (content != null) Glass.dp(context, 10) else 0, 0, 0)
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+            }
+        }
+        // 有独立正文时，版本信息等说明保持固定；纯提示文字自身作为可滚动正文。
+        if (content != null && messageView != null) column.addView(messageView)
+        var scroller: ScrollView? = null
+        val contentView = content ?: messageView
+        if (contentView != null) {
+            val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
+                // 所有正文共用原生滚动与边缘回弹，短内容不再关闭手势。
+                overScrollMode = View.OVER_SCROLL_ALWAYS
+                // 固定高度弹窗筛选后可能只剩少量内容，将多余空间均分到正文两侧。
+                addView(FrameLayout(context).apply {
+                    // 正文按钮的按压放大、横向跟手可以进入视口内的留白。
+                    // 最外层仍按面板圆角裁切，避免中间容器切掉按钮的两端。
+                    clipChildren = false
+                    clipToPadding = false
+                    addView(contentView, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL))
+                })
+                isFillViewport = true
+                // 完整滚动画面交给共用容器：正文和模糊延伸区共享系统的边缘拉伸。
+                clipChildren = false
+                clipToPadding = false
+                clipToOutline = false
+                setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
+                    Glass.dp(context, 12), Glass.dp(context, 8))
+            }
+            scroller = view
+            column.follow(view)
+            column.addView(view, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                // 只抵消横向留白，滚动视口不与底部操作区重叠。
+                marginStart = -Glass.dp(context, 12)
+                marginEnd = -Glass.dp(context, 12)
+                // 与按钮区顶部的 10dp 对齐，使短正文的前后间距相等。
+                topMargin = Glass.dp(context, 10)
+            })
+        }
+
+        val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
+        fun closePanel() {
+            if (!dialog.isShowing || dialog.finished) return
+            val child = layers.lastOrNull { it.parent === dialog && !it.finished }
+            if (child != null) {
+                child.afterDismiss { closePanel() }
+                child.requestClose()
+                return
+            }
+            backdrop.beginExit()
+            if (!originMotion.exit { dialog.dismiss() }) dialog.dismiss()
+        }
+
+        fun closeDialog() {
+            if (dialog.closing || !dialog.isShowing) return
+            dialog.closing = true
+            closePanel()
+        }
+        dialog.requestClose = ::closeDialog
+        dialog.cancelMotion = {
+            originMotion.cancel()
+        }
+
+        val buttons = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false).apply {
+            // 上下留白统一由操作区管理，按钮在底部遮罩内保持垂直居中。
+            setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
+            clipChildren = false
+            clipToPadding = false
+        }
+        fun action(label: String, primary: Boolean, onClick: (() -> Unit)?, colorOverride: Int? = null, closeOnClick: Boolean = true) {
+            val actionColor = colorOverride ?: if (primary) R.color.accent else R.color.on_surface_muted
+            val button = TextView(context).apply {
+                text = label
+                setAppTextSize(15f)
+                gravity = Gravity.CENTER
+                minHeight = Glass.dp(context, 44)
+                setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(Glass.dp(context, 18), Glass.dp(context, 8), Glass.dp(context, 18), Glass.dp(context, 8))
+                setTextColor(ContextCompat.getColor(context, actionColor))
+                setOnClickListener {
+                    if (dialog.closing || !dialog.isShowing || top(activity) !== dialog) return@setOnClickListener
+                    if (primary) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (closeOnClick) closeDialog()
+                    DialogOrigin.withOrigin(if (closeOnClick) origin else DialogOrigin(this)) { onClick?.invoke() }
+                }
+            }
+            buttons.addView(button)
+            GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
+                frame.bindDialogSurface(actionSource)
+            }
+        }
+        neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
+        negative?.let { action(it, false, onNegative) }
+        positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
+        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = actionSource) }
+        column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
+            if (contentView == null) topMargin = Glass.dp(context, 16)
+        })
+
+        glass.addView(column, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    // 窗口铺满屏幕，保证采样坐标与 Activity 对齐。
+
+        val outer = DialogPanelLayout(context, glass, column, contentView, scroller,
+            maxHeightRatio, fixedHeight) {
+            !dialog.closing && !originMotion.isTrackingBack && top(activity) === dialog
+        }.apply {
+            setOnClickListener { if (allowOutsideDismiss) closeDialog() }
+        }
+        dialog.scene = outer
+    // 弹窗内部点击不向下传递。
+        glass.isClickable = true
+
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(outer)
+        dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setCancelable(allowBackDismiss)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_BACK) false
+            else {
+                if (allowBackDismiss && top(activity) === dialog && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
+                true
+            }
+        }
+        onDismissed?.let(dialog::afterDismiss)
+        var covered = false
+        val accessibility = column.importantForAccessibility
+        fun sampleActions(group: ViewGroup, enabled: Boolean) {
+            for (index in 0 until group.childCount) {
+                when (val child = group.getChildAt(index)) {
+                    is GlassActionFrame -> child.setSamplingEnabled(enabled)
+                    is ViewGroup -> sampleActions(child, enabled)
+                }
+            }
+        }
+        dialog.cover = { value ->
+            if (covered != value) {
+                covered = value
+                backdrop.setCovered(value)
+                (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
+                sampleActions(column, !value)
+                column.importantForAccessibility = if (value) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else accessibility
+            }
+        }
+        outer.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) { dialog.finish() }
+        })
+        dialog.window?.apply {
+            setWindowAnimations(0)
+            setBackgroundDrawableResource(android.R.color.transparent)
+            clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
+            addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            statusBarColor = Color.TRANSPARENT
+            navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                isStatusBarContrastEnforced = false
+                isNavigationBarContrastEnforced = false
+            }
+            val controller = androidx.core.view.WindowInsetsControllerCompat(this, decorView)
+            val night = GlassMaterial.controlNightFraction(context) >= .5f
+            controller.isAppearanceLightStatusBars = !night
+            controller.isAppearanceLightNavigationBars = !night
+            // 背景由对应下层 View 单独控制，避免最上层窗口的系统模糊覆盖祖先层。
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            setDimAmount(0f)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                attributes = attributes.apply { setBlurBehindRadius(0) }
+                setBackgroundBlurRadius(0)
+            }
+        }
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        glass.alpha = 0f
+        // 在采样前确定首帧变换，避免先采到居中画面、随后才缩到来源位置。
+        outer.doOnPreDraw {
+            if (!dialog.closing && dialog.isShowing) {
+                if (!originMotion.enter()) {
+                    glass.alpha = 1f
+                    backdrop.follow(1f)
+                }
+            }
+        }
+        // 子层采样实际父窗口，避免收回按钮时折射成原始页面上的透明洞。
+        val parentScene = dialog.parent?.scene
+        if (parentScene != null) Glass.bind(glass, parentScene)
+        else if (agendaSource != null) Glass.bind(glass, agendaSource)
+        else Glass.bindToScene(glass)
+        try { dialog.show() } catch (error: Throwable) {
+            dialog.finish()
+            throw error
+        }
+        layers.add(dialog)
+        openDialogs.add(java.lang.ref.WeakReference(dialog))
+        updateLayers()
+        if (Build.VERSION.SDK_INT >= 33) {
+            // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
+            val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
+                override fun onBackStarted(event: android.window.BackEvent) {
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.beginBack()
+                }
+                override fun onBackProgressed(event: android.window.BackEvent) {
+                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.updateBack(event.progress)
+                }
+                override fun onBackCancelled() {
+                    if (!dialog.closing && top(activity) === dialog) originMotion.cancelBack()
+                }
+                override fun onBackInvoked() { if (allowBackDismiss && top(activity) === dialog) closeDialog() }
+            } else android.window.OnBackInvokedCallback {
+                if (allowBackDismiss && top(activity) === dialog) closeDialog()
+            }
+            dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = Unit
+                override fun onViewDetachedFromWindow(view: View) {
+                    dialog.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
+                }
+            })
+        }
+        return dialog
+    }
+
+    /** 表单通过校验后，沿用操作按钮的退出和背景过渡。 */
+    fun dismiss(dialog: Dialog) {
+        val close = dialog.window?.decorView?.getTag(R.id.glass_dialog_dismiss) as? Runnable
+        if (close == null) dialog.dismiss() else close.run()
+    }
+
+    /** 等实际退场结束再衔接下一步，不用固定延迟猜测弹簧的耗时。 */
+    internal fun dismissThen(dialog: Dialog, action: () -> Unit) {
+        if (dialog is ManagedDialog) {
+            dialog.afterDismiss(action)
+            dismiss(dialog)
+        } else {
+            dialog.setOnDismissListener { action() }
+            dismiss(dialog)
+        }
+    }
+
+/** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
+    private class BackdropTransition(private val dialog: ManagedDialog, target: View,
+        inherited: Boolean) {
+        private val effect = DialogBackdrop.acquire(target)
+        private var entranceFloor = if (inherited) 1f else 0f
+        private var fraction = entranceFloor
+        private var entering = true
+        private var covered = false
+        init { effect.follow(entranceFloor) }
+
+        fun follow(value: Float) {
+            if (dialog.isShowing) apply(value.coerceIn(0f, 1f))
+        }
+
+        fun beginExit() { entering = false }
+
+        fun setCovered(covered: Boolean) {
+            // 子层可能在父层首次绘制或入场完成前出现。此时父层必须先拥有
+            // 完整遮罩，不能在子层退出后暴露尚未建立遮罩的父窗口。
+            if (covered) entranceFloor = 1f
+            this.covered = covered
+            if (dialog.isShowing) apply(fraction)
+        }
+
+        fun release() { effect.release() }
+
+        private fun apply(value: Float) {
+            fraction = value
+            effect.follow(if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value)
+            if (value >= 1f) entering = false
+        }
+    }
+
+/** 以玻璃行显示单选列表。 */
+    fun showList(
+        activity: Activity,
+        title: String,
+        items: List<String>,
+        origin: DialogOrigin? = DialogOrigin.current,
+        cancelLabel: String? = "取消",
+        onPick: (Int) -> Unit
+    ): Dialog {
+        val context = activity
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        var dialog: Dialog? = null
+        var picked = false
+        items.forEachIndexed { index, label ->
+            column.addView(TextView(context).apply {
+                text = label
+                setAppTextSize(15f)
+                setPadding(Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 14), Glass.dp(context, 12))
+                setTextColor(ContextCompat.getColor(context, R.color.on_surface))
+                background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+                setOnDialogClickListener {
+                    if (picked) return@setOnDialogClickListener
+                    picked = true
+                    setTextColor(ContextCompat.getColor(context, R.color.accent))
+                    // 下一步不再依赖即将消失的列表行；等本层回到入口再从同一入口衔接。
+                    val next = { DialogOrigin.withOrigin(origin) { onPick(index) } }
+                    dialog?.let { dismissThen(it, next) } ?: next()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Glass.dp(context, 2)
+            })
+        }
+        dialog = show(activity, title, content = column, negative = cancelLabel, origin = origin)
+        return dialog
+    }
+}

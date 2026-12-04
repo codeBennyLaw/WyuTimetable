@@ -14,7 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.Stage
-import cn.wyu.timetable.ui.AgendaPage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.SettingsPage
 import cn.wyu.timetable.widget.WidgetUpdater

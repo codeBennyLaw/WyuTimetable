@@ -10,7 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.data.SemesterInfo
@@ -21,6 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
 
 /** 读取真实快照并检查实际绘制像素，覆盖主题插值、分页和编辑后的刷新。 */
 @RunWith(AndroidJUnit4::class)

@@ -34,6 +34,11 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.dialog.DialogBackdrop
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 停在真实硬件渲染的中间帧，检查表面覆盖和叠层背景，而非只检查最终位置。 */
 @RunWith(AndroidJUnit4::class)
