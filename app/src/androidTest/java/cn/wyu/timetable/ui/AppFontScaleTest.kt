@@ -462,6 +462,7 @@ class AppFontScaleTest {
                 assertEquals(if (mode == "light") "浅色" else "深色", selected.text)
                 assertEquals("当前主题", androidx.core.view.ViewCompat.getStateDescription(selected))
                 assertTrue(options.all { it.compoundDrawablesRelative.first()?.bounds?.width() == Glass.dp(activity, 12) })
+                assertTrue(options.all { it.lineCount == 1 && it.layout.getEllipsisCount(0) == 0 })
             }
             instrumentation.uiAutomation.takeScreenshot()!!.let { bitmap ->
                 try { java.io.File(activity.getExternalFilesDir(null), "410-personalization-$mode-$font.png").outputStream().use {
@@ -469,6 +470,20 @@ class AppFontScaleTest {
                 } } finally { bitmap.recycle() }
             }
         }
+    }
+
+    @Test fun longSwitchLabelCanWrapWithoutEnteringTheSwitchTarget() = main {
+        AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
+        val toggle = GlassSwitch(activity, "允许在课程开始之前显示课表提醒")
+        toggle.measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(activity, 180), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        toggle.layout(0, 0, toggle.measuredWidth, toggle.measuredHeight)
+        val label = field(toggle, "labelView") as TextView
+        val input = field(toggle, "input") as View
+        assertTrue(label.lineCount > 1)
+        assertTrue(label.layout.height + label.paddingTop + label.paddingBottom <= toggle.height)
+        assertTrue(label.right < input.left)
+        assertTrue(input.height >= Glass.dp(activity, 44))
     }
 
     private fun openPersonalization(): SettingsPage {
