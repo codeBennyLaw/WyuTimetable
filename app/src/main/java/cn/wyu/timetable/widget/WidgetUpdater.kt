@@ -11,7 +11,6 @@ import cn.wyu.timetable.reminder.Alarms
 import cn.wyu.timetable.AppCore
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZonedDateTime
 
 /** 负责事件刷新和跨日刷新。 */
 object WidgetUpdater {
@@ -66,7 +65,7 @@ object WidgetUpdater {
     fun scheduleMidnight(context: Context) {
         val zone = ZoneId.of("Asia/Shanghai")
         val midnight = LocalDate.now(zone).plusDays(1).atStartOfDay(zone)
-        val trigger = ZonedDateTime.from(midnight).toInstant().toEpochMilli()
+        val trigger = midnight.toInstant().toEpochMilli()
         val pending = PendingIntent.getBroadcast(
             context, MIDNIGHT_REQUEST, Intent(context, MidnightWidgetReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

@@ -300,16 +300,6 @@ object LiveNotificationManager {
         val progressMax = (countdownTarget - window.opensAt).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val progress = (publishNow - window.opensAt).coerceIn(0L, progressMax.toLong()).toInt()
         val title = entry.title
-        val notification = if (supportsLiveUpdates()) {
-            buildAndroid16Notification(
-                context, title, text, progressMax,
-                progress, countdownTarget, timeout, openApp, dismiss, exam = entry.exam,
-                countdownLabel = entry.phase.label
-            )
-        } else {
-            buildStandardNotification(context, title, text, progressMax, progress,
-                countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
-        }
         fun publish(candidate: Notification): Boolean {
             candidate.extras.putString(LiveNotificationSession.EXTRA_SESSION, session.tag)
             val signature = candidate.extras.getString(Notification.EXTRA_TITLE) to
@@ -320,10 +310,14 @@ object LiveNotificationManager {
                 if (it) lastPublished[session.notificationId] = signature
             }
         }
-        if (publish(notification)) return notification
-        val fallback = buildStandardNotification(context, title, text, progressMax, progress,
+        if (supportsLiveUpdates()) {
+            val live = buildAndroid16Notification(context, title, text, progressMax, progress,
+                countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
+            if (publish(live)) return live
+        }
+        return buildStandardNotification(context, title, text, progressMax, progress,
             countdownTarget, timeout, openApp, dismiss, exam = entry.exam, countdownLabel = entry.phase.label)
-        return fallback.takeIf { publish(it) }
+            .takeIf(::publish)
     }
 
     private fun buildAndroid16Notification(
@@ -359,7 +353,7 @@ object LiveNotificationManager {
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
         return LiveUpdatePlatform.buildProgress(builder,
-            (progress.toLong() * 100L / max.coerceAtLeast(1)).toInt())
+            (progress.toLong() * 100L / max).toInt())
     }
 
     /** 普通通知也使用系统布局，减少厂商对自定义 RemoteViews 的兼容差异。 */
