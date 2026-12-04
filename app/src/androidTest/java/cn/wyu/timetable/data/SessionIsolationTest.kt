@@ -120,6 +120,9 @@ class SessionIsolationTest {
                     domain TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, path TEXT NOT NULL,
                     expires_at INTEGER NOT NULL, secure INTEGER NOT NULL, UNIQUE(domain,name,path))""")
                 sqlite.execSQL("INSERT INTO http_cookies(domain,name,value,path,expires_at,secure) VALUES('jxgl.wyu.edu.cn','session','legacy-fixture','/',0,1)")
+                sqlite.execSQL("DROP INDEX idx_exams_owner_date")
+                sqlite.execSQL("DROP INDEX idx_exams_owner_sem_date")
+                sqlite.execSQL("CREATE INDEX idx_exams_date ON exams(date)")
                 sqlite.version = 10
             }
             TimetableDb(context, name).use { db ->
