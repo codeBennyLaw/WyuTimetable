@@ -32,7 +32,10 @@ internal class TimetableWeekReader(
             ?: repo.weekForDate(semester, today.toString())
     }
 
-    fun load(semester: String, week: Int): TimetableWeekSnapshot {
+    fun initialWeek(semester: String, savedWeek: Int, today: LocalDate = LocalDate.now(CHINA_TIME)): Int =
+        savedWeek.takeIf { it in 1..WeekMath.MAX_WEEK } ?: currentWeek(semester, today) ?: 1
+
+    fun load(semester: String, week: Int, knownCurrentWeek: Int? = null): TimetableWeekSnapshot {
         val label = repo.semesterLabel(semester)
         val projection = repo.weekCourseProjection(semester)
         fun cards(targetWeek: Int, knownDates: Map<Int, String>): List<Course> {
@@ -69,7 +72,7 @@ internal class TimetableWeekReader(
             ).filterKeys { it in shownDates }
         }
         val today = LocalDate.now(CHINA_TIME)
-        val current = currentWeek(semester, today)
+        val current = knownCurrentWeek ?: currentWeek(semester, today)
         return TimetableWeekSnapshot(
             week = week,
             semesterLabel = label?.ifBlank { semester } ?: semester,

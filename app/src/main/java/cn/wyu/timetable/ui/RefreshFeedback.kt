@@ -1,5 +1,7 @@
 package cn.wyu.timetable.ui
 
+import android.app.Activity
+import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.view.Gravity
@@ -10,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.sync.RefreshCancellation
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
@@ -23,15 +26,25 @@ internal fun shortFailureMessage(message: String, fallback: String): String = wh
 
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
-    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null) {
+    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null,
+        val action: (() -> Unit)? = null, val cancelRefresh: RefreshCancellation? = null) {
         val label: String get() = shortText ?: if (!busy && !success && text.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE))
             cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE else text
-        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success
+        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success && action == null && other.action == null && cancelRefresh === other.cancelRefresh
     }
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
     private val material = Glass.surface(context, 20)
     private val label = TextView(context).apply { textSize = 14f; maxLines = 3 }
+    private val action = TextView(context).apply {
+        text = "查看"
+        textSize = 14f
+        gravity = Gravity.CENTER
+        minHeight = dp(48)
+        setPadding(dp(8), 0, dp(8), 0)
+        visibility = GONE
+    }
+    private var confirmation: Dialog? = null
     private val progress = ProgressBar(context).apply { isIndeterminate = true }
     private val symbol = TextView(context).apply { textSize = 19f; gravity = Gravity.CENTER }
     private val palette = ThemePalette(context)
@@ -75,6 +88,10 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     private val hide = Runnable { appearanceMotion.hide() }
     private fun finishHiding() {
         visibility = GONE
+        confirmation?.let(GlassDialog::dismiss)
+        confirmation = null
+        action.setOnClickListener(null)
+        action.visibility = GONE
         AnchoredTouch.handoff(body)
         syncOverlayLayout()
         onHidden?.invoke()
@@ -83,6 +100,14 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         removeCallbacks(hide)
         AnchoredTouch.handoff(body)
         appearanceMotion.hide()
+    }
+    internal fun dismissProgress(after: () -> Unit) {
+        val activity = context as? cn.wyu.timetable.MainActivity
+        if (activity != null) activity.dismissRefreshProgress(this, after)
+        else {
+            if (visibility == VISIBLE && progress.visibility == VISIBLE) hideImmediately()
+            after()
+        }
     }
     /** 有后续提示时，无限期的进度提示展示一段时间后让位；结果沿用原来的停留时长。 */
     internal fun yieldToNext() {
@@ -102,7 +127,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
         addView(progress, LinearLayout.LayoutParams(dp(22), dp(22)))
         addView(symbol, LinearLayout.LayoutParams(dp(22), dp(24)))
-        addView(label, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+        addView(label, LinearLayout.LayoutParams(-2, -2, 1f).apply { marginStart = dp(10) })
+        addView(action, LinearLayout.LayoutParams(-2, -2))
     }
     private val body = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -151,8 +177,9 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             marginStart = if (placement.rtl) right else left; marginEnd = if (placement.rtl) left else right }
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
-    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null) {
-        val notice = Message(message, busy, success, shortMessage, autoDismissMillis)
+    fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null,
+        cancelRefresh: RefreshCancellation? = null, action: (() -> Unit)? = null) {
+        val notice = Message(message, busy, success, shortMessage, autoDismissMillis, action, cancelRefresh)
         val activity = context as? cn.wyu.timetable.MainActivity
         if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
     }
@@ -163,7 +190,21 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         appearanceMotion.show()
         syncOverlayLayout()
         label.text = notice.label
-        contentDescription = notice.text
+        val cancellation = notice.cancelRefresh?.takeIf { busy && it.canCancel }
+        action.visibility = if (notice.action != null || cancellation != null) VISIBLE else GONE
+        action.isEnabled = true
+        action.text = if (cancellation == null) "查看" else "×"
+        action.textSize = if (cancellation == null) 14f else 24f
+        action.minWidth = if (cancellation == null) 0 else dp(48)
+        action.contentDescription = if (cancellation == null) null else "取消刷新"
+        contentRow.setPaddingRelative(dp(14), dp(if (cancellation == null) 11 else 2),
+            dp(if (cancellation == null) 14 else 4), dp(if (cancellation == null) 11 else 2))
+        action.setOnClickListener(null)
+        if (cancellation != null) action.setOnDialogClickListener { confirmCancellation(cancellation) }
+        else notice.action?.let { callback ->
+            action.setOnClickListener { dismissForReplacement(); callback() }
+        }
+        contentDescription = if (action.visibility == VISIBLE) null else notice.text
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
         symbol.text = if (success) "✓" else "!"
         tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
@@ -171,9 +212,19 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         dismissDelay = notice.autoDismissMillis ?: if (busy) 0L else if (success) 1800L else 4200L
         scheduleHide()
     }
+    private fun confirmCancellation(refresh: RefreshCancellation) {
+        val host = context as? Activity ?: return
+        if (host.isFinishing || host.isDestroyed || !refresh.canCancel || confirmation?.isShowing == true) return
+        confirmation = GlassDialog.show(host, "停止刷新？", message = "保留刷新前的数据。",
+            positive = "确认", negative = null, positiveColor = R.color.countdown_next,
+            onPositive = { if (refresh.cancel()) action.isEnabled = false },
+            onDismissed = { confirmation = null })
+    }
+
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         theme = Triple(t, from, to)
         label.setTextColor(palette.color(R.color.on_surface, t, from, to)); symbol.setTextColor(palette.color(tone, t, from, to))
+        action.setTextColor(palette.color(R.color.accent, t, from, to))
         progress.indeterminateTintList = ColorStateList.valueOf(palette.color(tone, t, from, to))
         (material as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), t, from, to)
@@ -182,6 +233,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
         removeCallbacks(hide); appearanceMotion.reset(); overlayLayout?.removeFeedback(this); overlayLayout = null
+        confirmation?.let(GlassDialog::dismiss)
+        confirmation = null
         AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }

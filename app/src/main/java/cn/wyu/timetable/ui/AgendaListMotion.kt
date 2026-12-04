@@ -3,12 +3,10 @@ package cn.wyu.timetable.ui
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
@@ -21,9 +19,11 @@ import kotlin.math.roundToInt
 
 /** 文字保持原尺寸：退场淡出、相邻行平移、分区背景变形在同一次动画中进行。 */
 internal class AgendaListMotion(private val root: ViewGroup) {
+    companion object { const val EMPTY_ROW = "agenda:empty" }
     data class Before(val rows: Map<String, Rect>, val sections: Map<String, Rect>,
-        val ghosts: List<Pair<BitmapDrawable, Rect>>, val surfaces: Map<String, GradientDrawable>,
-        val textColors: Map<String, List<Pair<String, Int>>>, val minimumHeight: Int)
+        val ghosts: List<Pair<View, Rect>>, val surfaces: Map<String, GradientDrawable>,
+        val textColors: Map<String, List<Pair<String, Int>>>, val alphas: Map<String, Float>,
+        val minimumHeight: Int, val viewport: Rect)
 
     private var animator: ValueAnimator? = null
     private var cleanup: (() -> Unit)? = null
@@ -38,43 +38,59 @@ internal class AgendaListMotion(private val root: ViewGroup) {
     }
 
     fun capture(nextNames: Set<String>): Before {
-        finish()
         val rows = namedViews().filterKeys { !it.startsWith("agenda:section:") }
         val sections = namedViews().filterKeys { it.startsWith("agenda:section:") }
-        val ghosts = rows.filterKeys { it !in nextNames }.values.mapNotNull { view ->
-            if (view.width <= 0 || view.height <= 0) return@mapNotNull null
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
-            BitmapDrawable(root.resources, bitmap) to bounds(view)
+        val viewport = Rect().also { root.getLocalVisibleRect(it) }
+        val positions = rows.mapValues { bounds(it.value) }
+        val colors = rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }
+        val alphas = rows.mapValues { (_, view) -> view.alpha }
+        finish()
+        val ghosts = rows.mapNotNull { (name, view) ->
+            val rect = positions.getValue(name)
+            if (name !in nextNames && Rect.intersects(rect, viewport)) view to rect else null
         }
         val minimumHeight = root.minimumHeight
         // 先缩短列表会让 ScrollView 按新边界裁掉仍在旧位置的行；过渡结束再收回空间。
         root.minimumHeight = maxOf(minimumHeight, root.height)
         cleanup = {
             root.minimumHeight = minimumHeight
-            ghosts.forEach { (drawable, _) -> drawable.bitmap.recycle() }
         }
-        return Before(rows.mapValues { bounds(it.value) }, sections.mapValues { bounds(it.value) }, ghosts,
+        return Before(positions, sections.mapValues { bounds(it.value) }, ghosts,
             sections.mapNotNull { (name, view) -> (view.background as? GradientDrawable)?.let { name to it } }.toMap(),
-            rows.mapValues { (_, view) -> textViews(view).map { it.text.toString() to it.currentTextColor } }, minimumHeight)
+            colors, alphas, minimumHeight, viewport)
     }
 
-    fun play(before: Before, reordered: Boolean = false) {
+    fun play(before: Before) {
         val token = generation
         root.doOnPreDraw {
             if (token != generation || !root.isAttachedToWindow) return@doOnPreDraw
             val views = namedViews()
-            val rows = views.filterKeys { !it.startsWith("agenda:section:") }
-            val moves = rows.map { (name, view) ->
+            val viewport = Rect().apply { root.getLocalVisibleRect(this); union(before.viewport) }
+            val targets = views.filterKeys { !it.startsWith("agenda:section:") }.mapValues { bounds(it.value) }
+            val rows = targets.filter { (name, target) ->
                 val previous = before.rows[name]
-                val offset = previous?.let { (it.top - bounds(view).top).toFloat() } ?: Glass.dp(root.context, 8).toFloat()
-                Triple(view, offset, previous == null)
-            }
+                val swept = Rect(target).apply { previous?.let(::union) }
+                Rect.intersects(swept, viewport)
+            }.mapValues { views.getValue(it.key) }
+            val tinted = rows.filter { (name, view) ->
+                val oldColor = before.textColors[name]?.firstOrNull()?.second
+                val color = textViews(view).firstOrNull()?.currentTextColor
+                oldColor != null && color != null && oldColor != color
+            }.values.toSet()
             val updated = rows.filter { (name, view) ->
                 before.textColors[name]?.map { it.first }?.let { old ->
                     old != textViews(view).map { it.text.toString() }
                 } == true
             }.values.toSet()
+            val replacesEmpty = (EMPTY_ROW in before.rows) != (EMPTY_ROW in targets)
+            val moves = rows.mapNotNull { (name, view) ->
+                val previous = before.rows[name]
+                val offset = previous?.let { (it.top - targets.getValue(name).top).toFloat() }
+                    ?: if (replacesEmpty) 0f else Glass.dp(root.context, 8).toFloat()
+                val alpha = before.alphas[name] ?: 0f
+                if (previous != null && offset == 0f && alpha >= 1f && view !in updated && view !in tinted) null
+                else Move(view, offset, previous == null, alpha)
+            }
             val textColors = rows.flatMap { (name, row) ->
                 textViews(row).zip(before.textColors[name].orEmpty()).mapNotNull { (view, old) ->
                     if (view.text.toString() != old.first || view.currentTextColor == old.second) null
@@ -85,6 +101,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                 val shape = view.background as? GradientDrawable ?: return@mapNotNull null
                 val target = bounds(view)
                 val from = before.sections[name] ?: Rect(target.left, target.top, target.right, target.top)
+                if (from == target) return@mapNotNull null
                 val surface = MovingSurface(shape)
                 view.background = surface
                 Triple(view, surface, from to target)
@@ -92,29 +109,32 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             val removedSurfaces = before.sections.filterKeys { it !in views }.mapNotNull { (name, rect) ->
                 before.surfaces[name]?.let { it to rect }
             }
-            before.ghosts.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
+            // 退场条目保留原视图，放入不接收触摸的叠加层，在原位置淡出。
+            before.ghosts.forEach { (view, rect) ->
+                root.overlay.add(view)
+                view.layout(rect.left, rect.top, rect.right, rect.bottom)
+            }
             removedSurfaces.forEach { (drawable, rect) -> drawable.bounds = rect; root.overlay.add(drawable) }
             cleanup = {
                 root.minimumHeight = before.minimumHeight
                 moves.forEach { (view, _, _) -> view.translationX = 0f; view.translationY = 0f; view.alpha = 1f }
                 textColors.forEach { (view, _, target) -> view.setTextColor(target) }
                 surfaces.forEach { (view, surface, _) -> view.background = surface.shape }
-                before.ghosts.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.bitmap.recycle() }
+                before.ghosts.forEach { (view, _) ->
+                    root.overlay.remove(view)
+                    view.alpha = 1f
+                    view.translationY = 0f
+                }
                 removedSurfaces.forEach { (drawable, _) -> root.overlay.remove(drawable); drawable.alpha = 255 }
             }
             fun frame(fraction: Float) {
                 textColors.forEach { (view, from, to) -> view.setTextColor(ColorUtils.blendARGB(from, to, fraction)) }
-                moves.forEach { (view, offset, added) ->
+                moves.forEach { (view, offset, added, alpha) ->
                     view.translationY = offset * (1f - fraction)
-                    // 位移完成大部分后再显示新文字，继续共享同一时间线。
-                    if (added) view.alpha = ((fraction - 0.80f) / 0.20f).coerceIn(0f, 1f)
-                    else if (reordered && kotlin.math.abs(offset) > 1f) {
-                        // 在淡出中点交换位置，避免两行文字移动时相互穿过。
-                        view.translationY = if (fraction < 0.5f) offset else 0f
-                        view.alpha = (kotlin.math.abs(fraction - 0.5f) * 2f).coerceIn(0f, 1f)
-                        view.translationX = kotlin.math.sign(offset) * Glass.dp(root.context, 8) *
-                            kotlin.math.sin(Math.PI * fraction).toFloat()
-                    } else if (view in updated) view.alpha = .72f + .28f * fraction
+                    view.alpha = when {
+                        added && !replacesEmpty -> ((fraction - .22f) / .78f).coerceIn(0f, 1f)
+                        else -> alpha + (1f - alpha) * fraction
+                    }
                 }
                 surfaces.forEach { (_, surface, rectangles) ->
                     val (from, to) = rectangles
@@ -122,9 +142,9 @@ internal class AgendaListMotion(private val root: ViewGroup) {
                         (to.height() + (from.bottom - to.bottom) * (1f - fraction)).roundToInt())
                     surface.invalidateSelf()
                 }
-                before.ghosts.forEach { (drawable, rect) ->
-                    drawable.alpha = (255 * (1f - fraction * 3f).coerceAtLeast(0f)).roundToInt()
-                    drawable.bounds = Rect(rect).apply { offset((-Glass.dp(root.context, 8) * fraction).roundToInt(), 0) }
+                before.ghosts.forEach { (view, _) ->
+                    view.alpha = if (replacesEmpty) 1f - fraction else (1f - fraction * 1.65f).coerceAtLeast(0f)
+                    if (!replacesEmpty) view.translationY = -Glass.dp(root.context, 5) * fraction
                 }
                 removedSurfaces.forEach { (drawable, rect) ->
                     drawable.alpha = (255 * (1f - fraction)).roundToInt()
@@ -146,6 +166,8 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             }
         }
     }
+
+    private data class Move(val view: View, val offset: Float, val added: Boolean, val alpha: Float)
 
     private fun bounds(view: View): Rect {
         val rootPosition = IntArray(2); val position = IntArray(2)

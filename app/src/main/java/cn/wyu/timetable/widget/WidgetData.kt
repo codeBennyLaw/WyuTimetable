@@ -71,9 +71,10 @@ object WidgetData {
     /** 按星期分组本周课程。 */
     fun groupByDay(courses: List<StoredCourse>, exams: List<Exam> = emptyList(),
                    weekDates: Map<Int, String> = emptyMap(),
-                   courseNamesBySemester: Map<String, Set<String>> = emptyMap()): List<Item> {
+                   courseNamesBySemester: Map<String, Set<String>> = emptyMap(),
+                   examTags: Map<String, String>? = null): List<Item> {
         val out = mutableListOf<Item>()
-        val tags = ExamClassification.tags(exams, courseNamesBySemester)
+        val tags = examTags ?: ExamClassification.tags(exams, courseNamesBySemester)
         (1..7).forEach { day ->
             val rows = courses.filter { it.dayOfWeek == day }.map { course ->
                 course.startTime to Item.CourseRow(
@@ -98,9 +99,12 @@ object WidgetData {
 
     /** 获取未来最近一个仍有未结束日程的日期。 */
     fun upcoming(courses: List<StoredCourse>, today: LocalDate, nowMillis: Long,
-                 exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList()): List<Item> {
-        val events = AgendaEvent.fromRecords(courses, exams, tasks)
-        val nearestDate = events.asSequence()
+                 exams: List<Exam> = emptyList(), tasks: List<ManualAgenda> = emptyList(),
+                 classifyExams: ((List<Exam>) -> Map<String, String>)? = null): List<Item> {
+        val courseEvents = courses.mapNotNull(AgendaEvent::from)
+        val examEvents = exams.mapNotNull { exam -> AgendaEvent.from(exam)?.let { exam to it } }
+        val manualEvents = tasks.mapNotNull(AgendaEvent::from)
+        val nearestDate = (courseEvents.asSequence() + examEvents.asSequence().map { it.second } + manualEvents.asSequence())
             .filter { it.end > nowMillis && it.date >= today.toString() }
             .map { LocalDate.parse(it.date) }
             .minOrNull() ?: return emptyList()
@@ -112,8 +116,13 @@ object WidgetData {
             2L -> "后天"
             else -> "${days}天后"
         }
-        val rows = events.filter { it.date == dateText && it.end > nowMillis }
-            .sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
+        fun shown(event: AgendaEvent) = event.date == dateText && event.end > nowMillis
+        val dayExams = examEvents.filter { shown(it.second) }
+        val tags = if (dayExams.isEmpty()) emptyMap() else classifyExams?.invoke(dayExams.map { it.first })
+            ?: ExamClassification.tagsForCourses(exams, courses)
+        val rows = (courseEvents.filter(::shown) + dayExams.map { (exam, event) ->
+            tags[exam.id]?.let { event.copy(examTag = it) } ?: event
+        } + manualEvents.filter(::shown)).sortedWith(compareBy<AgendaEvent> { it.start }.thenBy { it.title })
             .map { event ->
                 val start = java.time.Instant.ofEpochMilli(event.start).atZone(java.time.ZoneId.of("Asia/Shanghai"))
                 val end = java.time.Instant.ofEpochMilli(event.end).atZone(java.time.ZoneId.of("Asia/Shanghai"))

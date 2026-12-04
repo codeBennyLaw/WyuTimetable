@@ -85,6 +85,11 @@ class LoginFeedbackTest {
         }
     }
 
+    @Test fun emptySemesterListAsksToSignIn() {
+        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        await { (semesterBox.getChildAt(0) as? TextView)?.text == "请先登录再展示课表" }
+    }
+
     @Test fun progressAndFailureStayGlobalWhenLeavingSettings() {
         val gate = CountDownLatch(1).also { gates += it }
         outcome = { check(gate.await(10, TimeUnit.SECONDS)); LoginOutcome.failure(HttpEngine.ConnectionUnavailable()) }
@@ -146,9 +151,12 @@ class LoginFeedbackTest {
             AppCore.courses.upsertSemester(SemesterInfo(code, "布局验收学期", true, 0, 0))
             settings.rebuildSemesters()
         }
-        await { descendants(settings).filterIsInstance<TextView>().any { it.text == "布局验收学期" && it.width > 0 } }
         val box = field(settings, "semesterBox") as View
         val card = box.parent.parent as View
+        await {
+            !box.isLayoutRequested && !card.isLayoutRequested && descendants(box).filterIsInstance<TextView>()
+                .any { it.text == "布局验收学期" && it.isLaidOut && it.width > 0 }
+        }
         val before = Rect(); var cardHeight = 0; var scroll = 0
         main { box.getGlobalVisibleRect(before); cardHeight = card.height; scroll = settings.scrollY }
         val sync = (field(settings, "syncFeedback\$delegate") as Lazy<*>).value as RefreshFeedback

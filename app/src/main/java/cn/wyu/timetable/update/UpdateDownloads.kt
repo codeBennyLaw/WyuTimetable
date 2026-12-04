@@ -28,6 +28,8 @@ object UpdateDownloads {
     private val handler = Handler(Looper.getMainLooper())
     private val observers = mutableSetOf<(State) -> Unit>()
     private var restored = false
+    private var restoring = false
+    private var pendingStart: ReleaseUpdates.Update? = null
     @Volatile private var generation = 0L
 
     fun observe(context: Context, observer: (State) -> Unit) {
@@ -40,6 +42,10 @@ object UpdateDownloads {
 
     fun start(context: Context, update: ReleaseUpdates.Update) {
         restore(context)
+        if (restoring) {
+            if (pendingStart == null) pendingStart = update
+            return
+        }
         // 快速重复点击或重新检查更新，复用当前任务与已下载的安装包。
         if (state.stage == Stage.DOWNLOADING || state.stage == Stage.READY) return
         val task = ++generation
@@ -88,6 +94,12 @@ object UpdateDownloads {
 
     fun dismiss(context: Context) {
         if (state.stage == Stage.DOWNLOADING) return
+        if (restoring) {
+            generation++
+            restoring = false
+            restored = true
+            pendingStart = null
+        }
         prefs(context).edit().remove("ready").apply()
         context.getSystemService(NotificationManager::class.java).cancel(UpdateDownloadService.NOTIFICATION_ID)
         publish(State())
@@ -111,22 +123,38 @@ object UpdateDownloads {
     private fun prefs(context: Context) = context.getSharedPreferences("update_download", Context.MODE_PRIVATE)
 
     private fun restore(context: Context) {
-        if (restored) return
-        restored = true
-        if (BuildConfig.DEBUG) return
-        val saved = prefs(context).getString("ready", null) ?: return
-        val recovered = runCatching {
-            val json = JSONObject(saved)
-            val update = decode(json)
-            val directory = File(context.cacheDir, "updates").canonicalFile
-            val file = File(directory, json.getString("file")).canonicalFile
-            require(file.parentFile == directory && file.isFile)
-            ReleaseUpdates.verifyApk(context, file, update.version)
-            State(Stage.READY, update, 100, file, autoInstall = true)
-        }.getOrNull()
-        if (recovered != null) state = recovered
-        else dismiss(context)
+        if (restored || restoring) return
+        if (BuildConfig.DEBUG) { restored = true; return }
+        restoring = true
+        val task = generation
+        val app = context.applicationContext
+        Thread({
+            val saved = runCatching { prefs(app).getString("ready", null) }.getOrNull()
+            val recovered = saved?.let { recover(app, it) }
+            handler.post {
+                if (generation != task) return@post
+                val requested = pendingStart
+                pendingStart = null
+                restoring = false
+                restored = true
+                if (recovered != null) publish(recovered)
+                else {
+                    if (saved != null) dismiss(app)
+                    if (requested != null) start(app, requested)
+                }
+            }
+        }, "restore-apk").start()
     }
+
+    private fun recover(context: Context, saved: String): State? = runCatching {
+        val json = JSONObject(saved)
+        val update = decode(json)
+        val directory = File(context.cacheDir, "updates").canonicalFile
+        val file = File(directory, json.getString("file")).canonicalFile
+        require(file.parentFile == directory && file.isFile)
+        ReleaseUpdates.verifyApk(context, file, update.version)
+        State(Stage.READY, update, 100, file, autoInstall = true)
+    }.getOrNull()
 
     internal fun encode(update: ReleaseUpdates.Update): JSONObject = JSONObject()
         .put("version", update.version).put("notes", update.notes).put("assetId", update.assetId)

@@ -54,7 +54,7 @@ object LiveNotificationManager {
     )
 
     private data class LivePlan(
-        val settings: LiveSettings, val createdAt: Long, val nextDay: Long, val entries: List<LiveEntry>
+        val settings: LiveSettings, val createdAt: Long, val nextDay: Long, val entries: List<LiveEntry>, val owner: String
     )
 
     private var countdownPlan: LivePlan? = null
@@ -138,9 +138,9 @@ object LiveNotificationManager {
         }
     }
 
-    fun notificationsBlocked(context: Context): Boolean {
+    fun notificationsBlocked(context: Context, channel: String = CHANNEL): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
-        return !manager.areNotificationsEnabled() || isChannelBlocked(manager, CHANNEL)
+        return !manager.areNotificationsEnabled() || isChannelBlocked(manager, channel)
     }
 
     private fun isChannelBlocked(manager: NotificationManager, id: String): Boolean {
@@ -170,20 +170,25 @@ object LiveNotificationManager {
             return
         }
         val now = System.currentTimeMillis()
+        val owner = AppCore.session.activeOwner
         val plan = countdownPlan?.takeIf {
-            reusePlan && it.settings == settings && now >= it.createdAt && now < it.nextDay
+            reusePlan && it.owner == owner && it.settings == settings && now >= it.createdAt && now < it.nextDay
         } ?: run {
             ensureChannel(context)
-            loadPlan(settings, now).also { countdownPlan = it }
+            val latest = loadPlan(settings, now, owner) ?: run { cancel(context); return }
+            latest.also { countdownPlan = it }
         }
+        if (plan.owner != AppCore.session.activeOwner) { cancel(context); return }
         publishCountdowns(context, plan, System.currentTimeMillis())
     }
 
-    private fun loadPlan(settings: LiveSettings, now: Long): LivePlan {
+    private fun loadPlan(settings: LiveSettings, now: Long, owner: String): LivePlan? {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val snapshot = AppCore.backgroundEvents.read(today)
+        if (snapshot.owner != owner) return null
         val entries = buildList {
             val courses = if (settings.classStart != null || settings.classEndEnabled)
-                AppCore.courses.displayedDatedCourses(today) else emptyList()
+                snapshot.courses else emptyList()
             courses.forEach { course ->
                 val start = startEpochMillis(course) ?: return@forEach
                 val event = courseEvent(course)
@@ -199,7 +204,7 @@ object LiveNotificationManager {
                 }
             }
             settings.exam?.let { timing ->
-                AppCore.exams.all().forEach { exam ->
+                snapshot.exams.forEach { exam ->
                     val start = examStart(exam) ?: return@forEach
                     val window = timing.window(start)
                     if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
@@ -207,7 +212,7 @@ object LiveNotificationManager {
                 }
             }
         }
-        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries)
+        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries, owner)
     }
 
     private fun publishCountdowns(context: Context, plan: LivePlan, now: Long) {

@@ -15,16 +15,23 @@ internal class AcademicReadClient(private val engine: HttpEngine) {
             referer = page).checked() }.also { AcademicContent.grades(it) }
     }
 
-    fun fitness(): String {
+    fun fitness(previousBody: String?): String {
         val page = "$base/new/student/xstccj"
         val html = ready(page)
         val columns = AcademicContent.fitnessColumns(html)
         val body = pages { n -> engine.request("POST", "$page/datas", mapOf("page" to "$n", "rows" to "100",
             "sort" to "xnxqdm", "order" to "asc"), referer = page).checked() }
-        AcademicContent.fitness(body, columns)
+        val records = AcademicContent.fitness(body, columns)
         val profile = runCatching { ready("$base/new/student/xjkpxx/edit.page") }
             .getOrElse { if (it is HttpEngine.SessionExpired) throw it else "" }
-        return JSONObject(body).put("columns", JSONObject(columns)).put("gender", FitnessGender.fromProfile(profile).name).toString()
+        val profileGender = FitnessGender.fromProfile(profile)
+        val recordGenders = records.map { it.gender }.filter { it != FitnessGender.UNKNOWN }.distinct()
+        val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: when (recordGenders.size) {
+            0 -> FitnessGender.fromSnapshot(previousBody)
+            1 -> recordGenders.single()
+            else -> FitnessGender.UNKNOWN
+        }
+        return JSONObject(body).put("columns", JSONObject(columns)).put("gender", gender.name).toString()
     }
 
     fun credits(): String {

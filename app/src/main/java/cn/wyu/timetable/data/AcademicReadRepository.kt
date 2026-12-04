@@ -5,19 +5,29 @@ import android.content.ContentValues
 /** 按账号隔离可重建的阅读缓存，不修改课表、考试、日期调换和本地编辑。 */
 internal class AcademicReadRepository(private val db: TimetableDb) {
     data class Snapshot(val body: String, val updatedAt: Long)
+    data class Saved(val updatedAt: Long, val changed: Boolean)
+
     fun get(owner: String, kind: String): Snapshot? = db.readableDatabase.query("academic_read_cache",
         arrayOf("body", "updated_at"), "owner = ? AND kind = ?", arrayOf(owner, kind), null, null, null).use {
         if (it.moveToFirst()) Snapshot(it.getString(0), it.getLong(1)) else null
     }
 
-    fun put(owner: String, kind: String, body: String) = db.withTransaction { writable ->
-        // 登录切换或退出后，旧请求不能回填其他账号的结果。
-        val current = writable.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
-            if (it.moveToFirst()) it.getString(0) else null
+    fun put(owner: String, kind: String, body: String): Saved = db.withTransaction { writable ->
+        db.requireOwner(owner)
+        val updatedAt = System.currentTimeMillis()
+        val table = "academic_read_cache"
+        val key = "owner = ? AND kind = ?"
+        val args = arrayOf(owner, kind)
+        val values = ContentValues().apply { put("updated_at", updatedAt) }
+        if (writable.update(table, values, "$key AND body = ?", args + body) > 0)
+            return@withTransaction Saved(updatedAt, changed = false)
+
+        values.put("body", body)
+        if (writable.update(table, values, key, args) == 0) {
+            values.put("owner", owner)
+            values.put("kind", kind)
+            writable.insertOrThrow(table, null, values)
         }
-        check(current == owner) { "账号已变化，请重新刷新" }
-        writable.insertOrThrow("academic_read_cache", null, ContentValues().apply {
-            put("owner", owner); put("kind", kind); put("body", body); put("updated_at", System.currentTimeMillis())
-        }.also { writable.delete("academic_read_cache", "owner = ? AND kind = ?", arrayOf(owner, kind)) })
+        Saved(updatedAt, changed = true)
     }
 }

@@ -104,6 +104,39 @@ class ControlMotionTest {
         }
     }
 
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    fun settingsPermissionsHaveActionsInTheirOwnSections() {
+        main {
+            val launched = mutableListOf<Intent>()
+            val intercepted = object : android.content.ContextWrapper(activity) {
+                override fun startActivity(intent: Intent) { launched += intent }
+            }
+            val previousListener = AppCore.syncEngine.listener
+            val page = SettingsPage(intercepted)
+            try {
+                fun section(button: Button) = generateSequence(button as View) { it.parent as? View }
+                    .filterIsInstance<ViewGroup>().first { group ->
+                        (0 until group.childCount).any { group.getChildAt(it).contentDescription?.endsWith("已收起") == true }
+                    }.getChildAt(0).contentDescription.toString()
+                val appSettings = field(page, "appNotificationSettings") as Button
+                val capsuleSettings = field(page, "notificationSettingsButton") as Button
+                val exactSettings = field(page, "reminderExactAlarmButton") as Button
+                assertEquals("系统通知，已收起", section(appSettings))
+                assertEquals("系统通知，已收起", section(exactSettings))
+                assertEquals("胶囊提示，已收起", section(capsuleSettings))
+                appSettings.performClick()
+                exactSettings.performClick()
+                assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS, launched[0].action)
+                assertEquals(activity.packageName, launched[0].getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+                assertEquals(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, launched[1].action)
+                assertEquals("package:${activity.packageName}", launched[1].dataString)
+            } finally {
+                page.dispose()
+                AppCore.syncEngine.listener = previousListener
+            }
+        }
+    }
+
     @Test fun settingsActionHeightsMatchAndButtonDragDoesNotClick() {
         lateinit var settings: SettingsPage
         main {

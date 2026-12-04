@@ -16,7 +16,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-/** 两个私有发行版来源分别鉴权。下载重定向不携带令牌。 */
+/** 两个私有发行版来源分别鉴权，重定向仅允许 HTTPS 且不携带认证。 */
 object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
@@ -53,6 +53,12 @@ object ReleaseUpdates {
 
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
     data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?)
+
+    internal fun credentialSource(address: String): Source? = when {
+        address.startsWith("$API/") -> Source.GITHUB
+        address.startsWith("$GITEE_API/") -> Source.GITEE
+        else -> null
+    }
 
     /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
     fun releaseNotes(page: Int = 1): NotesPage {
@@ -284,13 +290,13 @@ object ReleaseUpdates {
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "WyuTimetable/${BuildConfig.VERSION_NAME}")
             if (index == 0) {
-                val token = when {
-                    url.host == "api.github.com" -> {
-                        connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                        BuildConfig.GITHUB_RELEASE_TOKEN
-                    }
-                    address.startsWith("$GITEE_API/") -> BuildConfig.GITEE_RELEASE_TOKEN
-                    else -> ""
+                if (url.host == "api.github.com") {
+                    connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                }
+                val token = when (credentialSource(address)) {
+                    Source.GITHUB -> BuildConfig.GITHUB_RELEASE_TOKEN
+                    Source.GITEE -> BuildConfig.GITEE_RELEASE_TOKEN
+                    null -> ""
                 }
                 if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)

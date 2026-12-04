@@ -26,17 +26,22 @@ data class WeekDateWindow(
 /** 统一管理课表读写。 */
 class TimetableRepository(private val db: TimetableDb, private val daySwaps: DaySwapStore) {
 
+    private val owned = "owner = ${TimetableDb.CURRENT_OWNER}"
+    private val visible = "(origin = 'manual' OR $owned)"
+
     fun weekCourses(semester: String, week: Int): List<StoredCourse> =
         db.readableDatabase.query(
             "courses", null,
-            "semester = ? AND (week = ? OR (week = 0 AND date = '')) AND user_state != ?",
+            "$visible AND semester = ? AND (week = ? OR (week = 0 AND date = '')) AND user_state != ?",
             arrayOf(semester, week.toString(), StoredCourse.STATE_DELETED),
             null, null, "day_of_week, period_start"
         ).use { it.readList() }
 
     private val conflictPrefs = PrefsRepository(db)
 
-    private data class WeekProjectionCache(val semester: String, val revision: Long, val projection: SemesterConflictProjection)
+    private class WeekProjectionCache(val owner: String, val revision: Long) {
+        val projections = java.util.concurrent.ConcurrentHashMap<String, SemesterConflictProjection>()
+    }
     @Volatile private var weekProjectionCache: WeekProjectionCache? = null
 
 /** 完整学期快照，冲突判断不依赖当前周。 */
@@ -54,11 +59,11 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     private fun cachedWeekProjection(semester: String): SemesterConflictProjection {
         // 事务内可读自己的修改；未提交的结果不能提供给其他线程。
         if (db.readableDatabase.inTransaction()) return semesterConflictProjection(semester)
+        val owner = db.currentOwner()
         val revision = db.courseRevision.get()
-        weekProjectionCache?.takeIf { it.semester == semester && it.revision == revision }?.let { return it.projection }
-        val projection = semesterConflictProjection(semester)
-        if (db.courseRevision.get() == revision) weekProjectionCache = WeekProjectionCache(semester, revision, projection)
-        return projection
+        val cache = weekProjectionCache?.takeIf { it.owner == owner && it.revision == revision }
+            ?: WeekProjectionCache(owner, revision).also { weekProjectionCache = it }
+        return cache.projections.getOrPut(semester) { semesterConflictProjection(semester) }
     }
 
     /** 一周桌面组件使用与日程相同的前端调课投影。 */
@@ -81,25 +86,98 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedDatedCourses(
         fromDate: LocalDate? = null,
         applySwaps: Boolean = true,
-        includeConflicts: Boolean = false
+        includeConflicts: Boolean = false,
+        swapPlan: DaySwapPlan? = null
     ): List<StoredCourse> {
-        val dateCache = mutableMapOf<Triple<String, Int, Int>, String>()
-        val swaps = if (applySwaps) daySwaps.load() else DaySwapPlan()
-        return db.readableDatabase.query(
-            "courses", null, "user_state != ?", arrayOf(StoredCourse.STATE_DELETED),
-            null, null, "semester, date, start_time"
-        ).use { it.readList() }.groupBy { it.semester }.values.flatMap { source ->
-            val projection = projectionFor(source)
-            val displayed = projection.all()
+        val swaps = swapPlan ?: if (applySwaps) daySwaps.load() else DaySwapPlan()
+        return projectDatedCourses(readDatedCourseInputs(), swaps, fromDate, includeConflicts)
+    }
+
+    internal class DatedCourseInputs(val rows: List<StoredCourse>, val manualSchedules: Map<Long, StoredCourse>,
+                                     val conflictSelections: Map<String, String>)
+
+    internal fun readDatedCourseInputs(fromDate: LocalDate? = null, swaps: DaySwapPlan = DaySwapPlan()): DatedCourseInputs {
+        val active = "$visible AND user_state != ?"
+        val args = mutableListOf(StoredCourse.STATE_DELETED)
+        val scope = if (fromDate == null) active else {
+            val threshold = fromDate.toString()
+            val swappedIn = swaps.pairs.mapNotNull { (a, b) ->
+                when {
+                    a < threshold && b >= threshold -> a
+                    b < threshold && a >= threshold -> b
+                    else -> null
+                }
+            }
+            args += listOf(StoredCourse.STATE_DELETED, threshold)
+            args += swappedIn
+            val swapped = if (swappedIn.isEmpty()) "" else " OR date IN (${swappedIn.joinToString(",") { "?" }})"
+            // 冲突首选项跨周生效，有候选课的学期保留完整冲突关系。
+            "$active AND semester IN (SELECT semester FROM courses WHERE $active AND " +
+                "(date >= ? OR (origin = 'manual' AND trim(date) = '')$swapped))"
+        }
+        val rows = db.readableDatabase.query(
+            "courses", null, scope, args.toTypedArray(), null, null, "semester, date, start_time"
+        ).use { it.readList() }
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        val manual = rows.asSequence().filter { it.origin == StoredCourse.ORIGIN_MANUAL }
+            .associate { it.id to completeManualSchedule(it, dates) }
+        return DatedCourseInputs(rows, manual, conflictSelections())
+    }
+
+    internal fun projectDatedCourses(inputs: DatedCourseInputs, swaps: DaySwapPlan,
+        fromDate: LocalDate? = null, includeConflicts: Boolean = false): List<StoredCourse> {
+        val start = fromDate?.toString()
+        return inputs.rows.groupBy { it.semester }.values.flatMap { source ->
+            val projection = projectionFor(source, inputs.conflictSelections)
+            val displayed = if (start == null || includeConflicts) projection.all() else {
+                source.asSequence().filter { row ->
+                    val date = inputs.manualSchedules[row.id]?.date ?: row.date
+                    (swaps.partner(date) ?: date) >= start
+                }.map { it.week }.distinct().flatMap { projection.week(it).asSequence() }.distinctBy { it.course }.toList()
+            }
             if (includeConflicts) {
                 val preferred = displayed.map { it.course.id }.toSet()
                 source.map { it.copy(conflictGroup = projection.groupKey(it), preferredInConflict = it.id in preferred) }
             } else displayed.map { it.course }
-        }.map { completeManualSchedule(it, dateCache) }
-            .map(swaps::project)
-            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() &&
-            (fromDate == null || it.date >= fromDate.toString()) }
+        }.map { row ->
+            val manual = inputs.manualSchedules[row.id]
+            if (manual == null) row else row.copy(date = manual.date, startTime = manual.startTime, endTime = manual.endTime)
+        }.map(swaps::project)
+            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() && (start == null || it.date >= start) }
             .sortedWith(compareBy<StoredCourse> { it.date }.thenBy { it.startTime })
+    }
+
+    internal fun agendaCoursesBetween(start: String, end: String): List<StoredCourse> {
+        val swap = daySwaps.load()
+        val outside = swap.pairs.flatMap { (first, second) -> listOf(first to second, second to first) }
+            .filter { (source, target) -> source !in start..end && target in start..end }.map { it.first }
+        val live = "$visible AND user_state != ?"
+        fun rows(where: String, args: Array<String>) = db.readableDatabase.query("courses", null,
+            "$live AND ($where)", arrayOf(StoredCourse.STATE_DELETED) + args, null, null, null).use { it.readList() }
+        val dated = rows("date BETWEEN ? AND ?", arrayOf(start, end))
+        val swapped = if (outside.isEmpty()) emptyList() else rows(
+            "date IN (${outside.joinToString(",") { "?" }})", outside.toTypedArray())
+        val undated = rows("origin = 'manual' AND date = ''", emptyArray())
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        return (dated + swapped + undated).mapNotNull { row ->
+            val displayed = swap.project(completeManualSchedule(row, dates))
+            if (displayed.date !in start..end || displayed.startTime.isBlank()) return@mapNotNull null
+            val projection = cachedWeekProjection(row.semester)
+            val preferred = if (row.week == 0 && row.date.isBlank()) projection.all() else projection.week(row.week)
+            displayed.copy(conflictGroup = projection.groupKey(row), preferredInConflict = preferred.any { it.course.id == row.id })
+        }
+    }
+
+    internal fun projectedDatedCourseNames(semester: String): Set<String> {
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        return semesterConflictProjection(semester).all().asSequence()
+            .map { completeManualSchedule(it.course, dates) }
+            .filter { it.date.isNotBlank() && it.startTime.isNotBlank() }.map { it.name }.toSet()
+    }
+
+    internal fun swappedDates(dates: Set<String>): Set<String> {
+        val swaps = daySwaps.load()
+        return dates + dates.mapNotNull(swaps::partner)
     }
 
     fun hasDisplayedCourseOnDates(semester: String, dates: Set<String>): Boolean =
@@ -163,16 +241,15 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     private fun semesterCourses(semester: String): List<StoredCourse> =
         db.readableDatabase.query(
-            "courses", null, "semester = ? AND user_state != ?",
+            "courses", null, "$visible AND semester = ? AND user_state != ?",
             arrayOf(semester, StoredCourse.STATE_DELETED), null, null, "day_of_week, period_start, id"
         ).use { it.readList() }
 
-    private fun projectionFor(source: List<StoredCourse>): SemesterConflictProjection {
-        val variant: (StoredCourse) -> String = { CourseKeys.portalVariant(it.raw) }
-        val snapshot = SemesterConflictProjection(source, stableVariant = variant)
-        val preferences = snapshot.groups.associate { it.key to conflictPrefs.getString(it.key) }
-        return if (preferences.values.all { it.isEmpty() }) snapshot
-        else SemesterConflictProjection(source, preferences, variant)
+    private fun conflictSelections(): Map<String, String> = db.preferenceCache.snapshot().filterKeys { it.startsWith("conflict.v1.") }
+
+    private fun projectionFor(source: List<StoredCourse>, preferences: Map<String, String> = conflictSelections()): SemesterConflictProjection {
+        val variants = mutableMapOf<String, String>()
+        return SemesterConflictProjection(source, preferences) { row -> variants.getOrPut(row.raw) { CourseKeys.portalVariant(row.raw) } }
     }
 
 /** 获取学期全部接口课程，包括删除项和编辑项。 */
@@ -186,28 +263,64 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     )
 
     private fun queryRows(selection: String, args: Array<String>): List<StoredCourse> =
-        db.readableDatabase.query("courses", null, selection, args, null, null, null)
+        db.readableDatabase.query("courses", null, "$visible AND ($selection)", args, null, null, null)
             .use { it.readList() }
 
     fun find(id: Long): StoredCourse? =
-        db.readableDatabase.query("courses", null, "id = ?", arrayOf(id.toString()), null, null, null)
+        db.readableDatabase.query("courses", null, "$visible AND id = ?", arrayOf(id.toString()), null, null, null)
             .use { it.readList().firstOrNull() }
 
-    fun insert(course: StoredCourse): Long {
+    internal fun findActiveCourses(ids: Set<Long>): List<StoredCourse> =
+        if (ids.isEmpty()) emptyList() else queryRows(
+            "id IN (${ids.joinToString(",") { "?" }}) AND user_state <> ?",
+            ids.map(Long::toString).plus(StoredCourse.STATE_DELETED).toTypedArray()
+        )
+
+    fun insert(course: StoredCourse): Long = db.withTransaction { insertOwned(course, db.currentOwner()) }
+
+    internal fun insertAll(rows: List<StoredCourse>): List<StoredCourse> {
+        if (rows.isEmpty()) return rows
+        return db.withTransaction {
+            val owner = db.currentOwner()
+            rows.map { it.copy(id = insertOwned(it, owner)) }
+        }
+    }
+
+    internal fun insertUnownedLegacy(course: StoredCourse): Long = insertOwned(course, null)
+
+    private fun insertOwned(course: StoredCourse, owner: String?): Long {
         val now = System.currentTimeMillis()
-        return db.writableDatabase.insertOrThrow("courses", null, course.toValues(now, now)).also { db.coursesChanged() }
+        return db.writableDatabase.insertOrThrow("courses", null, course.toValues(now, now).apply {
+            put("owner", if (course.origin == StoredCourse.ORIGIN_MANUAL) null else owner)
+        }).also { db.coursesChanged() }
     }
 
     fun update(course: StoredCourse) {
         val now = System.currentTimeMillis()
         val updated = db.writableDatabase.update(
             "courses", course.toValues(course.createdAt, now),
-            "id = ?", arrayOf(course.id.toString())
+            "$visible AND id = ?", arrayOf(course.id.toString())
         )
         if (updated > 0) db.coursesChanged()
     }
 
     /** 课程共同信息在同一事务内同步，日期和节次只更新所选课次。 */
+    internal fun updateSourceMetadata(row: StoredCourse) {
+        val values = ContentValues().apply {
+            put("course_type", row.courseType)
+            put("assessment_method", row.assessmentMethod)
+            put("is_retake", if (row.isRetake) 1 else 0)
+            row.isAttendanceExempt?.let { put("is_attendance_exempt", if (it) 1 else 0) }
+                ?: putNull("is_attendance_exempt")
+            put("content_hash", row.contentHash)
+            put("updated_at", System.currentTimeMillis())
+        }
+        check(db.writableDatabase.update("courses", values,
+            "$owned AND id = ? AND origin = ? AND user_state = ?",
+            arrayOf(row.id.toString(), StoredCourse.ORIGIN_API, StoredCourse.STATE_UNTOUCHED)) == 1)
+        db.coursesChanged()
+    }
+
     fun editCourse(id: Long, values: CourseEditValues, defaultWeek: Int): StoredCourse = db.withTransaction {
         require(values.validationError() == null) { values.validationError().orEmpty() }
         val original = find(id)?.takeIf { it.userState != StoredCourse.STATE_DELETED }
@@ -245,19 +358,19 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         else update(course.copy(userState = StoredCourse.STATE_DELETED))
     }
 
-    fun deleteById(id: Long) = db.writableDatabase.delete("courses", "id = ?", arrayOf(id.toString())).also {
+    fun deleteById(id: Long) = db.writableDatabase.delete("courses", "$visible AND id = ?", arrayOf(id.toString())).also {
         if (it > 0) db.coursesChanged()
     }
 
     fun deleteSemesterCourses(semester: String) {
-        if (db.writableDatabase.delete("courses", "semester = ?", arrayOf(semester)) > 0) db.coursesChanged()
+        if (db.writableDatabase.delete("courses", "$visible AND semester = ?", arrayOf(semester)) > 0) db.coursesChanged()
     }
 
 /** 删除服务端取消课程，手动课程不受影响。 */
     fun deleteApiRows(semester: String, keepIds: Set<Long>) {
         val dbw = db.writableDatabase
         dbw.query(
-            "courses", arrayOf("id"), "semester = ? AND origin = ?",
+            "courses", arrayOf("id"), "$owned AND semester = ? AND origin = ?",
             arrayOf(semester, StoredCourse.ORIGIN_API), null, null, null
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -273,34 +386,73 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun datedCoursesFrom(fromDate: LocalDate): List<StoredCourse> =
         db.readableDatabase.query(
             "courses", null,
-            "user_state != ? AND date != '' AND date >= ? AND start_time != ''",
+            "$visible AND user_state != ? AND date != '' AND date >= ? AND start_time != ''",
             arrayOf(StoredCourse.STATE_DELETED, fromDate.toString()),
             null, null, "date, start_time"
         ).use { it.readList() }
 
-    fun allDatedCourses(): List<StoredCourse> =
-        db.readableDatabase.query(
-            "courses", null, "user_state != ? AND date != '' AND start_time != ''",
-            arrayOf(StoredCourse.STATE_DELETED), null, null, "date, start_time"
-        ).use { it.readList() }
+    internal fun courseHintsForExams(): List<ExamRecordProjection.CourseHint> {
+        val taskIds = mutableMapOf<String, String>()
+        return db.readableDatabase.query(true, "courses", arrayOf("semester", "name", "raw", "is_retake"),
+            "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED), null, null, null, null
+        ).use { cursor ->
+            buildSet {
+                while (cursor.moveToNext()) {
+                    val raw = cursor.getString(2).orEmpty()
+                    val task = taskIds.getOrPut(raw) {
+                        runCatching { org.json.JSONObject(raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }
+                            .getOrDefault("")
+                    }
+                    add(ExamRecordProjection.CourseHint(cursor.getString(0), cursor.getString(1), task, cursor.getInt(3) != 0))
+                }
+            }.toList()
+        }
+    }
+
+    /** 仅供考试分类使用，按学期读取课程名，避免为标签投影逐周课次和冲突。 */
+    internal fun datedCourseNames(includeLegacyManual: Boolean = false): Map<String, Set<String>> {
+        val active = "$visible AND user_state != ?"
+        val args = arrayOf(StoredCourse.STATE_DELETED)
+        val names = db.readableDatabase.query(true, "courses", arrayOf("semester", "name"),
+            "$active AND date != '' AND start_time != ''", args, null, null, null, null
+        ).use { cursor ->
+            val result = linkedMapOf<String, MutableSet<String>>()
+            while (cursor.moveToNext()) result.getOrPut(cursor.getString(0)) { linkedSetOf() }.add(cursor.getString(1))
+            result
+        }
+        if (includeLegacyManual) {
+            val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+            db.readableDatabase.query("courses", null, "$active AND origin = 'manual' AND (date = '' OR start_time = '')",
+                args, null, null, null).use { it.readList() }.forEach { course ->
+                val scheduled = completeManualSchedule(course, dates)
+                if (scheduled.date.isNotBlank() && scheduled.startTime.isNotBlank())
+                    names.getOrPut(course.semester) { linkedSetOf() }.add(course.name)
+            }
+        }
+        return names
+    }
 
     // ----- 周日期 -----
 
     fun saveWeekDates(semester: String, week: Int, dates: List<Pair<Int, String>>) {
         db.withTransaction { w ->
-            w.delete("week_dates", "semester = ? AND week = ?", arrayOf(semester, week.toString()))
+            if (weekDates(semester, week) == dates.toMap()) return@withTransaction
+            val owner = db.currentOwner()
+            w.delete("week_dates", "$owned AND semester = ? AND week = ?", arrayOf(semester, week.toString()))
             dates.forEach { (day, date) ->
-                w.insert("week_dates", null, ContentValues().apply {
+                w.insertOrThrow("week_dates", null, ContentValues().apply {
+                    put("owner", owner)
                     put("semester", semester); put("week", week)
                     put("day", day); put("date", date)
                 })
             }
+            db.coursesChanged()
         }
     }
 
     fun weekDateWindow(semester: String, week: Int): WeekDateWindow =
         db.readableDatabase.query(
-            "week_dates", arrayOf("week", "day", "date"), "semester = ? AND week BETWEEN ? AND ?",
+            "week_dates", arrayOf("week", "day", "date"), "$owned AND semester = ? AND week BETWEEN ? AND ?",
             arrayOf(semester, (week - 1).toString(), (week + 1).toString()),
             null, null, "week, day"
         ).use { cursor ->
@@ -317,7 +469,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     fun weekDates(semester: String, week: Int): Map<Int, String> =
         db.readableDatabase.query(
-            "week_dates", arrayOf("day", "date"), "semester = ? AND week = ?",
+            "week_dates", arrayOf("day", "date"), "$owned AND semester = ? AND week = ?",
             arrayOf(semester, week.toString()), null, null, "day"
         ).use { cursor ->
             val out = linkedMapOf<Int, String>()
@@ -328,13 +480,13 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     /** 无完整教学周日期时仅查询当前学期当天课程，不扫描其他学期的所有课。 */
     fun weekForDate(semester: String, date: String): Int? =
         db.readableDatabase.query("courses", arrayOf("week"),
-            "semester = ? AND date = ? AND user_state != ?",
+            "$visible AND semester = ? AND date = ? AND user_state != ?",
             arrayOf(semester, date, StoredCourse.STATE_DELETED), null, null, "week", "1")
             .use { if (it.moveToFirst()) it.getInt(0) else null }
 
     /** 日程标题跨学期查教学周，一次读取全部周日期。 */
     fun teachingWeeks(): Map<String, Map<Int, List<LocalDate>>> = db.readableDatabase.query(
-        "week_dates", arrayOf("semester", "week", "date"), null, null, null, null, "semester DESC, week"
+        "week_dates", arrayOf("semester", "week", "date"), owned, null, null, null, "semester DESC, week"
     ).use { cursor ->
         val semesters = linkedMapOf<String, MutableMap<Int, MutableList<LocalDate>>>()
         while (cursor.moveToNext()) {
@@ -348,7 +500,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
-            "week_dates", arrayOf("week", "date"), "semester = ?",
+            "week_dates", arrayOf("week", "date"), "$owned AND semester = ?",
             arrayOf(semester), null, null, "week, day"
         ).use { cursor ->
             val out = linkedMapOf<Int, MutableList<LocalDate>>()
@@ -364,16 +516,22 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
 
     /** 首屏只读取当前学期名称，避免为了一个标签统计所有学期课程。 */
     fun semesterLabel(semester: String): String? =
-        db.readableDatabase.query("semesters", arrayOf("label"), "code = ?",
+        db.readableDatabase.query("semesters", arrayOf("label"), "$owned AND code = ?",
             arrayOf(semester), null, null, null, "1").use {
             if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    internal fun semesterLastSync(semester: String): Long =
+        db.readableDatabase.query("semesters", arrayOf("last_sync_at"), "$owned AND code = ?",
+            arrayOf(semester), null, null, null, "1").use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
         }
 
     /** 实时统计学期课程数量，包含编辑和手动课程。 */
     fun semesters(): List<SemesterInfo> {
         // 一次读取各学期课程名，避免逐学期构造整份课程对象来计数。
         val names = db.readableDatabase.rawQuery(
-            "SELECT DISTINCT semester, name FROM courses WHERE user_state != ?",
+            "SELECT DISTINCT semester, name FROM courses WHERE $visible AND user_state != ?",
             arrayOf(StoredCourse.STATE_DELETED)
         ).use { cursor ->
             buildMap<String, MutableSet<String>> {
@@ -384,7 +542,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             }
         }
         return db.readableDatabase.rawQuery(
-            "SELECT code, label, has_data, last_sync_at FROM semesters ORDER BY code DESC",
+            "SELECT code, label, has_data, last_sync_at FROM semesters WHERE $owned ORDER BY code DESC",
             null
         ).use { cursor ->
             val out = mutableListOf<SemesterInfo>()
@@ -395,22 +553,37 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
                 courseCount = names[cursor.getString(cursor.getColumnIndexOrThrow("code"))]?.size ?: 0,
                 lastSyncAt = cursor.getLong(cursor.getColumnIndexOrThrow("last_sync_at"))
             )
-            out
+            val known = out.map { it.code }.toSet()
+            out += names.filterKeys { it !in known }.map { (code, rows) ->
+                SemesterInfo(code, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(code), false, rows.size, 0)
+            }
+            out.sortedByDescending { it.code }
         }
     }
 
     /** 返回门户确认有课表或本地仍有课程的学期。 */
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }
 
+    /** 旧库仅提供待复查的学期编号，课程内容仍需通过当前账号取得。 */
+    internal fun legacySemesterCodes(): List<String> = db.readableDatabase.rawQuery(
+        """SELECT code FROM semesters WHERE owner IS NULL AND has_data = 1 AND code GLOB '20[0-9][0-9][0-9][0-9]'
+            UNION
+            SELECT semester FROM courses WHERE owner IS NULL AND origin = 'api' AND semester GLOB '20[0-9][0-9][0-9][0-9]'""",
+        null
+    ).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+
 /** 删除门户不再返回课表的学期。 */
     fun deleteSemesters(codes: Collection<String>) {
         if (codes.isEmpty()) return
         val dbw = db.writableDatabase
-        codes.forEach { dbw.delete("semesters", "code = ?", arrayOf(it)) }
+        codes.forEach { dbw.delete("semesters", "$owned AND code = ?", arrayOf(it)) }
     }
 
-    fun upsertSemester(info: SemesterInfo) {
+    fun upsertSemester(info: SemesterInfo) = db.withTransaction {
         db.writableDatabase.insertWithOnConflict("semesters", null, ContentValues().apply {
+            put("owner", db.currentOwner())
             put("code", info.code); put("label", info.label)
             put("has_data", if (info.hasData) 1 else 0)
             put("course_count", info.courseCount); put("last_sync_at", info.lastSyncAt)

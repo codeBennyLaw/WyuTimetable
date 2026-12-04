@@ -5,56 +5,43 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.Parcelable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
-import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
-import cn.wyu.timetable.data.AcademicReadRepository
-import cn.wyu.timetable.data.AgendaEvent
-import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.AcademicRecordLoader
+import cn.wyu.timetable.data.AcademicRecordRow as Row
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
-import cn.wyu.timetable.data.FitnessPresentation
-import cn.wyu.timetable.data.FitnessCardContent
 import cn.wyu.timetable.data.FitnessGraduation
-import cn.wyu.timetable.net.FitnessRecord
-import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamAssessment
-import cn.wyu.timetable.data.ExamClassification
-import cn.wyu.timetable.data.ExamRecordProjection
 import cn.wyu.timetable.data.ExamResultOrdering
-import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
-import org.json.JSONObject
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.ExecutorService
 
 /** 考试安排与成绩合并阅读，体测沿用可复用的原生列表。 */
 internal class AcademicRecordPage(context: Context, val tab: MoreTab, private val executor: ExecutorService,
-    private val onDate: (LocalDate) -> Unit, private val onChanged: () -> Unit,
+    private val onDate: (LocalDate) -> Unit, private val onExamsChanged: (Set<String>, Set<String>) -> Unit,
     private val onLogin: () -> Unit, private val currentTime: () -> Long = System::currentTimeMillis) : FrameLayout(context) {
     private val opacity = SurfaceOpacity()
     init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
 
-    private data class Row(override val title: String, val value: String, val details: String, override val semester: String = "",
-        val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
-        val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-        val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null) : ExamResultOrdering.Item
     private val palette = ThemePalette(context)
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
@@ -62,18 +49,33 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var rows = emptyList<Row>()
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
-    // null 为默认的最新学期，空串为全部学期，其余值为手动选择。
+    // null 跟随当前学期，空串为全部学期，其余值为手动选择。
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
+    private var appliedGradeSort = gradeSort
+    private var readingScroll = false
+    private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
+    private var pendingProjection: PendingProjection? = null
     private var endedStartPosition = Int.MAX_VALUE
+    private var completedRows = emptyList<Row>()
     private var nextRowId = 1L
     private val rowIds = java.util.IdentityHashMap<Row, Long>()
-    private data class Binding(val row: Row, val fraction: Float, val from: Boolean, val to: Boolean)
+    private data class Binding(val id: Long, val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
+        val examState: ExamPresentation? = null, val semesterLabel: String? = null)
     private val bindings = java.util.WeakHashMap<View, Binding>()
-    private val positions = mutableMapOf<String, Parcelable?>()
+    private data class ReadingPosition(val id: Long?, val index: Int, val offset: Int, val following: List<Long> = emptyList())
+    private val positions = mutableMapOf<String, ReadingPosition>()
     private var hostActive = false
     private val timer = android.os.Handler(android.os.Looper.getMainLooper())
-    private val examTick = Runnable { if (hostActive && isShown) render(false) }
+    private val examTick = Runnable { refreshClock() }
+    private val examZone = ZoneId.of("Asia/Shanghai")
+    private var examTime = currentTime()
+    private var examDay = examDate(examTime)
+    private var presentedSemester = ""
+    private var nextExamBoundary = Long.MIN_VALUE
+    private var retryReadOnResume = false
+    private var fitnessGraduation: FitnessGraduation.Result? = null
+    private var cachedCreditTotal: String? = null
     private var token = 0
     private var loading = false
     private var networkDeferred = false
@@ -94,7 +96,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var filterDialog: android.app.Dialog? = null
     private var systemTopInset = 0
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
-    private val summary = label("", 12, R.color.on_surface_muted)
+    private val summary = DataValueText(context).apply {
+        textSize = 12f
+        tag = R.color.on_surface_muted
+        setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
+    }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
@@ -108,8 +114,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
     private val list = ListView(context).apply {
-        divider = null; dividerHeight = dp(10); isVerticalScrollBarEnabled = false
-        clipToPadding = false; setPadding(dp(20), dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20), dp(184))
+        divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
+        val side = listSidePadding()
+        clipToPadding = false; setPadding(side, dp(if (tab == MoreTab.EXAMS) 64 else 72), side, dp(184))
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
     }
@@ -125,41 +132,37 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
     private val initialReveal = InitialContentReveal(list)
-    private val contentTransition = ReadingContentTransition(list)
-    private val endedTransition = ListSectionTransition(list) { endedStartPosition }
+    private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
+    private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
+    private val rowMotion = AcademicRowMotion(list) { visibleRows.getOrNull(it)?.let(::stableId) }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleRows.size
         override fun getItem(position: Int) = visibleRows[position]
         override fun hasStableIds() = true
-        override fun getItemId(position: Int): Long {
-            val row = visibleRows[position]
-            return row.section?.let { -10L - it.ordinal } ?: rowIds.getOrPut(row) { nextRowId++ }
-        }
+        override fun getItemId(position: Int): Long = stableId(visibleRows[position])
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleRows[position].date != null
         override fun getViewTypeCount() = 3
         override fun getItemViewType(position: Int) = when { visibleRows[position].section != null -> 1; visibleRows[position].exam != null || visibleRows[position].grade != null || visibleRows[position].credit != null -> 2; else -> 0 }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val row = visibleRows[position]
-            val binding = Binding(row, fraction, fromNight, toNight)
+            val binding = bindingFor(row)
             if (recycled != null && bindings[recycled] == binding) {
-                endedTransition.style(recycled, position)
                 return recycled
             }
             val view = when (getItemViewType(position)) {
                 1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
                     setTypeface(typeface, Typeface.BOLD); setPadding(dp(4), dp(14), dp(4), dp(2))
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
-                }).apply { text = "${row.title} · ${row.value}${if (row.section == ExamPresentation.Phase.COMPLETED && visibleRows.any { it.grade != null }) " 门" else " 场"}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
+                }).apply { text = "${row.title} · ${row.value}"; setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight)) }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
-                    bind(richCard(row), fraction, fromNight, toNight)
+                    bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
-                    bind(requireNotNull(row.fitness), fraction, fromNight, toNight)
+                    bind(requireNotNull(row.fitness), fraction, fromNight, toNight, priorFitnessCards[binding.id])
                 }
             }
             bindings[view] = binding
-            endedTransition.style(view, position)
             return view
         }
     }
@@ -191,6 +194,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
         list.addHeaderView(column, null, false)
         list.adapter = adapter
+        list.setOnScrollListener(object : AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: AbsListView, scrollState: Int) {
+                readingScroll = scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                if (readingScroll) rowMotion.finish()
+                else list.post { if (!readingScroll) flushProjection() }
+            }
+
+            override fun onScroll(view: AbsListView, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) = Unit
+        })
         bodyScene.addView(listViewport, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
@@ -212,6 +224,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private fun dp(value: Int) = Glass.dp(context, value)
 
+    private fun pageWidth(): Int = width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)
+
+    private fun listSidePadding(): Int = dp(if (pageWidth() < dp(350)) 14 else 20)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w == oldw || w <= 0) return
+        val side = listSidePadding()
+        if (list.paddingLeft != side) list.setPadding(side, list.paddingTop, side, list.paddingBottom)
+        if (tab == MoreTab.EXAMS) filter.updateText(filterCaption(effectiveSemester()), animate = false)
+    }
+
     private fun filterSlot(chip: View) = FrameLayout(context).apply {
         // 入口保留独立留白，不把周边空位扩成点击区域。
         setPadding(dp(8), dp(6), dp(8), dp(6))
@@ -219,24 +243,65 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         addView(chip, LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END))
     }
 
-    fun resume() { hostActive = true; if (selectedSemester == null || tab == MoreTab.EXAMS) render(false); load(false) }
+    fun resume() {
+        hostActive = true
+        clearRowsIfOwnerChanged()
+        if (loaded && tab == MoreTab.EXAMS) refreshClock()
+        if (!loaded || retryReadOnResume || networkDeferred) load(false)
+    }
     fun pause() {
         hostActive = false
+        readingScroll = false
+        flushProjection()
         timer.removeCallbacks(examTick)
         initialReveal.finish()
-        contentTransition.finish()
-        endedTransition.finish()
+        rowMotion.finish()
+        priorRecordCards = emptyMap()
+        priorFitnessCards = emptyMap()
+        finishVisibleValueTransitions()
+        summary.finish()
         filter.finishText()
     }
     fun invalidateData() {
-            // 系统时间变化也会走这里；即使本地考试记录未变，时间状态仍需重算。
-            if (tab == MoreTab.EXAMS && hostActive && isShown) render(false)
-            if (loading) reloadAfterLoad = true else load(false)
+        clearRowsIfOwnerChanged()
+        if (tab == MoreTab.EXAMS) refreshClock()
+        if (loading) reloadAfterLoad = true else load(false)
+    }
+
+    fun refreshClock() {
+        if (!hostActive || !isShown) return
+        val now = currentTime()
+        if (now < examTime || now >= nextExamBoundary) render(false, preserveReading = true) else scheduleExamTick(now)
+    }
+
+    private fun clearRowsIfOwnerChanged() {
+        if (!loaded || owner == AppCore.db.currentOwner().ifBlank { null }) return
+        rowMotion.finish()
+        priorRecordCards = emptyMap()
+        priorFitnessCards = emptyMap()
+        summary.finish()
+        pendingProjection = null
+        loaded = false
+        retryReadOnResume = false
+        networkDeferred = false
+        rows = emptyList()
+        fitnessGraduation = null
+        cachedCreditTotal = null
+        updated = 0L
+        semesterOptions = emptyList()
+        selectedSemester = null
+        positions.clear()
+        rowIds.clear()
+        bindings.clear()
+        readError = null
+        readErrorNeedsLogin = false
+        render(false)
     }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        list.setPadding(dp(20), systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), dp(20),
+        val side = listSidePadding()
+        list.setPadding(side, systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), side,
             placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
     }
 
@@ -259,41 +324,67 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (filterDialog?.isShowing == true) return
         filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map { it.label }, cancelLabel = null) { index ->
             val choice = GradeSort.entries[index]
-            if (choice != gradeSort) endedTransition.change {
-                val first = list.firstVisiblePosition
-                val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
-                gradeSort = choice; render(false, sortingOnly = true)
-                list.setSelectionFromTop(first, offset)
-            }
+            if (choice == gradeSort) return@showList
+            gradeSort = choice
+            sort.describe("排序：${gradeSort.label}")
+            if (!readingScroll) applyCompletedSort()
         }
+    }
+
+    private fun applyCompletedSort() {
+        if (gradeSort == appliedGradeSort) return
+        val ordered = ExamResultOrdering.sorted(completedRows, gradeSort)
+        appliedGradeSort = gradeSort
+        if (visibleRows.takeLast(ordered.size) == ordered) return
+        val previous = if (hostActive) rowMotion.capture(endedStartPosition) else emptyMap()
+        val first = list.firstVisiblePosition
+        val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+        visibleRows = visibleRows.dropLast(ordered.size) + ordered
+        adapter.notifyDataSetChanged()
+        list.setSelectionFromTop(first, offset)
+        rowMotion.play(previous)
     }
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
-        val options = listOf("") + (semesterOptions + effectiveSemester()).filter { it.isNotBlank() }.distinct().sortedDescending()
+        val options = listOf("") + (semesterOptions + currentSemester() + effectiveSemester())
+            .filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }) { index ->
             val choice = options[index]
-            if (choice != selectedSemester) changeReading {
-                positions[selectedSemester ?: "latest"] = list.onSaveInstanceState()
-                selectedSemester = choice; render(true)
+            if (choice != selectedSemester) {
+                positions[presentedSemester] = readingPosition()
+                selectedSemester = choice
+                render(true)
             }
         }
     }
 
-    private fun changeReading(action: () -> Unit) {
-        endedTransition.finish()
-        if (loaded) contentTransition.change(action) else action()
+    private fun readingPosition(rememberFollowing: Boolean = false): ReadingPosition {
+        val index = list.firstVisiblePosition - list.headerViewsCount
+        val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
+        val following = if (rememberFollowing) visibleRows.asSequence().drop((index + 1).coerceAtLeast(0))
+            .filter { it.section == null }.map(::stableId).toList() else emptyList()
+        return ReadingPosition(visibleRows.getOrNull(index)?.let(::stableId), index, offset, following)
+    }
+
+    private fun restoreReading(position: ReadingPosition) {
+        if (position.index < 0) { list.setSelectionFromTop(0, position.offset); return }
+        val indexes = visibleRows.withIndex().associate { (index, row) -> stableId(row) to index }
+        val matched = indexes[position.id] ?: position.following.firstNotNullOfOrNull { indexes[it] }
+        val index = matched ?: position.index.coerceIn(0, visibleRows.lastIndex.coerceAtLeast(0))
+        list.setSelectionFromTop(index + list.headerViewsCount, position.offset)
     }
 
     private fun semesterLabel(code: String) = if (code.matches(Regex("20\\d{4}")))
         SemesterDiscovery.synthesizeLabel(code) else code.ifBlank { "学期待定" }
 
-    private fun latestSemester(): String = semesterOptions.maxOrNull() ?: run {
-        WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai")))
-    }
-    private fun effectiveSemester(): String = selectedSemester ?: latestSemester()
+    private fun examDate(now: Long): LocalDate = Instant.ofEpochMilli(now).atZone(examZone).toLocalDate()
+
+    private fun currentSemester(now: Long = currentTime()): String = WeekMath.defaultSemesterCode(examDate(now))
+
+    private fun effectiveSemester(now: Long = currentTime()): String = selectedSemester ?: currentSemester(now)
 
     /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
     private fun semesterSlotWidth(available: Int): Int {
@@ -304,7 +395,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun filterCaption(semester: String): String {
         if (semester.isEmpty()) return "全部学期 ▾"
-        val available = (width.takeIf { it > 0 } ?: dp(resources.configuration.screenWidthDp)) - dp(40)
+        val available = pageWidth() - 2 * listSidePadding()
         val slot = semesterSlotWidth(available)
         val full = "${semesterLabel(semester)} ▾"
         if (!semester.matches(Regex("20\\d{4}"))) return full
@@ -315,64 +406,170 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         return listOf(full, compact, shortest).firstOrNull { filter.fitsLabel(it, slot - dp(16)) } ?: shortest
     }
 
-    private fun render(restoreScroll: Boolean, sortingOnly: Boolean = false, animateUpdate: Boolean = false) {
-        if (!sortingOnly) bindings.clear()
-        val semester = effectiveSemester()
-        val filtered = rows.filter { tab != MoreTab.EXAMS || semester.isEmpty() || it.semester == semester }
+    private fun flushProjection() {
+        val pending = pendingProjection
+        pendingProjection = null
+        if (pending != null) render(pending.restore, pending.animate && hostActive, pending.preserve)
+        else applyCompletedSort()
+    }
+
+    private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false) {
+        if (readingScroll && (restoreScroll || preserveReading)) {
+            val pending = pendingProjection
+            pendingProjection = PendingProjection(restoreScroll || pending?.restore == true,
+                animateUpdate || pending?.animate == true, preserveReading || pending?.preserve == true)
+            return
+        }
         val now = currentTime()
-        val groups = if (tab == MoreTab.EXAMS) filtered.filter { it.exam != null }.groupBy { ExamPresentation.of(it.exam!!, now).phase } else emptyMap()
+        val semester = effectiveSemester(now)
+        val today = examDate(now)
+        val previousRows = visibleRows
+        val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
+        val scopeChanged = presentedSemester != semester
+        val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
+            row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
+        }
+        val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && (animateUpdate || clockChanged || (scopeChanged && restoreScroll))
+        val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
+        if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
+        if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
+        examTime = now; examDay = today; presentedSemester = semester
+        val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
+        val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
+            for (row in rows) {
+                if (row.exam == null) continue
+                val phase = examState(row).phase
+                if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE ||
+                    semester.isEmpty() || row.semester == semester) {
+                    getOrPut(phase) { mutableListOf() }.add(row)
+                }
+            }
+        } else emptyMap()
         val projectedRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
             val entries = groups[phase].orEmpty()
             val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
-            if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size}", "", section = phase)) +
+            if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size} 场", "", section = phase)) +
                 ordered
         } + run {
             // 已结束安排和只有成绩的课程一起排序，不能把部分成绩锁在另一组中。
             val completed = groups[ExamPresentation.Phase.COMPLETED].orEmpty()
             val results = completed + filtered.filter { it.exam == null }
-            val heading = if (results.isNotEmpty() && groups.values.any { it.isNotEmpty() }) listOf(Row(
-                "已结束", "${results.size}", "",
-                section = ExamPresentation.Phase.COMPLETED)) else emptyList()
-            heading + ExamResultOrdering.sorted(results, gradeSort)
+            val unit = when {
+                results.all { it.exam == null } -> "门"
+                results.all { it.grade == null } -> "场"
+                else -> "条"
+            }
+            val heading = if (results.isEmpty()) emptyList() else listOf(Row(
+                "已结束", "${results.size} $unit", "", section = ExamPresentation.Phase.COMPLETED))
+            val ordered = if (results == completedRows && appliedGradeSort == gradeSort) previousRows.takeLast(results.size)
+                else ExamResultOrdering.sorted(results, gradeSort)
+            completedRows = results
+            appliedGradeSort = gradeSort
+            heading + ordered
         } else filtered
-        val showUpdate = animateUpdate && visibleRows != projectedRows
+        val changed = previousRows != projectedRows
         visibleRows = projectedRows
-        endedStartPosition = if (tab == MoreTab.EXAMS) visibleRows.indexOfFirst {
-            it.section == ExamPresentation.Phase.COMPLETED || (it.section == null &&
-                (it.exam == null || ExamPresentation.of(it.exam, now).phase == ExamPresentation.Phase.COMPLETED))
-        }.takeIf { it >= 0 } ?: Int.MAX_VALUE else Int.MAX_VALUE
+        endedStartPosition = if (completedRows.isEmpty()) Int.MAX_VALUE else visibleRows.size - completedRows.size - 1
         sort.describe("排序：${gradeSort.label}")
-        if (!sortingOnly) {
-            filter.updateText(filterCaption(semester), animate = hostActive && isShown)
-            filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
-            val compactSummary = resources.configuration.screenWidthDp < 360 && resources.configuration.fontScale > 1.2f
-            val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
-            summary.text = when (tab) {
-                MoreTab.EXAMS -> statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
-                MoreTab.CREDITS -> creditTotal()
-                MoreTab.FITNESS -> fitnessTotal()
-                else -> ""
+        val nextSummary = when (tab) {
+            MoreTab.EXAMS -> {
+                filter.updateText(filterCaption(semester), animate = hostActive && isShown)
+                filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
+                val compactSummary = pageWidth() - listSidePadding() * 2 - semesterSlotWidth(pageWidth() - listSidePadding() * 2) <
+                    android.text.Layout.getDesiredWidth("已出成绩 00 门", summary.paint)
+                val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
+                statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
+            }
+            MoreTab.CREDITS -> creditTotal()
+            MoreTab.FITNESS -> fitnessTotal()
+            else -> ""
+        }
+        if (!android.text.TextUtils.equals(summary.text, nextSummary)) {
+            val previous = summary.text.takeIf { tab in listOf(MoreTab.FITNESS, MoreTab.CREDITS) && animateUpdate }
+            summary.show(nextSummary, previous)
+        }
+        if (changed || scopeChanged) {
+            adapter.notifyDataSetChanged()
+            if (animateRows) rowMotion.play(previousPositions)
+        } else if (clockChanged) rebindVisibleExamCards()
+        if (tab == MoreTab.EXAMS) {
+            nextExamBoundary = today.plusDays(1).atStartOfDay(examZone).toInstant().toEpochMilli()
+            for (row in rows) row.timing?.let { timing ->
+                if (timing.start > now) nextExamBoundary = minOf(nextExamBoundary, timing.start)
+                if (timing.end > now) nextExamBoundary = minOf(nextExamBoundary, timing.end)
+            }
+            scheduleExamTick(now)
+        }
+        if (loaded) initialReveal.reveal(animate = hostActive && isShown)
+        if (restoreScroll) positions[semester]?.let(::restoreReading) ?: list.setSelection(0)
+        else if (changed && anchor != null) restoreReading(anchor)
+        pruneRowIds()
+        renderStatus()
+        if (animateUpdate && changed) initialReveal.finish()
+    }
+
+    private fun captureFitnessCards() {
+        val captured = buildMap {
+            for (index in 0 until list.childCount) {
+                val card = list.getChildAt(index) as? FitnessCardView ?: continue
+                val binding = bindings[card] ?: continue
+                card.boundContent?.let { put(binding.id, it) }
             }
         }
-        adapter.notifyDataSetChanged()
-        scheduleExamTick()
-        if (loaded) initialReveal.reveal(animate = hostActive && isShown)
-        if (restoreScroll) positions[selectedSemester ?: "latest"]?.let(list::onRestoreInstanceState) ?: list.setSelection(0)
-        renderStatus()
-        if (showUpdate) {
-            initialReveal.finish()
-            contentTransition.revealUpdate()
+        priorFitnessCards = captured
+        androidx.core.view.OneShotPreDrawListener.add(list) {
+            if (priorFitnessCards === captured) priorFitnessCards = emptyMap()
+        }
+    }
+
+    private fun captureRecordCards() {
+        val captured = buildMap {
+            for (index in 0 until list.childCount) {
+                val card = list.getChildAt(index) as? AcademicCardView ?: continue
+                val binding = bindings[card] ?: continue
+                card.boundContent?.let { put(binding.id, it) }
+            }
+        }
+        priorRecordCards = captured
+        androidx.core.view.OneShotPreDrawListener.add(list) {
+            if (priorRecordCards === captured) priorRecordCards = emptyMap()
+        }
+    }
+
+    private fun examState(row: Row) = ExamPresentation.of(row.timing, examTime, examDay)
+
+    private fun bindingFor(row: Row) = Binding(stableId(row), row, fraction, fromNight, toNight, row.exam?.let { examState(row) },
+        row.takeIf { it.exam != null || it.grade != null }?.let { visibleSemesterLabel(it.semester) })
+
+    private fun rebindVisibleExamCards() {
+        for (index in 0 until list.childCount) {
+            val view = list.getChildAt(index) as? AcademicCardView ?: continue
+            val row = visibleRows.getOrNull(list.firstVisiblePosition + index - list.headerViewsCount) ?: continue
+            val binding = bindingFor(row)
+            if (bindings[view] == binding) continue
+            view.bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
+            bindings[view] = binding
         }
     }
 
     private fun renderStatus() {
-        if (loading) return
+        val noRows = visibleRows.isEmpty()
+        val showError = noRows && !loading && readError != null
         status.text = when {
+            !noRows -> ""
+            loading -> "正在读取${tab.label}…"
+            showError && readErrorNeedsLogin -> "请先登录教务系统 · 前往设置"
+            showError -> "读取${tab.label}失败 · 点击重试"
+            networkDeferred -> "等待读取${tab.label}…"
             !loaded -> ""
-            visibleRows.isEmpty() -> readError ?: if (tab == MoreTab.EXAMS) "当前范围暂无考试记录" else "暂无${tab.label}记录"
-            else -> ""
+            tab == MoreTab.EXAMS -> "当前范围暂无考试记录"
+            else -> "暂无${tab.label}记录"
         }
-        status.setOnClickListener(if (readErrorNeedsLogin) OnClickListener { onLogin() } else null)
+        status.setOnClickListener(when {
+            showError && readErrorNeedsLogin -> OnClickListener { onLogin() }
+            showError -> OnClickListener { load(true) }
+            else -> null
+        })
     }
 
     private fun statistics(total: String, detail: String): CharSequence = android.text.SpannableString("$total\n$detail").apply {
@@ -382,8 +579,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun creditTotal(): CharSequence {
         val label = "累计学分  "
-        val total = if (loaded && owner != null && (updated > 0L || readError == null))
-            CreditRecord.total(rows.mapNotNull { it.credit }) else "—"
+        val total = cachedCreditTotal ?: "—"
         return android.text.SpannableString(label + total).apply {
             setSpan(android.text.style.RelativeSizeSpan(1.6f), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(android.text.style.StyleSpan(Typeface.BOLD), label.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -391,13 +587,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun fitnessTotal(): CharSequence {
-        val records = rows.mapNotNull { it.fitnessRecord }
-        val result = FitnessGraduation.calculate(records)
         val readable = loaded && owner != null && (updated > 0L || readError == null)
-        val label = if (readable && records.isNotEmpty()) result.heading else "毕业体测分"
-        val value = if (readable) result.score ?: "—" else "—"
-        val detail = if (!readable) "" else if (records.isEmpty()) "暂无体测成绩" else result.detail
-        val text = "$label  $value${if (result.score != null && readable) " 分" else ""}" +
+        val result = fitnessGraduation.takeIf { readable }
+        val label = result?.heading ?: "毕业体测分"
+        val value = result?.score ?: "—"
+        val detail = if (readable) result?.detail ?: "暂无体测成绩" else ""
+        val text = "$label  $value${if (result?.score != null) " 分" else ""}" +
             if (detail.isBlank()) "" else "\n$detail"
         return android.text.SpannableString(text).apply {
             val start = label.length + 2
@@ -406,156 +601,163 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
 
-    private fun load(force: Boolean) {
+    private fun load(force: Boolean, allowNetwork: Boolean = true) {
         if (loading) return
         val manualPermit = if (force) AppCore.syncEngine.acquireReadRefresh() ?: return else null
+        val cancellation = if (force) cn.wyu.timetable.sync.RefreshCancellation() else null
         val request = ++token
         loading = true
         updateRefreshAvailability()
+        renderStatus()
         if (force) {
             manualRefreshPending = true; manualRefreshError = null
-            refreshFeedback.show("正在更新${tab.label}", true)
+            refreshFeedback.show("正在更新${tab.label}", true, cancelRefresh = cancellation)
         }
         try { executor.execute {
             var permit = manualPermit
             var waiting = false
-            fun <T> network(fallback: T, work: () -> T): T {
+            fun tryNetwork(): Boolean {
+                if (!allowNetwork) return false
                 if (permit == null) permit = AppCore.syncEngine.acquireReadRefresh()
-                if (permit == null) { waiting = true; return fallback }
-                return work()
+                if (permit == null) waiting = true
+                return permit != null
             }
             try {
-                val accountOwner = AppCore.account.get()?.username
-                val cache = AcademicReadRepository(AppCore.db)
+                val accountOwner = AppCore.db.currentOwner().ifBlank { null }
                 fun deliver(data: List<Row>, options: List<String>, time: Long, error: String? = null,
-                    fromNetwork: Boolean = false, needsLogin: Boolean = false) = post {
-                    if (request != token || !isAttachedToWindow) return@post
-                    networkDeferred = waiting
-                    if (AppCore.account.get()?.username != accountOwner) {
-                        if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
-                        loading = false; load(false); return@post
-                    }
-                    if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
-                    // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
-                    if (reloadAfterLoad) {
-                        if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
-                        reloadAfterLoad = false; loading = false; load(false); return@post
-                    }
-                    val changedOwner = loaded && owner != accountOwner
-                    val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
-                    loading = false; updateRefreshAvailability()
-                    if (!loaded || changedOwner || fromNetwork || error != null) {
-                        readError = error; readErrorNeedsLogin = error != null && needsLogin
-                    }
-                    if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged)
-                    if (unchanged) { updated = time; renderStatus(); retryDeferredRead(); return@post }
-                    val animateUpdate = loaded && !changedOwner && hostActive && isShown
-                    contentTransition.finish()
-                    endedTransition.finish()
-                    if (changedOwner) { positions.clear(); selectedSemester = null }
-                    rowIds.clear()
-                    owner = accountOwner; rows = data; semesterOptions = options; updated = time
-                    loaded = true; loading = false; updateRefreshAvailability()
-                    render(false, animateUpdate = animateUpdate)
-                    retryDeferredRead()
-                }
-                if (tab == MoreTab.EXAMS) {
-                    val result = runCatching {
-                        if (force && accountOwner != null) {
-                            if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                            val codes = if (effectiveSemester().isNotEmpty()) listOf(effectiveSemester()) else
-                                (AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
-                                    WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
-                                    .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-                            val snapshots = codes.associateWith { AppCore.apiClient().fetchExams(it) }
-                            AppCore.db.withTransaction { db ->
-                                val activeOwner = db.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
-                                    if (it.moveToFirst()) it.getString(0) else null
-                                }
-                                check(activeOwner == accountOwner) { "账号已变化，请重新刷新" }
-                                snapshots.forEach { (semester, exams) -> AppCore.exams.replace(semester, exams) }
-                            }
-                            post { onChanged() }
+                    fromNetwork: Boolean = false, needsLogin: Boolean = false, retryOnResume: Boolean = false) {
+                    val graduation = if (tab == MoreTab.FITNESS && data.isNotEmpty())
+                        FitnessGraduation.calculate(data.mapNotNull { it.fitnessRecord }) else null
+                    val creditTotal = if (tab == MoreTab.CREDITS && time > 0L && accountOwner != null)
+                        CreditRecord.total(data.mapNotNull { it.credit }) else null
+                    post {
+                        if (request != token || !isAttachedToWindow) return@post
+                        networkDeferred = waiting
+                        if (AppCore.db.currentOwner().ifBlank { null } != accountOwner) {
+                            if (manualRefreshPending) finishManualRefresh("账号已变化，请重新刷新", false)
+                            loading = false; load(false); return@post
                         }
+                        if (manualRefreshPending && (force || fromNetwork || error != null)) manualRefreshError = error
+                        // 保存日程可能发生在本次查询读取快照之后；先补读，不把旧快照回填到界面。
+                        if (reloadAfterLoad) {
+                            if (fromNetwork || error != null) { readError = error; readErrorNeedsLogin = error != null && needsLogin }
+                            reloadAfterLoad = false; loading = false; load(false); return@post
+                        }
+                        val changedOwner = loaded && owner != accountOwner
+                        val unchanged = loaded && !changedOwner && rows == data && semesterOptions == options
+                        val firstCreditSnapshot = cachedCreditTotal == null && creditTotal != null
+                        val creditTotalChanged = cachedCreditTotal != creditTotal
+                        cachedCreditTotal = creditTotal
+                        retryReadOnResume = retryOnResume
+                        loading = false; updateRefreshAvailability()
+                        if (!loaded || changedOwner || fromNetwork || error != null || firstCreditSnapshot) {
+                            readError = error; readErrorNeedsLogin = error != null && needsLogin
+                        }
+                        if (manualRefreshPending) finishManualRefresh(manualRefreshError, !unchanged || firstCreditSnapshot)
+                        if (unchanged) {
+                            updated = time
+                            if (tab == MoreTab.FITNESS || creditTotalChanged) render(false, animateUpdate = hostActive && isShown) else renderStatus()
+                            retryDeferredRead()
+                            return@post
+                        }
+                        val animateUpdate = loaded && !changedOwner && hostActive && isShown
+                        if (changedOwner) { pendingProjection = null; positions.clear(); selectedSemester = null; bindings.clear() }
+                        val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
+                        owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
+                        fitnessGraduation = graduation
+                        loaded = true; loading = false; updateRefreshAvailability()
+                        render(false, animateUpdate = animateUpdate, preserveReading = !changedOwner)
+                        retryDeferredRead()
                     }
-                    val exams = AppCore.exams.all()
-                    val manualTasks = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
-                    val manual = manualTasks.map {
-                        Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
-                            it.tags.firstOrNull { t -> t in listOf("缓考", "已缓考", "补考") }.orEmpty(),
-                            it.date, it.startTime, it.endTime, it.location)
-                    }
-                    val all = exams + manual
-                    val classifications = classifyExams(exams)
-                    val savedGrades = accountOwner?.let { cache.get(it, "GRADES") }
-                    val previousGrades = savedGrades?.let { runCatching { AcademicContent.grades(it.body) }.getOrNull() }
-                    // 两个来源各自刷新与保留缓存；考试接口失败不能清空成绩，反之亦然。
-                    val gradeResult = if (accountOwner != null && (force || previousGrades == null)) runCatching { network(previousGrades.orEmpty()) {
-                        if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                        val body = AcademicReadClient(AppCore.engine).grades()
-                        val data = AcademicContent.grades(body)
-                        cache.put(accountOwner, "GRADES", body)
-                        data
-                    } } else Result.success(previousGrades.orEmpty())
-                    val grades = gradeResult.getOrNull() ?: previousGrades.orEmpty()
-                    val hints = AppCore.courses.semesters().flatMap { AppCore.courses.allRows(it.code) }
-                        .filter { it.userState != cn.wyu.timetable.data.StoredCourse.STATE_DELETED }.map { course ->
-                        val task = runCatching { JSONObject(course.raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }.getOrDefault("")
-                        ExamRecordProjection.CourseHint(course.semester, course.name, task, course.isRetake)
-                    }
-                    val mapped = ExamRecordProjection.merge(all, grades, classifications, hints,
-                        manualTasks.associate { "manual:${it.id}" to it.tags }).map { record ->
-                        Row(record.name, "", "", record.semester,
-                            record.exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-                            exam = record.exam, grade = record.grade,
-                            examTag = record.tags.firstOrNull { it in listOf("缓考", "已缓考", "补考") }.orEmpty(), tags = record.tags)
-                    }
-                    val options = (mapped.map { it.semester } + AppCore.courses.semesters().map { it.code }).filter { it.isNotBlank() }.distinct().sortedDescending()
-                    val failures = listOfNotNull(result.exceptionOrNull()?.let { "考试：${it.message}" },
-                        gradeResult.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
-                    deliver(mapped, options, accountOwner?.let { cache.get(it, "GRADES")?.updatedAt } ?: 0L,
-                        failures.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: if (accountOwner == null && mapped.isEmpty()) "请先在设置中登录教务系统，点击前往" else null,
-                        fromNetwork = force && accountOwner != null,
-                        needsLogin = accountOwner == null || listOf(result.exceptionOrNull(), gradeResult.exceptionOrNull()).any { it is cn.wyu.timetable.net.HttpEngine.SessionExpired })
-                    return@execute
                 }
-                if (accountOwner == null) {
-                    deliver(emptyList(), emptyList(), 0L, "请先在设置中登录教务系统，点击前往", needsLogin = true)
-                    return@execute
+                val loader = AcademicRecordLoader(accountOwner, force, ::tryNetwork)
+                fun readSnapshot() = when (tab) {
+                    MoreTab.EXAMS -> loader.exams(currentSemester())
+                    MoreTab.FITNESS -> loader.fitness()
+                    MoreTab.CREDITS -> loader.credits()
+                    else -> error("Unsupported record page")
                 }
-                val kind = tab.name
-                val saved = cache.get(accountOwner, kind)
-                val previous = saved?.let { runCatching { decode(it.body) }.getOrNull() }
-                if (!force && previous != null) {
-                    deliver(previous, previous.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(), saved.updatedAt)
-                    return@execute
+                val snapshot = if (cancellation == null) readSnapshot() else cancellation.run(::readSnapshot)
+                if (snapshot.changedExamSemesters.isNotEmpty()) post {
+                    if (AppCore.db.currentOwner() == accountOwner) onExamsChanged(snapshot.changedExamSemesters, snapshot.changedExamDates)
                 }
-                val result = runCatching { network(previous.orEmpty()) {
-                    if (!AppCore.session.ensureSession(silent = true)) throw cn.wyu.timetable.net.HttpEngine.SessionExpired("请到设置中重新登录教务系统")
-                    val client = AcademicReadClient(AppCore.engine)
-                    val body = if (tab == MoreTab.CREDITS) client.credits() else client.fitness()
-                    val decoded = decode(body)
-                    cache.put(accountOwner, kind, body)
-                    decoded
-                } }
-                val data = result.getOrNull() ?: previous.orEmpty()
-                deliver(data, data.map { it.semester }.filter { it.isNotBlank() }.distinct().sortedDescending(),
-                    cache.get(accountOwner, kind)?.updatedAt ?: saved?.updatedAt ?: 0L,
-                    result.exceptionOrNull()?.let { "${it.message ?: "读取失败"}${if (previous != null) "；显示上次结果" else "；点击刷新重试"}" },
-                    fromNetwork = !waiting, needsLogin = result.exceptionOrNull() is cn.wyu.timetable.net.HttpEngine.SessionExpired)
+                deliver(snapshot.rows, snapshot.semesters, snapshot.updated, snapshot.error,
+                    snapshot.fromNetwork, snapshot.needsLogin, snapshot.retryOnResume)
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                if (cancellation?.isCancelled != true) throw cancelled
+                post {
+                    if (request != token || !isAttachedToWindow) return@post
+                    manualRefreshPending = false
+                    manualRefreshError = null
+                    loading = false
+                    refreshFeedback.show("已取消刷新", false)
+                    updateRefreshAvailability()
+                    renderStatus()
+                    if (reloadAfterLoad) {
+                        reloadAfterLoad = false
+                        load(force = false, allowNetwork = false)
+                    }
+                }
             } catch (error: Exception) {
                 post {
                     if (request == token && isAttachedToWindow) {
-                        loading = false; updateRefreshAvailability()
+                        retryReadOnResume = true
+                        readError = error.message ?: "读取失败"
+                        readErrorNeedsLogin = error is cn.wyu.timetable.net.HttpEngine.SessionExpired
+                        loading = false; updateRefreshAvailability(); renderStatus()
                         if (manualRefreshPending) finishManualRefresh(error.message ?: "刷新失败", false)
                     }
                 }
             } finally { permit?.close() }
         } } catch (error: java.util.concurrent.RejectedExecutionException) {
             manualPermit?.close()
-            loading = false; updateRefreshAvailability()
+            readError = "无法启动刷新"
+            readErrorNeedsLogin = false
+            loading = false; updateRefreshAvailability(); renderStatus()
             if (manualRefreshPending) finishManualRefresh("无法启动刷新", false)
         }
+    }
+
+    private fun stableId(row: Row) = row.section?.let { -10L - it.ordinal } ?: rowIds.getOrPut(row) { nextRowId++ }
+
+    private fun rowKey(row: Row): List<Any> = when {
+        row.exam != null -> listOf("exam", row.exam.id)
+        row.grade != null -> listOf("grade", row.semester, row.grade.id, row.grade.taskId, row.title)
+        row.credit != null -> listOf("credit", row.credit.id)
+        else -> listOf("fitness", row.fitnessRecord?.semesterCode.orEmpty(), row.title)
+    }
+
+    private fun alternateExamKey(row: Row): List<Any>? = row.exam?.takeUnless { it.id.startsWith("manual:") }
+        ?.let { listOf(row.semester, it.name.trim(), row.assessment, row.examTag) }
+
+    private fun reuseUnchangedRows(data: List<Row>): List<Row> {
+        val originals = rows.groupBy(::rowKey)
+        val updated = data.groupBy(::rowKey)
+        val originalExams = rows.mapNotNull { row -> alternateExamKey(row)?.let { it to row } }.groupBy({ it.first }, { it.second })
+        val updatedExams = data.mapNotNull { row -> alternateExamKey(row)?.let { it to row } }.groupBy({ it.first }, { it.second })
+        val available = rows.groupBy { it }.mapValues { ArrayDeque(it.value) }
+        val usedIds = hashSetOf<Long>()
+        return data.map { row ->
+            val key = rowKey(row)
+            val exact = available[row]?.removeFirstOrNull()
+            val prior = exact ?: originals[key]?.singleOrNull()?.takeIf { updated[key]?.size == 1 }
+                ?: alternateExamKey(row)?.let { alternate ->
+                    originalExams[alternate]?.singleOrNull()?.takeIf {
+                        updatedExams[alternate]?.size == 1 && rowKey(it) !in updated
+                    }
+                }
+            if (prior != null) {
+                val id = stableId(prior)
+                if (usedIds.add(id)) rowIds[exact ?: row] = id
+            }
+            exact ?: row
+        }
+    }
+
+    private fun pruneRowIds() {
+        val retained = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Row, Boolean>())
+        retained.addAll(rows)
+        rowIds.keys.retainAll(retained)
     }
 
     private fun updateRefreshAvailability() { refresh.setBusy(loading || AppCore.syncEngine.isRunning) }
@@ -569,19 +771,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun finishManualRefresh(error: String?, changed: Boolean) {
         manualRefreshPending = false; manualRefreshError = null
         refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
-            shortMessage = error?.let { shortFailureMessage(it, "刷新失败") })
-    }
-
-    private fun classifyExams(exams: List<Exam>): Map<String, String> =
-        ExamClassification.tagsForCourses(exams, AppCore.courses.displayedDatedCourses(includeConflicts = true))
-
-    private fun decode(body: String): List<Row> {
-        if (tab == MoreTab.CREDITS) return AcademicContent.credits(body).map { record -> Row(record.title, "", "", credit = record) }
-        val columns = JSONObject(body).optJSONObject("columns")
-        val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
-        return FitnessPresentation.sorted(AcademicContent.fitness(body, names)).map { record ->
-            Row(record.title, "", "", fitness = FitnessPresentation.of(record), fitnessRecord = record)
-        }
+            shortMessage = error?.let { if (it.startsWith("部分更新失败")) "部分更新失败" else shortFailureMessage(it, "刷新失败") })
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
@@ -598,19 +788,25 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun creditCard(credit: CreditRecord): AcademicCardContent {
         val color = when {
-            listOf("不通过", "未通过", "退回", "驳回", "拒绝").any(credit.status::contains) -> R.color.countdown_next
+            credit.isRejected -> R.color.countdown_next
             credit.isApproved -> R.color.countdown_live
             else -> R.color.countdown_holiday
         }
         val fields = buildList {
             if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)
-            if (credit.category.isNotBlank() && credit.category != credit.title) add("项目分类" to credit.category)
+            if (credit.category.isNotBlank() && credit.category != credit.title && credit.category != credit.type) add("项目分类" to credit.category)
             if (credit.award.isNotBlank()) add("奖励" to credit.award)
         }
         val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
             credit.reviewedDate.takeIf(String::isNotBlank)?.let { "审核日期 $it" }, credit.notes.takeIf(String::isNotBlank)).joinToString("\n")
+        val amount = credit.countedAmount
+        val hero = amount ?: when {
+            credit.isRejected -> ""
+            credit.isApproved -> "学分未提供"
+            else -> "待认定"
+        }
         return AcademicCardContent(credit.title, if (credit.isApproved) "" else credit.status.ifBlank { "审核状态未提供" },
-            credit.recognized.ifBlank { "待认定" }, "学分", color, fields, notes)
+            hero, if (amount != null) "学分" else "", color, fields, notes)
     }
 
     private fun gradeCard(row: Row): AcademicCardContent {
@@ -622,28 +818,30 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
             score != null && score < 60 -> "未通过"; else -> "已出成绩" }
         val arrangement = row.exam?.let { examCard(row) }
-        val showCountdown = pending && row.exam?.let {
-            ExamPresentation.of(it, currentTime()).phase in listOf(ExamPresentation.Phase.UPCOMING, ExamPresentation.Phase.ACTIVE)
-        } == true
-        val footer = listOfNotNull(semesterLabel(grade.semester).takeIf { effectiveSemester().isEmpty() }, grade.category.takeIf { it.isNotBlank() },
-            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" },
-            grade.points.takeIf { arrangement != null && !pending && it.isNotBlank() }?.let { "绩点 $it" }).joinToString(" · ")
-        return AcademicCardContent(grade.name, arrangement?.badge ?: status,
-            if (showCountdown) requireNotNull(arrangement).hero else if (grade.pendingEvaluation) "未评教" else grade.score.ifBlank { "待公布" },
+        val phase = if (arrangement != null) examState(row).phase else null
+        val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
+        val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
+            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" }).joinToString(" · ")
+        val pendingHero = if (pending) status else grade.score
+        val resultFields = arrangement?.fields?.let { fields ->
+            if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
+        } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
+        return AcademicCardContent(grade.name, arrangement?.badge ?: status.takeUnless { pending }.orEmpty(),
+            if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
             if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
-            arrangement?.fields ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" }),
+            resultFields,
             footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
-                listOfNotNull("未通过".takeIf { !pending && score != null && score < 60 && arrangement != null }))
+                listOfNotNull(status.takeIf { arrangement != null && !pending && score != null && score < 60 }))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
         val exam = requireNotNull(row.exam)
-        val state = ExamPresentation.of(exam, currentTime())
+        val state = examState(row)
+        val assessment = row.assessment
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
-            ExamPresentation.Phase.ACTIVE -> "进行中"
             ExamPresentation.Phase.COMPLETED -> "—"
-            ExamPresentation.Phase.UNSCHEDULED -> "待定"
+            ExamPresentation.Phase.ACTIVE, ExamPresentation.Phase.UNSCHEDULED -> ""
         }
         val date = row.date?.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E", java.util.Locale.CHINA)) ?: "日期待定"
         val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
@@ -651,29 +849,42 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             when (state.phase) {
                 ExamPresentation.Phase.UPCOMING -> "距离考试"
                 ExamPresentation.Phase.COMPLETED -> "暂无成绩"
-                else -> "考试状态"
+                else -> ""
             }, phaseColor(state.phase),
-            listOf("考试" to "$date  ${exam.startTime.ifBlank { "待定" }}–${exam.endTime.ifBlank { "待定" }}",
-                "考场" to (exam.location.ifBlank { "地点待定" } + exam.seat.takeIf { it.isNotBlank() }?.let { " · $it 号座" }.orEmpty())),
-            listOf(semesterLabel(exam.semester).takeIf { effectiveSemester().isEmpty() }.orEmpty(), kind.takeUnless { it.contains(row.examTag) && row.examTag.isNotBlank() }.orEmpty())
+            buildList {
+                val time = listOf(exam.startTime, exam.endTime).filter(String::isNotBlank).joinToString("–")
+                add("时间" to listOf(date, time).filter(String::isNotBlank).joinToString(" · "))
+                val room = exam.location.takeIf(String::isNotBlank)
+                val seat = exam.seat.takeIf(String::isNotBlank)?.let { "$it 号座" }
+                if (room != null || seat != null || state.phase != ExamPresentation.Phase.COMPLETED)
+                    add("考场" to (room ?: "地点待定"))
+                if (seat != null) add("座位" to seat)
+            },
+            listOf(visibleSemesterLabel(exam.semester).orEmpty(), kind.takeUnless {
+                (row.examTag.isNotBlank() && it.contains(row.examTag)) || it == "${assessment.label}考试" || it == assessment.label
+            }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags + listOfNotNull(ExamAssessment.of(exam).label.takeIf(String::isNotBlank)))
+            tags = row.tags + listOfNotNull(assessment.label.takeIf(String::isNotBlank)))
     }
 
-    private fun scheduleExamTick() {
+    private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)
+
+    private fun scheduleExamTick(now: Long) {
         timer.removeCallbacks(examTick)
         if (tab != MoreTab.EXAMS || !hostActive || !isShown) return
-        val now = currentTime()
-        val zone = ZoneId.of("Asia/Shanghai")
-        val tomorrow = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-        val next = rows.mapNotNull { it.exam?.let(AgendaEvent::from) }.flatMap { listOf(it.start, it.end) }
-            .filter { it > now }.plus(tomorrow).minOrNull() ?: tomorrow
-        timer.postDelayed(examTick, (next - now + 20L).coerceAtLeast(100L))
+        timer.postDelayed(examTick, (nextExamBoundary - now + 20L).coerceAtLeast(100L))
+    }
+
+    private fun finishVisibleValueTransitions() {
+        fun settle(view: View) {
+            if (view is DataValueText) view.finish()
+            if (view is ViewGroup) for (index in 0 until view.childCount) settle(view.getChildAt(index))
+        }
+        for (index in 0 until list.childCount) settle(list.getChildAt(index))
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
-        bindings.clear()
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
@@ -682,12 +893,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
-            val row = visibleRows.getOrNull(list.firstVisiblePosition + i - list.headerViewsCount) ?: continue
-            when (val view = list.getChildAt(i)) {
-                is AcademicCardView -> view.bind(richCard(row), t, from, to)
-                is FitnessCardView -> view.bind(requireNotNull(row.fitness), t, from, to)
-                is TextView -> row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
+            val view = list.getChildAt(i)
+            val binding = bindings[view] ?: continue
+            when (view) {
+                is AcademicCardView -> view.retheme(t, from, to)
+                is FitnessCardView -> view.retheme(t, from, to)
+                is TextView -> binding.row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
             }
+            bindings[view] = binding.copy(fraction = t, from = from, to = to)
         }
     }
 

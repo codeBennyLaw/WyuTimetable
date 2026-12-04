@@ -34,7 +34,7 @@ internal class FeedbackQueue {
         if (current.message.busy && pending.any { it.view === current.view }) {
             leaving = true
             current.view.dismissForReplacement()
-        } else {
+        } else if (current.message.cancelRefresh == null) {
             current.view.yieldToNext()
         }
     }
@@ -49,6 +49,20 @@ internal class FeedbackQueue {
         }
         entry.view.present(entry.message)
         advanceWhenReady()
+    }
+
+    fun dismissProgress(view: RefreshFeedback, after: () -> Unit) {
+        pending.removeAll { it.view === view && it.message.busy }
+        val current = active
+        if (current == null || current.view !== view || !current.message.busy) { after(); return }
+        val finish = view.onHidden
+        view.onHidden = {
+            finish?.invoke()
+            after()
+        }
+        if (leaving) return
+        leaving = true
+        view.dismissForReplacement()
     }
 
     fun clear() {

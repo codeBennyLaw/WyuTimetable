@@ -5,41 +5,51 @@ import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
-import java.time.ZoneId
 import java.security.MessageDigest
+import cn.wyu.timetable.data.TimetableRepository
+import cn.wyu.timetable.net.AcademicApiClient
+import cn.wyu.timetable.net.PortalWeekCalendar
 
-data class ScheduleChangeSnapshot(val semester: String, val label: String, val fingerprint: String, val lines: List<String>) {
+data class ScheduleChangeSnapshot(val semester: String, val label: String, val fingerprint: String, val lines: List<String>,
+    val owner: String? = null, val captured: CapturedSchedule? = null) {
     val hasChanges: Boolean get() = lines.isNotEmpty()
     fun summary(): String = lines.take(12).joinToString("\n") + if (lines.size > 12) "\n另有 ${lines.size - 12} 项变化" else ""
 }
 
+data class CapturedSchedule(val baseline: List<StoredCourse>, val rows: List<StoredCourse>, val calendar: PortalWeekCalendar,
+    val lastWeek: Int, val baselineMonday: String?)
+
 /** 冷启动只读对照当前学期；不写入课表，也不改变“最近刷新”。 */
 object ColdStartScheduleCheck {
-    fun compare(): ScheduleChangeSnapshot? {
-        val account = AppCore.account.get() ?: return null
-        if (!account.hasPassword || AppCore.syncEngine.isRunning || !AppCore.session.ensureSession(silent = true)) return null
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+    internal fun compare(today: LocalDate, owner: String, courses: TimetableRepository = AppCore.courses,
+        client: AcademicApiClient = AcademicApiClient(AppCore.session.engineForOwner(owner)),
+        requireOwner: () -> Unit = { AppCore.db.requireOwner(owner) }): ScheduleChangeSnapshot? {
+        requireOwner()
         val semester = SemesterDiscovery.candidateCodes(today).first()
-        val saved = AppCore.courses.apiRows(semester)
+        val saved = courses.apiRows(semester)
         if (saved.isEmpty()) return null
-        val client = AppCore.apiClient()
+        val baselineMonday = courses.weekDates(semester, 1)[1]
         val bulk = client.fetchSemesterBulk(semester)
-        if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return null
-        val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
-            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1")) ?: return null
+        require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "课表为空或不完整" }
+        val calendar = requireNotNull(WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
+            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1"))) { "学期日期不完整" }
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
             .map { CourseKeys.upgradedIdentity(it) }.toSet()
         val local = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }
             .associate { CourseKeys.upgradedIdentity(it) to row(it.name, it.date, it.startTime, it.endTime, it.location, it.teacher) }
         val lessons = client.resolveSemesterLessons(semester, bulk, calendar)
-        val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
+        val rows = PortalCourseExpansion.expand(semester, lessons, calendar)
+        SyncMerger.merge(saved, rows) // 在提示用户以前发现来源身份歧义。
+        val remote = rows.associate { course ->
             course.identityKey to row(course.name, course.date, course.startTime, course.endTime, course.location, course.teacher)
         }.filterKeys { it !in ignored }
         val lines = describeChanges(local, remote)
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(remote.toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value}" }.toByteArray())
             .joinToString("") { "%02x".format(it) }
-        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines)
+        requireOwner()
+        return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, owner,
+            CapturedSchedule(saved, rows, calendar, bulk.maxOf { it.weeks.max() }, baselineMonday))
     }
 
     /** 已校验并排除本地编辑的来源快照；新增、取消与字段变更独立归类。 */
@@ -55,28 +65,4 @@ object ColdStartScheduleCheck {
         listOf(name, "$date $start-$end", teacher.takeIf { it.isNotBlank() }, location.takeIf { it.isNotBlank() })
             .filterNotNull().joinToString(" · ")
 
-    fun hasChanges(): Boolean {
-        val account = AppCore.account.get() ?: return false
-        if (!account.hasPassword || AppCore.syncEngine.isRunning) return false
-        val semester = SemesterDiscovery.candidateCodes(LocalDate.now(ZoneId.of("Asia/Shanghai"))).first()
-        val saved = AppCore.courses.apiRows(semester)
-        if (saved.isEmpty() || !AppCore.session.ensureSession(silent = true)) return false
-        val client = AppCore.apiClient()
-        val bulk = client.fetchSemesterBulk(semester)
-        if (bulk.isEmpty() || bulk.any { it.weeks.isEmpty() }) return false
-        val calendar = WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
-            "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1"))
-            ?: return false
-        val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }
-            .map { CourseKeys.upgradedIdentity(it) }.toSet()
-        val local = saved.asSequence().filter { it.userState == StoredCourse.STATE_UNTOUCHED }
-            .associate { CourseKeys.upgradedIdentity(it) to listOf(it.name, it.teacher, it.location,
-                it.date, it.startTime, it.endTime, it.periodEnd.toString(), it.periodsCsv()) }
-        val lessons = client.resolveSemesterLessons(semester, bulk, calendar)
-        val remote = PortalCourseExpansion.expand(semester, lessons, calendar).associate { course ->
-            course.identityKey to listOf(course.name, course.teacher, course.location,
-                course.date, course.startTime, course.endTime, course.periodEnd.toString(), course.periodsCsv())
-        }.filterKeys { it !in ignored }
-        return local != remote
-    }
 }

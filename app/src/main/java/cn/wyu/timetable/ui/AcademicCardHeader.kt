@@ -19,17 +19,18 @@ internal class AcademicCardHeader(context: Context, private val primary: View,
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        result.measure(MeasureSpec.makeMeasureSpec(available / 2, MeasureSpec.AT_MOST),
+        val showResult = result.visibility != GONE
+        val limitedSpace = available < dp(250) || resources.configuration.fontScale > 1.2f
+        if (showResult && !limitedSpace) result.measure(MeasureSpec.makeMeasureSpec(available / 2, MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val remaining = (available - result.measuredWidth - dp(16)).coerceAtLeast(1)
-        val useStack = available < dp(280) || resources.configuration.fontScale > 1.2f ||
-            Layout.getDesiredWidth(title.text, title.paint) > remaining * 2.5f
+        val useStack = showResult && (limitedSpace ||
+            Layout.getDesiredWidth(title.text, title.paint) > (available - result.measuredWidth - dp(10)).coerceAtLeast(1) * 2.5f)
         if (stacked != useStack) {
             stacked = useStack
             orientation = if (useStack) VERTICAL else HORIZONTAL
             primary.layoutParams = LayoutParams(if (useStack) -1 else 0, -2, if (useStack) 0f else 1f)
             result.layoutParams = LayoutParams(if (useStack) -1 else -2, -2).apply {
-                if (useStack) topMargin = dp(12) else marginStart = dp(16)
+                if (useStack) topMargin = dp(5) else marginStart = dp(10)
             }
             result.gravity = if (useStack) Gravity.START else Gravity.END
             for (index in 0 until result.childCount) (result.getChildAt(index) as? TextView)?.gravity =

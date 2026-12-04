@@ -51,7 +51,7 @@ internal object AcademicContent {
             val created = row.value("cjsj").take(10)
             val award = listOf(row.value("jljbmc"), row.value("jldjmc")).filter(String::isNotBlank).distinct().joinToString(" · ")
             CreditRecord(row.value("sbxfdm").ifBlank { "$title|$type|$category|$award|$created" },
-                title, type, category, award, amount(row.value("sqxf")), amount(row.value("rdxf")), row.value("shztmc"),
+                title, type, category, award, amount(row.value("rdxf")), row.value("shztmc"),
                 created, row.value("lastshsj").take(10),
                 listOf(row.value("lastshyj"), row.value("bz")).filter(String::isNotBlank).distinct().joinToString("\n"))
         }
@@ -165,8 +165,7 @@ internal object AcademicContent {
             })
                 .distinct()
             require(fields.isNotEmpty()) { "体测项目格式已变化，暂时无法识别" }
-            val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: listOf("xbmc", "xb", "xbdm")
-                .map { FitnessGender.of(row.value(it)) }.firstOrNull { it != FitnessGender.UNKNOWN } ?: FitnessGender.UNKNOWN
+            val gender = profileGender.takeUnless { it == FitnessGender.UNKNOWN } ?: FitnessGender.fromRecord(row)
             FitnessRecord(row.value("xnxqmc", "xnmc", "xnxqdm", "xn").ifBlank { "体测记录 ${i + 1}" },
                 fields, gender, semesterCode = row.value("xnxqdm"))
         }

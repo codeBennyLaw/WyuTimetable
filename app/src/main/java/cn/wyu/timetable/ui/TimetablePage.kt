@@ -6,9 +6,9 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Typeface
@@ -18,7 +18,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -56,7 +55,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     override fun onSetAlpha(alpha: Int): Boolean = surfaceOpacity.set(alpha)
     override fun draw(canvas: Canvas) = surfaceOpacity.draw(this, canvas) { super.draw(it) }
 
-    var onDataChanged: (() -> Unit)? = null
+    var onDataChanged: ((Boolean) -> Unit)? = null
+    var onSemesterSelected: (() -> Unit)? = null
     var onOpenAgenda: ((LocalDate) -> Unit)? = null
     /** 首屏课表真正绘制之后才启动组件和提醒的全量读取。 */
     var onFirstSnapshot: (() -> Unit)? = null
@@ -70,6 +70,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         private val warmExecutor = Executors.newSingleThreadExecutor()
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
+        fun discardPrewarm() { prewarmed?.cancel(false); prewarmed = null }
+
         /** 页面创建期间并行读取本地课表；不等待网络同步。 */
         fun prewarm() {
             prewarmed = warmExecutor.submit<BootSnapshot> {
@@ -78,8 +80,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
                 val defaultSemester = WeekMath.defaultSemesterCode(today)
                 val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
-                val savedWeek = prefs.lastWeek(semester)
-                val week = if (savedWeek > 0) savedWeek else reader.currentWeek(semester, today) ?: 1
+                val week = reader.initialWeek(semester, prefs.lastWeek(semester), today)
                 BootSnapshot(semester, week, reader.load(semester, week), today)
             }
         }
@@ -95,8 +96,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var animatePickedWeek = false
     private enum class ContentTransition { SEMESTER, WEEK }
     private var switchAnimator: ValueAnimator? = null
-    private var switchOverlay: ImageView? = null
+    private var switchOverlay: View? = null
     private var viewedWeek = 1
+    private var needsInitialWeek = false
     private var openDialog: Dialog? = null
     private val editorTapGate = EditorTapGate()
     private val refreshExecutor = Executors.newSingleThreadExecutor()
@@ -104,9 +106,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private val refreshGeneration = AtomicLong()
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
-    private data class PendingSnapshot(val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
-        val animateConflict: Boolean, val animateUpdate: Boolean)
+    private data class PendingSnapshot(val generation: Long, val snapshot: TimetableWeekSnapshot, val recenter: Boolean,
+        val animateConflict: Boolean, val animateUpdate: Boolean, val moves: Map<Long, String>)
+    private val moveDestinations = linkedSetOf<String>()
     private var pendingSnapshot: PendingSnapshot? = null
+    private data class PreparedJump(val semester: String, val generation: Long, val snapshot: TimetableWeekSnapshot)
+    private var preparedJump: PreparedJump? = null
     private var appliedSnapshot: TimetableWeekSnapshot? = null
     private var currentTeachingWeek: Int? = null
     /** 同一学期的三页课表共用颜色槽位，换周和回到本周时不重新上色。 */
@@ -148,8 +153,19 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         orientation = LinearLayout.VERTICAL
     }
     private val initialReveal = InitialContentReveal(column)
-    private val refreshTransition = ReadingContentTransition(column)
-    private val gridScroll = AppScrollView(context)
+    private var verticalScrolling = false
+    private var gridTouched = false
+    private val gridScroll = object : AppScrollView(context) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) gridTouched = true
+            val handled = super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                gridTouched = false
+                if (verticalScrolling) scheduleScrollStop()
+            }
+            return handled
+        }
+    }
     private val fixedHeader = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
@@ -178,11 +194,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         textSize = 12f
         setSingleLine(true)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        // 为两位节次数预留宽度，避免新旧层收尾时挤动日期行。
-        minWidth = kotlin.math.ceil((paint.measureText("· 共  节") +
-            (0..9).maxOf { paint.measureText(it.toString()) } * 2).toDouble()).toInt()
+        gravity = Gravity.CENTER
         visibility = GONE
     }
+    private val lessonCountPrefix = lessonCountLabel().apply { text = "· 共 " }
+    private val lessonCountSuffix = lessonCountLabel().apply { text = " 节" }
     private val lessonCount = lessonCountLabel()
     private val previousLessonCount = lessonCountLabel().apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -203,9 +219,22 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             return try { super.drawChild(canvas, child, drawingTime) } finally { canvas.restoreToCount(layer) }
         }
     }.apply {
+        val digits = kotlin.math.ceil((0..9).maxOf { lessonCount.paint.measureText(it.toString()) } * 2.0).toInt() + 1
+        addView(previousLessonCount, LayoutParams(digits, -2))
+        addView(lessonCount, LayoutParams(digits, -2))
+    }
+    private val lessonCountRow = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         visibility = GONE
-        addView(previousLessonCount, LayoutParams(-2, -2))
-        addView(lessonCount, LayoutParams(-2, -2))
+        addView(lessonCountPrefix)
+        addView(lessonCountHost)
+        addView(lessonCountSuffix)
+        lessonCountPrefix.visibility = VISIBLE
+        lessonCountSuffix.visibility = VISIBLE
+        lessonCountPrefix.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        lessonCountSuffix.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        lessonCount.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var lessonCountValue: Int? = null
     private var lessonCountAnimator: ValueAnimator? = null
@@ -247,6 +276,12 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 refreshFeedback.show("课表已更新", false)
             }
         }
+        override fun onManualRefreshCancelled(semester: String) {
+            if (manualRefreshSemester == semester) {
+                manualRefreshSemester = null
+                refreshFeedback.show("已取消刷新", false)
+            }
+        }
         override fun onFailed(message: String) {
             if (manualRefreshSemester != null) {
                 manualRefreshSemester = null
@@ -261,13 +296,26 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
-        if (AppCore.syncEngine.syncSemester(code, repo.semesterLabel(code) ?: code, replaceLocal = true, refreshExams = true)) {
-            refreshAction.setBusy(true); refreshFeedback.show("正在更新课表", true)
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
+        if (AppCore.syncEngine.syncManualSemester(code, repo.semesterLabel(code) ?: code, cancellation)) {
+            refreshAction.setBusy(true)
+            refreshFeedback.show("正在更新课表", true, cancelRefresh = cancellation)
         } else {
             manualRefreshSemester = null
         }
     }
-    private val scrollStop = Runnable { onScrolling?.invoke(false) }
+    private val scrollStop = Runnable {
+        if (!gridTouched) {
+            verticalScrolling = false
+            onScrolling?.invoke(false)
+            flushPendingSnapshot()
+        }
+    }
+
+    private fun scheduleScrollStop() {
+        removeCallbacks(scrollStop)
+        postDelayed(scrollStop, 120L)
+    }
     init {
         val pageContent = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         addView(pageContent, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -290,7 +338,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         titles.addView(weekLine)
         titles.addView(TagFlowLayout(context).apply {
             addView(dateLine)
-            addView(lessonCountHost)
+            addView(lessonCountRow)
         })
         // 为周次和日期统计多留一些空间，学期入口仍可按可用宽度换行。
         header.addView(titles, LinearLayout.LayoutParams(
@@ -343,9 +391,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         }
         pager.onSettledWithoutChange = { flushPendingSnapshot() }
         gridScroll.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            if (scrollY != oldScrollY) onScrolling?.invoke(true)
-            removeCallbacks(scrollStop)
-            postDelayed(scrollStop, 120L)
+            if (scrollY != oldScrollY) {
+                verticalScrolling = true
+                onScrolling?.invoke(true)
+                scheduleScrollStop()
+            }
         }
         pager.setOnGridCallbacks(
             onCourse = { course, origin -> handleCourseTap(course, origin) },
@@ -354,7 +404,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         )
         // 分页动画完成前刷新数据不能重置位置。
         pager.onWeekSettled = { delta -> setViewed(viewedWeek + delta, recenter = false) }
-        pager.onJumpCancelled = { refresh(recenter = false) }
+        pager.onJumpCancelled = { preparedJump = null; refresh(recenter = false) }
         val fabSize = Glass.dp(context, 60)
         addView(fabHolder, LayoutParams(fabSize, fabSize).apply {
             gravity = Gravity.BOTTOM or Gravity.END
@@ -400,11 +450,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun flushPendingSnapshot() {
-        if (pager.isMoving) return
+        if (pager.isMoving || verticalScrolling) return
         val pending = pendingSnapshot ?: return
         pendingSnapshot = null
-        if (pending.snapshot.week == viewedWeek) {
-            applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate)
+        if (pending.generation == refreshGeneration.get() && pending.snapshot.week == viewedWeek) {
+            applySnapshot(pending.snapshot, pending.recenter, pending.animateConflict, pending.animateUpdate, pending.moves)
         }
     }
 
@@ -422,6 +472,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         dateLine.setTextColor(color(R.color.on_surface_muted))
         weekdayHint.setTextColor(color(R.color.timetable_header_hint))
         lessonCount.setTextColor(color(R.color.on_surface_muted))
+        lessonCountPrefix.setTextColor(color(R.color.on_surface_muted))
+        lessonCountSuffix.setTextColor(color(R.color.on_surface_muted))
         previousLessonCount.setTextColor(color(R.color.on_surface_muted))
         semesterChip.setTextColor(color(R.color.accent))
         fabLabel.setTextColor(GlassMaterial.floatingLabelColor(context,
@@ -451,8 +503,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             prewarmed = null
             val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
             val savedWeek = prefs.lastWeek(selectedSemester)
-            val initialWeek = if (savedWeek > 0) savedWeek
-                else warmed?.takeIf { it.semester == selectedSemester }?.week ?: weekReader.currentWeek(selectedSemester) ?: 1
+            val initialWeek = savedWeek.takeIf { it in 1..WeekMath.MAX_WEEK }
+                ?: warmed?.takeIf { it.semester == selectedSemester }?.week
+                ?: weekReader.initialWeek(selectedSemester, savedWeek)
             val snapshot = if (warmed?.semester == selectedSemester && warmed.week == initialWeek) warmed.snapshot
                 else runCatching { weekReader.load(selectedSemester, initialWeek) }.getOrNull()
             post {
@@ -471,13 +524,26 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (code.isBlank() || semester == code) return
         semester = code
         prefs.selectedSemester = code
-        viewedWeek = prefs.lastWeek(code).takeIf { it > 0 } ?: 1
+        val savedWeek = prefs.lastWeek(code).takeIf { it in 1..WeekMath.MAX_WEEK }
+        viewedWeek = savedWeek ?: 1
+        needsInitialWeek = savedWeek == null
         animatePickedWeek = false
         pendingSnapshot = null
         refreshGeneration.incrementAndGet()
         pager.reset()
         refresh()
-        onDataChanged?.invoke()
+        onSemesterSelected?.invoke()
+    }
+
+    internal fun refreshSemesters(semesters: Set<String>) {
+        if (semester in semesters) refresh(recenter = false, animateUpdate = true)
+    }
+
+    internal fun refreshAgendaMarkers(dates: Set<String>) {
+        if (semester != displayedSemester || viewedWeek != displayedWeek ||
+            headerDates.any { week -> week.values.any { it in dates } }) {
+            refresh(recenter = false, animateUpdate = true)
+        }
     }
 
     /** 刷新课表；滑动动画完成后可保持当前位置。 */
@@ -485,21 +551,55 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val requestedSemester = semester
         if (requestedSemester.isBlank()) return
         val requestedWeek = viewedWeek
+        val resolveInitialWeek = needsInitialWeek
         val showUpdate = animateUpdate && hostActive
+        val original = appliedSnapshot?.current.orEmpty().takeIf {
+            showUpdate && displayedSemester == requestedSemester && displayedWeek == requestedWeek
+        }.orEmpty()
         val generation = refreshGeneration.incrementAndGet()
         refreshExecutor.execute {
             if (generation != refreshGeneration.get()) return@execute
-            val snapshot = runCatching { weekReader.load(requestedSemester, requestedWeek) }.getOrNull() ?: return@execute
+            val snapshot = runCatching {
+                val target = if (resolveInitialWeek) weekReader.initialWeek(requestedSemester, 0)
+                    else requestedWeek
+                weekReader.load(requestedSemester, target)
+            }.getOrNull() ?: return@execute
+            val moves = findMoveDestinations(original, snapshot, requestedSemester)
             post {
                 if (generation != refreshGeneration.get() || semester != requestedSemester ||
                     viewedWeek != requestedWeek) return@post
-                if (pager.isMoving) {
-                    pendingSnapshot = PendingSnapshot(snapshot, recenter, animateConflict, showUpdate)
+                if (resolveInitialWeek) {
+                    viewedWeek = snapshot.week
+                    needsInitialWeek = false
+                }
+                if (pager.isMoving || (showUpdate && verticalScrolling)) {
+                    pendingSnapshot = PendingSnapshot(generation, snapshot, recenter, animateConflict, showUpdate, moves)
                 } else {
-                    applySnapshot(snapshot, recenter, animateConflict, showUpdate)
+                    applySnapshot(snapshot, recenter, animateConflict, showUpdate, moves)
                 }
             }
         }
+    }
+
+    private fun findMoveDestinations(
+        original: List<cn.wyu.timetable.Course>, current: TimetableWeekSnapshot, semester: String
+    ): Map<Long, String> {
+        if (original.isEmpty()) return emptyMap()
+        val old = original.filter { it.sourceId > 0 }.associateBy { it.sourceId }
+        val visible = current.current.mapTo(hashSetOf()) { it.sourceId }
+        val missing = old.keys - visible
+        if (missing.isEmpty()) return emptyMap()
+        val adjacent = (current.previous + current.next).filter { it.sourceId in missing }
+            .associate { it.sourceId to it.date }
+        val nearbyDates = (current.previousDates.values + current.currentDates.values + current.nextDates.values).toSet()
+        val distant = runCatching {
+            repo.findActiveCourses(missing - adjacent.keys).filter { it.semester == semester }.mapNotNull { course ->
+                val date = WeekMath.parseDate(course.date) ?: return@mapNotNull null
+                val shown = AppCore.daySwapEditor.partner(date) ?: course.date
+                if (shown in nearbyDates || shown == old[course.id]?.date) null else course.id to shown
+            }.toMap()
+        }.getOrDefault(emptyMap())
+        return adjacent + distant
     }
 
     private fun handleWeekdayTouch(event: MotionEvent): Boolean {
@@ -582,12 +682,20 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         super.onDetachedFromWindow()
     }
 
+    internal fun dispose() {
+        refreshGeneration.incrementAndGet()
+        refreshExecutor.shutdown()
+        conflictExecutor.shutdown()
+    }
+
     fun onHostResume() { hostActive = true }
 
     fun onHostPause() {
         hostActive = false
         finishContentTransition()
         finishLessonCount()
+        moveDestinations.clear()
+        weekdayHeaders.forEach { it.finishDetailsTransition(); it.finishMarkerAnimation() }
     }
 
     fun onHostHidden() {
@@ -595,7 +703,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         clearHeaderLongPress()
         headerTapDate = null
         removeCallbacks(scrollStop)
+        gridTouched = false
+        verticalScrolling = false
         pager.reset()
+        flushPendingSnapshot()
         setFabVisible(returnButtonMotion.shown, animate = false)
     }
 
@@ -610,7 +721,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (choice == 0) showSwapPicker(date)
                 else refreshExecutor.execute {
                     AppCore.daySwapEditor.cancel(date)
-                    post { refresh(); onDataChanged?.invoke() }
+                    post { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
                 }
             })
         }
@@ -633,13 +744,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     }
                     post {
                         if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
-                        else { refresh(); onDataChanged?.invoke() }
+                        else { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
                     }
                 }
             }, maxHeightRatio = 0.92f))
     }
 
-    private fun applySnapshot(snapshot: TimetableWeekSnapshot, recenter: Boolean, animateConflict: Boolean, animateUpdate: Boolean = false) {
+    private fun applySnapshot(snapshot: TimetableWeekSnapshot, recenter: Boolean, animateConflict: Boolean,
+        animateUpdate: Boolean = false, moves: Map<Long, String> = emptyMap()) {
         val firstSnapshot = displayedSemester.isBlank()
         // 切回缓存页仍核对后台数据，但相同内容不重设文字、颜色和三页表头。
         // 强制回中、冲突切换与跨学期操作继续走完整应用流程。
@@ -657,16 +769,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (recenter) pager.reset()
         pager.reloadColors()
         semesterChip.text = snapshot.semesterLabel + " ▾"
-        val sharedColorSlots = CourseColorSlots.assign(
-            (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
-            CourseColorSlots.DEFAULT_PALETTE_SIZE,
-            colorSlotsBySemester[semester].orEmpty()
-        )
-        colorSlotsBySemester[semester] = sharedColorSlots
+        val sharedColorSlots = colorSlots(snapshot)
+        if (displayedSemester != semester) moveDestinations.clear()
+        if (showUpdate) moveDestinations.addAll(moves.values)
         pager.currentGrid.setCourses(
             snapshot.current, animateConflict = animateConflict, colorScope = semester,
-            sharedColorSlots = sharedColorSlots
+            sharedColorSlots = sharedColorSlots, animateUpdate = showUpdate,
+            movedOutsideWeek = if (showUpdate) moves.keys else emptySet()
         )
+        if (showUpdate) moveDestinations.addAll(pager.currentGrid.hiddenMoveDates)
         pager.previousGrid.setCourses(snapshot.previous, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
         pager.nextGrid.setCourses(snapshot.next, colorScope = semester,
@@ -677,7 +788,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val agendaMarkers = AgendaBadge.markers(context, snapshot.agendaMarkers)
         weekdayHeaders.forEachIndexed { index, header ->
             header.setWeekDates(headerDates[index])
-            header.setAgendaMarkers(agendaMarkers)
+            header.setAgendaMarkers(agendaMarkers, animate = showUpdate && index == 1)
+            if (index == 1 && hostActive) {
+                val arrived = headerDates[index].values.filterTo(hashSetOf()) { it in moveDestinations }
+                if (arrived.isNotEmpty()) {
+                    header.highlightMoveDestination(arrived)
+                    moveDestinations.removeAll(arrived)
+                }
+            }
         }
         pager.visibilityOfNeighbours(previous = viewedWeek > 1, next = viewedWeek < WeekMath.MAX_WEEK)
         weekdayHeaders[0].visibility = if (viewedWeek > 1) View.VISIBLE else View.INVISIBLE
@@ -697,12 +815,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         animatePickedWeek = false
         if (overlay != null && kind != null) animateContentTransition(overlay, kind, direction)
         if (firstSnapshot) initialReveal.reveal(animate = hostActive && isShown)
-        if (showUpdate) {
-            initialReveal.finish()
-            refreshTransition.revealUpdate()
-        }
+        if (showUpdate) initialReveal.finish()
         onFirstSnapshot?.also { onFirstSnapshot = null; it() }
     }
+
+    private fun colorSlots(snapshot: TimetableWeekSnapshot): Map<String, Int> = CourseColorSlots.assign(
+        (snapshot.previous + snapshot.current + snapshot.next).map { it.name },
+        CourseColorSlots.DEFAULT_PALETTE_SIZE,
+        colorSlotsBySemester[semester].orEmpty()
+    ).also { colorSlotsBySemester[semester] = it }
 
     private fun weekContentChanged(before: TimetableWeekSnapshot, after: TimetableWeekSnapshot): Boolean {
         if (before.currentDates != after.currentDates || before.firstDate != after.firstDate ||
@@ -713,27 +834,33 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         return before.current != after.current && before.current.map(::card) != after.current.map(::card)
     }
 
-    /** 快照只包含原生课表内容；底栏和液滴继续实时采样，不重建玻璃渲染器。 */
-    private fun prepareContentTransition(): ImageView? {
+    /** 记录旧课表的绘制指令，底栏和液滴继续独立实时采样。 */
+    private fun prepareContentTransition(): View? {
         finishContentTransition()
         if (displayedSemester.isBlank() || !isShown || column.width == 0 || column.height == 0 ||
             !ValueAnimator.areAnimatorsEnabled()) return null
-        val bitmap = runCatching {
-            Bitmap.createBitmap(column.width, column.height, Bitmap.Config.ARGB_8888).also {
-                it.eraseColor(ContextCompat.getColor(context, R.color.app_bg))
-                column.draw(Canvas(it))
+        val picture = runCatching {
+            Picture().apply {
+                val canvas = beginRecording(column.width, column.height)
+                try {
+                    canvas.drawColor(ContextCompat.getColor(context, R.color.app_bg))
+                    column.draw(canvas)
+                } finally {
+                    endRecording()
+                }
             }
         }.getOrNull() ?: return null
-        return ImageView(context).apply {
-            setImageBitmap(bitmap)
-            scaleType = ImageView.ScaleType.FIT_XY
+        return object : View(context) {
+            override fun onDraw(canvas: Canvas) { canvas.drawPicture(picture) }
+        }.apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            if (column.isHardwareAccelerated) setLayerType(View.LAYER_TYPE_HARDWARE, null)
             timetableViewport.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             switchOverlay = this
         }
     }
 
-    private fun animateContentTransition(overlay: ImageView, kind: ContentTransition, direction: Int) {
+    private fun animateContentTransition(overlay: View, kind: ContentTransition, direction: Int) {
         val zoom = kind == ContentTransition.SEMESTER
         val travel = Glass.dp(context, 16).toFloat() * direction
         column.pivotX = column.width / 2f
@@ -770,11 +897,11 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun finishContentTransition() {
         initialReveal.finish()
-        refreshTransition.finish()
+        pager.currentGrid.finishDetailsTransition()
         val running = switchAnimator
         switchAnimator = null
         running?.cancel()
-        switchOverlay?.let { timetableViewport.removeView(it); it.setImageDrawable(null) }
+        switchOverlay?.let(timetableViewport::removeView)
         switchOverlay = null
         column.alpha = 1f
         column.translationX = 0f
@@ -783,7 +910,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && (switchAnimator != null || refreshTransition.isRunning)) finishContentTransition()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && switchAnimator != null) finishContentTransition()
         return super.dispatchTouchEvent(event)
     }
 
@@ -797,8 +924,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 if (semester != selectedSemester) return@post
                 showDialog(CourseEditDialog.create(context as Activity, selectedSemester, stored, defaultWeek = selectedWeek,
                     displayedDate = WeekMath.parseDate(course.date), origin = origin) {
-                    refresh()
-                    onDataChanged?.invoke()
+                    refresh(recenter = false, animateUpdate = true)
+                    onDataChanged?.invoke(true)
                 })
             }
         }
@@ -816,8 +943,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             post {
                 conflictPending.set(false)
                 if (changed && semester == selectedSemester) {
-                    // 普通数据刷新先入队，翻转刷新最后生效。
-                    onDataChanged?.invoke()
+                    onDataChanged?.invoke(false)
                     refresh(recenter = false, animateConflict = true)
                 }
             }
@@ -833,7 +959,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 displayedDate = headerDates[1][day]?.let(WeekMath::parseDate), origin = origin
             ) {
                 refresh()
-                onDataChanged?.invoke()
+                onDataChanged?.invoke(true)
             }
         )
     }
@@ -885,22 +1011,27 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun returnToCurrentWeek() {
         val selectedSemester = semester
         val fromWeek = viewedWeek
+        if (selectedSemester.isBlank() || pager.isMoving) return
+        val generation = refreshGeneration.get()
         refreshExecutor.execute {
+            if (generation != refreshGeneration.get()) return@execute
             val target = weekReader.currentWeek(selectedSemester) ?: return@execute
             if (target == fromWeek) {
                 post { if (semester == selectedSemester) pager.reset() }
                 return@execute
             }
-            val snapshot = weekReader.load(selectedSemester, target)
+            val snapshot = weekReader.load(selectedSemester, target, knownCurrentWeek = target)
             val cards = snapshot.current
             val dates = snapshot.currentDates
             post {
-                if (semester != selectedSemester || viewedWeek != fromWeek) return@post
+                if (generation != refreshGeneration.get() || semester != selectedSemester || viewedWeek != fromWeek ||
+                    pager.isMoving) return@post
                 currentTeachingWeek = snapshot.currentWeek
                 val delta = target - fromWeek
                 pager.animateJump(delta) {
+                    preparedJump = PreparedJump(selectedSemester, generation, snapshot)
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
-                    targetGrid.setCourses(cards, colorScope = selectedSemester)
+                    targetGrid.setCourses(cards, colorScope = selectedSemester, sharedColorSlots = colorSlots(snapshot))
                     targetGrid.setWeekDates(dates)
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
@@ -916,10 +1047,19 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     private fun setViewed(week: Int, recenter: Boolean = true, animateSelection: Boolean = false) {
-        if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek) return
+        if (week !in 1..WeekMath.MAX_WEEK || week == viewedWeek && !needsInitialWeek) return
+        needsInitialWeek = false
         viewedWeek = week
         animatePickedWeek = animateSelection
         prefs.setLastWeek(semester, week)
+        val jump = preparedJump
+        preparedJump = null
+        if (!recenter && jump != null && jump.semester == semester && jump.snapshot.week == week &&
+            jump.generation == refreshGeneration.get()) {
+            pendingSnapshot = null
+            applySnapshot(jump.snapshot, recenter = false, animateConflict = false)
+            return
+        }
         if (recenter) {
             pendingSnapshot = null
             refreshGeneration.incrementAndGet()
@@ -975,15 +1115,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         if (lessonCountValue == count) return
         val animate = hostActive && lessonCountValue != null && lessonCount.isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
         lessonCountValue = count
+        lessonCountRow.contentDescription = "共 $count 节"
         // 连续切周沿用正在进行的交叠，只更新目标文字，避免透明度反复归零。
-        if (lessonCountAnimator != null) { lessonCount.text = "· 共 $count 节"; return }
-        lessonCountHost.visibility = VISIBLE
+        if (lessonCountAnimator != null) { lessonCount.text = count.toString(); return }
+        lessonCountRow.visibility = VISIBLE
         lessonCount.visibility = VISIBLE
         if (!animate) { finishLessonCount(); return }
         previousLessonCount.text = lessonCount.text
         previousLessonCount.alpha = 1f
         previousLessonCount.visibility = VISIBLE
-        lessonCount.text = "· 共 $count 节"
+        lessonCount.text = count.toString()
         lessonCount.alpha = 0f
         val transition = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 180L
@@ -1006,7 +1147,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val previous = lessonCountAnimator
         lessonCountAnimator = null
         previous?.cancel()
-        lessonCountValue?.let { lessonCount.text = "· 共 $it 节" }
+        lessonCountValue?.let { lessonCount.text = it.toString() }
         lessonCount.alpha = 1f
         previousLessonCount.visibility = GONE
     }

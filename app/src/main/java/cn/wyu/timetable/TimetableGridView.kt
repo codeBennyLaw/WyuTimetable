@@ -87,6 +87,16 @@ class TimetableGridView(context: Context) : View(context) {
     private data class CardText(val name: StaticLayout, val teacher: StaticLayout?, val place: StaticLayout?)
     private data class CardHit(val course: Course, val rect: RectF, val switchRect: RectF?,
         var text: CardText? = null)
+    private val movingRect = RectF()
+    private val movingSwitchRect = RectF()
+    internal var hiddenMoveDates = emptySet<String>()
+        private set
+    private val leavingHits = mutableListOf<CardHit>()
+    private var destinationDays = emptySet<Int>()
+    private val destinationPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previousDetails = java.util.IdentityHashMap<CardHit, CardHit>()
+    private var detailsAnimator: ValueAnimator? = null
+    private var detailsProgress = 1f
     private var outgoingHits: List<CardHit> = emptyList()
     private val sectionLabels = (1..SECTION_COUNT).map(Int::toString)
     private val startLabels = (1..SECTION_COUNT).map(::sectionTime)
@@ -137,7 +147,7 @@ class TimetableGridView(context: Context) : View(context) {
     /** 使用实际绘制的卡片边界；刷新或切周后来源消失时不再回收到旧位置。 */
     internal val courseCardCornerRadius: Float get() = CARD_RADIUS_DP * density
     fun courseCardBounds(course: Course): RectF? =
-        cardHits.lastOrNull { it.course == course }?.rect?.let(::RectF)
+        cardHits.lastOrNull { it.course == course }?.let { RectF(cardBounds(it)) }
     fun emptyCellBounds(day: Int, period: Int): RectF? {
         if (day !in 1..7 || period !in 1..SECTION_COUNT ||
             courses.any { it.dayOfWeek == day && period in sectionsOf(it) }) return null
@@ -166,7 +176,7 @@ class TimetableGridView(context: Context) : View(context) {
         override fun getVirtualViewAt(x: Float, y: Float): Int {
             return if (headerOnly) {
                 headerDayAt(x)?.takeIf { y in 0f..headerHeight && it in weekDates } ?: INVALID_ID
-            } else cardHits.lastOrNull { it.rect.contains(x, y) }?.accessibilityId() ?: INVALID_ID
+            } else cardHits.lastOrNull { cardBounds(it).contains(x, y) }?.accessibilityId() ?: INVALID_ID
         }
 
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
@@ -192,7 +202,7 @@ class TimetableGridView(context: Context) : View(context) {
                     return
                 }
                 val course = hit.course
-                hit.rect.roundOut(bounds)
+                cardBounds(hit).roundOut(bounds)
                 val start = course.startTime.ifBlank { sectionTime(course.periodStart) }
                 val end = course.endTime.ifBlank { sectionEndTime(course.periodEnd) }
                 node.contentDescription = listOf(course.name, weekdayWithDate(course.dayOfWeek,
@@ -330,14 +340,50 @@ class TimetableGridView(context: Context) : View(context) {
     /** 设置一周日期并显示在星期下方。 */
     fun setWeekDates(dates: Map<Int, String>) {
         if (weekDates == dates) return
+        finishMarkerAnimation()
         weekDates = dates
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         invalidate()
     }
 
-    internal fun setAgendaMarkers(markers: Map<String, List<AgendaBadge.Tone>>) {
+    private var markerAnimator: ValueAnimator? = null
+    private var markerProgress = 1f
+    private var oldMarkerColors = emptyMap<String, List<Int>>()
+
+    internal fun setAgendaMarkers(markers: Map<String, List<AgendaBadge.Tone>>, animate: Boolean = false) {
+        if (agendaMarkers == markers) return
+        val previous = agendaMarkerColors
+        finishMarkerAnimation()
         agendaMarkers = markers
         updateAgendaMarkerColors(context::getColor)
+        if (animate && isShown && isLaidOut && ValueAnimator.areAnimatorsEnabled() &&
+            weekDates.values.any { previous[it].orEmpty() != agendaMarkerColors[it].orEmpty() }) {
+            oldMarkerColors = previous
+            markerProgress = 0f
+            val animation = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 180L
+                addUpdateListener {
+                    markerProgress = it.animatedFraction
+                    invalidate()
+                }
+                addListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (markerAnimator === animation) finishMarkerAnimation()
+                    }
+                })
+            }
+            markerAnimator = animation
+            animation.start()
+        }
+        invalidate()
+    }
+
+    internal fun finishMarkerAnimation() {
+        val animation = markerAnimator
+        markerAnimator = null
+        animation?.cancel()
+        markerProgress = 1f
+        oldMarkerColors = emptyMap()
         invalidate()
     }
 
@@ -351,12 +397,21 @@ class TimetableGridView(context: Context) : View(context) {
         value: List<Course>,
         animateConflict: Boolean = false,
         colorScope: String = courseColorScope,
-        sharedColorSlots: Map<String, Int>? = null
+        sharedColorSlots: Map<String, Int>? = null,
+        animateUpdate: Boolean = false,
+        movedOutsideWeek: Set<Long> = emptySet()
     ) {
         val next = merge(value)
         // 本地选择后可能立即刷新相同投影。
         if (next == courses && colorScope == courseColorScope) return
         val previous = courses
+        val oldHits = if (animateUpdate && !animateConflict && isShown && isLaidOut &&
+            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()) cardHits.map { hit ->
+                val from = previousDetails[hit] ?: return@map hit
+                hit.copy(rect = RectF(interpolateRect(from.rect, hit.rect, movingRect)),
+                    switchRect = hit.switchRect?.let { RectF(interpolateRect(from.switchRect, it, movingSwitchRect)) })
+            } else emptyList()
+        finishDetailsTransition()
         finishCardTransition()
         courses = next
         // 各学期分别分配并保留颜色，切回学期或切换冲突课时沿用原来的槽位。
@@ -367,8 +422,9 @@ class TimetableGridView(context: Context) : View(context) {
         )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
+        if (oldHits.isNotEmpty()) beginDetailsTransition(oldHits, movedOutsideWeek)
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
-        if (animateConflict && width > 0 && height > 0) {
+        if (animateConflict && isShown && width > 0 && height > 0 && ValueAnimator.areAnimatorsEnabled()) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
             val newGroups = next.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
             // 冲突切换保留过渡动画。
@@ -417,8 +473,73 @@ class TimetableGridView(context: Context) : View(context) {
         cardProgress = 1f
     }
 
+    internal val isUpdatingDetails: Boolean get() = detailsAnimator != null
+
+    internal fun finishDetailsTransition() {
+        val running = detailsAnimator
+        detailsAnimator = null
+        running?.cancel()
+        previousDetails.clear()
+        leavingHits.clear()
+        destinationDays = emptySet()
+        detailsProgress = 1f
+        hiddenMoveDates = emptySet()
+        if (running != null && importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
+        invalidate()
+    }
+
+    private fun beginDetailsTransition(oldHits: List<CardHit>, movedOutsideWeek: Set<Long>) {
+        val bySource = oldHits.filter { it.course.sourceId != 0L }.groupBy { it.course.sourceId }
+        val visible = Rect().takeIf(::getLocalVisibleRect)?.let(::RectF) ?: return
+        val hiddenDates = linkedSetOf<String>()
+        cardHits.forEach { hit ->
+            val candidates = bySource[hit.course.sourceId].orEmpty()
+            val old = candidates.singleOrNull() ?: candidates.firstOrNull { it.rect == hit.rect } ?: return@forEach
+            val fromVisible = RectF.intersects(visible, old.rect)
+            val toVisible = RectF.intersects(visible, hit.rect)
+            if (fromVisible && !toVisible) {
+                leavingHits += old
+                weekDates[hit.course.dayOfWeek]?.let(hiddenDates::add)
+            } else if (toVisible && (old.rect != hit.rect || old.course.teacher != hit.course.teacher ||
+                    old.course.location != hit.course.location)) previousDetails[hit] = old
+        }
+        hiddenMoveDates = hiddenDates
+        oldHits.filterTo(leavingHits) { it.course.sourceId in movedOutsideWeek && RectF.intersects(visible, it.rect) }
+        if (previousDetails.isEmpty() && leavingHits.isEmpty()) return
+        startDetailsTransition()
+    }
+
+    internal fun highlightMoveDestination(dates: Set<String>) {
+        if (!isShown || !isLaidOut || !ValueAnimator.areAnimatorsEnabled()) return
+        val days = weekDates.filterValues { it in dates }.keys
+        if (days.isEmpty()) return
+        finishDetailsTransition()
+        destinationDays = days
+        startDetailsTransition()
+    }
+
+    private fun startDetailsTransition() {
+        detailsProgress = 0f
+        val animation = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            addUpdateListener {
+                detailsProgress = it.animatedFraction
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (detailsAnimator === animation) finishDetailsTransition()
+                }
+            })
+        }
+        detailsAnimator = animation
+        animation.start()
+    }
+
     override fun onDetachedFromWindow() {
+        finishDetailsTransition()
         finishCardTransition()
+        finishMarkerAnimation()
         super.onDetachedFromWindow()
     }
 
@@ -465,7 +586,7 @@ class TimetableGridView(context: Context) : View(context) {
                 moved = false
                 // 先保留冲突标记手势，普通卡片仍交给分页器。
                 conflictDown = cardHits.lastOrNull {
-                    it.switchRect?.contains(event.x, event.y) == true
+                    conflictBounds(it)?.contains(event.x, event.y) == true
                 } != null
                 if (conflictDown) parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -480,21 +601,22 @@ class TimetableGridView(context: Context) : View(context) {
                 if (kotlin.math.hypot(event.x - downX, event.y - downY) > touchSlop) moved = true
                 if (!moved && event.x >= labelWidth && event.x < width &&
                     event.y >= headerHeight && event.y < headerHeight + SECTION_COUNT * rowHeight) {
-                    val hit = cardHits.lastOrNull { it.rect.contains(event.x, event.y) }
+                    val hit = cardHits.lastOrNull { cardBounds(it).contains(event.x, event.y) }
                     if (hit != null) {
-                        val switch = hit.switchRect
+                        val switch = conflictBounds(hit)
                         if (switch != null && switch.contains(event.x, event.y) &&
                             switch.contains(downX, downY)) {
                             onConflictClick?.invoke(hit.course)
                         }
                         else onCourseClick?.invoke(hit.course)
-                    } else {
+                    } else if (leavingHits.none { it.rect.contains(event.x, event.y) }) {
                         val day = ((event.x - labelWidth) / dayWidth).toInt() + 1
                         val period = ((event.y - headerHeight) / rowHeight).toInt() + 1
                         // 卡片边距仍属于课程，不视为空白添加格。
                         val course = courses.firstOrNull { it.dayOfWeek == day && period in sectionsOf(it) }
-                        if (course != null) onCourseClick?.invoke(course)
-                        else onEmptyCellClick?.invoke(day, period)
+                        if (course == null) onEmptyCellClick?.invoke(day, period)
+                        else if (cardHits.none { it.course == course && previousDetails[it]?.rect != null &&
+                                previousDetails[it]?.rect != it.rect }) onCourseClick?.invoke(course)
                     }
                     performClick()
                 }
@@ -532,15 +654,15 @@ class TimetableGridView(context: Context) : View(context) {
                     drawCentered(canvas, "周$day", centerX, headerHeight / 2, headerPaint)
                 } else {
                     drawCentered(canvas, "周$day", centerX, headerHeight * 0.34f, headerPaint)
-                    drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
-                    val colors = agendaMarkerColors[date].orEmpty()
-                    val spacing = minOf(6f * density, (dayWidth - 6f * density) / maxOf(1, colors.size - 1))
-                    val radius = minOf(2f * density, spacing / 2.6f)
-                    colors.forEachIndexed { marker, color ->
-                        agendaMarkerPaint.color = color
-                        canvas.drawCircle(centerX + (marker - (colors.size - 1) / 2f) * spacing,
-                            headerHeight - 3f * density, radius, agendaMarkerPaint)
+                    if (index + 1 in destinationDays) {
+                        destinationPaint.color = headerPaint.color
+                        destinationPaint.alpha = (56f * kotlin.math.sin(detailsProgress * Math.PI)).toInt()
+                        canvas.drawRoundRect(centerX - dayWidth * 0.4f, headerHeight * 0.57f,
+                            centerX + dayWidth * 0.4f, headerHeight * 0.91f,
+                            7f * density, 7f * density, destinationPaint)
                     }
+                    drawCentered(canvas, shortDate(date), centerX, headerHeight * 0.74f, datePaint)
+                    drawDateMarkers(canvas, date, centerX)
                 }
             }
             headerPaint.textSize = titleSize
@@ -583,6 +705,7 @@ class TimetableGridView(context: Context) : View(context) {
             val outgoingRotation = (cardProgress * 180f).coerceAtMost(89.5f)
             outgoingHits.forEach { drawCard(canvas, it, rotationY = outgoingRotation) }
         }
+        leavingHits.forEach { drawCard(canvas, it, opacity = 1f - detailsProgress) }
         cardHits.forEach { hit ->
             val changing = ALL_CARDS_GROUP in fadingGroups || hit.course.conflictGroup in fadingGroups
             if (!changing) {
@@ -591,6 +714,31 @@ class TimetableGridView(context: Context) : View(context) {
                 val incomingRotation = ((cardProgress - 0.5f) * 180f - 90f).coerceAtLeast(-89.5f)
                 drawCard(canvas, hit, rotationY = incomingRotation)
             }
+        }
+    }
+
+    private fun drawDateMarkers(canvas: Canvas, date: String, centerX: Float) {
+        val colors = agendaMarkerColors[date].orEmpty()
+        val old = if (markerAnimator == null) colors else oldMarkerColors[date].orEmpty()
+        val slots = maxOf(old.size, colors.size)
+        if (slots == 0) return
+        val spacing = minOf(6f * density, (dayWidth - 6f * density) / maxOf(1, slots - 1)).coerceAtLeast(0f)
+        val radius = minOf(2f * density, spacing / 2.6f)
+        fun draw(color: Int, from: Float, to: Float, alpha: Float) {
+            agendaMarkerPaint.color = color
+            agendaMarkerPaint.alpha = (agendaMarkerPaint.alpha * alpha).toInt()
+            canvas.drawCircle(centerX + (from + (to - from) * markerProgress) * spacing,
+                headerHeight - 3f * density, radius * alpha, agendaMarkerPaint)
+        }
+        for ((index, color) in colors.withIndex()) {
+            val at = index - (colors.size - 1) / 2f
+            val oldIndex = old.indexOf(color)
+            if (oldIndex >= 0) draw(color, oldIndex - (old.size - 1) / 2f, at, 1f)
+            else draw(color, at, at, markerProgress)
+        }
+        if (markerAnimator != null) old.forEachIndexed { index, color ->
+            val at = index - (old.size - 1) / 2f
+            if (color !in colors) draw(color, at, at, 1f - markerProgress)
         }
     }
 
@@ -619,7 +767,9 @@ class TimetableGridView(context: Context) : View(context) {
 
     private fun drawCard(canvas: Canvas, hit: CardHit, opacity: Float = 1f, rotationY: Float = 0f) {
         if (opacity <= 0f) return
-        val (course, rect, switchRect) = hit
+        val course = hit.course
+        val rect = cardBounds(hit)
+        val switchRect = conflictBounds(hit)
         val layer = if (opacity < 1f) canvas.saveLayerAlpha(rect, (opacity * 255).toInt()) else canvas.save()
         canvas.clipRect(rect)
         val flipped = kotlin.math.abs(rotationY) > 0.01f
@@ -642,7 +792,7 @@ class TimetableGridView(context: Context) : View(context) {
             ))
         }
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
-        drawCardText(canvas, hit)
+        drawCardText(canvas, hit, rect, switchRect)
         if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
             val badge = RectF(switchRect.left + 2f * density, switchRect.top + 4f * density,
@@ -667,9 +817,23 @@ class TimetableGridView(context: Context) : View(context) {
         blockPaint.color = oldColor
     }
 
+    private fun cardBounds(hit: CardHit): RectF = interpolateRect(previousDetails[hit]?.rect, hit.rect, movingRect)
+
+    private fun conflictBounds(hit: CardHit): RectF? = hit.switchRect?.let {
+        interpolateRect(previousDetails[hit]?.switchRect, it, movingSwitchRect)
+    }
+
+    private fun interpolateRect(old: RectF?, current: RectF, out: RectF): RectF {
+        if (old == null || old == current) return current
+        fun mix(a: Float, b: Float) = a + (b - a) * detailsProgress
+        out.set(mix(old.left, current.left), mix(old.top, current.top),
+            mix(old.right, current.right), mix(old.bottom, current.bottom))
+        return out
+    }
+
     /** 绘制课程名称和地点，文字过长时自动缩小。 */
-    private fun drawCardText(canvas: Canvas, hit: CardHit) {
-        val (course, rect, switchRect) = hit
+    private fun drawCardText(canvas: Canvas, hit: CardHit, rect: RectF, switchRect: RectF?) {
+        val course = hit.course
         val textWidth = (rect.width() - 10f * density).toInt()
         if (textWidth <= 0) return
         val text = hit.text ?: buildCardText(course, textWidth).also { hit.text = it }
@@ -678,17 +842,35 @@ class TimetableGridView(context: Context) : View(context) {
         val textTop = rect.top + (if (course.isRetake) 24f else 6f) * density
         canvas.translate(rect.left + 5f * density, textTop)
         text.name.draw(canvas)
-        var y = text.name.height.toFloat()
-        text.teacher?.let {
-            canvas.translate(0f, y + 1.5f * density)
-            it.draw(canvas)
-            y = it.height + 1.5f * density
-        }
-        text.place?.let {
-            canvas.translate(0f, y + 2f * density)
-            it.draw(canvas)
-        }
+        val old = previousDetails[hit]
+        val oldText = old?.let { it.text ?: buildCardText(it.course, textWidth).also { cache -> it.text = cache } }
+        val teacherY = text.name.height + 1.5f * density
+        drawDetail(canvas, oldText?.teacher, text.teacher, teacherY, teacherY,
+            old != null && old.course.teacher != course.teacher)
+        val placeY = text.name.height + (text.teacher?.let { it.height + 1.5f * density } ?: 0f) + 2f * density
+        val oldPlaceY = text.name.height + (oldText?.teacher?.let { it.height + 1.5f * density } ?: 0f) + 2f * density
+        drawDetail(canvas, oldText?.place, text.place, oldPlaceY, placeY,
+            old != null && old.course.location != course.location)
         canvas.restoreToCount(save)
+    }
+
+    private fun drawDetail(
+        canvas: Canvas, old: StaticLayout?, current: StaticLayout?,
+        oldY: Float, newY: Float, changed: Boolean
+    ) {
+        fun draw(layout: StaticLayout?, y: Float, opacity: Float) {
+            if (layout == null || opacity <= 0f) return
+            val saved = canvas.save()
+            canvas.translate(0f, y)
+            val alpha = layout.paint.alpha
+            layout.paint.alpha = (alpha * opacity).toInt()
+            layout.draw(canvas)
+            layout.paint.alpha = alpha
+            canvas.restoreToCount(saved)
+        }
+        if (changed) draw(old, oldY, 1f - detailsProgress)
+        val y = if (old == null && !changed) newY else oldY + (newY - oldY) * detailsProgress
+        draw(current, y, if (changed) detailsProgress else 1f)
     }
 
     /** 文字排版随卡片数据和宽度缓存，绘制与玻璃采样复用；每份排版持有独立画笔。 */
