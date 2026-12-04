@@ -1,6 +1,7 @@
 package cn.wyu.timetable.sync
 
 import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.FitnessAcademicYear
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -21,14 +22,23 @@ internal object AcademicReadChanges {
                 val names = columns?.keys()?.asSequence()?.associateWith { columns.optString(it) }.orEmpty()
                 val records = AcademicContent.fitness(body, names)
                 records.map { record ->
-                    val detail = cn.wyu.timetable.data.FitnessPresentation.personalFields(record).sortedBy { it.first }
-                        .joinToString(" · ") { "${it.first} ${it.second}" }
+                    val details = cn.wyu.timetable.data.FitnessPresentation.personalFields(record).sortedBy { it.first }
+                        .map { "${it.first} ${it.second}" }
+                    val period = FitnessAcademicYear.period(record)
+                    val supplements = if (period != FitnessAcademicYear.period(record.copy(semesterCode = "")) && period.year != null) {
+                        listOf("${period.year}-${period.year + 1}学年" + when (period.semester) {
+                            1 -> "第一学期"
+                            2 -> "第二学期"
+                            else -> ""
+                        })
+                    } else emptyList()
+                    val detail = (supplements + details).joinToString(" · ")
                     Entry(record.title, "${record.title} · $detail", detail)
                 }
             }
             "CREDITS" -> AcademicContent.credits(body).map { credit ->
                 val detail = listOf(credit.title, credit.type, credit.category, credit.award,
-                    credit.recognized.takeIf(String::isNotBlank)?.let { "认定 $it 学分" }, credit.status,
+                    credit.countedAmount?.let { "认定 $it 学分" }, credit.status,
                     credit.createdDate, credit.reviewedDate, credit.notes).filterNotNull().filter(String::isNotBlank).distinct().joinToString(" · ")
                 Entry(credit.id, detail, detail)
             }

@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.ImageView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
 internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,

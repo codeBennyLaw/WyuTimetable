@@ -53,6 +53,26 @@ class FitnessPresentationTest {
         assertEquals("评分 90 · 等级 良好", card.indoor.single { it.name == "肺活量" }.details)
     }
 
+    @Test fun pairsTheDisplayedTotalWithItsOwnGradeAndKeepsAlternativesInNotes() {
+        val record = FitnessRecord("体测", listOf("等级" to "及格", "总分" to "73", "总分等级" to "及格",
+            "标准总分" to "95", "标准总分等级" to "1", "标准总分等级" to "优秀"))
+        val card = FitnessPresentation.of(record)
+        assertEquals("标准总分", card.totalCaption)
+        assertEquals("95", card.total)
+        assertEquals("优秀", card.grade)
+        assertTrue(card.notes.contains("总分 73"))
+        assertTrue(card.notes.contains("总分等级 及格"))
+    }
+
+    @Test fun doesNotUseAnotherTotalsGradeWhenThePrimaryGradeIsMissing() {
+        val record = FitnessRecord("体测", listOf("标准总分" to "95", "总评成绩" to "78", "总评等级" to "及格"))
+        val card = FitnessPresentation.of(record)
+        assertEquals("95", card.total)
+        assertEquals("", card.grade)
+        assertTrue(card.notes.contains("总评等级 及格"))
+        assertEquals("良好", FitnessPresentation.of(FitnessRecord("旧体测", listOf("总成绩" to "81", "总评等级" to "良好"))).grade)
+    }
+
     @Test fun zeroAndUnknownProjectsRemainOriginalAndMissingTotalsAreNotAssumedPending() {
         val card = FitnessPresentation.of(FitnessRecord("旧体测", listOf("新增项目成绩" to "0", "新增项目得分" to "0", "未知字段" to "原始文字")))
         assertEquals("—", card.total); assertEquals("总成绩未提供", card.totalCaption); assertEquals("", card.grade)

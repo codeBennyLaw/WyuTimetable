@@ -11,6 +11,9 @@ import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 
 /** 更多页负责子导航，日程继续拥有原来的日期、编辑和计时状态。 */
 internal class MorePage(context: Context) : FrameLayout(context) {
@@ -18,7 +21,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     init { setWillNotDraw(false); clipChildren = false; clipToPadding = false }
     override fun onSetAlpha(alpha: Int) = opacity.set(alpha)
     override fun draw(canvas: Canvas) = opacity.draw(this, canvas) { super.draw(it) }
-    var onDataChanged: (() -> Unit)? = null
+    var onAgendaChanged: ((Set<String>) -> Unit)? = null
+    var onExamsChanged: ((Set<String>, Set<String>) -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
     val agenda = AgendaPage(context)
     // 联网刷新由 SyncEngine 互斥，各子页读取本地缓存时可以独立执行。
@@ -43,11 +47,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     fun applyTopInset(inset: Int) {
         systemTopInset = inset
         dock.layoutParams = (dock.layoutParams as LayoutParams).apply { topMargin = inset + Glass.dp(context, 8) }
-        (agenda.layoutParams as? LayoutParams)?.let { params ->
-            if (params.topMargin != inset + Glass.dp(context, 64)) {
-                agenda.layoutParams = params.apply { topMargin = inset + Glass.dp(context, 64) }
-            }
-        }
+        val agendaParams = agenda.layoutParams as LayoutParams
+        val agendaTop = inset + Glass.dp(context, 64)
+        if (agendaParams.topMargin != agendaTop) agenda.layoutParams = agendaParams.apply { topMargin = agendaTop }
         entries.values.forEach { (it.view as? AcademicRecordPage)?.applyTopInset(inset) }
     }
 
@@ -60,9 +62,9 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         dock.bind(source)
         dock.onTab = { show(it) }
         host.transitioning = { entries.values.any { it.motion.isAnimating } }
-        agenda.onDataChanged = {
-            entries.values.forEach { (it.view as? AcademicRecordPage)?.invalidateData() }
-            onDataChanged?.invoke()
+        agenda.onDataChanged = { dates, examsChanged ->
+            if (examsChanged) refreshRecord(MoreTab.EXAMS)
+            onAgendaChanged?.invoke(dates)
         }
         show(MoreTab.AGENDA, animate = false)
     }
@@ -92,7 +94,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
                 MoreTab.AGENDA -> agenda
                 else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { Executors.newSingleThreadExecutor() },
                     { date -> openAgenda(date) },
-                    { onDataChanged?.invoke() }, { onOpenSettings?.invoke() })
+                    { semesters, dates -> onExamsChanged?.invoke(semesters, dates) }, { onOpenSettings?.invoke() })
             }
             page.setBackgroundColor(palette.color(R.color.app_bg, tone, fromNight, toNight))
             (page as? AcademicRecordPage)?.let {
@@ -135,7 +137,13 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun refresh() { agenda.refresh(); entries.values.forEach { (it.view as? AcademicRecordPage)?.invalidateData() } }
+    fun refreshRecord(tab: MoreTab) {
+        (entries[tab]?.view as? AcademicRecordPage)?.invalidateData()
+    }
+
+    fun refreshExamClock() {
+        (entries[MoreTab.EXAMS]?.view as? AcademicRecordPage)?.refreshClock()
+    }
     fun onHostResume() { active = true; if (isShown) resumeSelected() }
     private fun resumeSelected() {
         if (selected == MoreTab.AGENDA) agenda.onHostResume()

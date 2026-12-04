@@ -1,6 +1,7 @@
 package cn.wyu.timetable.net
 
 import org.jsoup.Jsoup
+import org.json.JSONObject
 
 enum class FitnessGender {
     UNKNOWN, MALE, FEMALE;
@@ -10,6 +11,18 @@ enum class FitnessGender {
             "1", "男", "MALE" -> MALE
             "2", "女", "FEMALE" -> FEMALE
             else -> UNKNOWN
+        }
+
+        internal fun fromRecord(row: JSONObject): FitnessGender = sequenceOf("xbmc", "xb", "xbdm")
+            .map { of(row.optString(it)) }.firstOrNull { it != UNKNOWN } ?: UNKNOWN
+
+        internal fun fromSnapshot(body: String?): FitnessGender {
+            val snapshot = body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return UNKNOWN
+            val profile = of(snapshot.optString("gender"))
+            if (profile != UNKNOWN) return profile
+            val rows = snapshot.optJSONArray("rows") ?: return UNKNOWN
+            return (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.let(::fromRecord) }
+                .filter { it != UNKNOWN }.distinct().singleOrNull() ?: UNKNOWN
         }
 
         /** 学籍卡个人信息仅提取性别，不缓存或展示其余身份字段。 */

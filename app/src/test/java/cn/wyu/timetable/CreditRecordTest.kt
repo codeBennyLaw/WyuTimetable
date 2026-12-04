@@ -17,10 +17,10 @@ class CreditRecordTest {
             "sqxf":1.5,"rdxf":$recognized,"shztmc":"$status","cjsj":"2031-05-06 11:22:33"}"""
     private fun body(row: String = record()) = """{"total":1,"rows":[$row]}"""
 
-    @Test fun decodesConfirmedAndRequestedCreditsSeparatelyAndUsesCategoryForAnUnnamedProject() {
+    @Test fun decodesConfirmedCreditsAndUsesCategoryForAnUnnamedProject() {
         val item = AcademicContent.credits(body(record(name = ""))).single()
         assertEquals("社会实践", item.title)
-        assertEquals("1.5", item.requested); assertEquals("0.75", item.recognized)
+        assertEquals("0.75", item.recognized)
         assertEquals("审核通过", item.status); assertEquals("2031-05-06", item.createdDate)
     }
 
@@ -46,9 +46,12 @@ class CreditRecordTest {
     }
 
     @Test fun hiddenRequestedCreditChangesDoNotPromptButRecognitionAndApprovalStillDo() {
-        val changedRequest = body().replace("\"sqxf\":1.5", "\"sqxf\":2.5")
-        assertTrue(AcademicReadChanges.between("CREDITS", body(), changedRequest).isEmpty())
-        assertEquals(AcademicReadChanges.fingerprint("CREDITS", body()), AcademicReadChanges.fingerprint("CREDITS", changedRequest))
+        for (value in listOf("2.5", "\"待录入\"", "-1", "null")) {
+            val changedRequest = body().replace("\"sqxf\":1.5", "\"sqxf\":$value")
+            assertEquals(AcademicContent.credits(body()), AcademicContent.credits(changedRequest))
+            assertTrue(AcademicReadChanges.between("CREDITS", body(), changedRequest).isEmpty())
+            assertEquals(AcademicReadChanges.fingerprint("CREDITS", body()), AcademicReadChanges.fingerprint("CREDITS", changedRequest))
+        }
         assertTrue(AcademicContent.credits(body()).single().isApproved)
         assertFalse(AcademicContent.credits(body(record(status = "审核不通过"))).single().isApproved)
     }
@@ -61,6 +64,13 @@ class CreditRecordTest {
         assertEquals("0", CreditRecord.total(emptyList()))
         assertEquals("0", CreditRecord.total(AcademicContent.credits(body(record("0")))))
         assertEquals("0", CreditRecord.total(AcademicContent.credits(body(record("3.5", "尚未审核通过")))))
+    }
+
+    @Test fun hiddenProvisionalAmountsDoNotPromptBeforeApproval() {
+        val pending = body(record("1.5", "审核中"))
+        val changed = body(record("2.5", "审核中"))
+        assertTrue(AcademicReadChanges.between("CREDITS", pending, changed).isEmpty())
+        assertTrue(AcademicReadChanges.between("CREDITS", changed, body(record("2.5"))).single().contains("认定 2.5 学分"))
     }
 
     @Test fun numericFormattingPaginationOrderAndIdentityFieldsDoNotPrompt() {

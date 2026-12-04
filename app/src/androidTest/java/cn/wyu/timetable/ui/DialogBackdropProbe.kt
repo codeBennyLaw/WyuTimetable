@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.graphics.drawable.Drawable
 import android.view.View
+import cn.wyu.timetable.ui.dialog.DialogBackdrop
 
 /** 同时保留像素检查；这里读取归属状态，验证提前打开、交接和清理的时序。 */
 internal object DialogBackdropProbe {

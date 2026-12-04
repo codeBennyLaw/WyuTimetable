@@ -6,7 +6,7 @@ import android.content.res.Resources
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import cn.wyu.timetable.data.PrefsRepository
-import cn.wyu.timetable.ui.TimetablePage
+import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.widget.WidgetUpdater
 import java.io.File
 

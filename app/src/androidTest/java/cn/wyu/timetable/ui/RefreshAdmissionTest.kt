@@ -19,6 +19,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
 
 /** 阻塞独立模拟器的工作队列验证互斥；虚拟任务不访问教务或改写业务数据。 */
 @RunWith(AndroidJUnit4::class)
@@ -101,11 +103,65 @@ class RefreshAdmissionTest {
         }
     }
 
+    @Test fun confirmCancellationFromAnotherTabKeepsTheOriginalReadingState() {
+        for ((tab, page) in pages) {
+            select(tab)
+            await { !loading(page) && page.alpha == 1f && activity.hasWindowFocus() }
+            val originalRows = field(page, "rows")
+            val originalTime = field(page, "updated")
+            val gate = CountDownLatch(1).also { gates += it }
+            val started = CountDownLatch(1)
+            recordExecutor(page).execute { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            val feedback = refreshFeedbackOf(page)
+            fun cancelButton() = descendants(feedback).singleOrNull { it.contentDescription == "取消刷新" && it.isShown }
+            fun dialog() = field(feedback, "confirmation") as? android.app.Dialog
+            fun press(text: String) = main {
+                val current = requireNotNull(dialog())
+                descendants(current.window!!.decorView).filterIsInstance<android.widget.TextView>()
+                    .single { it.text.toString() == text }.performClick()
+            }
+            try {
+                main {
+                    button(refresh(page)).performClick()
+                    (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE)
+                }
+                await { AppCore.syncEngine.isRunning && cancelButton() != null }
+                main { cancelButton()!!.performClick() }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                tapOutsideDialog(requireNotNull(dialog()))
+                await { dialog() == null }
+                main {
+                    assertTrue("点空白关闭确认后继续刷新", AppCore.syncEngine.isRunning)
+                    cancelButton()!!.performClick()
+                }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                await { dialog() == null }
+                main {
+                    assertTrue("返回关闭确认后继续刷新", AppCore.syncEngine.isRunning)
+                    cancelButton()!!.performClick()
+                }
+                await { dialog()?.window?.decorView?.hasWindowFocus() == true }
+                press("确认")
+            } finally { gate.countDown() }
+            await { !AppCore.syncEngine.isRunning && !loading(page) && feedback.contentDescription == "已取消刷新" }
+            main {
+                assertSame(originalRows, field(page, "rows"))
+                assertEquals(originalTime, field(page, "updated"))
+                assertFalse(field(page, "manualRefreshPending") as Boolean)
+            }
+            await { !feedback.isShown }
+        }
+    }
+
     @Test fun existingSyncWorkBlocksReadRefreshAndRepeatedCloseCannotUnlockTheNextTask() {
         val executor = Executors.newSingleThreadExecutor()
         val gate = CountDownLatch(1).also { gates += it }
         val started = CountDownLatch(1)
-        val task = executor.submit { AppCore.syncEngine.withLocalDataAccess { started.countDown(); gate.await(12, TimeUnit.SECONDS) } }
+        val task = executor.submit {
+            requireNotNull(AppCore.syncEngine.acquireReadRefresh()).use { started.countDown(); gate.await(12, TimeUnit.SECONDS) }
+        }
         try {
             assertTrue(started.await(3, TimeUnit.SECONDS))
             await { buttons().none { button(it).isEnabled } }
@@ -193,9 +249,9 @@ class RefreshAdmissionTest {
         val executor = Executors.newSingleThreadExecutor().apply { shutdownNow() }
         lateinit var page: AcademicRecordPage
         main {
-            page = AcademicRecordPage(activity, MoreTab.CREDITS, executor, {}, {}, {})
+            page = AcademicRecordPage(activity, MoreTab.CREDITS, executor, {}, { _, _ -> }, {})
             (field(activity, "rootView") as ViewGroup).addView(page, ViewGroup.LayoutParams(-1, -1))
-            page.javaClass.getDeclaredMethod("load", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(page, true)
+            button(refresh(page)).performClick()
         }
         await { !AppCore.syncEngine.isRunning && !loading(page) && buttons().all { button(it).isEnabled } }
         main { (page.parent as ViewGroup).removeView(page) }
@@ -207,6 +263,22 @@ class RefreshAdmissionTest {
     private fun buttons() = listOf(field(timetable, "refreshAction") as DockRefreshButton) + pages.values.map(::refresh)
     private fun button(host: DockRefreshButton) = field(host, "button") as View
     private fun loading(page: AcademicRecordPage) = field(page, "loading") as Boolean
+    private fun tapOutsideDialog(dialog: android.app.Dialog) {
+        var x = 0f
+        var y = 0f
+        main {
+            val decor = dialog.window!!.decorView
+            val location = IntArray(2).also(decor::getLocationOnScreen)
+            x = location[0] + decor.width / 2f
+            y = location[1] + decor.height * .17f
+        }
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x, y, 0)
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+        }
+    }
+
     private fun tapHost(host: DockRefreshButton) {
         val now = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {

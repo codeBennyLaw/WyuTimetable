@@ -145,6 +145,43 @@ class WidgetThemeTest {
         } finally { AppCore.prefs.themeMode = saved }
     }
 
+    @Test fun narrowWidgetHeadersAndCourseRowsGrowWithLargeLauncherText() {
+        val saved = AppCore.prefs.themeMode
+        try {
+            instrumentation.runOnMainSync {
+                val host = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                    fontScale = 2f
+                })
+                val density = host.resources.displayMetrics.density
+                val width = View.MeasureSpec.makeMeasureSpec((200 * density).toInt(), View.MeasureSpec.EXACTLY)
+                val naturalHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                for (mode in listOf("system", "light", "dark")) {
+                    AppCore.prefs.themeMode = mode
+                    val theme = WidgetTheme.resolve(context)
+                    val shell = RemoteViews(context.packageName, theme.containerLayout).apply {
+                        setTextViewText(R.id.widget_title, "本周完整课表")
+                        setTextViewText(R.id.widget_meta, "12.04")
+                    }.apply(host, FrameLayout(host))
+                    shell.measure(width, View.MeasureSpec.makeMeasureSpec((230 * density).toInt(), View.MeasureSpec.EXACTLY))
+                    val header = shell.findViewById<View>(R.id.widget_header)
+                    val title = shell.findViewById<TextView>(R.id.widget_title)
+                    assertEquals(2, title.lineCount)
+                    assertTrue(title.measuredHeight <= header.measuredHeight)
+                    assertTrue(header.measuredHeight > 36 * density)
+
+                    val row = WidgetCollection.row(context, theme, WidgetData.Item.CourseRow("第1至第4节",
+                        "操作系统", "综合实验大楼", clockRange = "08:15–11:45")).apply(host, FrameLayout(host))
+                    row.measure(width, naturalHeight)
+                    val card = row.findViewById<View>(R.id.widget_course_card)
+                    val clock = row.findViewById<TextView>(R.id.widget_course_clock)
+                    val period = row.findViewById<TextView>(R.id.widget_course_when)
+                    assertTrue(clock.measuredHeight + period.measuredHeight + card.paddingTop + card.paddingBottom <= card.measuredHeight)
+                    assertTrue(card.measuredHeight > 54 * density)
+                }
+            }
+        } finally { AppCore.prefs.themeMode = saved }
+    }
+
     private fun sample(view: View, backdrop: Int): Int {
         val bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)

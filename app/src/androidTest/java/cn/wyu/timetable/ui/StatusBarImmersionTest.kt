@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class StatusBarImmersionTest {

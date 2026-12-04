@@ -12,7 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.data.StoredCourse
@@ -24,6 +24,9 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 @RunWith(AndroidJUnit4::class)
 class HeaderAgendaNavigationTest {
@@ -146,9 +149,32 @@ class HeaderAgendaNavigationTest {
         assertAgenda(6)
     }
 
+    @Test fun timetableAppliesFieldAndPeriodChangesWithSystemAnimationsDisabled() {
+        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText().trim() }
+        val scale = shell("settings get global animator_duration_scale")
+        try {
+            shell("settings put global animator_duration_scale 0")
+            await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+            main {
+                val grid = (field(timetable, "pager") as WeekPager).currentGrid
+                val sample = Course(1, 1, 2, "课表动效测试", teacher = "原教师", location = "原教室", sourceId = 42)
+                grid.setCourses(listOf(sample))
+                grid.setCourses(listOf(sample.copy(teacher = "新教师", location = "新教室", periodEnd = 3)),
+                    animateUpdate = true)
+                val rows = (field(grid, "courses") as List<*>).filterIsInstance<Course>()
+                assertEquals(3, rows.single().periodEnd)
+                assertEquals("新教室", rows.single().location)
+                assertFalse(grid.isUpdatingDetails)
+            }
+        } finally {
+            shell(if (scale == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $scale")
+        }
+    }
+
     @Test fun timetableBindsNewCoursesBeforeReturningAndOnlyAnimatesVisibleRefreshes() {
         val column = field(timetable, "column") as View
-        val motion = field(timetable, "refreshTransition") as ReadingContentTransition
+        fun moving() = (field(timetable, "pager") as WeekPager).currentGrid.isUpdatingDetails
         val course = StoredCourse(semester = semester, week = 1, dayOfWeek = today.dayOfWeek.value,
             periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "课表同步样例",
             date = today.toString(), startTime = "08:15", endTime = "09:50", location = "初始教室")
@@ -160,32 +186,45 @@ class HeaderAgendaNavigationTest {
         }
         main {
             courseId = AppCore.courses.insert(course)
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
         await { appliedRoom() == "初始教室" && column.alpha == 1f }
         main {
             AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "前台教室"))
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
-        await { appliedRoom() == "前台教室" && motion.isRunning && column.alpha < 1f }
+        await { appliedRoom() == "前台教室" && moving() && column.alpha == 1f }
         main {
             rootTab(BottomPillBar.Tab.SETTINGS)
-            assertFalse(motion.isRunning)
+            assertFalse(moving())
         }
         await { !timetable.isShown }
         main {
             AppCore.courses.update(requireNotNull(AppCore.courses.find(courseId)).copy(location = "后台教室"))
-            AppCore.syncEngine.afterSnapshot?.invoke(semester)
+            AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf(semester)))
         }
         await { appliedRoom() == "后台教室" }
         main {
-            assertFalse(motion.isRunning)
+            assertFalse(moving())
             rootTab(BottomPillBar.Tab.TIMETABLE)
             assertEquals("切回当下已绑定新教室", "后台教室", appliedRoom())
             assertEquals(1f, column.alpha, 0f)
         }
         await { settled(timetable) }
-        main { assertFalse(motion.isRunning) }
+        main { assertFalse(moving()) }
+    }
+
+    @Test fun timetableSkipsUpdatesFromOtherSemestersAndRecords() {
+        main {
+            val generation = field(timetable, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong
+            val before = generation.get()
+            val callback = checkNotNull(AppCore.syncEngine.afterDataChange)
+            callback(cn.wyu.timetable.sync.AcademicDataChange(timetableSemesters = setOf("200001")))
+            callback(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("GRADES", "CREDITS", "FITNESS")))
+            assertEquals(before, generation.get())
+            callback(cn.wyu.timetable.sync.AcademicDataChange(examSemesters = setOf(semester)))
+            assertEquals(before + 1, generation.get())
+        }
     }
 
     @Test fun refreshedAgendaRowsMoveOnlyWhileAgendaIsSelected() {
@@ -204,7 +243,8 @@ class HeaderAgendaNavigationTest {
         fun publish(title: String) = main {
             id = AppCore.agendaTasks.save(ManualAgenda(id = id, title = title, date = today.toString(),
                 startTime = "08:15", endTime = "09:50", tags = listOf("考试")))
-            AppCore.syncEngine.afterBatchSync?.invoke(emptyList())
+            agenda.refresh()
+            agenda.onDataChanged?.invoke(setOf(today.toString()), true)
         }
         try {
             await { settled(more) && settled(agenda) && field(agenda, "initialDataReady") == true }
@@ -225,6 +265,56 @@ class HeaderAgendaNavigationTest {
             await { settled(agenda) }
             main { assertNull(field(motion, "animator")) }
         } finally { main { if (id != 0L) AppCore.agendaTasks.delete(id) } }
+    }
+
+    @Test fun agendaKeepsItsCacheOnReturnAndAppliesOnlyEditedDates() {
+        main { rootTab(BottomPillBar.Tab.AGENDA) }
+        val more = field(activity, "morePage") as MorePage
+        val agenda = more.agenda
+        val from = today.toString()
+        val to = today.plusDays(1).toString()
+        val other = today.plusDays(2).toString()
+        val tasks = AppCore.agendaTasks
+        val moved = ManualAgenda(title = "改期样例", date = from, startTime = "09:00", endTime = "10:00")
+        val untouched = moved.copy(title = "其他日期缓存", date = other)
+        var movedId = 0L
+        var otherId = 0L
+        fun titles(date: String): List<String> {
+            val buckets = field(agenda, "eventsByDate") as Map<*, *>
+            return (buckets[date] as? List<*>).orEmpty().filterIsInstance<cn.wyu.timetable.data.AgendaEvent>().map { it.title }
+        }
+        try {
+            main {
+                movedId = tasks.save(moved)
+                otherId = tasks.save(untouched)
+                agenda.refresh()
+            }
+            await { moved.title in titles(from) && untouched.title in titles(other) }
+            main {
+                tasks.save(moved.copy(id = movedId, date = to))
+                tasks.save(untouched.copy(id = otherId, title = "未通知的其他日期改动"))
+                agenda.refresh(setOf(from, to))
+            }
+            await { moved.title !in titles(from) && moved.title in titles(to) }
+            val generation = field(agenda, "generation") as java.util.concurrent.atomic.AtomicLong
+            val before = generation.get()
+            main { rootTab(BottomPillBar.Tab.SETTINGS) }
+            await { !agenda.isShown }
+            main { rootTab(BottomPillBar.Tab.AGENDA) }
+            await { settled(agenda) }
+            main {
+                assertEquals("切回日程沿用缓存", before, generation.get())
+                assertTrue(untouched.title in titles(other))
+                tasks.delete(movedId)
+                agenda.refresh(setOf(to))
+            }
+            await { moved.title !in titles(to) && untouched.title in titles(other) }
+        } finally {
+            main {
+                if (movedId != 0L) tasks.delete(movedId)
+                if (otherId != 0L) tasks.delete(otherId)
+            }
+        }
     }
 
     private fun tapHeader(day: Int) {

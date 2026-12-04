@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -5,18 +7,49 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// 凭据仅从本机配置或环境注入，不随项目配置提交；APK 中仍可提取此只读凭据。
-val localReleaseProperties = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
+
+val localReleaseProperties by lazy {
+    Properties().apply {
+        rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }
 }
-val releaseToken = (providers.gradleProperty("githubReleaseToken").orNull
-    ?: System.getenv("GITHUB_RELEASE_TOKEN")
-    ?: localReleaseProperties.getProperty("githubReleaseToken") ?: "").trim()
-val escapedReleaseToken = releaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
-val giteeReleaseToken = (providers.gradleProperty("giteeReleaseToken").orNull
-    ?: providers.environmentVariable("GITEE_RELEASE_TOKEN").orNull
-    ?: localReleaseProperties.getProperty("giteeReleaseToken") ?: "").trim()
-val escapedGiteeReleaseToken = giteeReleaseToken.replace("\\", "\\\\").replace("\"", "\\\"")
+
+fun releaseTokenLiteral(propertyName: String, environmentName: String): String {
+    val token = providers.gradleProperty(propertyName).orNull
+        ?: providers.environmentVariable(environmentName).orNull
+        ?: localReleaseProperties.getProperty(propertyName).orEmpty()
+    return "\"" + token.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+val releaseStore = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_FILE")
+val releaseStorePassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = listOf(releaseStore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .all { it.isPresent }
+// 4.1.8 正式 APK 的公开签名证书 SHA-256。变更须单独验证覆盖安装。
+val expectedReleaseCert = "cfe0220257b4e3b197dc0833e004e92460245ba9e45b8d1bc92cc54d42f5c411"
+val verifyReleaseCertificate by tasks.registering {
+    doLast {
+        check(hasReleaseSigning) {
+            "Release 签名配置缺失，请设置 WYUTIMETABLE_RELEASE_STORE_FILE、WYUTIMETABLE_RELEASE_STORE_PASSWORD、" +
+                "WYUTIMETABLE_RELEASE_KEY_ALIAS 与 WYUTIMETABLE_RELEASE_KEY_PASSWORD"
+        }
+        val store = rootProject.file(releaseStore.get())
+        check(store.isFile) { "Release 签名库不存在" }
+        val certificate = try {
+            val keys = KeyStore.getInstance(store, releaseStorePassword.get().toCharArray())
+            val alias = releaseKeyAlias.get()
+            if (!keys.isKeyEntry(alias)) null else keys.getCertificate(alias)
+        } catch (_: Exception) { throw GradleException("无法打开 Release 签名库，请核对配置") }
+        check(certificate != null) { "Release 签名库中找不到配置的签名密钥" }
+        val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it) }
+        check(fingerprint == expectedReleaseCert) { "Release 证书指纹与 4.1.8 不匹配，无法覆盖安装" }
+    }
+}
+tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyReleaseCertificate) }
 
 android {
     namespace = "cn.wyu.timetable"
@@ -28,47 +61,33 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 68
-        versionName = "4.1.8"
-        buildConfigField("String", "GITEE_RELEASE_TOKEN", "\"$escapedGiteeReleaseToken\"")
+        versionCode = 69
+        versionName = "5.0.0"
+        buildConfigField("String", "GITHUB_RELEASE_TOKEN", releaseTokenLiteral("githubReleaseToken", "GITHUB_RELEASE_TOKEN"))
+        buildConfigField("String", "GITEE_RELEASE_TOKEN", releaseTokenLiteral("giteeReleaseToken", "GITEE_RELEASE_TOKEN"))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // 调试和发布共用签名，便于直接覆盖安装。
     signingConfigs {
-        create("shared") {
-            val candidates = listOf(
-                File(System.getenv("ANDROID_SDK_HOME") ?: "", ".android/debug.keystore"),
-                File(System.getProperty("user.home"), ".android/debug.keystore"),
-                File("D:/Android_SDK/.android/debug.keystore")
-            )
-            val store = candidates.firstOrNull { it.exists() }
-            if (store != null) {
-                storeFile = store
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = rootProject.file(releaseStore.get())
+                storePassword = releaseStorePassword.get()
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = releaseKeyPassword.get()
             }
         }
     }
 
     buildTypes {
         release {
-            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (signingConfigs.getByName("shared").storeFile != null) {
-                signingConfig = signingConfigs.getByName("shared")
-            }
-        }
-        debug {
-            buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$escapedReleaseToken\"")
-            if (signingConfigs.getByName("shared").storeFile != null) {
-                signingConfig = signingConfigs.getByName("shared")
-            }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 

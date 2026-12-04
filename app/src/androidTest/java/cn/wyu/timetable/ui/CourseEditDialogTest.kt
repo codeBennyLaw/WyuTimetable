@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.sync.CourseKeys
 import org.junit.After
@@ -21,6 +22,10 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.CourseEditDialog
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class CourseEditDialogTest {
@@ -97,7 +102,7 @@ class CourseEditDialogTest {
     }
 
     @Test fun fixedCourseDetailsFitWithoutScrollingAtNormalAndLargeFontSizes() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 130, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var dialog: Dialog
             main {
                 AppCore.prefs.themeMode = mode

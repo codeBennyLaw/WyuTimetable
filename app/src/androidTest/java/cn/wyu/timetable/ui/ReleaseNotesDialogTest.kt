@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.update.ReleaseUpdates
+import cn.wyu.timetable.data.PrefsRepository
 import io.noties.markwon.image.AsyncDrawableSpan
 import org.junit.After
 import org.junit.Assert.*
@@ -34,6 +35,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executor
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.updates.ReleaseMarkdown
+import cn.wyu.timetable.ui.updates.ReleaseNotesDialog
+import cn.wyu.timetable.ui.updates.ReleaseTime
+import cn.wyu.timetable.ui.updates.UpdatePrompt
 
 @RunWith(AndroidJUnit4::class)
 class ReleaseNotesDialogTest {
@@ -261,7 +269,7 @@ class ReleaseNotesDialogTest {
     }
 
     @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsUseAFixedViewport() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             lateinit var row: View
             main {
@@ -298,15 +306,22 @@ class ReleaseNotesDialogTest {
                 val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
                 assertEquals(0, scroll.scrollY)
                 val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View
-                assertEquals("详情使用缩减五分之一后的固定高度", ((panel.parent as View).height * .248f).toInt(), panel.height)
+                assertReadableDetailHeight(panel, scroll)
             }
             capture("release-short-detail-$mode-$font")
             main { dialogs().forEach { it.dismiss() } }
         }
     }
 
+    private fun assertReadableDetailHeight(panel: View, scroll: ScrollView) {
+        val windowHeight = (panel.parent as View).height
+        val standardHeight = (windowHeight * .248f).toInt()
+        val minimumHeight = panel.height - scroll.height + Glass.dp(activity, 104)
+        assertEquals(maxOf(standardHeight, minOf(minimumHeight, (windowHeight * .92f).toInt())), panel.height)
+    }
+
     @Test fun detailedVersionsKeepTheSameBoundsForShortLongAndWideMarkdown() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             val bodies = listOf("修复已知问题。", markdown + "\n\n- 完整更新内容。".repeat(150),
                 "```text\n" + "wide_content_".repeat(50) + "\n```")
@@ -329,8 +344,8 @@ class ReleaseNotesDialogTest {
                     if (index == 0) expected = size
                     assertEquals("$mode/$font：各版本详情大小一致", expected, size)
                     assertEquals("详情宽度固定", (available.width * .92f).toInt(), panel.width)
-                    assertEquals("详情固定高度缩减五分之一", (available.height * .248f).toInt(), panel.height)
                     val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
+                    assertReadableDetailHeight(panel, scroll)
                     assertEquals("新版本从正文顶部打开", 0, scroll.scrollY)
                     if (index < 2) assertEquals("按正文长度决定内部滚动", index == 1, scroll.canScrollVertically(1))
                 }
@@ -401,7 +416,7 @@ class ReleaseNotesDialogTest {
     @Test fun versionDirectoryDefersBodiesAndDetailKeepsAllMarkdownAndTheParentsScrollPosition() {
         val tail = "最后一条完整说明"
         val body = markdown + "\n\n" + "- 完整日志内容。\n".repeat(180) + "\n$tail"
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             lateinit var scroll: ScrollView
             lateinit var detailScroll: ScrollView

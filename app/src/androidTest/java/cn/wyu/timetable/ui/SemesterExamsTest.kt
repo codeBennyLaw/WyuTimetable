@@ -22,6 +22,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 考试迁入更多子页面后的跨学期筛选、手动考试及日期跳转。 */
 @RunWith(AndroidJUnit4::class)
@@ -67,22 +70,38 @@ class SemesterExamsTest {
     }
 
     @Test fun tabOpensTheFullPageAndFiltersCurrentAndHistoricalSemesters() {
-        main { openExams() }
-        val page = examPage()
-        await { list(page).adapter.count >= 2 && settled(page) }
-        chooseSemester(page, "")
-        await { texts(page).contains("本学期考试样例") }
+        val future = "未来学期待考样例"
+        val pending = listOf("本学期考试样例", future)
+        val historical = "历史学期考试样例"
         main {
-            assertTrue(texts(page).contains("本学期考试样例"))
-            assertTrue(texts(page).contains("历史学期考试样例"))
+            ids += AppCore.agendaTasks.save(ManualAgenda(title = future, date = today.plusYears(1).toString(),
+                startTime = "08:15", endTime = "09:00", tags = listOf("考试")))
+            openExams()
+        }
+        val page = examPage()
+        await { settled(page) && records(page) == pending }
+        main {
+            val filter = descendants(page).single { it.contentDescription?.startsWith("考试学期筛选") == true }
+            assertTrue(filter.contentDescription.endsWith(SemesterDiscovery.synthesizeLabel(current)))
             assertTrue("考试现在是页面", dialogs().isEmpty())
         }
-        chooseSemester(page, current)
-        await { texts(page).contains("本学期考试样例") && !texts(page).contains("历史学期考试样例") }
         chooseSemester(page, older)
-        await { texts(page).contains("历史学期考试样例") && !texts(page).contains("本学期考试样例") }
+        await { records(page) == pending + historical }
+        main { descendants(page).single { it.contentDescription?.startsWith("排序：") == true }.performClick() }
+        await { dialogs().isNotEmpty() }
+        main {
+            descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>()
+                .single { it.text == "时间从晚到早" }.performClick()
+        }
+        await { dialogs().isEmpty() && field(requireNotNull(field(page, "endedTransition")), "animator") == null }
+        main {
+            assertEquals(pending + historical, records(page))
+            assertTrue((field(page, "summary") as TextView).text.startsWith("待考 2 场"))
+        }
+        chooseSemester(page, current)
+        await { records(page) == pending }
         chooseSemester(page, "")
-        await { texts(page).containsAll(listOf("本学期考试样例", "历史学期考试样例")) }
+        await { records(page) == pending + historical }
     }
 
     @Test fun onlyTheGlassButtonOpensTheExamDayWhileCardTextStaysNonNavigating() {
@@ -190,7 +209,7 @@ class SemesterExamsTest {
         await { texts(page).contains("自建考试样例") }
         main {
             AppCore.agendaTasks.save(AppCore.agendaTasks.find(id)!!.copy(tags = listOf("日程")))
-            more.refresh()
+            more.refreshRecord(MoreTab.EXAMS)
         }
         await { !texts(page).contains("自建考试样例") }
         main {
@@ -199,7 +218,7 @@ class SemesterExamsTest {
         }
     }
 
-    @Test fun defaultExamScopeUsesTheLatestSemesterIndependentlyOfTheTimetable() {
+    @Test fun defaultExamScopeUsesTheCurrentSemesterIndependentlyOfTheTimetable() {
         main {
             assertTrue(descendants(agenda).none { it.contentDescription == "本学期考试" })
             openExams()
@@ -248,6 +267,11 @@ class SemesterExamsTest {
         await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f }
     }
     private fun list(page: View) = descendants(page).filterIsInstance<ListView>().single()
+    private fun records(page: View): List<String> {
+        val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+        return (0 until adapter.count).map { adapter.getItem(it) }.filter { field(it, "section") == null }
+            .map { field(it, "title") as String }
+    }
     private fun selected() = field(more, "selected") as MoreTab
     private fun dialogs(): List<Dialog> {
         @Suppress("UNCHECKED_CAST") val refs = field(GlassDialog, "openDialogs") as List<java.lang.ref.WeakReference<Dialog>>

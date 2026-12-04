@@ -19,6 +19,13 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.updates.SettingsUpdateActions
+import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 
 /** 只在独立模拟器发布下载状态，不联网、不生成安装包，也不改动用户的教务记录。 */
 @RunWith(AndroidJUnit4::class)
@@ -53,6 +60,38 @@ class FeedbackConcurrencyTest {
         activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
+    }
+
+    @Test fun updateCheckShowsProgressOnlyWhenSlowAndClearsItBeforeTheUpdateDialog() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        val button = field(settings, "checkUpdatesButton") as TextView
+        val feedback = RefreshFeedback(activity, field(settings, "column") as ViewGroup)
+        val queued = java.util.ArrayDeque<Runnable>()
+        var result: ReleaseUpdates.Check = ReleaseUpdates.Check.Current
+        val actions = SettingsUpdateActions(settings, java.util.concurrent.Executor { queued.add(it) }, { feedback },
+            readReleaseNotes = { error("本用例不读取版本日志") }, checkRelease = { result })
+        main {
+            actions.checkRemoteUpdates(button)
+            assertFalse(button.isEnabled)
+            assertEquals("检查更新", button.text.toString())
+            assertNull(feedback.contentDescription)
+            queued.remove().run()
+        }
+        await { button.isEnabled && feedback.contentDescription == "当前已是最新版本" }
+        main { assertFalse((field(feedback, "progress") as View).isShown) }
+        await { !feedback.isShown }
+        main {
+            result = ReleaseUpdates.Check.Available(update)
+            actions.checkRemoteUpdates(button)
+        }
+        await { feedback.contentDescription == "正在检查更新" && (field(feedback, "progress") as View).isShown }
+        main { queued.remove().run() }
+        await { button.isEnabled && GlassDialog.hasOpenDialogs(activity) && !feedback.isShown }
+        main {
+            assertEquals("检查更新", button.text.toString())
+            GlassDialog.dismissAll(activity)
+        }
     }
 
     @Test fun refreshCompletionDoesNotHideOrRestartTheConcurrentDownload() {

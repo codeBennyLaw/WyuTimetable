@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import kotlin.math.ceil
 import kotlin.math.floor
+import cn.wyu.timetable.ui.dialog.OriginAppearance
 
 /** 裁切真实视图，整块窗口共用等比变换；不隐藏正文或制作入口的替身。 */
 internal class SurfaceViewport(private val view: View, private val corner: Float, private val expandedCorner: Float) {

@@ -21,14 +21,14 @@ internal data class StartupChanges(
     val examSnapshots get() = listOfNotNull(exams) + additionalExams
     val hasChanges: Boolean get() = schedule != null || exams != null || academic.isNotEmpty() || additionalExams.isNotEmpty()
 
-    /** 同学期的课程刷新已包含考试，不再用较早的考试快照重复覆盖。 */
+    /** 课程与考试分别应用扫描时展示的快照。 */
     fun update(
         refreshSchedule: (ScheduleChangeSnapshot) -> Boolean,
         saveExams: (ExamChangeSnapshot) -> Unit,
         saveAcademic: (List<AcademicChangeSnapshot>) -> Unit = { require(it.isEmpty()) }
     ): Boolean {
         if (schedule != null && !refreshSchedule(schedule)) return false
-        examSnapshots.filterNot { it.semester == schedule?.semester }.forEach(saveExams)
+        examSnapshots.forEach(saveExams)
         saveAcademic(academic)
         return true
     }
@@ -76,19 +76,30 @@ internal class StartupChangeBatch(includeAcademic: Boolean = false) {
     }
 }
 
-/** 前台回调与跨日广播共用；同日不重复启动，旧轮结束后才检查新日期。 */
-internal class DailyStartupCheck {
-    private var lastStartedDate: String? = null
-    private var runningDate: String? = null
+internal enum class ScanStatus { SUCCESS, FAILED, BUSY }
 
-    fun begin(date: String): Boolean {
-        if (runningDate != null || lastStartedDate == date) return false
-        runningDate = date
-        lastStartedDate = date
+/** 同一账号同一天只记成功的检查，失败和同步占用留给下次触发。 */
+internal class DailyStartupCheck {
+    private data class Day(val date: String, val owner: String)
+    private var completedDate: String? = null
+    private val completedOwners = mutableSetOf<String>()
+    private var running: Day? = null
+
+    fun begin(date: String, owner: String = ""): Boolean {
+        val day = Day(date, owner)
+        if (running != null || completedDate == date && owner in completedOwners) return false
+        running = day
         return true
     }
 
-    fun complete(date: String) {
-        if (runningDate == date) runningDate = null
+    fun complete(date: String, owner: String = "", status: ScanStatus = ScanStatus.SUCCESS) {
+        val day = Day(date, owner)
+        if (running != day) return
+        running = null
+        if (status == ScanStatus.SUCCESS) {
+            if (completedDate != date) completedOwners.clear()
+            completedDate = date
+            completedOwners += owner
+        }
     }
 }

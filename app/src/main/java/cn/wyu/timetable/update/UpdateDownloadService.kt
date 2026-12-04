@@ -73,7 +73,17 @@ class UpdateDownloadService : Service() {
                         report(selected, percent, requestedTask)
                     }
                     null
-                } else ReleaseUpdates.download(applicationContext, selected) { report(selected, it, requestedTask) }
+                } else {
+                    var reported = -1
+                    ReleaseUpdates.download(applicationContext, selected) { percent ->
+                        if (!UpdateDownloads.isCurrentTask(requestedTask) || Thread.currentThread().isInterrupted)
+                            throw InterruptedException()
+                        if (percent > reported) {
+                            reported = percent
+                            report(selected, percent, requestedTask)
+                        }
+                    }
+                }
             }
             main.post {
                 if (!running || task != requestedTask || !UpdateDownloads.isCurrentTask(requestedTask)) return@post
@@ -82,7 +92,7 @@ class UpdateDownloadService : Service() {
                     if (file == null) UpdateDownloads.complete(applicationContext, selected)
                     else UpdateDownloads.ready(applicationContext, selected, file)
                     val posted = runCatching {
-                        notifications.notify(NOTIFICATION_ID, notification(100, finished = true))
+                        notifications.notify(NOTIFICATION_ID, notification(100, finished = true, installable = file != null))
                     }.isSuccess
                     stopForeground(if (posted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
                 }.onFailure {
@@ -110,9 +120,10 @@ class UpdateDownloadService : Service() {
         }
     }
 
-    private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false): Notification =
+    private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false,
+        installable: Boolean = false): Notification =
         UpdateDownloadNotification.create(this, if (failed) CHANNEL else progressChannel,
-            update?.version.orEmpty(), percent, finished, failed)
+            update?.version.orEmpty(), percent, finished, failed, installable)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         interruptDownload()

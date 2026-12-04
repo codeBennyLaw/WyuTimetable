@@ -34,6 +34,14 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 采样不能借小玻璃的画布重入整页，也不能提前消费页面待绘制的子项。 */
 @RunWith(AndroidJUnit4::class)

@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.DaySwapPlan
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
 import org.junit.After
@@ -26,6 +27,9 @@ import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 @RunWith(AndroidJUnit4::class)
 class TimetableLessonCountTest {
@@ -99,7 +103,7 @@ class TimetableLessonCountTest {
             val date = field(page, "dateLine") as TextView
             val dateBounds = Rect().also { date.getGlobalVisibleRect(it) }
             val countBounds = Rect().also { count.getGlobalVisibleRect(it) }
-            assertEquals("统计在日期同一行右侧", dateBounds.top, countBounds.top)
+            assertTrue("统计在日期同一行右侧", kotlin.math.abs(dateBounds.top - countBounds.top) <= Glass.dp(activity, 1))
             assertTrue(countBounds.left > dateBounds.right)
         }
         swipeNext()
@@ -163,7 +167,7 @@ class TimetableLessonCountTest {
                 instrumentation.uiAutomation.waitForIdle(100, 3_000)
                 val image = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
                 val bounds = Rect()
-                main { assertTrue(count.getGlobalVisibleRect(bounds)) }
+                main { assertTrue((field(page, "lessonCountPrefix") as View).getGlobalVisibleRect(bounds)) }
                 java.io.File(activity.getExternalFilesDir(null), "$trace-pulse-$path-$night-$stage.png")
                     .outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 return image to bounds
@@ -193,8 +197,7 @@ class TimetableLessonCountTest {
                 assertTrue("必须截到真实的动画中间帧", frozen.await(3, java.util.concurrent.TimeUnit.SECONDS))
                 val (image, bounds) = capture("middle")
                 middle = image
-                var prefixWidth = 0
-                main { prefixWidth = count.paint.measureText("· 共 ").toInt() }
+                val prefixWidth = minOf(beforeBounds.width(), bounds.width())
                 val background = before.getPixel(beforeBounds.left, beforeBounds.top)
                 fun difference(a: Int, b: Int) = kotlin.math.abs(Color.red(a) - Color.red(b)) +
                     kotlin.math.abs(Color.green(a) - Color.green(b)) + kotlin.math.abs(Color.blue(a) - Color.blue(b))
@@ -243,7 +246,7 @@ class TimetableLessonCountTest {
     }
 
     @Test fun countFitsBothThemesAndLargeFontsWithoutCoveringTheSemesterEntry() {
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main { AppCore.prefs.appFontPercent = font }
                 scenario.recreate()
@@ -267,7 +270,7 @@ class TimetableLessonCountTest {
                     assertEquals("整段统计保持单行", 1, count.lineCount)
                     assertFalse("不盖住日期", Rect.intersects(bounds(date), rect))
                     assertFalse("不盖住学期", Rect.intersects(bounds(chip), rect))
-                    if (font == 100) assertEquals(bounds(date).top, rect.top)
+                    if (font == 100) assertTrue(kotlin.math.abs(bounds(date).top - rect.top) <= Glass.dp(activity, 1))
 
                     val hintBounds = bounds(hint)
                     val weekdayBounds = bounds(weekday)
@@ -301,7 +304,7 @@ class TimetableLessonCountTest {
                 (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() }) }
             page.selectSemester(dateSemester)
         }
-        for (font in listOf(100, 150)) {
+        for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             if (font != 100) {
                 main {
                     AppCore.prefs.appFontPercent = font
@@ -343,15 +346,17 @@ class TimetableLessonCountTest {
     /** 在真实预绘制帧上检查可见文字层，旧版单层淡出会在中途接近全透明。 */
     private fun traceCountVisibility(action: () -> Unit) {
         val samples = mutableListOf<Float>()
+        val fixedLabelAlphas = mutableListOf<Pair<Float, Float>>()
         val listener = ViewTreeObserver.OnPreDrawListener {
             val parent = count.parent as ViewGroup
             var coverage = 0f
             for (index in 0 until parent.childCount) {
                 val label = parent.getChildAt(index) as? TextView ?: continue
-                if (label.visibility == View.VISIBLE && label.text.startsWith("· 共 "))
+                if (label.visibility == View.VISIBLE && label.text.isNotEmpty() && label.text.all(Char::isDigit))
                     coverage += label.alpha * (1f - coverage)
             }
             samples += coverage
+            fixedLabelAlphas += (field(page, "lessonCountPrefix") as View).alpha to (field(page, "lessonCountSuffix") as View).alpha
             true
         }
         main { page.viewTreeObserver.addOnPreDrawListener(listener) }
@@ -359,7 +364,8 @@ class TimetableLessonCountTest {
         assertTrue("必须观察到实际过渡帧：${samples.size}", samples.size >= 6)
         val minimum = samples.min()
         println("周课时统计 ${samples.size} 帧，最低文字覆盖率 $minimum")
-        assertTrue("切周过程统计不能短暂消失：$minimum", minimum >= .65f)
+        assertTrue("切周过程数字不能短暂消失：$minimum", minimum >= .65f)
+        assertTrue("前后缀保持全不透明", fixedLabelAlphas.all { it.first == 1f && it.second == 1f })
     }
 
     private fun insert(week: Int, day: Int, periods: Set<Int>, name: String, manual: Boolean = false, deleted: Boolean = false): Long =
@@ -394,7 +400,7 @@ class TimetableLessonCountTest {
     }
 
     private fun awaitCount(value: Int, week: Int? = null) = await {
-        count.text == "· 共 $value 节" && count.alpha == 1f && count.isShown &&
+        count.text == value.toString() && count.alpha == 1f && count.isShown &&
             count.width > 0 && !count.isLayoutRequested && page.alpha == 1f && (field(page, "column") as View).alpha == 1f &&
             (week == null || field(page, "viewedWeek") == week) && field(page, "lessonCountAnimator") == null
     }

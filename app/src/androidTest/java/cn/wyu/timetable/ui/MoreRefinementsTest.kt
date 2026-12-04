@@ -14,6 +14,8 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
@@ -26,6 +28,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
 class MoreRefinementsTest {
@@ -55,26 +61,75 @@ class MoreRefinementsTest {
     @Test fun settingsSemesterSectionIsExpandedByDefaultAndItsOnlyActionSharesTheTitleRow() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage
-        await { settled(settings) }
-        main {
-            settings.javaClass.getDeclaredMethod("renderSemesters", List::class.java).apply { isAccessible = true }.invoke(settings,
-                listOf(SemesterInfo("202601", "2026-2027学年第一学期", true, 8, 0)))
-        }
+        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        await { settled(settings) && semesterBox.childCount > 0 }
+        val render = settings.javaClass.getDeclaredMethod("renderSemesters", List::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val current = SemesterInfo("202601", "2026-2027学年第一学期", true, 8, 0)
+        val previous = SemesterInfo("202502", "2025-2026学年第二学期", true, 4, 0)
+        main { render.invoke(settings, listOf(current, previous), true) }
         await { descendants(settings).filterIsInstance<TextView>().any { it.text == "课表" && it.width > 0 } }
         main {
             assertTrue(descendants(settings).none { it.contentDescription == "学期课表，已收起" })
             val header = descendants(settings).single { it.contentDescription == "学期课表，已展开" }
-            val button = texts(settings).single { it.text == "课表" }
+            val button = texts(settings).single { it.contentDescription == "课表：${current.label}" }
             val title = texts(settings).single { it.text == "2026-2027学年第一学期" }
             val a = IntArray(2); val b = IntArray(2); title.getLocationOnScreen(a); button.getLocationOnScreen(b)
             assertTrue(a[0] + title.width <= b[0]); assertTrue(a[1] < b[1] + button.height && b[1] < a[1] + title.height)
-            assertTrue(texts(field(settings, "semesterBox") as View).none { it.text.contains("刷新") || it.text == "查看课表" })
+            assertTrue(texts(semesterBox).none { it.text.contains("刷新") || it.text == "查看课表" })
+            val originalRows = (0 until semesterBox.childCount).map(semesterBox::getChildAt)
+            render.invoke(settings, listOf(current.copy(courseCount = 9), previous), true)
+            originalRows.forEachIndexed { index, original -> assertSame(original, semesterBox.getChildAt(index)) }
+            assertSame(button, texts(settings).single { it.contentDescription == "课表：${current.label}" })
+            assertTrue(texts(semesterBox).any { it.text == "共 9 门" })
+            assertTrue(texts(semesterBox).any { it.text == "共 4 门" })
             header.performClick()
         }
         await { !(field(settings, "semesterBox") as View).isShown }
         main { descendants(settings).single { it.contentDescription == "学期课表，已收起" }.performClick() }
         await { (field(settings, "semesterBox") as View).let { it.isShown && (it.parent as View).layoutParams.height == ViewGroup.LayoutParams.WRAP_CONTENT && it.height > 0 } }
         capture("next-settings-light")
+    }
+
+    @Test fun settingsRestoreExpandedSectionsTogetherWithTheScrollAnchor() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        await { settled(settings) }
+        fun heading(page: SettingsPage, name: String) = descendants(page).single { it.contentDescription == name }
+        main {
+            heading(settings, "学期课表，已展开").performClick()
+            heading(settings, "系统通知，已收起").performClick()
+            heading(settings, "胶囊提示，已收起").performClick()
+            heading(settings, "个性化，已收起").performClick()
+        }
+        val appearance = heading(settings, "个性化，已展开")
+        await { appearance.top >= 0 && ((appearance.parent as ViewGroup).getChildAt(1)).layoutParams.height == -2 }
+        var anchor = 0
+        var offset = 0
+        main {
+            val target = (heading(settings, "胶囊提示，已展开").parent as View)
+            settings.scrollTo(0, target.top + Glass.dp(activity, 15))
+            val state = settings.saveState()
+            anchor = state.getInt("anchor"); offset = state.getInt("offset")
+        }
+        val original = activity
+        main { original.recreate() }
+        lateinit var restored: SettingsPage
+        await {
+            val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== original } ?: return@await false
+            activity = resumed
+            restored = field(activity, "settingsPage") as? SettingsPage ?: return@await false
+            settled(restored) && restored.scrollY > 0 && field(restored, "pendingScrollAnchor") == null
+        }
+        main {
+            assertTrue(heading(restored, "学期课表，已收起").isShown)
+            assertTrue(heading(restored, "系统通知，已展开").isShown)
+            assertTrue(heading(restored, "胶囊提示，已展开").isShown)
+            assertTrue(heading(restored, "个性化，已展开").isShown)
+            val state = restored.saveState()
+            assertEquals(anchor, state.getInt("anchor")); assertEquals(offset, state.getInt("offset"))
+        }
     }
 
     @Test fun timetableRefreshSharesTheDockBaselineAndUsesTransientFeedbackWithoutOpeningADialog() {

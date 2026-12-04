@@ -38,8 +38,18 @@ class AccountRepository(private val db: TimetableDb) {
             put("password_iv", iv)
             put("last_login_at", System.currentTimeMillis())
         }
-        if (existing == null) db.writableDatabase.insert("account", null, values)
+        if (existing == null) db.writableDatabase.insertOrThrow("account", null, values)
         else db.writableDatabase.update("account", values, "id = 1", null)
+        if (existing?.username != username) db.coursesChanged()
+    }
+
+    internal fun establishSession(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?,
+        cookies: List<CookieJar.Entry>) = db.withTransaction { writable ->
+        val stored = get()
+        if (stored != null && stored.username != username) writable.delete("http_cookies", "owner = ?", arrayOf(stored.username))
+        val previous = stored?.takeIf { it.username == username }
+        save(username, displayName, cipher ?: previous?.passwordCipher, iv ?: previous?.passwordIv)
+        saveCookies(cookies)
     }
 
     fun clearPassword() {
@@ -49,13 +59,14 @@ class AccountRepository(private val db: TimetableDb) {
     }
 
     fun clearAll() = db.withTransaction { writable ->
-        writable.delete("academic_read_cache", null, null)
+        writable.delete("http_cookies", "owner = ?", arrayOf(db.currentOwner()))
         writable.delete("account", null, null)
-        writable.delete("http_cookies", null, null)
+        db.coursesChanged()
     }
 
     fun loadCookies(): List<CookieJar.Entry> =
-        db.readableDatabase.query("http_cookies", null, null, null, null, null, null).use { cursor ->
+        db.readableDatabase.query("http_cookies", null, "owner = ${TimetableDb.CURRENT_OWNER} AND owner != ''",
+            null, null, null, null).use { cursor ->
             val out = mutableListOf<CookieJar.Entry>()
             while (cursor.moveToNext()) out += CookieJar.Entry(
                 domain = cursor.getString(cursor.getColumnIndexOrThrow("domain")),
@@ -68,11 +79,14 @@ class AccountRepository(private val db: TimetableDb) {
             out
         }
 
-    fun saveCookies(entries: List<CookieJar.Entry>) {
+    private fun saveCookies(entries: List<CookieJar.Entry>) {
         db.withTransaction { w ->
-            w.delete("http_cookies", null, null)
+            val owner = db.currentOwner()
+            check(owner.isNotEmpty()) { "登录账号已变化" }
+            w.delete("http_cookies", "owner = ?", arrayOf(owner))
             entries.forEach { entry ->
-                w.insert("http_cookies", null, ContentValues().apply {
+                w.insertOrThrow("http_cookies", null, ContentValues().apply {
+                    put("owner", owner)
                     put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
                     put("path", entry.path); put("expires_at", entry.expiresAt)
                     put("secure", if (entry.secure) 1 else 0)

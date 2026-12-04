@@ -17,25 +17,25 @@ internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
 /** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
 internal object AcademicDataSync {
     private val kinds = listOf("GRADES", "FITNESS", "CREDITS")
-    private fun body(kind: String): String = AcademicReadClient(AppCore.engine).let { client -> when (kind) {
+    private fun body(kind: String, owner: String, previous: AcademicReadRepository.Snapshot?): String = AcademicReadClient(AppCore.session.engineForOwner(owner)).let { client -> when (kind) {
         "GRADES" -> client.grades()
-        "FITNESS" -> client.fitness()
+        "FITNESS" -> client.fitness(previous?.body)
         "CREDITS" -> client.credits()
         else -> error("未知教务信息类型")
     } }
     private fun owner(): String? = AppCore.account.get()?.username
     private fun requireOwner(expected: String) { check(owner() == expected) { "账号已变化，请重新刷新" } }
 
-    fun compare(today: String): List<AcademicChangeSnapshot> {
+    fun compare(today: String, onFailure: () -> Unit): List<AcademicChangeSnapshot> {
         val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword || !AppCore.session.ensureSession(silent = true)) return emptyList()
+        if (!account.hasPassword) return emptyList()
         val cache = AcademicReadRepository(AppCore.db)
         return kinds.mapNotNull { kind ->
             if (AppCore.prefs.getString("academicChecked:$kind:${account.username}") == today) return@mapNotNull null
             runCatching {
                 requireOwner(account.username)
                 val previous = cache.get(account.username, kind)
-                val latest = body(kind)
+                val latest = body(kind, account.username, previous)
                 requireOwner(account.username)
                 val lines = AcademicReadChanges.between(kind, previous?.body, latest)
                 val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
@@ -43,7 +43,7 @@ internal object AcademicDataSync {
                     AppCore.prefs.putString("academicChecked:$kind:${account.username}", today)
                     null
                 } else AcademicChangeSnapshot(account.username, kind, previous, latest, lines, fingerprint)
-            }.getOrNull()
+            }.onFailure { onFailure() }.getOrNull()
         }
     }
 
@@ -69,25 +69,35 @@ internal object AcademicDataSync {
     }
 
     /** 每个来源独立提交；一个接口失败不会抹去另一个来源的本地结果。 */
-    fun refreshAfterLogin(expectedOwner: String): List<String> {
+    fun refreshAfterLogin(expectedOwner: String, onChanged: (AcademicDataChange) -> Unit): List<String> {
         val failed = mutableListOf<String>()
         val cache = AcademicReadRepository(AppCore.db)
+        var gradesBody: String? = null
         kinds.forEach { kind ->
             runCatching {
                 requireOwner(expectedOwner)
-                val latest = body(kind)
-                cache.put(expectedOwner, kind, latest)
+                val previous = if (kind == "FITNESS") cache.get(expectedOwner, kind) else null
+                val latest = body(kind, expectedOwner, previous)
+                val saved = cache.put(expectedOwner, kind, latest)
+                if (kind == "GRADES") gradesBody = latest
+                if (saved.changed) onChanged(AcademicDataChange(recordKinds = setOf(kind)))
             }.onFailure { failed += when (kind) { "GRADES" -> "成绩"; "CREDITS" -> "学分"; else -> "体测" } }
         }
         requireOwner(expectedOwner)
-        val gradeCodes = cache.get(expectedOwner, "GRADES")?.let { runCatching { AcademicContent.grades(it.body).map { grade -> grade.semester } }.getOrDefault(emptyList()) }.orEmpty()
+        val gradeCodes = (gradesBody ?: cache.get(expectedOwner, "GRADES")?.body)?.let { body ->
+            runCatching { AcademicContent.grades(body).map { it.semester } }.getOrDefault(emptyList())
+        }.orEmpty()
         val codes = (gradeCodes + AppCore.courses.semesters().map { it.code } + AppCore.exams.all().map { it.semester } +
             cn.wyu.timetable.net.WeekMath.defaultSemesterCode(LocalDate.now(ZoneId.of("Asia/Shanghai"))))
             .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
         codes.forEach { code ->
             runCatching {
-                val exams = AppCore.apiClient().fetchExams(code)
-                AppCore.db.withTransaction { requireOwner(expectedOwner); AppCore.exams.replace(code, exams) }
+                val exams = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(expectedOwner)).fetchExams(code)
+                val changed = AppCore.db.withTransaction {
+                    requireOwner(expectedOwner)
+                    AppCore.exams.replaceWithDates(code, exams)
+                }
+                if (changed.isNotEmpty()) onChanged(AcademicDataChange(examSemesters = setOf(code), affectedDates = changed))
             }.onFailure { failed += "考试（$code）" }
         }
         return failed

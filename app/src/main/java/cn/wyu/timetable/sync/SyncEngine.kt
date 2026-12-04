@@ -7,33 +7,49 @@ import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.data.VisibleCourseCount
 import cn.wyu.timetable.net.withGrade
 import cn.wyu.timetable.net.withPlan
 import cn.wyu.timetable.net.withTask
-import cn.wyu.timetable.net.BulkCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
-import cn.wyu.timetable.net.PortalWeekCalendar
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
 import cn.wyu.timetable.net.HttpEngine
 
+internal data class AcademicDataChange(
+    val timetableSemesters: Set<String> = emptySet(),
+    val examSemesters: Set<String> = emptySet(),
+    val recordKinds: Set<String> = emptySet(),
+    val examCourseHintsChanged: Boolean = false,
+    val semesterMetadataChanged: Boolean = false,
+    val affectedDates: Set<String>? = null
+)
+
 /** 后台同步学期课表，并按周保存和合并。 */
-class SyncEngine {
+class SyncEngine internal constructor(
+    private val db: cn.wyu.timetable.data.TimetableDb = AppCore.db,
+    private val courses: cn.wyu.timetable.data.TimetableRepository = AppCore.courses,
+    private val exams: cn.wyu.timetable.data.ExamRepository = AppCore.exams,
+    private val prefs: cn.wyu.timetable.data.PrefsRepository = AppCore.prefs,
+    private val session: cn.wyu.timetable.auth.SessionManager = AppCore.session,
+    private val refreshBackground: () -> Unit = ::refreshSystemSurfaces
+) {
 
     interface Listener {
         /** 报告当前同步阶段。 */
         fun onProgress(stage: String) {}
         fun onDone(semester: String, message: String) {}
         fun onFailed(message: String) {}
+        fun onManualRefreshCancelled(semester: String) {}
         fun onReLoginNeeded(username: String) {}
         fun onRunningChanged(running: Boolean) {}
         fun onBatchDone(summary: SemesterSyncSummary) {}
     }
 
     /** 监听回调在主线程执行，完成钩子在同步线程执行。 */
-    var listener: Listener? = null
+    @Volatile var listener: Listener? = null
     private val observers = java.util.concurrent.CopyOnWriteArraySet<Listener>()
     fun addObserver(observer: Listener) { observers += observer }
     fun removeObserver(observer: Listener) { observers -= observer }
@@ -43,20 +59,28 @@ class SyncEngine {
         }
     }
 
-    /** 基础课表已写入，元数据仍在后台补全。 */
-    var afterSnapshot: ((String) -> Unit)? = null
+    /** 通知实际落库的数据，基础课表与后续补全可以分别交付。 */
+    @Volatile internal var afterDataChange: ((AcademicDataChange) -> Unit)? = null
 
     /** 单学期完成回调。 */
-    var afterSync: ((String) -> Unit)? = null
+    @Volatile var afterSync: ((String) -> Unit)? = null
 
     /** 批量完成回调，包含成功提交的学期编码。 */
-    var afterBatchSync: ((List<String>) -> Unit)? = null
+    @Volatile var afterBatchSync: ((List<String>) -> Unit)? = null
+
+    internal fun detachUi(data: ((AcademicDataChange) -> Unit)?, single: ((String) -> Unit)?, batch: ((List<String>) -> Unit)?) {
+        if (afterDataChange === data) afterDataChange = null
+        if (afterSync === single) afterSync = null
+        if (afterBatchSync === batch) afterBatchSync = null
+    }
 
     private val executor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val admission = SyncAdmission()
 
     val isRunning: Boolean get() = admission.isRunning
+
+    internal fun dispose() { executor.shutdown() }
 
     private fun notifyRefreshStarted() {
         val notify = Runnable { notifyListeners { it.onRunningChanged(isRunning) } }
@@ -77,77 +101,173 @@ class SyncEngine {
         }
     }
 
-    /** 登录先交付当前课表，再串行取得考试、成绩和体测，避免页面各自首次联网。 */
-    internal fun syncLoginInformation(code: String, label: String): Boolean = enqueue {
-        val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
+    /** 登录时按学期写入课表，再串行更新考试、成绩、体测和学分。 */
+    internal fun syncLoginInformation(expectedOwner: String): Boolean = enqueue {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val current = SemesterDiscovery.candidateCodes(today).first()
         val failures = mutableListOf<String>()
-        try {
-            run(code, label, false, progress = ::postProgress)
-        } catch (error: HttpEngine.SessionExpired) { throw error }
-        catch (_: Exception) { failures += "课表" }
+        val summary = syncLoginTimetables(expectedOwner, today, reportProgress = true)
+        if (summary.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
+        if (summary.failures.isNotEmpty() || summary.skipped > 0) failures += "课表"
         postProgress("正在获取考试、成绩与体测…")
-        failures += AcademicDataSync.refreshAfterLogin(expectedOwner)
-        check(AppCore.account.get()?.username == expectedOwner) { "账号已变化" }
-        notifyHook { afterSync?.invoke(code) }
+        failures += AcademicDataSync.refreshAfterLogin(expectedOwner, ::publishChange)
+        db.requireOwner(expectedOwner)
         val message = if (failures.isEmpty()) "课表、考试、成绩与体测已更新" else "部分信息已更新；${failures.joinToString("、")}获取失败，可在对应页面重试"
-        finish { notifyListeners { it.onDone(code, message) } }
+        finish { notifyListeners { it.onDone(current, message) } }
+    }
+
+    /** 已登录的升级用户也能补齐学期。完成后由日常变更检查接管。 */
+    internal fun syncInitialTimetables(owner: String, today: LocalDate): Boolean {
+        if (owner.isBlank() || db.currentOwner() != owner) return false
+        val attempted = prefs.getString(timetableSyncAttemptKey(owner))
+        if (prefs.getString(timetableSyncCompleteKey(owner)) == "1" || attempted == today.toString() ||
+            (attempted.toLongOrNull() ?: 0L) > System.currentTimeMillis()) return false
+        return enqueue {
+            syncLoginTimetables(owner, today)
+            finish()
+        }
+    }
+
+    private fun timetableSyncCompleteKey(owner: String) = "initialTimetableSync:$owner"
+    private fun timetableSyncAttemptKey(owner: String) = "initialTimetableAttempt:$owner"
+
+    private fun syncLoginTimetables(owner: String, today: LocalDate, reportProgress: Boolean = false): SemesterSyncSummary {
+        db.withTransaction {
+            db.requireOwner(owner)
+            prefs.putString(timetableSyncAttemptKey(owner), today.toString())
+        }
+        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(120)
+        if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
+        val active = session.engineForOwner(owner)
+        return active.withRequestDeadline(deadline) { importTimetableTerms(owner, today, reportProgress, active, deadline) }
+    }
+
+    private fun importTimetableTerms(owner: String, today: LocalDate, reportProgress: Boolean,
+                                    active: HttpEngine, deadline: Long): SemesterSyncSummary {
+        val client = AcademicApiClient(active)
+        val current = SemesterDiscovery.candidateCodes(today).first()
+        val options = try {
+            SemesterDiscovery.parseOptions(client.fetchTimetablePageHtml(current))
+        } catch (error: HttpEngine.SessionExpired) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("WyuTimetable", "Unable to read timetable semester options", error)
+            emptyList()
+        }
+        val cached = if (options.isEmpty()) {
+            courses.semesters().map { it.code }.filter { it.matches(Regex("20\\d{4}")) } + courses.legacySemesterCodes()
+        } else emptyList()
+        val progressKey = "initialTimetableImported:$owner"
+        val done = prefs.getString(progressKey).split(',').filter(String::isNotBlank).toMutableSet()
+        val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
+            .filterNot { it.code in done }.map { SemesterSyncTarget(it.code, it.label) }
+        val imported = mutableListOf<String>()
+        val summary = SemesterSyncQueue.run(targets,
+            onProgress = { index, total, _ -> if (reportProgress) postProgress("正在同步课表 $index/$total") },
+            isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner },
+            canContinue = { System.nanoTime() < deadline }) { target ->
+            val result = run(target.code, target.label, owner, clientFor = { client },
+                authenticated = active, skipEmpty = true, progress = {})
+            if (result != null) {
+                db.withTransaction {
+                    db.requireOwner(owner)
+                    if (session.engine !== active) throw HttpEngine.SessionExpired("登录会话已变化")
+                    done += target.code
+                    prefs.putString(progressKey, done.joinToString(","))
+                }
+                imported += target.code
+            }
+        }
+        if (!summary.sessionExpired && (summary.skipped > 0 || System.nanoTime() >= deadline)) db.withTransaction {
+            db.requireOwner(owner)
+            prefs.putString(timetableSyncAttemptKey(owner), (System.currentTimeMillis() + 60_000L).toString())
+        }
+        if (options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0) db.withTransaction {
+            db.requireOwner(owner)
+            if (session.engine === active) {
+                prefs.putString(timetableSyncCompleteKey(owner), "1")
+                prefs.putString(progressKey, "")
+            }
+        }
+        if (imported.isNotEmpty() && db.currentOwner() == owner && session.engine === active) notifyHook {
+            val hook = afterBatchSync
+            if (hook != null) hook(imported) else afterSync?.invoke(imported.first())
+        }
+        return summary
     }
 
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
     internal fun syncStartupChanges(changes: StartupChanges, today: String): Boolean = enqueue {
-        val expectedOwner = AppCore.account.get()?.username ?: error("请先登录教务系统")
-        AcademicDataSync.requireCurrent(changes.academic)
-        changes.examSnapshots.forEach { snapshot ->
-            check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
-            check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(AppCore.exams.forSemester(snapshot.semester))) {
-                "考试已在其他刷新中更新，请重新检查"
-            }
-        }
-        fun markExamsApplied(semester: String) {
-            AppCore.prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, semester), today)
-            AppCore.prefs.putString("ignoredExams:$semester", "")
-        }
-        changes.update(refreshSchedule = { snapshot ->
-            run(snapshot.semester, snapshot.label, true, progress = ::postProgress)
-            refreshSemesterExams(snapshot.semester)
-            markExamsApplied(snapshot.semester)
-            AppCore.prefs.putString("scheduleCheckedDate", today)
-            AppCore.prefs.putString("ignoredSchedule:${snapshot.semester}", "")
-            true
-        }, saveExams = { snapshot ->
-            AppCore.db.withTransaction {
-                check(AppCore.account.get()?.username == expectedOwner) { "账号已变化" }
-                check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(AppCore.exams.forSemester(snapshot.semester))) {
+        val expectedOwner = db.currentOwner().takeIf(String::isNotBlank) ?: error("请先登录教务系统")
+        val affected = linkedSetOf<String>()
+        var fullRefresh = false
+        db.withTransaction {
+            db.requireOwner(expectedOwner)
+            AcademicDataSync.requireCurrent(changes.academic, db)
+            changes.examSnapshots.forEach { snapshot ->
+                check(snapshot.owner == null || snapshot.owner == expectedOwner) { "账号已变化" }
+                check(snapshot.baselineFingerprint == null || snapshot.baselineFingerprint == ExamChanges.fingerprint(exams.forSemester(snapshot.semester))) {
                     "考试已在其他刷新中更新，请重新检查"
                 }
-                AppCore.exams.replace(snapshot.semester, snapshot.exams)
             }
-            markExamsApplied(snapshot.semester)
-        }, saveAcademic = { AcademicDataSync.apply(it, today) })
+            changes.update(refreshSchedule = { snapshot ->
+                check(snapshot.owner == expectedOwner) { "账号已变化" }
+                val captured = checkNotNull(snapshot.captured) { "课表检查结果已失效，请重新检查" }
+                val code = snapshot.semester
+                val rows = courses.allRows(code)
+                val current = sourceRows(rows)
+                val previousMonday = courses.weekDates(code, 1)[1]
+                check(previousMonday == captured.baselineMonday && current.associateBy { it.id } == captured.baseline.associateBy { it.id }) {
+                    "课表已在其他操作中更新，请重新检查"
+                }
+                seedWeekDates(code, captured.calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, captured.lastWeek))
+                val merged = mergeRows(rows, current, carryCourseMetadata(current, captured.rows))
+                val before = ScheduleSnapshot(rows)
+                val after = if (merged === rows) before else ScheduleSnapshot(merged)
+                val dates = agendaDates(before, after, previousMonday != captured.calendar.firstMonday.toString())
+                if (dates == null) fullRefresh = true else affected += dates
+                recordTimetableSync(code, courses.semesterLabel(code) ?: snapshot.label, expectedOwner, true, after.visibleCount)
+                prefs.putString(StartupChangeScanner.scheduleCheckedKey(expectedOwner), today)
+                prefs.putString(StartupChangeScanner.ignoredScheduleKey(expectedOwner, code), "")
+                true
+            }, saveExams = { snapshot ->
+                affected += exams.replaceWithDates(snapshot.semester, snapshot.exams)
+                prefs.putString(StartupChangeScanner.examCheckedKey(expectedOwner, snapshot.semester), today)
+                prefs.putString(StartupChangeScanner.ignoredExamKey(expectedOwner, snapshot.semester), "")
+            }, saveAcademic = { AcademicDataSync.apply(it, today, db) })
+        }
+        publishChange(AcademicDataChange(timetableSemesters = setOfNotNull(changes.schedule?.semester),
+            examSemesters = changes.examSnapshots.map { it.semester }.toSet(),
+            recordKinds = changes.academic.map { it.kind }.toSet(), examCourseHintsChanged = changes.schedule != null,
+            semesterMetadataChanged = changes.schedule != null, affectedDates = affected.takeUnless { fullRefresh }))
         notifyHook { afterBatchSync?.invoke(changes.schedule?.let { listOf(it.semester) }.orEmpty()) }
         finish { notifyListeners { it.onDone(changes.schedule?.semester.orEmpty(), "教务信息已更新") } }
     }
 
-    /** 课程编辑与网络刷新共用闸门，避免同时写入同一份课表。调用方在后台执行。 */
-    fun <T> withLocalDataAccess(work: () -> T): T {
-        check(admission.acquire()) { "请等待课表刷新完成后再操作数据" }
-        notifyRefreshStarted()
-        return try { work() } finally { finish() }
-    }
 
     /** 可在主线程调用，返回 false 表示已有刷新任务。 */
-    fun syncSemester(code: String, label: String, replaceLocal: Boolean = false,
-        refreshExams: Boolean = false): Boolean = enqueue {
+    fun syncSemester(code: String, label: String,
+        refreshExams: Boolean = false): Boolean = startSemester(code, label, refreshExams, null)
+
+    internal fun syncManualSemester(code: String, label: String, cancellation: RefreshCancellation): Boolean =
+        startSemester(code, label, refreshExams = false, cancellation)
+
+    private fun startSemester(code: String, label: String, refreshExams: Boolean,
+                              cancellation: RefreshCancellation?): Boolean = enqueue {
         try {
-            val message = run(code, label, replaceLocal, progress = ::postProgress)
-            if (refreshExams) refreshSemesterExams(code)
+            val owner = db.currentOwner()
+            val sync = { checkNotNull(run(code, label, owner, cancellation = cancellation, progress = ::postProgress)) }
+            val message = if (cancellation == null) sync() else cancellation.run(sync)
+            if (refreshExams) refreshSemesterExams(code, owner)
             // 完成钩子在同步线程读取最新数据库，轻量通知再切回主线程。
             notifyHook { afterSync?.invoke(code) }
             finish {
                 notifyListeners { it.onDone(code, message) }
             }
+        } catch (_: java.util.concurrent.CancellationException) {
+            finish { notifyListeners { it.onManualRefreshCancelled(code) } }
         } catch (_: HttpEngine.SessionExpired) {
-            val username = AppCore.account.get()?.username.orEmpty()
+            val username = db.currentOwner().takeIf(String::isNotBlank).orEmpty()
             finish { notifyListeners { it.onReLoginNeeded(username) } }
         } catch (error: Exception) {
             finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
@@ -155,12 +275,13 @@ class SyncEngine {
     }
 
     /** 只同步指定学期，网络和数据库操作共用一个工作线程。 */
-    fun syncAllSemesters(semesters: List<SemesterInfo>, replaceLocal: Boolean = false,
+    fun syncAllSemesters(semesters: List<SemesterInfo>,
         refreshExams: Boolean = false): Boolean {
         val targets = semesters.map { SemesterSyncTarget(it.code, it.label) }.distinctBy { it.code }
         if (targets.isEmpty()) return false
         return enqueue {
-            val client = AppCore.apiClient()
+            val owner = db.currentOwner()
+            var batchClient: Pair<HttpEngine, AcademicApiClient>? = null
             var prefix = ""
             val summary = SemesterSyncQueue.run(
                 targets,
@@ -169,13 +290,16 @@ class SyncEngine {
                 },
                 isSessionExpired = { it is HttpEngine.SessionExpired }
             ) { target ->
-                val message = run(target.code, target.label, replaceLocal, client) { stage ->
+                val message = run(target.code, target.label, owner, clientFor = { active ->
+                    batchClient?.takeIf { it.first === active }?.second
+                        ?: AcademicApiClient(active).also { batchClient = active to it }
+                }) { stage ->
                     postProgress(prefix + stage)
                 }
-                if (refreshExams) refreshSemesterExams(target.code)
+                if (refreshExams) refreshSemesterExams(target.code, owner)
                 message
             }
-            val username = if (summary.sessionExpired) AppCore.account.get()?.username.orEmpty() else ""
+            val username = if (summary.sessionExpired) db.currentOwner().takeIf(String::isNotBlank).orEmpty() else ""
             if (summary.succeeded.isNotEmpty()) notifyHook {
                 val hook = afterBatchSync
                 if (hook != null) hook(summary.succeeded)
@@ -224,28 +348,90 @@ class SyncEngine {
         }
     }
 
-    private fun refreshSemesterExams(code: String) {
-        val exams = AppCore.apiClient().fetchExams(code)
-        AppCore.exams.replace(code, exams)
+    private fun publishChange(change: AcademicDataChange) = notifyHook {
+        val hook = afterDataChange
+        if (hook != null) hook(change)
+        else if (change.timetableSemesters.isNotEmpty() || change.examSemesters.isNotEmpty()) refreshBackground()
     }
 
-    private fun scheduleSnapshot(code: String): List<List<String>> =
-        AppCore.courses.allRows(code).map { row ->
-            listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
+    private fun refreshSemesterExams(code: String, owner: String) {
+        val active = session.engineForOwner(owner)
+        val remote = AcademicApiClient(active).fetchExams(code)
+        val dates = db.withTransaction {
+            db.requireOwner(owner)
+            check(session.engine === active) { "登录会话已变化" }
+            exams.replaceWithDates(code, remote)
+        }
+        if (dates.isNotEmpty()) publishChange(AcademicDataChange(examSemesters = setOf(code), affectedDates = dates))
+    }
+
+    private class ScheduleSnapshot(private val rows: List<StoredCourse>) {
+        internal data class Entry(val date: String, val fields: List<String>)
+        val entries = rows.map { row ->
+            Entry(row.date, listOf(row.origin, row.userState, row.identityKey, row.week.toString(),
                 row.dayOfWeek.toString(), row.periodStart.toString(), row.periodEnd.toString(),
                 row.periodsCsv(), row.name, row.teacher, row.location, row.date,
                 row.startTime, row.endTime, row.courseType, row.isRetake.toString(), row.assessmentMethod,
-                row.isAttendanceExempt.toString())
-        }.sortedBy { it.joinToString("\u0001") }
+                row.isAttendanceExempt.toString()))
+        }.sortedBy { it.fields.joinToString("\u0001") }
 
-    private fun run(code: String, label: String, replaceLocal: Boolean,
-        client: AcademicApiClient = AppCore.apiClient(), progress: (String) -> Unit): String {
-        val before = scheduleSnapshot(code)
-        val previousSync = AppCore.courses.semesters().firstOrNull { it.code == code }?.lastSyncAt ?: 0L
-        if (!AppCore.session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
+        val visibleCount by lazy(LazyThreadSafetyMode.NONE) { VisibleCourseCount.count(rows) }
+
+        private val dates by lazy(LazyThreadSafetyMode.NONE) { entries.groupBy(Entry::date) }
+        fun changedDates(other: ScheduleSnapshot): Set<String> = (dates.keys + other.dates.keys).filterTo(linkedSetOf()) {
+            dates[it] != other.dates[it]
+        }
+
+        fun impactsConflictGroup(dates: Set<String>): Boolean {
+            val visible = rows.filter { it.userState != StoredCourse.STATE_DELETED }
+            val peers = visible.groupBy { it.week to it.dayOfWeek }
+            val timeless = visible.filter { it.week == 0 && it.date.isBlank() }.groupBy { it.dayOfWeek }
+            return visible.asSequence().filter { it.date in dates }.any { row ->
+                (peers[row.week to row.dayOfWeek].orEmpty() + timeless[row.dayOfWeek].orEmpty()).any {
+                    it.id != row.id && cn.wyu.timetable.conflict.SemesterConflictProjection.overlap(row, it)
+                }
+            }
+        }
+
+        val examHints by lazy(LazyThreadSafetyMode.NONE) {
+            rows.asSequence().filter { it.userState != StoredCourse.STATE_DELETED }
+                .map { Triple(it.name, it.raw, it.isRetake) }.distinct()
+                .map { (name, raw, retake) -> Triple(name, CourseKeys.portalCourse(raw), retake) }.toSet()
+        }
+    }
+
+    private data class RefreshResult(val before: ScheduleSnapshot, val after: ScheduleSnapshot, val calendarChanged: Boolean,
+                                     val semesterLabelChanged: Boolean)
+
+    private fun sourceRows(rows: List<StoredCourse>) = rows.filter { it.origin == StoredCourse.ORIGIN_API }
+
+    private fun agendaDates(before: ScheduleSnapshot, after: ScheduleSnapshot,
+                            calendarChanged: Boolean = false): Set<String>? {
+        val changed = before.changedDates(after)
+        if (!calendarChanged && changed.isEmpty()) return emptySet()
+        // 跨周冲突组的首选项可能变化，需要让整个日程窗口重新投影。
+        if (calendarChanged || "" in changed || before.impactsConflictGroup(changed) || after.impactsConflictGroup(changed)) return null
+        return courses.swappedDates(changed)
+    }
+
+    private fun run(code: String, label: String, owner: String,
+        clientFor: (HttpEngine) -> AcademicApiClient = ::AcademicApiClient,
+        authenticated: HttpEngine? = null, skipEmpty: Boolean = false,
+        cancellation: RefreshCancellation? = null, progress: (String) -> Unit): String? {
+        val active = authenticated ?: run {
+            if (!session.ensureSession()) throw HttpEngine.SessionExpired("登录已失效")
+            session.engineForOwner(owner)
+        }
+        val client = clientFor(active)
+        fun requireCurrentSession() {
+            db.requireOwner(owner)
+            if (session.engine !== active) throw HttpEngine.SessionExpired("登录会话已变化")
+        }
+        requireCurrentSession()
         progress("正在拉取整学期课表…")
         val bulk = client.fetchSemesterBulk(code)
-        require(bulk.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        if (skipEmpty && bulk.isEmpty()) return null
+        require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "服务器返回空课表，已保留本地数据" }
         progress("正在获取学期周次…")
         // 批量课表已经打开过 week.page，日期接口直接复用上下文，避免重复 GET。
         val firstDates = client.fetchWeekDates(code, 1,
@@ -253,95 +439,173 @@ class SyncEngine {
         val calendar = requireNotNull(WeekMath.portalCalendar(firstDates)) {
             "学期日期不完整，已保留本地数据"
         }
-        // 先展示课程安排。刷新旧课表时沿用已获取的元数据，避免后台补全期间字段闪空。
-        val saved = AppCore.courses.apiRows(code)
-            .filter { it.userState == StoredCourse.STATE_UNTOUCHED }
-            .associateBy { it.identityKey }
+        // 计算基础课表，旧记录中的元数据可在合并时复用。
         progress("正在核对分周教师与教室…")
         val lessons = client.resolveSemesterLessons(code, bulk, calendar)
-        val base = lessons.map { course ->
-            val key = CourseKeys.sourceIdentity(code, course.weeks.min(), course.dayOfWeek,
-                course.periodStart, course.name, course.raw)
-            val previous = saved[key]
-            course.copy(courseType = course.courseType.ifBlank { previous?.courseType.orEmpty() },
-                assessmentMethod = course.assessmentMethod.ifBlank { previous?.assessmentMethod.orEmpty() },
-                isRetake = course.isRetake || previous?.isRetake == true,
-                isAttendanceExempt = course.isAttendanceExempt ?: previous?.isAttendanceExempt)
+        val base = PortalCourseExpansion.expand(code, lessons, calendar)
+        lateinit var firstPass: List<StoredCourse>
+        fun saveSchedule(enrich: ((List<StoredCourse>) -> List<StoredCourse>)? = null): RefreshResult = db.withTransaction {
+            cancellation?.checkActive()
+            requireCurrentSession()
+            val rows = courses.allRows(code)
+            val before = ScheduleSnapshot(rows)
+            val previousDates = courses.weekDates(code, 1)
+            val calendarChanged = previousDates.size != 7 || previousDates[1] != calendar.firstMonday.toString()
+            val labelChanged = courses.semesterLabel(code) != label || courses.semesterLastSync(code) == 0L
+            seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.max() }))
+            val existing = sourceRows(rows)
+            firstPass = carryCourseMetadata(existing, base)
+            val merged = mergeRows(rows, existing, enrich?.invoke(firstPass) ?: firstPass)
+            val after = if (merged === rows) before else ScheduleSnapshot(merged)
+            recordTimetableSync(code, label, owner, before.entries != after.entries, after.visibleCount)
+            RefreshResult(before, after, calendarChanged, labelChanged).also { cancellation?.seal() }
         }
-        AppCore.db.withTransaction { _ ->
-            seedWeekDates(code, calendar.firstMonday, maxOf(WeekMath.MAX_WEEK, bulk.maxOf { it.weeks.maxOrNull() ?: 0 }))
-            applyBulk(code, base, replaceLocal, calendar)
+
+        fun publishSchedule(result: RefreshResult) {
+            if (result.before.entries == result.after.entries && !result.calendarChanged && !result.semesterLabelChanged) return
+            publishChange(AcademicDataChange(timetableSemesters = setOf(code),
+                examCourseHintsChanged = result.before.examHints != result.after.examHints,
+                affectedDates = agendaDates(result.before, result.after, result.calendarChanged).takeUnless { result.semesterLabelChanged }))
         }
-        val snapshotChanged = before != scheduleSnapshot(code)
-        // 全量替换会重新分配行 ID，即使内容未变也要刷新卡片引用。
-        if (snapshotChanged || replaceLocal) notifyHook { afterSnapshot?.invoke(code) }
+
+        fun fetchEnrichment(): (List<StoredCourse>) -> List<StoredCourse> {
+            // 上课任务带本人实际的选中方式，优先用它判断是否重修。
+            progress("正在获取上课任务…")
+            val tasks = try {
+                client.fetchTaskMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                cancellation?.checkActive()
+                Log.w("WyuTimetable", "Course tasks unavailable", error)
+                emptyMap()
+            }
+            // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
+            progress("正在获取课程大类与考核方式…")
+            val plan = try {
+                client.fetchPlanMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                cancellation?.checkActive()
+                Log.w("WyuTimetable", "Plan metadata unavailable", error)
+                emptyMap()
+            }
+            // 成绩接口只包含已经登记的课程，失败不影响课表。
+            progress("正在补全课程信息…")
+            val grades = try {
+                client.fetchGradeMetadata(code)
+            } catch (expired: HttpEngine.SessionExpired) {
+                throw expired
+            } catch (error: Exception) {
+                cancellation?.checkActive()
+                Log.w("WyuTimetable", "Grade metadata unavailable", error)
+                emptyMap()
+            }
+            cancellation?.checkActive()
+            return { baseline ->
+                val firstByIdentity = baseline.associateBy { it.identityKey }
+                lessons.flatMap { lesson ->
+                    lesson.weeks.map { week ->
+                        val key = CourseKeys.sourceIdentity(code, week, lesson.dayOfWeek, lesson.periodStart, lesson.name, lesson.raw)
+                        val previous = firstByIdentity.getValue(key)
+                        val details = lesson.copy(courseType = previous.courseType,
+                            assessmentMethod = previous.assessmentMethod, isRetake = previous.isRetake,
+                            isAttendanceExempt = previous.isAttendanceExempt)
+                        val metadata = details.withPlan(plan).withGrade(grades).withTask(tasks)
+                        previous.copy(courseType = metadata.courseType, assessmentMethod = metadata.assessmentMethod,
+                            isRetake = metadata.isRetake, isAttendanceExempt = metadata.isAttendanceExempt)
+                    }
+                }
+            }
+        }
+        if (cancellation != null) {
+            val enrich = fetchEnrichment()
+            progress("正在写入课表…")
+            val result = saveSchedule(enrich)
+            publishSchedule(result)
+            publishChange(AcademicDataChange(semesterMetadataChanged = true))
+            return "同步完成，共 ${result.after.visibleCount} 门课程"
+        }
+
+        val initial = saveSchedule()
+        if (initial.before.entries != initial.after.entries || initial.calendarChanged) {
+            publishChange(AcademicDataChange(timetableSemesters = setOf(code),
+                examCourseHintsChanged = initial.before.examHints != initial.after.examHints,
+                affectedDates = agendaDates(initial.before, initial.after, initial.calendarChanged)))
+        }
         progress("课表已显示，正在补全课程信息…")
-        // 上课任务带本人实际的选中方式，优先用它判断是否重修。
-        progress("正在获取上课任务…")
-        val tasks = try {
-            client.fetchTaskMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Course tasks unavailable", error)
-            emptyMap()
-        }
-        // 培养方案只提供课程定义，缺少或请求失败不影响课表同步。
-        progress("正在获取课程大类与考核方式…")
-        val plan = try {
-            client.fetchPlanMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Plan metadata unavailable", error)
-            emptyMap()
-        }
-        // 成绩接口只包含已经登记的课程，失败不影响课表。
-        progress("正在补全课程信息…")
-        val grades = try {
-            client.fetchGradeMetadata(code)
-        } catch (expired: HttpEngine.SessionExpired) {
-            throw expired
-        } catch (error: Exception) {
-            Log.w("WyuTimetable", "Grade metadata unavailable", error)
-            emptyMap()
-        }
-        val enriched = base.map { it.withPlan(plan).withGrade(grades).withTask(tasks) }
+        val firstByIdentity = firstPass.associateBy { it.identityKey }
+        val metadataChanges = fetchEnrichment()(firstPass).filter { fresh ->
+            val previous = firstByIdentity.getValue(fresh.identityKey)
+            previous.courseType != fresh.courseType || previous.assessmentMethod != fresh.assessmentMethod ||
+                previous.isRetake != fresh.isRetake || previous.isAttendanceExempt != fresh.isAttendanceExempt
+        }.associateBy { it.identityKey }
         progress("正在写入课表…")
-        // 后续只更新接口课程，不重复删除本地增删改记录。
-        val written = AppCore.db.withTransaction { _ ->
-            val rows = applyBulk(code, enriched, false, calendar)
-            rows
+        val metadata = if (metadataChanges.isEmpty()) null else db.withTransaction {
+            requireCurrentSession()
+            // 补全请求期间可能有独立的本地写入，在新事务中读取当前版本。
+            val rows = courses.allRows(code)
+            val before = ScheduleSnapshot(rows)
+            val updated = rows.map { row ->
+                val fresh = metadataChanges[row.identityKey]
+                if (fresh == null || row.origin != StoredCourse.ORIGIN_API || row.userState != StoredCourse.STATE_UNTOUCHED)
+                    row
+                else row.withCourseMetadata(fresh).also { if (it != row) courses.updateSourceMetadata(it) }
+            }
+            val after = ScheduleSnapshot(updated)
+            if (before.entries != after.entries) recordTimetableSync(code, label, owner, true, before.visibleCount)
+            before to after
         }
-        val count = AppCore.courses.countVisible(code)
-        val changed = before != scheduleSnapshot(code)
-        AppCore.courses.upsertSemester(SemesterInfo(code, label, true, count,
-            if (changed || previousSync == 0L) System.currentTimeMillis() else previousSync))
-        return "同步完成：$written 课次，共 $count 门课程"
+        if (metadata?.let { (before, after) -> before.entries != after.entries } == true || initial.semesterLabelChanged) {
+            publishChange(AcademicDataChange(timetableSemesters = setOf(code),
+                examCourseHintsChanged = metadata?.let { (before, after) -> before.examHints != after.examHints } == true,
+                affectedDates = metadata?.let { (before, after) -> agendaDates(before, after) }.takeUnless { initial.semesterLabelChanged }))
+        }
+        // 成功但无课程变化也通知设置页重读时间，不触发课表重绘和后台排程。
+        publishChange(AcademicDataChange(semesterMetadataChanged = true))
+        return "同步完成，共 ${(metadata?.first ?: initial.after).visibleCount} 门课程"
     }
 
-    /** 在一个事务中写入整个学期，并展开为逐周课程。 */
-    private fun applyBulk(semester: String, bulk: List<BulkCourse>, replaceLocal: Boolean, calendar: PortalWeekCalendar): Int {
-        val repo = AppCore.courses
-        require(bulk.isNotEmpty()) { "服务器返回空课表，保留本地数据" }
-        require(bulk.all { it.weeks.isNotEmpty() }) { "课表存在未解析周次，保留本地数据" }
-        val incoming = PortalCourseExpansion.expand(semester, bulk, calendar)
-        AppCore.db.withTransaction { _ ->
-            if (replaceLocal) repo.deleteSemesterCourses(semester)
-        // 在同一事务内读取，避免覆盖并发编辑。
-            val existing = repo.apiRows(semester)
-            val plan = SyncMerger.merge(existing, incoming)
-            plan.insert.forEach { repo.insert(it) }
-            plan.update.forEach { repo.update(it) }
-            plan.deleteIds.forEach { repo.deleteById(it) }
-        }
-        return repo.apiRows(semester).count { it.userState != StoredCourse.STATE_DELETED }
+    private fun recordTimetableSync(code: String, label: String, owner: String, changed: Boolean, count: Int) {
+        val time = System.currentTimeMillis()
+        if (changed) prefs.putString("scheduleContentChangedAt:$owner:$code", time.toString())
+        courses.upsertSemester(SemesterInfo(code, label, true, count, time))
     }
+
+    private fun mergeRows(rows: List<StoredCourse>, existing: List<StoredCourse>, incoming: List<StoredCourse>): List<StoredCourse> {
+        require(incoming.isNotEmpty()) { "服务器返回空课表，已保留本地数据" }
+        val plan = SyncMerger.merge(existing, incoming)
+        if (plan.insert.isEmpty() && plan.update.isEmpty() && plan.deleteIds.isEmpty()) return rows
+        val inserted = courses.insertAll(plan.insert)
+        plan.update.forEach { courses.update(it) }
+        plan.deleteIds.forEach { courses.deleteById(it) }
+        val updated = plan.update.associateBy(StoredCourse::id)
+        val removed = plan.deleteIds.toSet()
+        return rows.asSequence().filterNot { it.id in removed }.map { updated[it.id] ?: it }.toList() + inserted
+    }
+
+    private fun carryCourseMetadata(saved: List<StoredCourse>, rows: List<StoredCourse>): List<StoredCourse> {
+        val existing = saved.filter { it.userState == StoredCourse.STATE_UNTOUCHED }.associateBy(CourseKeys::upgradedIdentity)
+        return rows.map { row ->
+            val previous = existing[row.identityKey] ?: return@map row
+            row.withCourseMetadata(row.copy(courseType = row.courseType.ifBlank { previous.courseType },
+                assessmentMethod = row.assessmentMethod.ifBlank { previous.assessmentMethod },
+                isRetake = row.isRetake || previous.isRetake,
+                isAttendanceExempt = row.isAttendanceExempt ?: previous.isAttendanceExempt))
+        }
+    }
+
+    private fun StoredCourse.withCourseMetadata(meta: StoredCourse): StoredCourse = copy(
+        courseType = meta.courseType, assessmentMethod = meta.assessmentMethod, isRetake = meta.isRetake,
+        isAttendanceExempt = meta.isAttendanceExempt,
+        contentHash = CourseKeys.contentHash(periodEnd, teacher, location, startTime, endTime, periodsCsv(),
+            meta.courseType, meta.isRetake, meta.assessmentMethod))
 
     /** 用第一周日期加七天推算后续周。 */
     private fun seedWeekDates(semester: String, anchor: LocalDate, maxWeek: Int) {
-        val repo = AppCore.courses
-        AppCore.db.withTransaction { _ ->
+        val repo = courses
+        db.withTransaction { _ ->
             for (week in 1..maxWeek) {
                 val monday = anchor.plusDays(((week - 1) * 7).toLong())
                 repo.saveWeekDates(
@@ -352,46 +616,12 @@ class SyncEngine {
         }
     }
 
-    /** 探测最近学期，只保留确实有课表的学期。 */
-    fun discoverSemesters(): List<SemesterInfo> {
-        val repo = AppCore.courses
-        val client = AcademicApiClient(AppCore.engine)
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-        val known = repo.semesters().associateBy { it.code }
-        val candidates = SemesterDiscovery.candidateCodes(today)
-        val withData = mutableSetOf<String>()
-        val confirmedEmpty = mutableSetOf<String>()
-        val options = runCatching { client.fetchTimetablePageHtml(candidates.first()) }
-            .map { SemesterDiscovery.parseOptions(it).associateBy { option -> option.code } }
-            .getOrDefault(emptyMap())
-        candidates.filter { options.isEmpty() || it in options }.forEach { code ->
-            if (AppCore.engine.coolingDown()) return@forEach
-            // 以批量接口是否返回课程判断学期是否有课表。
-            val courses = runCatching { client.fetchSemesterBulk(code) }
-                .onFailure { Log.w("WyuTimetable", "discover $code failed", it) }
-                .getOrNull() ?: return@forEach
-            if (courses.isEmpty()) {
-                confirmedEmpty += code
-                return@forEach
-            }
-            withData += code
-            val label = options[code]?.label.orEmpty()
-            val previous = known[code]
-            repo.upsertSemester(
-                SemesterInfo(
-                    code = code,
-                    label = SemesterDiscovery.prettifyLabel(label, code),
-                    hasData = true,
-                    courseCount = repo.countVisible(code),
-                    lastSyncAt = previous?.lastSyncAt ?: 0
-                )
-            )
-        }
-        // 门户不再返回且本地为空的学期不显示。
-        if (withData.isNotEmpty()) {
-            repo.deleteSemesters(confirmedEmpty.filter { repo.countVisible(it) == 0 })
-        }
-        return repo.semesters()
-    }
+}
 
+
+private fun refreshSystemSurfaces() {
+    val context = AppCore.context
+    runCatching { cn.wyu.timetable.ReminderScheduler.rebuildFromLocalData(context) }
+    runCatching { cn.wyu.timetable.reminder.LiveNotificationManager.refresh(context) }
+    runCatching { cn.wyu.timetable.widget.WidgetUpdater.updateAll(context) }
 }

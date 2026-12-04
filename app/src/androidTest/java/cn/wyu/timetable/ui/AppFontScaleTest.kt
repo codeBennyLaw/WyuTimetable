@@ -2,10 +2,10 @@ package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.RectF
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.util.TypedValue
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -22,7 +22,8 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -30,6 +31,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 覆盖独立字号配置、真实滑条输入及压缩后的课卡命中。 */
 @RunWith(AndroidJUnit4::class)
@@ -93,10 +97,54 @@ class AppFontScaleTest {
                 val dialog = GlassDialog.show(activity, title = "字号预览", message = "示例文字", positive = "完成")
                 assertEquals(1f, dialog.context.resources.configuration.fontScale, 0f)
                 val message = text(dialog.window!!.decorView, "示例文字")!!
-                val expected = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, activity.resources.displayMetrics)
+                val expected = 14f * activity.resources.displayMetrics.density
                 assertEquals(expected, message.textSize, 0.01f)
                 dialog.dismiss()
             }
+        }
+    }
+
+    @Test fun appTextUsesItsOwnScaleEvenInContextsWithDifferentSystemFontMetrics() {
+        main {
+            for (systemFontScale in listOf(.85f, 2f)) {
+                val configuration = Configuration(activity.resources.configuration).apply { fontScale = systemFontScale }
+                val context = activity.createConfigurationContext(configuration)
+                assertEquals(systemFontScale, context.resources.configuration.fontScale, 0f)
+                val density = context.resources.displayMetrics.density
+                for (percent in listOf(100, 130)) {
+                    AppCore.prefs.appFontPercent = percent
+                    val pixelsPerUnit = density * (percent / 100f)
+                    val label = TextView(context).apply { setAppTextSize(16f) }
+                    assertEquals(16f * pixelsPerUnit, label.textSize, .01f)
+                    val input = android.widget.EditText(context).apply { Widgets.styleField(this) }
+                    assertEquals(15f * pixelsPerUnit, input.textSize, .01f)
+                    val dockLabel = TextView(context).apply { setAppAutoSize(10..15) }
+                    assertEquals((15f * pixelsPerUnit).roundToInt(), dockLabel.autoSizeMaxTextSize)
+                    val grid = TimetableGridView(context)
+                    val header = field(grid, "headerPaint") as android.graphics.Paint
+                    assertEquals(13f * pixelsPerUnit, header.textSize, .01f)
+                }
+            }
+        }
+    }
+
+    @Test fun legacyFontPreferenceIsCappedAtTheCurrentSliderMaximum() {
+        val previous = activity
+        main {
+            AppCore.prefs.putInt("appFontPercent", 150)
+            activity.recreate()
+        }
+        awaitRecreated(previous)
+        main {
+            assertEquals(130, AppCore.prefs.appFontPercent)
+            assertEquals(1.3f, activity.resources.configuration.fontScale, 0f)
+            MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
+                .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
+            val settings = field(activity, "settingsPage") as SettingsPage
+            val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+            assertEquals(10, slider.max)
+            assertEquals(slider.max, slider.progress)
+            assertEquals("应用字号：130%", (field(settings, "fontSizeLabel") as TextView).text.toString())
         }
     }
 
@@ -134,8 +182,8 @@ class AppFontScaleTest {
         var y = 0f
         main {
             input.getLocationOnScreen(origin)
-            startX = origin[0] + input.width * 4f / 14f
-            endX = origin[0] + input.width * 9f / 14f
+            startX = origin[0] + input.width * 4f / input.max
+            endX = origin[0] + input.width * 9f / input.max
             y = origin[1] + input.height / 2f
             val themeY = IntArray(2)
             text(settings, "浅色")!!.getLocationOnScreen(themeY)
@@ -152,7 +200,7 @@ class AppFontScaleTest {
             assertEquals(9, input.progress)
             assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
             assertTrue((field(settings, "fontSizePreview") as TextView).textSize > oldPreview)
-            val target = AppFontScale.previewSize(activity, 16f, 125)
+            val target = AppFontScale.textSizePx(activity, 16f, 125)
             assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
                 it > oldPreview + 0.01f && it < target - 0.01f
             })
@@ -184,7 +232,7 @@ class AppFontScaleTest {
             main {
                 assertSame("调字号不能重建页面", old, activity)
                 assertSame(settings, field(activity, "settingsPage"))
-                val target = AppFontScale.previewSize(activity, 13f, 125)
+                val target = AppFontScale.textSizePx(activity, 13f, 125)
                 assertTrue("正文应连续缩放，不能直接切换字号", appliedSizes.any {
                     it > originalSize + 0.01f && it < target - 0.01f
                 })
@@ -193,11 +241,11 @@ class AppFontScaleTest {
                 assertTrue("字号变化时滑条应固定在原处", sliderPositions.max() - sliderPositions.min() <= 2)
                 val page = field(activity, "timetablePage")!!
                 val grid = (field(page, "pager") as WeekPager).currentGrid
-                assertEquals(AppFontScale.previewSize(activity, 13f, 125),
+                assertEquals(AppFontScale.textSizePx(activity, 13f, 125),
                     (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
                 val dialog = GlassDialog.show(activity, "字号预览", message = "原位缩放", positive = "完成")
                 assertEquals(1.25f, dialog.context.resources.configuration.fontScale, 0f)
-                assertEquals(AppFontScale.previewSize(activity, 14f, 125),
+                assertEquals(AppFontScale.textSizePx(activity, 14f, 125),
                     text(dialog.window!!.decorView, "原位缩放")!!.textSize, 0.01f)
                 dialog.dismiss()
             }
@@ -258,7 +306,7 @@ class AppFontScaleTest {
             assertEquals(1.05f, activity.resources.configuration.fontScale, 0f)
             assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
             val page = field(activity, "settingsPage") as SettingsPage
-            assertEquals(AppFontScale.previewSize(activity, 16f, 105),
+            assertEquals(AppFontScale.textSizePx(activity, 16f, 105),
                 (field(page, "fontSizePreview") as TextView).textSize, 0.01f)
         }
     }
@@ -290,7 +338,7 @@ class AppFontScaleTest {
         }
         change(KeyEvent.KEYCODE_DPAD_RIGHT, 10)
         Thread.sleep(80L)
-        change(KeyEvent.KEYCODE_DPAD_LEFT, 14)
+        change(KeyEvent.KEYCODE_DPAD_LEFT, input.max)
         Thread.sleep(80L)
         change(KeyEvent.KEYCODE_DPAD_RIGHT, 4)
         Thread.sleep(650L)
@@ -304,7 +352,7 @@ class AppFontScaleTest {
             assertEquals(originalSize, label.textSize, 0.01f)
             val timetable = field(activity, "timetablePage")!!
             val grid = (field(timetable, "pager") as WeekPager).currentGrid
-            assertEquals(AppFontScale.previewSize(activity, 13f, 100),
+            assertEquals(AppFontScale.textSizePx(activity, 13f, 100),
                 (field(grid, "headerPaint") as android.graphics.Paint).textSize, 0.01f)
         }
     }
@@ -351,6 +399,17 @@ class AppFontScaleTest {
             val label = IntArray(2).also { (field(settings, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
             assertTrue("动画速度位于深浅模式下方", label[1] >= theme[1] + text(settings, "浅色")!!.height)
         }
+        val dragPoint = IntArray(2)
+        var dragWidth = 0
+        var dragY = 0f
+        main { input.getLocationOnScreen(dragPoint); dragWidth = input.width; dragY = dragPoint[1] + input.height / 2f }
+        val dragStart = SystemClock.uptimeMillis()
+        pointer(dragStart, MotionEvent.ACTION_DOWN, dragPoint[0] + dragWidth / 2f, dragY)
+        pointer(dragStart, MotionEvent.ACTION_MOVE, dragPoint[0] + dragWidth * .75f, dragY)
+        waitUntil { input.progress == 6 && text(settings, "动画速度：400ms") != null }
+        main { assertEquals("拖动中只预览", 300, AppCore.prefs.animationDurationMillis) }
+        pointer(dragStart, MotionEvent.ACTION_UP, dragPoint[0] + dragWidth * .75f, dragY)
+        waitUntil { AppCore.prefs.animationDurationMillis == 400 }
         for (index in listOf(8) + (0..8)) {
             val point = IntArray(2)
             var x = 0f; var y = 0f
@@ -380,7 +439,7 @@ class AppFontScaleTest {
     }
 
     @Test fun personalizationLayoutRemainsReadableInBothThemesAndLargeAppText() {
-        for (mode in listOf("light", "dark")) for (font in listOf(100, 150)) {
+        for (mode in listOf("light", "dark")) for (font in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
             main {
                 activity.finish()
                 AppCore.prefs.themeMode = mode
@@ -398,6 +457,32 @@ class AppFontScaleTest {
                 assertTrue(slider.getGlobalVisibleRect(bounds))
                 assertEquals("新滑条完整留在清晰可操作区", slider.height, bounds.height())
                 assertTrue("滑条不超出个性化容器", slider.right <= (slider.parent as View).width)
+                val options = listOf("浅色", "深色", "跟随系统").map { requireNotNull(text(settings, it)) }
+                val selected = options.single { it.isSelected }
+                assertEquals(if (mode == "light") "浅色" else "深色", selected.text)
+                assertEquals("当前主题", androidx.core.view.ViewCompat.getStateDescription(selected))
+                assertTrue(options.all { it.compoundDrawablesRelative.first()?.bounds?.width() == Glass.dp(activity, 12) })
+                val frames = options.map { it.parent as View }.sortedBy { it.left }
+                val row = frames.first().parent as View
+                assertEquals(row.paddingLeft, frames.first().left)
+                assertEquals(row.width - row.paddingRight, frames.last().right)
+                assertEquals(1, frames.map { it.top to it.height }.distinct().size)
+                assertTrue(frames.maxOf { it.width } - frames.minOf { it.width } <= 1)
+                options.forEach { option ->
+                    val layout = option.layout
+                    assertEquals(option.text.length, layout.getLineEnd(layout.lineCount - 1))
+                    assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
+                    assertTrue(layout.height + option.compoundPaddingTop + option.compoundPaddingBottom <= option.height)
+                }
+                val footer = listOf("versionFooter", "checkUpdatesButton", "releaseNotesButton")
+                    .map { field(settings, it) as TextView }
+                val textGaps = footer.zipWithNext { before, after ->
+                    val left = IntArray(2).also(after::getLocationInWindow)[0]
+                    val right = IntArray(2).also(before::getLocationInWindow)[0] + before.width
+                    left + after.paddingLeft - (right - before.paddingRight)
+                }
+                val spacing = Glass.dp(activity, 8) + 2 * Glass.dp(activity, 4)
+                assertEquals(listOf(spacing, spacing), textGaps)
             }
             instrumentation.uiAutomation.takeScreenshot()!!.let { bitmap ->
                 try { java.io.File(activity.getExternalFilesDir(null), "410-personalization-$mode-$font.png").outputStream().use {
@@ -405,6 +490,20 @@ class AppFontScaleTest {
                 } } finally { bitmap.recycle() }
             }
         }
+    }
+
+    @Test fun longSwitchLabelCanWrapWithoutEnteringTheSwitchTarget() = main {
+        AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
+        val toggle = GlassSwitch(activity, "允许在课程开始之前显示课表提醒")
+        toggle.measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(activity, 180), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        toggle.layout(0, 0, toggle.measuredWidth, toggle.measuredHeight)
+        val label = field(toggle, "labelView") as TextView
+        val input = field(toggle, "input") as View
+        assertTrue(label.lineCount > 1)
+        assertTrue(label.layout.height + label.paddingTop + label.paddingBottom <= toggle.height)
+        assertTrue(label.right < input.left)
+        assertTrue(input.height >= Glass.dp(activity, 44))
     }
 
     private fun openPersonalization(): SettingsPage {

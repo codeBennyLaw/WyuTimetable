@@ -1,10 +1,13 @@
 package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.Toast
 import cn.wyu.timetable.update.ReleaseUpdates
@@ -14,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
+import android.text.Layout
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -28,21 +32,30 @@ import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
+import cn.wyu.timetable.CourseReminderReceiver
+import cn.wyu.timetable.ExamReminderReceiver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
     private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
         { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
+    restoredState: android.os.Bundle? = null,
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -51,6 +64,7 @@ class SettingsPage(context: Context,
 
     var onSwitchToTimetable: (() -> Unit)? = null
     var onDataChanged: (() -> Unit)? = null
+    internal var onAccountChanged: (() -> Unit)? = null
     var requestNotificationPermission: ((onGranted: () -> Unit) -> Unit)? = null
     var onNotificationTest: ((live: Boolean) -> Unit)? = null
 
@@ -58,6 +72,7 @@ class SettingsPage(context: Context,
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
     @Volatile private var syncDialogOrigin: DialogOrigin? = null
+    private var pendingLoginSync: Pair<String, DialogOrigin?>? = null
 
     internal fun takeSyncDialogOrigin(): DialogOrigin? = syncDialogOrigin.also { syncDialogOrigin = null }
 
@@ -69,12 +84,17 @@ class SettingsPage(context: Context,
         return false
     }
     private val themePalette = ThemePalette(context)
+    private val themeButtons = linkedMapOf<String, Button>()
     private val cards = mutableListOf<LinearLayout>()
+    private val expandedSections = restoredState?.getBundle("sections") ?: android.os.Bundle()
+    private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
+        ?.let { it.getInt("anchor") to it.getInt("offset") }
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
-    private val fontSizeLabel = TextView(context).apply { textSize = 13f }
+    private val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
     private val fontSizePreview = TextView(context).apply {
         text = "课表与日程，按自己的习惯阅读"
-        textSize = 16f
+        setAppTextSize(16f)
+        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
     }
     private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
@@ -90,7 +110,7 @@ class SettingsPage(context: Context,
         contentDescription = "应用字号"
         progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
     }
-    private val animationSpeedLabel = TextView(context).apply { textSize = 13f }
+    private val animationSpeedLabel = TextView(context).apply { setAppTextSize(13f) }
     private val animationSpeedSlider = GlassSeekBar(context).apply {
         max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
             PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
@@ -107,7 +127,7 @@ class SettingsPage(context: Context,
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"
-        textSize = 13f
+        setAppTextSize(13f)
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -132,17 +152,17 @@ class SettingsPage(context: Context,
         text = "未登录"
         setSingleLine(true)
         ellipsize = android.text.TextUtils.TruncateAt.END
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val loginHint = TextView(context).apply {
         text = "请使用“统一认证登录”的账号与密码"
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val username = EditText(context).apply { hint = "学号"; textSize = 15f }
+    private val username = EditText(context).apply { hint = "学号"; setAppTextSize(15f) }
     private val password = EditText(context).apply {
-        hint = "密码"; textSize = 15f; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        hint = "密码"; setAppTextSize(15f); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
     private val captchaRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
@@ -150,55 +170,66 @@ class SettingsPage(context: Context,
     private val captchaImage = ImageView(context).apply {
         layoutParams = LinearLayout.LayoutParams(Glass.dp(context, 110), Glass.dp(context, 44))
     }
-    private val captchaInput = EditText(context).apply { hint = "验证码"; textSize = 15f }
+    private val captchaInput = EditText(context).apply { hint = "验证码"; setAppTextSize(15f) }
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
+        val summary: TextView, var info: SemesterInfo? = null)
+    private val semesterRows = mutableMapOf<String, SemesterRow>()
+    private val emptySemesters = TextView(context).apply { setAppTextSize(13f) }
+    private var semesterOwner: String? = null
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
-    private val reminderLabel = TextView(context).apply { textSize = 13f }
+    private val reminderLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examReminderEnabled = GlassSwitch(context, "考试提醒")
     private val examReminderSlider = GlassSeekBar(context).apply { max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD }
-    private val examReminderLabel = TextView(context).apply { textSize = 13f }
+    private val examReminderLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveEnabled = GlassSwitch(context, "上课提醒")
     private val liveEndEnabled = GlassSwitch(context, "下课提醒")
     private val examEnabled = GlassSwitch(context, "考试提醒")
-    private val examLeadLabel = TextView(context).apply { textSize = 13f }
+    private val examLeadLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val examDurationLabel = TextView(context).apply { textSize = 13f }
+    private val examDurationLabel = TextView(context).apply { setAppTextSize(13f) }
     private val examDurationSlider = GlassSeekBar(context).apply { max = 1 }
-    private val liveLeadLabel = TextView(context).apply { textSize = 13f }
+    private val liveLeadLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val liveDurationLabel = TextView(context).apply { textSize = 13f }
+    private val liveDurationLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveDurationSlider = GlassSeekBar(context).apply { max = 1 }
     private val liveCapability = TextView(context).apply {
-        textSize = 13f
+        setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val exactAlarmButton = Button(context).apply {
         text = "开启准点提醒权限"
-        textSize = 13f
+        setAppTextSize(13f)
         visibility = View.GONE
     }
     private val restoreLiveButton = Button(context).apply {
         text = "恢复本节课胶囊"
-        textSize = 13f
+        setAppTextSize(13f)
     }
     private val promotedSettingsButton = Button(context).apply {
         text = "开启状态栏胶囊权限"
-        textSize = 13f
+        setAppTextSize(13f)
         visibility = View.GONE
     }
     private val notificationSettingsButton = Button(context).apply {
-        text = "打开系统通知设置"
-        textSize = 13f
+        text = "打开胶囊通知设置"
+        setAppTextSize(13f)
         visibility = View.GONE
     }
+    private val appNotificationSettings = permissionButton("打开系统通知设置") { openNotificationSettings() }
+    private val courseNotificationSettings = permissionButton("开启上课通知") { openNotificationSettings(CourseReminderReceiver.CHANNEL) }
+    private val examNotificationSettings = permissionButton("开启考试通知") { openNotificationSettings(ExamReminderReceiver.CHANNEL) }
+    private val reminderExactAlarmButton = permissionButton("开启准点提醒权限", ::openExactAlarmSettings)
     private var pendingCaptcha: CaptchaState? = null
+    private var loginGeneration = 0
+    private lateinit var syncListener: SyncEngine.Listener
 
     init {
         background = null
@@ -229,19 +260,23 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 6)
             })
         }
-        collapsibleCard("学期课表", expandedByDefault = true) { content ->
+        collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
         }
-        collapsibleCard("系统通知", expandedByDefault = false) { content ->
+        collapsibleCard("notifications", "系统通知", expandedByDefault = false) { content ->
+            content.addView(appNotificationSettings)
+            content.addView(reminderExactAlarmButton)
             content.addView(reminderEnabled)
+            content.addView(courseNotificationSettings)
             content.addView(reminderLabel)
             content.addView(reminderSlider)
             content.addView(examReminderEnabled)
+            content.addView(examNotificationSettings)
             content.addView(examReminderLabel)
             content.addView(examReminderSlider)
             debugTestButton("测试") { onNotificationTest?.invoke(false) }?.let(content::addView)
         }
-        collapsibleCard("胶囊提示", expandedByDefault = false) { content ->
+        collapsibleCard("capsules", "胶囊提示", expandedByDefault = false) { content ->
             content.addView(liveEnabled)
             content.addView(liveCapability)
             content.addView(promotedSettingsButton)
@@ -268,7 +303,7 @@ class SettingsPage(context: Context,
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        collapsibleCard("个性化", expandedByDefault = false) { card ->
+        collapsibleCard("appearance", "个性化", expandedByDefault = false) { card ->
             card.addView(fontSizeLabel)
             card.addView(fontSizeSlider)
             card.addView(fontSizePreview)
@@ -277,37 +312,45 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 16)
                 bottomMargin = Glass.dp(context, 6)
             })
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
+                clipChildren = false
+                clipToPadding = false
+            }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
+                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+                    themeButtons[mode] = this
+                    compoundDrawablePadding = Glass.dp(context, 3)
                     setOnClickListener {
                         if (AppCore.prefs.themeMode != mode) {
                             AppCore.prefs.themeMode = mode
+                            updateThemeSelection(mode)
                             onThemeChanged?.invoke(mode)
                         }
                     }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        // 三条之间留出间距，避免连成一条。
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     if (index > 0) marginStart = Glass.dp(context, 8)
                 })
             }
-            card.addView(row)
+            updateThemeSelection(AppCore.prefs.themeMode)
+            card.addView(row, LinearLayout.LayoutParams(-1, -2))
             card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = Glass.dp(context, 16)
             })
             card.addView(animationSpeedSlider)
         }
+        val themePadding = Glass.dp(context, 6)
+        themeButtons.values.forEach { button ->
+            button.setPaddingRelative(themePadding, button.paddingTop, themePadding, button.paddingBottom)
+        }
         updateAnimationSpeedLabel()
-        animationSpeedSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateAnimationSpeedLabel()
-                if (fromUser) AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
+        bindSlider(animationSpeedSlider, preview = { updateAnimationSpeedLabel() }) {
+            AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
+        }
         updateFontSizePreview()
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
@@ -326,11 +369,14 @@ class SettingsPage(context: Context,
         loginButton.setOnDialogClickListener { startLogin() }
         logoutButton.setOnClickListener {
             AppCore.session.logout()
+            loginGeneration++
+            loginButton.isEnabled = true
             pendingCaptcha = null
             captchaRow.visibility = View.GONE
             logoutButton.visibility = View.GONE
             status.text = "未登录"
             loginFeedback.show("已退出登录", false)
+            onAccountChanged?.invoke()
             rebuildSemesters()
             onDataChanged?.invoke()
         }
@@ -356,45 +402,36 @@ class SettingsPage(context: Context,
             LiveNotificationManager.openPromotedNotificationSettings(context)
         }
         notificationSettingsButton.setOnClickListener {
-            runCatching {
-                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
-            }.onFailure {
-                android.widget.Toast.makeText(context, "请在系统应用设置中打开五邑课表的通知", android.widget.Toast.LENGTH_SHORT).show()
-            }
+            openNotificationSettings(LiveNotificationManager.CHANNEL)
         }
-        exactAlarmButton.setOnClickListener {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    android.net.Uri.parse("package:${context.packageName}"))
-                runCatching { context.startActivity(intent) }
-            }
-        }
+        exactAlarmButton.setOnClickListener { openExactAlarmSettings() }
         restoreLiveButton.setOnClickListener {
             cn.wyu.timetable.reminder.LiveDismissReceiver.restore(context)
             onDataChanged?.invoke()
         }
-        reminderSlider.setOnSeekBarChangeListener(simpleSlider { updateReminderLabel() })
-        examReminderSlider.setOnSeekBarChangeListener(simpleSlider { updateExamReminderLabel() })
-        // 修改提前时间时同步限制持续时长。
-        liveLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
-        liveDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateLiveLabels() })
-        examLeadSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
-        examDurationSlider.setOnSeekBarChangeListener(simpleSlider { updateExamLabels() })
+        bindSlider(reminderSlider, preview = { updateReminderLabel() }) {
+            AppCore.prefs.reminderMinutes = reminderSlider.progress + PrefsRepository.MIN_LEAD
+            onDataChanged?.invoke()
+        }
+        bindSlider(examReminderSlider, preview = { updateExamReminderLabel() }) {
+            AppCore.prefs.examReminderMinutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
+            onDataChanged?.invoke()
+        }
+        bindLiveSliders(liveLeadSlider, liveDurationSlider, ::updateLiveLabels, exam = false)
+        bindLiveSliders(examLeadSlider, examDurationSlider, ::updateExamLabels, exam = true)
         updateSliderAvailability()
         bindNotificationToggle(reminderEnabled) { AppCore.prefs.reminderEnabled = it }
         bindNotificationToggle(examReminderEnabled) { AppCore.prefs.examReminderEnabled = it }
         bindNotificationToggle(liveEnabled) { AppCore.prefs.liveNotificationEnabled = it }
         bindNotificationToggle(liveEndEnabled, refreshSliders = false) { AppCore.prefs.liveEndNotificationEnabled = it }
         bindNotificationToggle(examEnabled) { AppCore.prefs.liveExamNotificationEnabled = it }
-        AppCore.syncEngine.listener = object : SyncEngine.Listener {
+        syncListener = object : SyncEngine.Listener {
             override fun onProgress(stage: String) {
                 showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
             override fun onDone(semester: String, message: String) {
                 showSyncFeedback(message, false, shortMessage = "同步完成")
                 rebuildSemesters()
-                onDataChanged?.invoke()
             }
             override fun onFailed(message: String) {
                 showSyncFailure(message)
@@ -407,7 +444,11 @@ class SettingsPage(context: Context,
                 captchaRow.visibility = View.GONE
             }
             override fun onRunningChanged(running: Boolean) {
-                if (!running) syncDialogOrigin = null
+                if (running) return
+                syncDialogOrigin = null
+                val (user, origin) = pendingLoginSync ?: return
+                pendingLoginSync = null
+                if (AppCore.account.get()?.username == user) startLoginSync(user, origin)
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
                 when {
@@ -417,9 +458,9 @@ class SettingsPage(context: Context,
                     else -> showSyncFailure(summary.message())
                 }
                 rebuildSemesters()
-                if (summary.succeeded.isNotEmpty()) onDataChanged?.invoke()
             }
         }
+        AppCore.syncEngine.listener = syncListener
         refreshAccountState()
         Widgets.glassButtons(column)
     }
@@ -433,6 +474,20 @@ class SettingsPage(context: Context,
     private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
         animationSpeedSlider.progress * PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
 
+    private fun updateThemeSelection(mode: String) {
+        val selectedMode = mode.takeIf(themeButtons::containsKey) ?: PrefsRepository.THEME_SYSTEM
+        val size = Glass.dp(context, 12)
+        themeButtons.forEach { (key, button) ->
+            val selected = key == selectedMode
+            button.isSelected = selected
+            androidx.core.view.ViewCompat.setStateDescription(button, if (selected) "当前主题" else null)
+            val indicator = if (selected) requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_theme_selected))
+                else android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
+            indicator.setBounds(0, 0, size, size)
+            button.setCompoundDrawablesRelative(indicator, null, null, null)
+        }
+    }
+
     private fun updateAnimationSpeedLabel() {
         val description = "动画速度：${selectedAnimationDuration()}ms"
         animationSpeedLabel.text = description
@@ -445,7 +500,7 @@ class SettingsPage(context: Context,
     private fun updateFontSizePreview(animate: Boolean = false) {
         val percent = selectedFontPercent()
         fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
-        val target = AppFontScale.previewSize(context, 16f, percent)
+        val target = AppFontScale.textSizePx(context, 16f, percent)
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
         if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
@@ -466,7 +521,20 @@ class SettingsPage(context: Context,
     override fun onDetachedFromWindow() {
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
+        if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         super.onDetachedFromWindow()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        AppCore.syncEngine.listener = syncListener
+    }
+
+    internal fun dispose() {
+        if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
+        main.removeCallbacksAndMessages(null)
+        io.shutdown()
+        releaseIo.shutdownNow()
     }
 
     private fun applyFontSize() {
@@ -505,15 +573,25 @@ class SettingsPage(context: Context,
         return super.onInterceptTouchEvent(event)
     }
 
-    fun scrollAnchor(): Pair<Int, Int> {
-        val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
-        return index to (scrollY - cards[index].top)
+    internal fun saveState() = android.os.Bundle().apply {
+        putBundle("sections", android.os.Bundle(expandedSections))
+        val (index, offset) = pendingScrollAnchor ?: run {
+            val index = cards.indexOfLast { it.top <= scrollY }.coerceAtLeast(0)
+            index to (scrollY - cards[index].top)
+        }
+        putInt("anchor", index)
+        putInt("offset", offset)
     }
 
-    fun restoreScrollAnchor(index: Int, offset: Int) {
+    private fun restoreScrollAnchor() {
+        val anchor = pendingScrollAnchor ?: return
         column.doOnLayout {
             // 等父滚动容器完成布局及焦点定位后，再恢复原卡片的位置。
-            post { cards.getOrNull(index)?.let { scrollTo(0, it.top + offset) } }
+            post {
+                if (pendingScrollAnchor != anchor) return@post
+                pendingScrollAnchor = null
+                cards.getOrNull(anchor.first)?.let { scrollTo(0, it.top + anchor.second) }
+            }
         }
     }
 
@@ -531,6 +609,7 @@ class SettingsPage(context: Context,
             drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
         }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
+        themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText && view !is CheckBox) {
@@ -544,14 +623,16 @@ class SettingsPage(context: Context,
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
-        for (i in 0 until semesterBox.childCount) {
-            val child = semesterBox.getChildAt(i)
-            if (child !is ViewGroup) child.setBackgroundColor(color(R.color.grid_line))
+        emptySemesters.setTextColor(color(R.color.on_surface_muted))
+        semesterRows.values.forEach { row ->
+            row.divider.setBackgroundColor(color(R.color.grid_line))
+            row.title.setTextColor(color(R.color.on_surface))
+            row.summary.setTextColor(color(R.color.on_surface_muted))
         }
     }
 
     private fun footerAction(label: String, action: (View) -> Unit) = TextView(context).apply {
-        text = label; textSize = 13f; gravity = Gravity.CENTER
+        text = label; setAppTextSize(13f); gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.accent))
         isClickable = true; isFocusable = true
         contentDescription = label
@@ -563,29 +644,16 @@ class SettingsPage(context: Context,
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val versionRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val versionRow = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL)
+        val itemPadding = Glass.dp(context, 4)
+        val itemHeight = Glass.dp(context, 48)
+        listOf(versionFooter, checkUpdatesButton, releaseNotesButton).forEach { item ->
+            item.minHeight = itemHeight
+            item.setPadding(itemPadding, 0, itemPadding, 0)
+            versionRow.addView(item)
         }
-        versionRow.addView(versionFooter, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        fun separator() = TextView(context).apply {
-            text = " · "
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            isClickable = false
-        }
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(releaseNotesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
         box.addView(versionRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -601,7 +669,7 @@ class SettingsPage(context: Context,
         link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
         link.addView(TextView(context).apply {
             text = "GitHub 仓库 ↗"
-            textSize = 13f
+            setAppTextSize(13f)
             setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
@@ -637,9 +705,10 @@ class SettingsPage(context: Context,
     private fun card(title: String, fill: (LinearLayout) -> Unit): LinearLayout =
         addCard(SettingsCards.create(this, title, fill = fill))
 
-    private fun collapsibleCard(title: String, expandedByDefault: Boolean,
+    private fun collapsibleCard(key: String, title: String, expandedByDefault: Boolean,
         fill: (LinearLayout) -> Unit): LinearLayout =
-        addCard(SettingsCards.create(this, title, expandedByDefault, fill))
+        addCard(SettingsCards.create(this, title, expandedSections.getBoolean(key, expandedByDefault),
+            onExpansionChanged = { expandedSections.putBoolean(key, it) }, fill = fill))
 
     private fun addCard(container: LinearLayout): LinearLayout {
         cards += container
@@ -654,7 +723,7 @@ class SettingsPage(context: Context,
         if (!BuildConfig.DEBUG) return null
         return Button(context).apply {
             text = label
-            textSize = 13f
+            setAppTextSize(13f)
             setOnDialogClickListener { if (BuildConfig.DEBUG) action() }
         }
     }
@@ -671,20 +740,23 @@ class SettingsPage(context: Context,
     private fun updateReminderLabel() {
         val minutes = reminderSlider.progress + PrefsRepository.MIN_LEAD
         reminderLabel.text = "上课前 $minutes 分钟提醒"
-        AppCore.prefs.reminderMinutes = minutes
     }
 
     private fun updateExamReminderLabel() {
         val minutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
         examReminderLabel.text = "考试前 $minutes 分钟提醒"
-        AppCore.prefs.examReminderMinutes = minutes
     }
 
     fun refreshLiveCapability() = updateLiveCapability()
 
     private fun updateLiveCapability() {
+        val appAllowed = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         val exactAllowed = android.os.Build.VERSION.SDK_INT < 31 ||
-            context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
+            context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        appNotificationSettings.visibility = if (appAllowed) View.GONE else View.VISIBLE
+        courseNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, CourseReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
+        examNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, ExamReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
+        reminderExactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
             if (exactAllowed) "" else "\n未开启准点提醒权限，系统可能延迟触发。"
         exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
@@ -697,17 +769,40 @@ class SettingsPage(context: Context,
         ) View.VISIBLE else View.GONE
     }
 
+    private fun permissionButton(label: String, action: () -> Unit) = Button(context).apply {
+        text = label
+        visibility = View.GONE
+        setOnClickListener { action() }
+    }
+
+    private fun openNotificationSettings(channel: String? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (channel != null && manager.areNotificationsEnabled() && manager.getNotificationChannel(channel) != null) {
+            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+            if (runCatching { context.startActivity(intent) }.isSuccess) return
+        }
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }.onFailure { toast("请在系统应用设置中打开五邑课表的通知") }
+    }
+
+    private fun openExactAlarmSettings() {
+        if (android.os.Build.VERSION.SDK_INT < 31) return
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+        }.onFailure { toast("请在系统设置中开启准点提醒权限") }
+    }
+
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */
-    private fun updateLiveLabels() {
-        val prefs = AppCore.prefs
+    private fun updateLiveLabels(preferredDuration: Int = liveDurationSlider.progress + 1) {
         val lead = liveLeadSlider.progress + PrefsRepository.MIN_LEAD
-        prefs.liveLeadMinutes = lead
         liveLeadLabel.text = "上课前 $lead 分钟开始显示"
 
         // 滑条从零开始，显示范围为 1 到提前分钟数。
         liveDurationSlider.max = lead - 1
-        val duration = (liveDurationSlider.progress + 1).coerceIn(1, lead)
-        prefs.liveDurationMinutes = duration
+        val duration = preferredDuration.coerceIn(1, lead)
+        liveDurationSlider.progress = duration - 1
         liveDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（上课时自动关闭）" else "（最长 $lead 分钟）"
     }
@@ -722,14 +817,12 @@ class SettingsPage(context: Context,
         examDurationSlider.setSliderEnabled(examEnabled.isChecked)
     }
 
-    private fun updateExamLabels() {
-        val prefs = AppCore.prefs
+    private fun updateExamLabels(preferredDuration: Int = examDurationSlider.progress + 1) {
         val lead = examLeadSlider.progress + PrefsRepository.MIN_LEAD
-        prefs.liveExamLeadMinutes = lead
         examLeadLabel.text = "考试前 $lead 分钟开始显示"
         examDurationSlider.max = lead - 1
-        val duration = (examDurationSlider.progress + 1).coerceIn(1, lead)
-        prefs.liveExamDurationMinutes = duration
+        val duration = preferredDuration.coerceIn(1, lead)
+        examDurationSlider.progress = duration - 1
         examDurationLabel.text = "显示 $duration 分钟后关闭" +
             if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
     }
@@ -752,18 +845,35 @@ class SettingsPage(context: Context,
         ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
         android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private fun simpleSlider(onChange: () -> Unit) = object : SeekBar.OnSeekBarChangeListener {
-        private var tracking = false
-        override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
-            onChange()
-        // 键盘或无障碍修改不会触发触摸回调。
-            if (fromUser && !tracking) onDataChanged?.invoke()
-        }
-        override fun onStartTrackingTouch(seek: SeekBar?) { tracking = true }
-        override fun onStopTrackingTouch(seek: SeekBar?) {
-            tracking = false
+    private fun bindLiveSliders(lead: GlassSeekBar, duration: GlassSeekBar, preview: (Int) -> Unit, exam: Boolean) {
+        var durationAtStart = 0
+        fun save() {
+            AppCore.prefs.saveLiveTiming(lead.progress + PrefsRepository.MIN_LEAD, duration.progress + 1, exam)
             onDataChanged?.invoke()
         }
+        bindSlider(lead, onStart = { durationAtStart = duration.progress + 1 },
+            preview = { preview(if (it) durationAtStart else duration.progress + 1) }, save = ::save)
+        bindSlider(duration, preview = { preview(duration.progress + 1) }, save = ::save)
+    }
+
+    private fun bindSlider(slider: GlassSeekBar, onStart: () -> Unit = {}, preview: (Boolean) -> Unit, save: () -> Unit) {
+        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var start: Int? = null
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                preview(start != null)
+                if (start == null) save()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                start = slider.progress
+                onStart()
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val changed = start?.let { it != slider.progress } == true
+                start = null
+                if (changed) save()
+            }
+        })
     }
 
     private fun refreshAccountState() {
@@ -788,12 +898,13 @@ class SettingsPage(context: Context,
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
         val state = pendingCaptcha
+        val generation = ++loginGeneration
         loginButton.isEnabled = false
         loginFeedback.show("登录中…", true)
         io.execute {
             val outcome = runCatching { login(user, pass, captcha, state) }.getOrElse { LoginOutcome.failure(it) }
             main.post {
-                if (isFinishingContext()) return@post
+                if (isFinishingContext() || generation != loginGeneration) return@post
                 loginButton.isEnabled = true
                 when (outcome) {
                     is LoginOutcome.Success -> {
@@ -804,16 +915,8 @@ class SettingsPage(context: Context,
                         status.text = "已登录：${outcome.displayName.ifBlank { user }}"
                         loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
-                        // 首先交付当前课表，再预取各子标签数据。
-                        val current = cn.wyu.timetable.net.SemesterDiscovery.candidateCodes(
-                            java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
-                        ).first()
-                        showSyncFeedback("正在同步教务", true)
-                        if (!startSync(origin) { AppCore.syncEngine.syncLoginInformation(
-                                current, cn.wyu.timetable.net.SemesterDiscovery.synthesizeLabel(current)
-                            ) }) {
-                            showSyncFeedback("同步进行中", true)
-                        }
+                        onAccountChanged?.invoke()
+                        startLoginSync(user, origin)
                         onDataChanged?.invoke()
                     }
                     is LoginOutcome.NeedCaptcha -> {
@@ -833,6 +936,16 @@ class SettingsPage(context: Context,
         }
     }
 
+    private fun startLoginSync(user: String, origin: DialogOrigin?) {
+        if (startSync(origin) { AppCore.syncEngine.syncLoginInformation(user) }) {
+            pendingLoginSync = null
+            showSyncFeedback("正在同步教务", true)
+        } else {
+            pendingLoginSync = user to origin
+            showSyncFeedback("同步进行中", true)
+        }
+    }
+
     private fun showSyncFeedback(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
         if (!isFinishingContext() && (context as? cn.wyu.timetable.MainActivity)?.hasOwnedSyncFeedback != true)
             syncFeedback.show(message, busy, success, shortMessage)
@@ -845,12 +958,17 @@ class SettingsPage(context: Context,
     /** 后台查询学期信息，主线程只负责构建界面。 */
     fun rebuildSemesters() {
         updateLiveCapability()
+        val owner = AppCore.db.currentOwner()
+        if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
+        semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
         io.execute {
-            val list = runCatching { AppCore.courses.semestersWithData() }.getOrDefault(emptyList())
+            val list = runCatching { AppCore.courses.semestersWithData() }.getOrNull()
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
-                renderSemesters(list)
+                if (owner != AppCore.db.currentOwner()) { rebuildSemesters(); return@post }
+                if (list != null || semesterBox.childCount == 0) renderSemesters(list.orEmpty(), owner.isNotBlank())
+                restoreScrollAnchor()
                 initialReveal.reveal()
             }
         }
@@ -860,60 +978,76 @@ class SettingsPage(context: Context,
         it.isFinishing || it.isDestroyed
     } ?: false
 
-    private fun renderSemesters(list: List<cn.wyu.timetable.data.SemesterInfo>) {
-        semesterBox.removeAllViews()
-        // 动态行需要单独应用相同样式。
-        Widgets.applyTo(semesterBox)
-        if (list.isEmpty()) {
-            semesterBox.addView(TextView(context).apply {
-                text = "登录后自动列出有课表的学期"
-                textSize = 13f
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            })
-            themeFrame?.let { (fraction, start, end) -> retheme(fraction, start, end) }
-            return
-        }
-        list.forEachIndexed { index, info ->
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-        // 学期之间留出间距，避免挤成一块。
-                setPadding(0, Glass.dp(context, if (index == 0) 0 else 10), 0, Glass.dp(context, 10))
-            }
-            row.addView(LinearLayout(context).apply {
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                addView(TextView(context).apply {
-                    text = info.label.ifBlank { info.code }; textSize = 15f
-                    setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(Button(context).apply {
-                    text = "课表"; contentDescription = "课表：${info.label.ifBlank { info.code }}"
-                    Widgets.styleButton(this)
-                    setOnClickListener {
-                        AppCore.prefs.selectedSemester = info.code
-                        onSwitchToTimetable?.invoke()
+    private fun renderSemesters(list: List<SemesterInfo>, signedIn: Boolean) {
+        semesterRows.keys.retainAll(list.mapTo(mutableSetOf()) { it.code })
+        val children: List<View> = if (list.isEmpty()) {
+            val message = if (signedIn) "暂无课表" else "请先登录再展示课表"
+            if (emptySemesters.text != message) emptySemesters.text = message
+            emptySemesters.setTextColor(semesterColor(R.color.on_surface_muted))
+            listOf(emptySemesters)
+        } else buildList {
+            list.forEachIndexed { index, info ->
+                val entry = semesterRows.getOrPut(info.code) { createSemesterRow(info.code) }
+                if (entry.info != info) {
+                    val label = info.label.ifBlank { info.code }
+                    entry.title.text = label
+                    entry.action.contentDescription = "课表：$label"
+                    entry.summary.text = buildString {
+                        if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
+                        if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
                     }
-                }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
-            }, LinearLayout.LayoutParams(-1, -2))
-            row.addView(TextView(context).apply {
-                text = buildString {
-                    if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
-                    if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
+                    entry.info = info
                 }
-                textSize = 12f
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            })
-            // 动态行完成后再设置样式，同时释放两层布局对按钮跟手位移的裁切。
-            Widgets.applyTo(row)
-            Widgets.glassButtons(row)
-        // 分隔学期，而不是分隔每一行。
-            if (index > 0) {
-                semesterBox.addView(View(context).apply {
-                    setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
+                val top = Glass.dp(context, if (index == 0) 0 else 10)
+                if (entry.row.paddingTop != top) entry.row.setPadding(0, top, 0, entry.row.paddingBottom)
+                if (index > 0) add(entry.divider)
+                add(entry.row)
             }
-            semesterBox.addView(row)
         }
-        themeFrame?.let { (fraction, start, end) -> retheme(fraction, start, end) }
+        val retained = children.toSet()
+        for (i in semesterBox.childCount - 1 downTo 0) {
+            if (semesterBox.getChildAt(i) !in retained) semesterBox.removeViewAt(i)
+        }
+        children.forEachIndexed { index, child ->
+            if (semesterBox.getChildAt(index) !== child) {
+                if (child.parent === semesterBox) semesterBox.removeView(child)
+                semesterBox.addView(child, index)
+            }
+        }
     }
+
+    private fun createSemesterRow(code: String): SemesterRow {
+        val title = TextView(context).apply { setAppTextSize(15f); setTextColor(semesterColor(R.color.on_surface)) }
+        val action = Button(context).apply {
+            text = "课表"
+            setOnClickListener {
+                AppCore.prefs.selectedSemester = code
+                onSwitchToTimetable?.invoke()
+            }
+        }
+        val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(semesterColor(R.color.on_surface_muted)) }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, Glass.dp(context, 10))
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(action, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(summary)
+        }
+        Widgets.applyTo(row)
+        Widgets.glassButtons(row)
+        themeFrame?.let { (fraction, start, end) -> Widgets.retheme(row, themePalette, fraction, start, end) }
+        val divider = View(context).apply {
+            setBackgroundColor(semesterColor(R.color.grid_line))
+            layoutParams = LinearLayout.LayoutParams(-1, 1)
+        }
+        return SemesterRow(row, divider, title, action, summary)
+    }
+
+    private fun semesterColor(id: Int): Int = themeFrame?.let { (fraction, start, end) ->
+        themePalette.color(id, fraction, start, end)
+    } ?: ContextCompat.getColor(context, id)
 
 }

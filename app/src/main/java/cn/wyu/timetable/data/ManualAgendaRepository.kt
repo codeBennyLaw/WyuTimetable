@@ -31,9 +31,21 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         "agenda_tasks", null, null, null, null, null, "date, start_time, id"
     ).use(::read)
 
+    internal fun fromDate(start: String): List<ManualAgenda> = db.readableDatabase.query(
+        "agenda_tasks", null, "date >= ?", arrayOf(start), null, null, "date, start_time, id"
+    ).use(::read)
+
     internal fun between(start: String, end: String): List<ManualAgenda> = db.readableDatabase.query(
         "agenda_tasks", null, "date BETWEEN ? AND ?", arrayOf(start, end), null, null, "date, start_time, id"
     ).use(::read)
+
+    internal fun onDates(dates: Set<String>): List<ManualAgenda> {
+        if (dates.isEmpty()) return emptyList()
+        val placeholders = dates.joinToString(",") { "?" }
+        return db.readableDatabase.query(
+            "agenda_tasks", null, "date IN ($placeholders)", dates.toTypedArray(), null, null, "date, start_time, id"
+        ).use(::read)
+    }
 
     fun find(id: Long): ManualAgenda? = db.readableDatabase.query(
         "agenda_tasks", null, "id = ?", arrayOf(id.toString()), null, null, null, "1"
@@ -58,6 +70,7 @@ class ManualAgendaRepository(private val db: TimetableDb) {
             put("location", task.location.trim()); put("notes", task.notes.trim()); put("tags_csv", JSONArray(task.tags.distinct()).toString())
         }
         return db.withTransaction { writable ->
+            db.eventsChanged()
             if (task.id > 0) {
                 check(writable.update("agenda_tasks", values, "id = ?", arrayOf(task.id.toString())) == 1)
                 task.id
@@ -65,5 +78,7 @@ class ManualAgendaRepository(private val db: TimetableDb) {
         }
     }
 
-    fun delete(id: Long) = db.writableDatabase.delete("agenda_tasks", "id = ?", arrayOf(id.toString()))
+    fun delete(id: Long) = db.withTransaction { writable ->
+        writable.delete("agenda_tasks", "id = ?", arrayOf(id.toString())).also { if (it > 0) db.eventsChanged() }
+    }
 }

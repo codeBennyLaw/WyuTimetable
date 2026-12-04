@@ -23,6 +23,9 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 通过真实学期、周次列表切换，检查不同过渡、周次恢复及并发刷新的最终数据。 */
 @RunWith(AndroidJUnit4::class)
@@ -77,7 +80,7 @@ class SemesterTransitionTest {
         await { field(page, "displayedSemester") == codes[0] }
         main {
             // 与 Activity 的数据回调一样再次刷新，确保动画不依赖某次过期的请求。
-            page.onDataChanged = { page.refresh(recenter = false) }
+            page.onSemesterSelected = { page.refresh(recenter = false) }
             page.viewTreeObserver.addOnPreDrawListener(observer)
         }
     }
@@ -136,6 +139,22 @@ class SemesterTransitionTest {
         }
     }
 
+    @Test fun semesterWithoutAStoredPositionStartsOnItsCurrentTeachingWeek() {
+        val monday = LocalDate.now(ZoneId.of("Asia/Shanghai")).with(
+            java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+        main {
+            AppCore.prefs.setLastWeek(codes[1], 0)
+            AppCore.courses.saveWeekDates(codes[1], 8,
+                (1..7).map { it to monday.plusDays((it - 1).toLong()).toString() })
+            page.selectSemester(codes[1])
+        }
+        awaitWeek(8)
+        main {
+            assertEquals(codes[1], field(page, "displayedSemester"))
+            assertEquals(8, field(page, "currentTeachingWeek"))
+        }
+    }
+
     @Test fun selectingAnotherWeekBeforeDataReturnsKeepsTheLatestChoice() {
         main {
             val select = TimetablePage::class.java.getDeclaredMethod("setViewed", Int::class.javaPrimitiveType,
@@ -173,6 +192,35 @@ class SemesterTransitionTest {
         awaitSettled(1)
     }
 
+    @Test fun outgoingSnapshotKeepsTheOldCourseCardsAfterTheNewSemesterIsBound() {
+        lateinit var expected: android.graphics.Bitmap
+        main {
+            page.javaClass.getDeclaredMethod("finishContentTransition").apply { isAccessible = true }.invoke(page)
+            val column = field(page, "column") as View
+            expected = android.graphics.Bitmap.createBitmap(column.width, column.height, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(expected).apply {
+                drawColor(activity.getColor(cn.wyu.timetable.R.color.app_bg))
+                column.draw(this)
+            }
+            page.selectSemester(codes[1])
+        }
+        try {
+            await { field(page, "displayedSemester") == codes[1] && (field(page, "switchOverlay") as? View)?.isLaidOut == true }
+            main {
+                val overlay = requireNotNull(field(page, "switchOverlay")) as View
+                val old = android.graphics.Bitmap.createBitmap(expected.width, expected.height, android.graphics.Bitmap.Config.ARGB_8888)
+                try {
+                    overlay.draw(android.graphics.Canvas(old))
+                    assertTrue("旧课表的表头和课程卡应保持原来的绘制内容", old.sameAs(expected))
+                } finally {
+                    old.recycle()
+                }
+            }
+        } finally {
+            expected.recycle()
+        }
+    }
+
     @Test fun disabledAnimationsApplyTheSelectedSemesterDirectly() {
         shell("settings put global animator_duration_scale 0")
         Thread.sleep(400L)
@@ -194,19 +242,26 @@ class SemesterTransitionTest {
         }
         await { field(page, "currentTeachingWeek") == 2 }
         chooseWeek(3); awaitWeek(3)
+        var beforeJumpGeneration = -1L
         val changes = mutableListOf<String>()
         val watcher = object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changes += s.toString() }
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         }
-        main { (field(page, "dateLine") as TextView).addTextChangedListener(watcher); (field(page, "fab") as View).performClick() }
+        main {
+            beforeJumpGeneration = (field(page, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong).get()
+            (field(page, "dateLine") as TextView).addTextChangedListener(watcher)
+            (field(page, "fab") as View).performClick()
+        }
         try {
             awaitWeek(2)
             main {
                 val expected = "${today.year}/${today.monthValue}/${today.dayOfMonth}"
                 assertTrue("日期确实完成切换", changes.isNotEmpty())
                 assertTrue("切回本周的每次日期更新都直接使用当天：$changes", changes.all { it == expected })
+                assertEquals("动画结束后沿用目标周快照", beforeJumpGeneration,
+                    (field(page, "refreshGeneration") as java.util.concurrent.atomic.AtomicLong).get())
             }
         } finally { main { (field(page, "dateLine") as TextView).removeTextChangedListener(watcher) } }
     }

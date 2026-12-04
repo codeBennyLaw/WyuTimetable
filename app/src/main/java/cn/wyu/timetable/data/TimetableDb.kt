@@ -3,22 +3,41 @@ package cn.wyu.timetable.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteTransactionListener
 import java.util.concurrent.atomic.AtomicLong
 
 /** 手写 SQLite 表结构，统一保存课表、账户、Cookie 和偏好。 */
 class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHelper(context, name, null, DATABASE_VERSION) {
 
     internal val courseRevision = AtomicLong()
+    internal val eventRevision = AtomicLong()
     private val courseWritePending = ThreadLocal<Boolean>()
+    private class TransactionChanges { var prefsChanged = false; var eventsChanged = false; var committing = false }
+    private val transactionChanges = ThreadLocal<TransactionChanges>()
 
     internal fun coursesChanged() {
         if (writableDatabase.inTransaction()) courseWritePending.set(true)
         else courseRevision.incrementAndGet()
     }
 
+    internal fun eventsChanged() {
+        val transaction = transactionChanges.get()
+        if (transaction != null) transaction.eventsChanged = true else eventRevision.incrementAndGet()
+    }
+
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 9
+        const val DATABASE_VERSION = 12
+        internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1), '')"
+    }
+
+    internal fun currentOwner(): String = readableDatabase.rawQuery("SELECT $CURRENT_OWNER", null).use {
+        it.moveToFirst()
+        it.getString(0)
+    }
+
+    internal fun requireOwner(owner: String) {
+        check(owner.isNotBlank() && currentOwner() == owner) { "账号已变化，请重新刷新" }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -48,33 +67,15 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 identity_key TEXT NOT NULL DEFAULT '',
                 content_hash TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL DEFAULT 0,
-                updated_at INTEGER NOT NULL DEFAULT 0
+                updated_at INTEGER NOT NULL DEFAULT 0,
+                owner TEXT
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX idx_courses_sem_week ON courses(semester, week)")
         db.execSQL("CREATE INDEX idx_courses_date ON courses(date)")
-        db.execSQL("""
-            CREATE UNIQUE INDEX idx_courses_identity ON courses(semester, identity_key)
-            WHERE origin = 'api' AND identity_key != ''
-        """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE week_dates(
-                semester TEXT NOT NULL,
-                week INTEGER NOT NULL,
-                day INTEGER NOT NULL,
-                date TEXT NOT NULL,
-                PRIMARY KEY(semester, week, day)
-            )
-        """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE semesters(
-                code TEXT PRIMARY KEY,
-                label TEXT NOT NULL DEFAULT '',
-                has_data INTEGER NOT NULL DEFAULT 0,
-                course_count INTEGER NOT NULL DEFAULT 0,
-                last_sync_at INTEGER NOT NULL DEFAULT 0
-            )
-        """.trimIndent())
+        createOwnedCourseIndex(db)
+        createWeekDates(db)
+        createSemesters(db)
         db.execSQL("""
             CREATE TABLE account(
                 id INTEGER PRIMARY KEY CHECK(id = 1),
@@ -85,20 +86,10 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 last_login_at INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
-        db.execSQL("""
-            CREATE TABLE http_cookies(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                domain TEXT NOT NULL,
-                name TEXT NOT NULL,
-                value TEXT NOT NULL,
-                path TEXT NOT NULL DEFAULT '/',
-                expires_at INTEGER NOT NULL DEFAULT 0,
-                secure INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(domain, name, path)
-            )
-        """.trimIndent())
+        createCookies(db)
         db.execSQL("CREATE TABLE app_prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         createExams(db)
+        createExamReadIndexes(db)
         createAgendaTasks(db)
         createAcademicReadCache(db)
     }
@@ -111,7 +102,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         check(writableDatabase.insertWithOnConflict("app_prefs", null, android.content.ContentValues().apply {
             put("key", key); put("value", value)
         }, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { "设置保存失败" }
-    })
+        transactionChanges.get()?.prefsChanged = true
+    }, inTransaction = { transactionChanges.get() != null })
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -128,12 +120,70 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE courses ADD COLUMN course_sequence TEXT NOT NULL DEFAULT ''")
         }
-        if (oldVersion < 5) createExams(db)
+        if (oldVersion < 5) createExams(db, owned = false)
         if (oldVersion < 6) createAgendaTasks(db)
         // 升级自版本 5 或更早时，新建表已带标签列，不能再次添加。
         if (oldVersion == 6) db.execSQL("ALTER TABLE agenda_tasks ADD COLUMN tags_csv TEXT NOT NULL DEFAULT ''")
         if (oldVersion < 8) db.execSQL("ALTER TABLE courses ADD COLUMN is_attendance_exempt INTEGER")
         if (oldVersion < 9) createAcademicReadCache(db)
+        if (oldVersion < 10) migrateAcademicOwners(db)
+        if (oldVersion < 11) migrateCookieOwners(db)
+        if (oldVersion < 12) createExamReadIndexes(db)
+    }
+
+    private fun createExamReadIndexes(db: SQLiteDatabase) {
+        db.execSQL("DROP INDEX IF EXISTS idx_exams_date")
+        db.execSQL("CREATE INDEX idx_exams_owner_date ON exams(owner, date, start_time, name)")
+        db.execSQL("CREATE INDEX idx_exams_owner_sem_date ON exams(owner, semester, date, start_time, name)")
+    }
+
+    private fun createOwnedCourseIndex(db: SQLiteDatabase) = db.execSQL("""
+        CREATE UNIQUE INDEX idx_courses_identity ON courses(owner, semester, identity_key)
+        WHERE origin = 'api' AND identity_key != ''
+    """.trimIndent())
+
+    private fun createWeekDates(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE week_dates(
+        owner TEXT, semester TEXT NOT NULL, week INTEGER NOT NULL, day INTEGER NOT NULL, date TEXT NOT NULL,
+        PRIMARY KEY(owner, semester, week, day))""")
+
+    private fun createSemesters(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE semesters(
+        owner TEXT, code TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', has_data INTEGER NOT NULL DEFAULT 0,
+        course_count INTEGER NOT NULL DEFAULT 0, last_sync_at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(owner, code))""")
+
+    private fun createCookies(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE http_cookies(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
+        path TEXT NOT NULL DEFAULT '/', expires_at INTEGER NOT NULL DEFAULT 0, secure INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, UNIQUE(owner, domain, name, path))""")
+
+    private fun migrateCookieOwners(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE http_cookies RENAME TO http_cookies_legacy")
+        createCookies(db)
+        db.execSQL("""INSERT INTO http_cookies(id,domain,name,value,path,expires_at,secure)
+            SELECT id,domain,name,value,path,expires_at,secure FROM http_cookies_legacy""")
+        db.execSQL("DROP TABLE http_cookies_legacy")
+    }
+
+    /** 旧版来源没有可验证的归属。原行保留，NULL 归属不会进入任何账号的查询。 */
+    private fun migrateAcademicOwners(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE courses ADD COLUMN owner TEXT")
+        db.execSQL("DROP INDEX idx_courses_identity")
+        createOwnedCourseIndex(db)
+        db.execSQL("ALTER TABLE exams RENAME TO exams_v9")
+        db.execSQL("DROP INDEX idx_exams_date")
+        createExams(db)
+        db.execSQL("""INSERT INTO exams(id,semester,name,kind,date,start_time,end_time,location,seat,raw)
+            SELECT id,semester,name,kind,date,start_time,end_time,location,seat,raw FROM exams_v9""")
+        db.execSQL("DROP TABLE exams_v9")
+        db.execSQL("ALTER TABLE week_dates RENAME TO week_dates_v9")
+        createWeekDates(db)
+        db.execSQL("INSERT INTO week_dates(semester,week,day,date) SELECT semester,week,day,date FROM week_dates_v9")
+        db.execSQL("DROP TABLE week_dates_v9")
+        db.execSQL("ALTER TABLE semesters RENAME TO semesters_v9")
+        createSemesters(db)
+        db.execSQL("""INSERT INTO semesters(code,label,has_data,course_count,last_sync_at)
+            SELECT code,label,has_data,course_count,last_sync_at FROM semesters_v9""")
+        db.execSQL("DROP TABLE semesters_v9")
     }
 
     private fun createAcademicReadCache(db: SQLiteDatabase) {
@@ -152,13 +202,13 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         db.execSQL("CREATE INDEX idx_agenda_tasks_date ON agenda_tasks(date)")
     }
 
-    private fun createExams(db: SQLiteDatabase) {
+    private fun createExams(db: SQLiteDatabase, owned: Boolean = true) {
         db.execSQL("""CREATE TABLE exams(
-            id TEXT PRIMARY KEY, semester TEXT NOT NULL, name TEXT NOT NULL,
+            id TEXT ${if (owned) "NOT NULL" else "PRIMARY KEY"}, semester TEXT NOT NULL, name TEXT NOT NULL,
             kind TEXT NOT NULL DEFAULT '', date TEXT NOT NULL,
             start_time TEXT NOT NULL, end_time TEXT NOT NULL,
             location TEXT NOT NULL DEFAULT '', seat TEXT NOT NULL DEFAULT '',
-            raw TEXT NOT NULL DEFAULT ''
+            raw TEXT NOT NULL DEFAULT ''${if (owned) ", owner TEXT, PRIMARY KEY(owner, id)" else ""}
         )""")
         db.execSQL("CREATE INDEX idx_exams_date ON exams(date)")
     }
@@ -166,7 +216,16 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
     fun <T> withTransaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
         val outermost = !db.inTransaction()
-        db.beginTransaction()
+        val changes = if (outermost) TransactionChanges() else null
+        if (changes == null) db.beginTransaction()
+        else {
+            db.beginTransactionWithListener(object : SQLiteTransactionListener {
+                override fun onBegin() = Unit
+                override fun onCommit() { changes.committing = true }
+                override fun onRollback() = Unit
+            })
+            transactionChanges.set(changes)
+        }
         return try {
             val result = block(db)
             db.setTransactionSuccessful()
@@ -174,7 +233,12 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         } finally {
             try {
                 db.endTransaction()
+                if (changes?.committing == true) {
+                    if (changes.prefsChanged) preferenceCache.invalidate()
+                    if (changes.eventsChanged) eventRevision.incrementAndGet()
+                }
             } finally {
+                if (outermost) transactionChanges.remove()
                 if (outermost && courseWritePending.get() == true) {
                     courseWritePending.remove()
                     courseRevision.incrementAndGet()

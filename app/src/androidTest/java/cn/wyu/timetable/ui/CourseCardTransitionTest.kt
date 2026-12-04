@@ -16,7 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.MainActivity
-import cn.wyu.timetable.TimetableGridView
+import cn.wyu.timetable.ui.timetable.TimetableGridView
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.data.StoredCourse
 import org.junit.After
@@ -27,6 +27,12 @@ import org.junit.runner.RunWith
 import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.timetable.WeekPager
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
+import cn.wyu.timetable.ui.dialog.GlassDialog
 
 /** 真实点击网格卡片，记录最终渲染边界，覆盖展开、回收和来源失效。 */
 @RunWith(AndroidJUnit4::class)

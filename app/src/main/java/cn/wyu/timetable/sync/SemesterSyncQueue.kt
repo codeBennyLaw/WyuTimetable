@@ -39,6 +39,7 @@ internal object SemesterSyncQueue {
         targets: List<SemesterSyncTarget>,
         onProgress: (Int, Int, SemesterSyncTarget) -> Unit,
         isSessionExpired: (Exception) -> Boolean,
+        canContinue: () -> Boolean = { true },
         sync: (SemesterSyncTarget) -> Unit
     ): SemesterSyncSummary {
         val queue = targets.distinctBy { it.code }
@@ -46,6 +47,7 @@ internal object SemesterSyncQueue {
         val failures = mutableListOf<SemesterSyncFailure>()
         var expired = false
         for ((index, target) in queue.withIndex()) {
+            if (!canContinue()) break
             onProgress(index + 1, queue.size, target)
             try {
                 sync(target)

@@ -5,6 +5,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.doOnPreDraw
+import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 
 /** 页面仍是缓存的真实视图；底栏入口保持原位，各页分别展开和收回。 */
 internal class PageTransitions(private val host: FrameLayout, private val dock: BottomPillBar) {
@@ -56,6 +57,13 @@ internal class PageTransitions(private val host: FrameLayout, private val dock: 
     }
 
     fun cancel() { entries.values.forEach { it.motion.cancel() } }
+
+    fun remove(view: View) {
+        val entry = entries.remove(view)
+        if (active === entry) active = null
+        entry?.motion?.cancel()
+        host.removeView(view)
+    }
 }
 
 /** 转场中的下层页面不接受误触，底栏作为独立视图仍可连续切换。 */

@@ -21,6 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.agenda.AgendaPage
 
 /** 在不同窗口规格下运行同一组真实界面断言；不缩放底栏或操作按钮。 */
 @RunWith(AndroidJUnit4::class)
@@ -153,6 +155,36 @@ class AdaptiveDockLayoutTest {
         show(false)
         await { refresh.translationY == 0f && back.visibility == View.GONE && field(table, "refreshOffsetAnimator") == null }
         assertAligned(refresh)
+    }
+
+    @Test fun switchingBackDuringTimetableRefreshDoesNotLeaveAddAboveTodaysBaseline() {
+        val add = holder("addHolder")
+        val back = holder("fabHolder")
+        main { agenda.prepareDate(today.plusDays(1)) }
+        await { back.visibility == View.VISIBLE && resting(back) && add.translationY == -dp(72).toFloat() &&
+            field(agenda, "requestedDay") == null }
+        main { agenda.jumpToDate(today) }
+        await { agenda.selectedDate() == today && add.translationY > -dp(72) && add.translationY < 0f }
+        lateinit var table: TimetablePage
+        main {
+            dock.onTab!!(BottomPillBar.Tab.TIMETABLE)
+            table = field(activity, "timetablePage") as TimetablePage
+        }
+        await { resting(table) }
+        val feedback = refreshFeedbackOf(table)
+        main {
+            feedback.show("正在更新课表", busy = true)
+            dock.onTab!!(BottomPillBar.Tab.AGENDA)
+        }
+        try {
+            await { resting(agenda) && feedback.isShown && back.visibility == View.GONE }
+            assertAligned(add)
+            main { feedback.show("课表已更新", busy = false, autoDismissMillis = 400L) }
+            await { !feedback.isShown }
+            assertAligned(add)
+        } finally {
+            main { feedback.hideImmediately() }
+        }
     }
 
     @Test fun hidingTheTimetableDuringTheMoveSettlesBothActionLayers() {

@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.update.ReleaseUpdates
 import org.junit.After
@@ -35,6 +36,15 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
+import cn.wyu.timetable.ui.timetable.CourseEditDialog
+import cn.wyu.timetable.ui.agenda.AgendaEditDialog
+import cn.wyu.timetable.ui.agenda.AgendaTagChip
+import cn.wyu.timetable.ui.dialog.CalendarDatePicker
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.updates.ReleaseMarkdown
+import cn.wyu.timetable.ui.updates.UpdatePrompt
 
 /** 用真实 GPU 截图检查边缘扩散，单纯的透明渐变无法通过此检查。 */
 @RunWith(AndroidJUnit4::class)
@@ -61,7 +71,7 @@ class DialogFrostTest {
         val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
             periodStart = 3, periodEnd = 4, periods = setOf(3, 4), name = "MySQL数据库设计与应用",
             teacher = "王柱", location = "北主楼401", date = "2026-10-16", assessmentMethod = "考查")
-        listOf("dark" to 100, "light" to 100, "dark" to 150).forEach { (mode, font) ->
+        listOf("dark" to 100, "light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT).forEach { (mode, font) ->
             lateinit var column: DialogFrostedColumn
             lateinit var scroll: ScrollView
             main {
@@ -152,7 +162,7 @@ class DialogFrostTest {
             lateinit var fields: List<EditText>
             main {
                 AppCore.prefs.themeMode = mode
-                AppCore.prefs.appFontPercent = 150
+                AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
                 activity.applyThemeInPlace(mode == "dark")
                 val detail = CourseEditDialog.create(activity, course.semester, course) {}
                 descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
@@ -334,7 +344,7 @@ class DialogFrostTest {
     }
 
     @Test fun shortDialogsBalanceBodyGapsAndCenterShortResultsInsideFixedHeight() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             for (kind in listOf("static", "natural", "fixed")) {
                 lateinit var marker: View
                 main {
@@ -381,7 +391,7 @@ class DialogFrostTest {
     }
 
     @Test fun expandableFormsKeepNativeScrollingAndTheirViewportWhenErrorsAppear() {
-        for ((mode, font) in listOf("light" to 100, "dark" to 150)) {
+        for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             val examples: List<() -> Dialog> = listOf(
                 { AgendaEditDialog.show(activity, LocalDate.of(2026, 10, 17)) {} },
                 { CourseEditDialog.create(activity, "202601", null, presetDay = 1, presetPeriod = 1) {} }
@@ -455,6 +465,45 @@ class DialogFrostTest {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         bitmap.recycle()
+    }
+
+    @Test fun calendarHeadingAndDatesSlideTogetherAndRapidNavigationKeepsTheLatestMonth() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        val initial = LocalDate.of(2026, 12, 15)
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, initial)
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        Thread.sleep(500)
+        fun press(label: String) = descendants(picker).single { it.contentDescription == label }.performClick()
+        fun heading(month: String) = descendants(picker).filterIsInstance<TextView>().single { it.text == month }
+        fun rows(firstDay: String) = descendants(picker).single { it.contentDescription == firstDay }
+            .parent.parent as View
+
+        main {
+            press("下个月")
+            assertTrue(heading("2027/1").translationX > 0f)
+            assertTrue(rows("2027年1月1日").translationX > 0f)
+            press("上一年")
+            assertTrue(heading("2026/1").translationX < 0f)
+            assertTrue(rows("2026年1月1日").translationX < 0f)
+            press("下个月")
+        }
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        var settled = false
+        while (!settled && SystemClock.uptimeMillis() < deadline) {
+            Thread.sleep(25)
+            main { settled = rows("2026年2月1日").alpha == 1f }
+        }
+        main {
+            assertTrue(settled)
+            assertEquals(0f, heading("2026/2").translationX, 0f)
+            assertEquals(0f, rows("2026年2月1日").translationX, 0f)
+            assertEquals(initial, picker.selectedDate)
+            press("2026年2月28日")
+            assertEquals(LocalDate.of(2026, 2, 28), picker.selectedDate)
+        }
     }
 
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
@@ -749,7 +798,7 @@ class DialogFrostTest {
             lateinit var panel: View
             main {
                 AppCore.prefs.themeMode = mode
-                AppCore.prefs.appFontPercent = 150
+                AppCore.prefs.appFontPercent = PrefsRepository.MAX_FONT_PERCENT
                 activity.applyThemeInPlace(mode == "dark")
                 val detail = CourseEditDialog.create(activity, course.semester, course) {}
                 descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
@@ -839,7 +888,7 @@ class DialogFrostTest {
     }
 
     @Test fun pullingFromEitherEndKeepsLiveContentBeyondTheOppositeViewportEdge() {
-        for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
+        for ((mode, font) in listOf("dark" to 100, "light" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var scroll: ScrollView
             lateinit var column: DialogFrostedColumn
             var green = false
@@ -935,7 +984,7 @@ class DialogFrostTest {
     }
 
     @Test fun markdownEndsStayClearAndScrollingStaysBelowTheHeaderInBothThemes() {
-        for ((mode, font) in listOf("dark" to 100, "light" to 150)) {
+        for ((mode, font) in listOf("dark" to 100, "light" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var scroll: ScrollView
             lateinit var column: DialogFrostedColumn
             lateinit var markdown: TextView

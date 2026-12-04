@@ -5,8 +5,10 @@ import cn.wyu.timetable.auth.ChengfangAuthClient
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.auth.SessionProbe
 import cn.wyu.timetable.net.AcademicReadClient
+import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.FitnessGender
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -105,6 +107,25 @@ class SessionConnectivityTest {
             val error = runCatching { AcademicReadClient(engine).grades() }.exceptionOrNull()
             assertTrue(expected.isInstance(error))
         }
+    }
+
+    @Test fun fitnessKeepsKnownGenderWhenTheProfileIsDownAndStillUpdatesTheScore() {
+        val previous = """{"gender":"FEMALE","total":1,"rows":[{"zcj":75}]}"""
+        fun refresh(profile: Response, row: String): cn.wyu.timetable.net.FitnessRecord {
+            val engine = HttpEngine(CookieJar()) { url ->
+                when {
+                    url.path.endsWith("/datas") -> Response(200, """{"total":1,"rows":[$row]}""")
+                    url.path.endsWith("edit.page") -> profile
+                    else -> Response(200, "<html>体测</html>")
+                }
+            }
+            return AcademicContent.fitness(AcademicReadClient(engine).fitness(previous), emptyMap()).single()
+        }
+        val cachedProfile = refresh(Response(503, "System maintenance"), """{"zcj":86}""")
+        assertEquals(FitnessGender.FEMALE, cachedProfile.gender)
+        assertEquals(listOf("总成绩" to "86"), cachedProfile.fields)
+        assertEquals(FitnessGender.MALE, refresh(Response(503, "System maintenance"), """{"zcj":86,"xb":"1"}""").gender)
+        assertEquals(FitnessGender.MALE, refresh(Response(200, "<input name='xb' value='1'>"), """{"zcj":86}""").gender)
     }
 
     @Test fun loginMaintenanceResponsesDoNotProceedToCredentialSubmission() {

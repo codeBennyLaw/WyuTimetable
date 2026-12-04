@@ -13,7 +13,8 @@ data class AgendaEvent(
     val manualId: Long? = null, val notes: String = "", val customTags: List<String> = emptyList(),
     val attendanceExempt: Boolean = false,
     val conflictGroup: String = "", val preferredInConflict: Boolean = false,
-    val courseId: Long? = null
+    val courseId: Long? = null,
+    val examId: String? = null
 ) {
     val labels: List<String> get() = buildList {
         if (manualId == null) add(if (exam) "考试" else "课程")
@@ -38,7 +39,7 @@ data class AgendaEvent(
             return courses.mapNotNull(::from) + exams.mapNotNull { from(it, tags[it.id]) } + tasks.mapNotNull(::from)
         }
 
-        private fun millis(date: String, time: String): Long? = runCatching {
+        internal fun millis(date: String, time: String): Long? = runCatching {
             LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time.take(5)))
                 .atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
@@ -66,7 +67,7 @@ data class AgendaEvent(
             val end = millis(exam.date, exam.endTime) ?: return null
             val resolvedTag = examTag ?: exam.intrinsicTag
             return if (end > start) AgendaEvent(exam.date, exam.name, exam.location, start, end,
-                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag) else null
+                true, exam.deferred, exam.seat, semester = exam.semester, examTag = resolvedTag, examId = exam.id.takeIf(String::isNotBlank)) else null
         }
     }
 }
