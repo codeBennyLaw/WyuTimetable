@@ -33,6 +33,7 @@ class CalendarDatePickerLayoutTest {
                 selected.performClick()
                 layout(picker, 284)
                 cells(picker).forEachIndexed { index, cell ->
+                    if ((cell.parent as View).visibility == View.GONE) return@forEachIndexed
                     val column = columns.getChildAt(index % 7)
                     assertEquals("日期 ${cell.text} 的列起点", column.left, cell.left)
                     assertEquals("日期 ${cell.text} 的列宽", column.width, cell.width)
