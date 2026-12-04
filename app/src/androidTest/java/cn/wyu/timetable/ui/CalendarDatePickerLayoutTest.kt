@@ -56,11 +56,12 @@ class CalendarDatePickerLayoutTest {
             val picker = CalendarDatePicker(base, LocalDate.of(2027, 11, 12))
             cells(picker).forEach { it.textScaleX = 1.4f }
             val navigation = picker.getChildAt(1) as ViewGroup
-            val month = navigation.getChildAt(2) as TextView
+            val heading = navigation.getChildAt(2) as ViewGroup
+            val month = heading.getChildAt(0) as TextView
             month.textScaleX = 1.4f
             layout(picker, 220)
             assertEquals("2027/11", month.text)
-            assertTrue(month.bottom <= navigation.getChildAt(0).top)
+            assertTrue(heading.bottom <= navigation.getChildAt(0).top)
             assertTrue(month.layout.getLineWidth(0) <= month.width)
             cells(picker).filter { it.text.isNotEmpty() }.forEach { cell ->
                 assertEquals("大字号下日期 ${cell.text} 不应换行", 1, cell.lineCount)
@@ -68,7 +69,7 @@ class CalendarDatePickerLayoutTest {
                 assertTrue("日期 ${cell.text} 不能裁切", cell.layout.getLineWidth(0) <= available + 1f)
             }
             layout(picker, 340)
-            assertEquals(navigation.getChildAt(0).top, month.top)
+            assertEquals(navigation.getChildAt(0).top, heading.top)
         } finally {
             AppCore.prefs.putString("appFontPercent", oldSize)
         }
@@ -92,9 +93,13 @@ class CalendarDatePickerLayoutTest {
     }
 
     private fun row(picker: CalendarDatePicker, index: Int) = picker.getChildAt(index) as LinearLayout
-    private fun cells(picker: CalendarDatePicker): List<TextView> = (3..8).flatMap { index ->
-        val row = row(picker, index)
-        (0..6).map { row.getChildAt(it) as TextView }
+    private fun cells(picker: CalendarDatePicker): List<TextView> {
+        val grid = picker.getChildAt(3) as ViewGroup
+        val rows = grid.getChildAt(0) as ViewGroup
+        return (0..5).flatMap { index ->
+            val row = rows.getChildAt(index) as ViewGroup
+            (0..6).map { row.getChildAt(it) as TextView }
+        }
     }
     private fun layout(picker: CalendarDatePicker, widthDp: Int) {
         picker.measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(picker.context, widthDp), View.MeasureSpec.EXACTLY),

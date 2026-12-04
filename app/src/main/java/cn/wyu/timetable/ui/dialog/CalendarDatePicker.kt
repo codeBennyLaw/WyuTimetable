@@ -1,12 +1,17 @@
 package cn.wyu.timetable.ui.dialog
 
+import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -45,6 +50,18 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         gravity = Gravity.CENTER
         setSingleLine(true)
     }
+    private val monthHeading = CalendarSlidePane(monthLabel, travelDp = 12)
+    private val monthRows = LinearLayout(context).apply { orientation = VERTICAL }
+    private val monthGrid = CalendarSlidePane(monthRows, travelDp = 24)
+    private val monthMotion = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 220L
+        interpolator = DecelerateInterpolator(1.4f)
+        addUpdateListener {
+            val fraction = it.animatedValue as Float
+            monthHeading.slide(fraction)
+            monthGrid.slide(fraction)
+        }
+    }
 
     init {
         orientation = VERTICAL
@@ -55,7 +72,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         gridHeight = Glass.dp(context, cellHeight) * 6
         selectedLabel.minHeight = Glass.dp(context, 42)
         addView(selectedLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val navigation = CalendarNavigation(context, monthLabel)
+        val navigation = CalendarNavigation(context, monthHeading, monthLabel)
         fun nav(symbol: String, description: String, months: Long) {
             navigation.addView(label(24, R.color.accent).apply {
                 text = symbol
@@ -63,12 +80,12 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                setOnClickListener { visibleMonth = visibleMonth.plusMonths(months); updateMonth() }
+                setOnClickListener { changeMonth(months) }
             })
         }
         nav("«", "上一年", -12)
         nav("‹", "上个月", -1)
-        navigation.addView(monthLabel)
+        navigation.addView(monthHeading)
         nav("›", "下个月", 1)
         nav("»", "下一年", 12)
         addView(navigation)
@@ -98,9 +115,32 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
                 line.addView(cell, LayoutParams(0, Glass.dp(context, cellHeight), 1f))
             }
             weeks += line
-            addView(line, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, cellHeight)))
+            monthRows.addView(line, LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, cellHeight)))
         }
+        addView(monthGrid, LayoutParams(LayoutParams.MATCH_PARENT, gridHeight))
         updateMonth()
+    }
+
+    private fun changeMonth(months: Long) {
+        val animate = isAttachedToWindow && isLaidOut && ValueAnimator.areAnimatorsEnabled()
+        if (animate) {
+            monthMotion.cancel()
+            val direction = if ((months > 0) == (layoutDirection != LAYOUT_DIRECTION_RTL)) 1 else -1
+            monthHeading.capture(direction)
+            monthGrid.capture(direction)
+        } else if (monthMotion.isStarted) monthMotion.end()
+        visibleMonth = visibleMonth.plusMonths(months)
+        updateMonth()
+        if (animate) {
+            monthHeading.slide(0f)
+            monthGrid.slide(0f)
+            monthMotion.start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (monthMotion.isStarted) monthMotion.end()
+        super.onDetachedFromWindow()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -164,8 +204,52 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
     }
 }
 
+/** 只有当前月份参与布局和触摸，滑出的月份只保留一份绘制记录。 */
+private class CalendarSlidePane(private val content: View, travelDp: Int) : FrameLayout(content.context) {
+    private val travel = Glass.dp(context, travelDp).toFloat()
+    private var offset = 0f
+    private var previous: Picture? = null
+    private var progress = 1f
+
+    init { addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL)) }
+
+    fun capture(direction: Int) {
+        offset = travel * direction
+        // 连点时从当前占主要画面的月份继续，避免短暂闪过尚未布局的月份。
+        if (previous != null && (isLayoutRequested || progress < .5f)) return
+        previous = Picture().apply {
+            val canvas = beginRecording(width, height)
+            canvas.translate(content.left.toFloat(), content.top.toFloat())
+            content.draw(canvas)
+            endRecording()
+        }
+    }
+
+    fun slide(fraction: Float) {
+        progress = fraction
+        content.translationX = offset * (1f - fraction)
+        content.alpha = fraction
+        if (fraction == 1f) previous = null
+        invalidate()
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        previous?.let { picture ->
+            val clip = canvas.save()
+            canvas.clipRect(0, 0, width, height)
+            val layer = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(),
+                ((1f - progress) * 255).toInt())
+            canvas.translate(-offset * progress, 0f)
+            canvas.drawPicture(picture)
+            canvas.restoreToCount(layer)
+            canvas.restoreToCount(clip)
+        }
+        super.dispatchDraw(canvas)
+    }
+}
+
 /** 月份放不进四个导航按钮之间时，把完整月份放到独立一行。 */
-private class CalendarNavigation(context: Context, private val month: TextView) : ViewGroup(context) {
+private class CalendarNavigation(context: Context, private val heading: View, private val month: TextView) : ViewGroup(context) {
     private val actionWidth = Glass.dp(context, 44)
     private val actionHeight = Glass.dp(context, 48)
     private var separateHeading = false
@@ -185,23 +269,23 @@ private class CalendarNavigation(context: Context, private val month: TextView) 
         val buttonHeight = MeasureSpec.makeMeasureSpec(actionHeight, MeasureSpec.EXACTLY)
         val headingWidth = if (separateHeading) width else width - buttonWidth * 4
         val headingHeight = if (separateHeading) MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED) else buttonHeight
-        month.measure(MeasureSpec.makeMeasureSpec(headingWidth, MeasureSpec.EXACTLY), headingHeight)
+        heading.measure(MeasureSpec.makeMeasureSpec(headingWidth, MeasureSpec.EXACTLY), headingHeight)
         for (index in 0 until childCount) {
             val child = getChildAt(index)
-            if (child !== month) child.measure(buttonSpec, buttonHeight)
+            if (child !== heading) child.measure(buttonSpec, buttonHeight)
         }
-        val height = actionHeight + if (separateHeading) month.measuredHeight else 0
+        val height = actionHeight + if (separateHeading) heading.measuredHeight else 0
         setMeasuredDimension(width, resolveSize(height, heightMeasureSpec))
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        val buttonRowTop = if (separateHeading) month.measuredHeight else 0
-        if (separateHeading) month.layout(0, 0, width, buttonRowTop)
+        val buttonRowTop = if (separateHeading) heading.measuredHeight else 0
+        if (separateHeading) heading.layout(0, 0, width, buttonRowTop)
         var x = if (separateHeading) (width - getChildAt(0).measuredWidth * 4) / 2 else 0
         for (index in 0 until childCount) {
             val child = getChildAt(index)
-            if (separateHeading && child === month) continue
+            if (separateHeading && child === heading) continue
             val start = if (rtl) width - x - child.measuredWidth else x
             child.layout(start, buttonRowTop, start + child.measuredWidth, buttonRowTop + child.measuredHeight)
             x += child.measuredWidth

@@ -467,6 +467,45 @@ class DialogFrostTest {
         bitmap.recycle()
     }
 
+    @Test fun calendarHeadingAndDatesSlideTogetherAndRapidNavigationKeepsTheLatestMonth() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        val initial = LocalDate.of(2026, 12, 15)
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, initial)
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        Thread.sleep(500)
+        fun press(label: String) = descendants(picker).single { it.contentDescription == label }.performClick()
+        fun heading(month: String) = descendants(picker).filterIsInstance<TextView>().single { it.text == month }
+        fun rows(firstDay: String) = descendants(picker).single { it.contentDescription == firstDay }
+            .parent.parent as View
+
+        main {
+            press("下个月")
+            assertTrue(heading("2027/1").translationX > 0f)
+            assertTrue(rows("2027年1月1日").translationX > 0f)
+            press("上一年")
+            assertTrue(heading("2026/1").translationX < 0f)
+            assertTrue(rows("2026年1月1日").translationX < 0f)
+            press("下个月")
+        }
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        var settled = false
+        while (!settled && SystemClock.uptimeMillis() < deadline) {
+            Thread.sleep(25)
+            main { settled = rows("2026年2月1日").alpha == 1f }
+        }
+        main {
+            assertTrue(settled)
+            assertEquals(0f, heading("2026/2").translationX, 0f)
+            assertEquals(0f, rows("2026年2月1日").translationX, 0f)
+            assertEquals(initial, picker.selectedDate)
+            press("2026年2月28日")
+            assertEquals(LocalDate.of(2026, 2, 28), picker.selectedDate)
+        }
+    }
+
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
         var accepted = false
         main {
