@@ -830,26 +830,30 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun gradeCard(row: Row): AcademicCardContent {
         val grade = requireNotNull(row.grade)
         val score = GradePresentation.score(grade)
-        val pending = !GradePresentation.isPublished(grade)
-        val color = when { pending -> R.color.on_surface_muted; score != null && score < 60 -> R.color.countdown_next
+        // 原考试已改期时，门户的低分占位不能作为该场考试的结果。
+        val postponed = row.examTag == "已缓考" && score != null && score < 60
+        val pending = postponed || !GradePresentation.isPublished(grade)
+        val failed = !pending && score != null && score < 60
+        val color = when { pending -> R.color.on_surface_muted; failed -> R.color.countdown_next
             score != null -> R.color.countdown_live; else -> R.color.accent }
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
-            score != null && score < 60 -> "未通过"; else -> "已出成绩" }
+            failed -> "未通过"; else -> "已出成绩" }
         val arrangement = row.exam?.let { examCard(row) }
+        if (postponed && arrangement != null) return arrangement
         val phase = if (arrangement != null) examState(row).phase else null
         val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
         val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
             grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" }).joinToString(" · ")
-        val pendingHero = if (pending) status else grade.score
+        val pendingHero = when { postponed -> ""; pending -> status; else -> grade.score }
         val resultFields = arrangement?.fields?.let { fields ->
             if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
         } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
         return AcademicCardContent(grade.name, arrangement?.badge ?: status.takeUnless { pending }.orEmpty(),
             if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
-            if (showCountdown) requireNotNull(arrangement).heroCaption else if (pending) "成绩状态" else "总评成绩", color,
+            if (showCountdown) requireNotNull(arrangement).heroCaption else if (postponed) "" else if (pending) "成绩状态" else "总评成绩", color,
             resultFields,
             footer, agendaDate = row.date, tags = (arrangement?.tags ?: row.tags) +
-                listOfNotNull(status.takeIf { arrangement != null && !pending && score != null && score < 60 }))
+                listOfNotNull(status.takeIf { arrangement != null && failed }))
     }
 
     private fun examCard(row: Row): AcademicCardContent {
