@@ -12,7 +12,7 @@ import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.TagFlowLayout
+import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
@@ -28,7 +28,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
     private val title = label(16).apply { setTypeface(typeface, Typeface.BOLD) }
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
-    private val badges = TagFlowLayout(context).apply { addView(badge) }
+    private val badges = WrappingRow(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
     private val hero = DataValueText(context).apply { setAppTextSize(24f); includeFontPadding = false }.apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
     private val heroCaption = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { gravity = Gravity.END }

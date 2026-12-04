@@ -122,7 +122,7 @@ internal class DialogPanelLayout(
         val windowHeight = MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 }
             ?: resources.displayMetrics.heightPixels
         val maxWidth = (windowWidth * .92f).toInt()
-        val maxHeight = (windowHeight * heightRatio).toInt()
+        var maxHeight = (windowHeight * heightRatio).toInt()
         val natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         if (panelWidth == 0 || widthLimit != maxWidth) {
             widthLimit = maxWidth
@@ -139,6 +139,11 @@ internal class DialogPanelLayout(
                 contentHeight = (body?.measuredHeight ?: 0) + scroll.paddingTop + scroll.paddingBottom
                 hasNaturalSize = true
             }
+            // 矮窗口和多行操作区优先留出可阅读的正文，固定高度的弹窗使用同一最小视口。
+            val readingHeight = Glass.dp(context, 104)
+            val minimumBody = if (fixedHeight) readingHeight else minOf(contentHeight, readingHeight)
+            val safeHeight = (windowHeight * .92f).toInt()
+            maxHeight = maxOf(maxHeight, minOf(safeHeight, chromeHeight + minimumBody))
             val available = (maxHeight - chromeHeight).coerceAtLeast(0)
             // 初次自然测量确定视口，校验文字或展开内容交给同一个滚动容器，避免面板跳高。
             val desired = if (fixedHeight) available else minOf(available,
