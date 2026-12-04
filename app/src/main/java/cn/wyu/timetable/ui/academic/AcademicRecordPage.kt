@@ -887,7 +887,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags + listOfNotNull(assessment.label.takeIf(String::isNotBlank)))
+            tags = row.tags + listOfNotNull(assessment.label.takeIf { assessment == ExamAssessment.MIDTERM }))
     }
 
     private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)

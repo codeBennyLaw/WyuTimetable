@@ -1499,11 +1499,11 @@ class MoreNavigationTest {
                         assertNotNull(grade)
                         assertEquals(if (exam.name.contains("(1)")) "85" else "89", card.hero)
                         assertEquals("总评成绩", card.heroCaption)
-                        assertTrue(card.tags.contains("期末"))
+                        assertFalse(card.tags.contains("期末"))
                     } else {
                         assertNull(grade)
-                        assertTrue(card.hero.isEmpty())
-                        assertTrue(card.heroCaption.isEmpty())
+                        assertEquals("—", card.hero)
+                        assertEquals("暂无成绩", card.heroCaption)
                         assertTrue(card.tags.contains("期中"))
                     }
                 }
