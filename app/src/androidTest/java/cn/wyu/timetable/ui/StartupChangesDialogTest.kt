@@ -196,7 +196,9 @@ class StartupChangesDialogTest {
                 assertEquals(button.width, rect.width())
                 assertEquals(button.height, rect.height())
                 assertTrue(button.height >= Glass.dp(activity, 44))
-                assertEquals(1, button.lineCount)
+                val layout = button.layout
+                assertEquals(button.text.length, layout.getLineEnd(layout.lineCount - 1))
+                assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
             }
             actions.last().performClick()
             assertTrue(accepted)
