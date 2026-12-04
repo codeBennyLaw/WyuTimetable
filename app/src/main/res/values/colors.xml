@@ -16,8 +16,8 @@
     <color name="grid_line">#C5D0DA</color>
     <color name="timetable_header_hint">#356C68</color>
     <color name="today_highlight">#33176B87</color>
-    <color name="current_class_edge">#E6A7C5D5</color>
-    <color name="current_class_light">#FFEFFAFF</color>
+    <color name="current_class_edge">#FF537D96</color>
+    <color name="current_class_light">#FF9CCCE7</color>
     <color name="course_1">#21688C</color>
     <color name="course_2">#1F6C52</color>
     <color name="course_3">#9F3C6D</color>

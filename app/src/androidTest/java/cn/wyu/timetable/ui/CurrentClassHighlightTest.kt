@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.Course
@@ -12,6 +13,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.timetable.TimetableGridView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -49,15 +51,29 @@ class CurrentClassHighlightTest {
                         View.MeasureSpec.makeMeasureSpec(Glass.dp(context, 690), View.MeasureSpec.EXACTLY))
                     layout(0, 0, measuredWidth, measuredHeight)
                 }
+                fun render() = Bitmap.createBitmap(grid.width, grid.height, Bitmap.Config.ARGB_8888)
+                    .also { grid.draw(Canvas(it)) }
                 fun at(time: String): Bitmap {
                     grid.updateClassHighlight(date.atTime(LocalTime.parse(time)).atZone(zone), animate = false)
-                    return Bitmap.createBitmap(grid.width, grid.height, Bitmap.Config.ARGB_8888).also { grid.draw(Canvas(it)) }
+                    return render()
                 }
                 fun edge(bitmap: Bitmap, bounds: RectF) = bitmap.getPixel(bounds.centerX().toInt(), bounds.top.toInt() + 1)
                 val card = requireNotNull(grid.courseCardBounds(current))
                 val neighbour = requireNotNull(grid.courseCardBounds(anotherDay))
                 val before = at("08:15")
                 preview = at("08:16")
+                if (mode == Configuration.UI_MODE_NIGHT_NO) {
+                    val bottomStroke = card.bottom - .75f * context.resources.displayMetrics.density
+                    fun lowerEdge(bitmap: Bitmap) = bitmap.getPixel(card.centerX().toInt(), bottomStroke.toInt())
+                    val lightEdge = lowerEdge(preview)
+                    assertTrue("浅色高光轮廓须与表格底色清晰区分",
+                        ColorUtils.calculateContrast(lightEdge, context.getColor(R.color.app_bg)) >= 3.0)
+                    val palette = ThemePalette(context)
+                    grid.retheme { palette.color(it, 1f, false, true) }
+                    assertNotEquals(lightEdge, lowerEdge(render()))
+                    grid.retheme { palette.color(it, 1f, true, false) }
+                    assertEquals(lightEdge, lowerEdge(render()))
+                }
                 val betweenPeriods = at("09:02")
                 val after = at("09:48")
                 assertNotEquals(edge(before, card), edge(preview, card))
