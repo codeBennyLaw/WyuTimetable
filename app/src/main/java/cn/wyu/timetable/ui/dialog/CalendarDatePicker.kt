@@ -173,7 +173,7 @@ private class CalendarNavigation(context: Context, private val month: TextView) 
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val year = month.text.substringBefore('/')
+        val year = month.text.toString().substringBefore('/')
         val monthWidth = (1..12).maxOf { number ->
             ceil(month.paint.measureText("$year/${number.toString().padStart(2, '0')}")).toInt()
         } + Glass.dp(context, 8)
