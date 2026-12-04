@@ -173,7 +173,7 @@ object ReleaseUpdates {
     internal fun isNewer(remote: String, local: String): Boolean {
         fun parse(value: String): List<Int>? {
             val parts = value.split('.')
-            if (parts.isEmpty() || parts.size > 4 || parts.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
+            if (parts.size > 4 || parts.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
             return parts.map { it.toIntOrNull() ?: return null }
         }
         val a = parse(remote) ?: return false
@@ -217,6 +217,8 @@ object ReleaseUpdates {
     }
 
     private fun downloadFrom(context: Context, update: Update, onProgress: (Int) -> Unit): File {
+        val expectedSize = update.size
+        require(expectedSize in 1..MAX_APK_SIZE) { "文件大小不符" }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(dir, releaseApkName(update.version))
         // 取消后立即重试时，旧连接可能仍在退出，临时文件必须互相隔离。
@@ -228,7 +230,6 @@ object ReleaseUpdates {
             }
             val response = request(address, "application/octet-stream")
             try {
-                val expectedSize = update.size
                 response.inputStream.use { input ->
                     part.outputStream().buffered().use { output ->
                         val digest = MessageDigest.getInstance("SHA-256")
@@ -238,7 +239,7 @@ object ReleaseUpdates {
                             val count = input.read(buffer)
                             if (count < 0) break
                             received += count
-                            if (received > MAX_APK_SIZE || received > expectedSize) error("文件大小不符")
+                            if (received > expectedSize) error("文件大小不符")
                             digest.update(buffer, 0, count)
                             output.write(buffer, 0, count)
                             onProgress((received * 100 / expectedSize).toInt().coerceAtMost(99))
