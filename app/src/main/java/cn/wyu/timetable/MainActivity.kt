@@ -877,6 +877,7 @@ class MainActivity : AppCompatActivity() {
     private val calendarReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val dateChanged = refreshCalendarIfNeeded(force = intent?.action != Intent.ACTION_TIME_TICK)
+            if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.updateClassHighlight(animate = !dateChanged)
             // 同一天的分钟更新也要补查：边界闹钟漏触发后，停留当前页即可恢复。
             if (!dateChanged) liveRefresh.request()
         }

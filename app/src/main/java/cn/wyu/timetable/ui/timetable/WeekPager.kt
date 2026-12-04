@@ -10,6 +10,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.view.updatePadding
 import cn.wyu.timetable.ui.dialog.DialogOrigin
+import java.time.ZonedDateTime
 import kotlin.math.abs
 
 /** 三页课表横向分页，中心页始终保持当前周。 */
@@ -356,6 +357,9 @@ class WeekPager(context: Context) : ViewGroup(context) {
         pages[1].setWeekDates(current)
         pages[2].setWeekDates(next)
     }
+
+    internal fun updateClassHighlight(now: ZonedDateTime, animate: Boolean) =
+        pages.forEach { it.updateClassHighlight(now, animate) }
 
     fun setTodayHighlight(centerWeek: Int, currentWeek: Int?, day: Int) {
         pages.forEachIndexed { index, page ->

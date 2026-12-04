@@ -22,9 +22,12 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.AgendaEvent
+import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AppFontScale
+import java.time.ZonedDateTime
 
 /** 一周课表网格，每两节课组成一张课程卡片。 */
 class TimetableGridView(context: Context) : View(context) {
@@ -72,6 +75,7 @@ class TimetableGridView(context: Context) : View(context) {
     }
     private val agendaMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val classHighlight = CurrentClassHighlight(density, ::invalidate)
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val switchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.argb(85, 0, 0, 0)
@@ -214,7 +218,8 @@ class TimetableGridView(context: Context) : View(context) {
                 val start = course.startTime.ifBlank { sectionTime(course.periodStart) }
                 val end = course.endTime.ifBlank { sectionEndTime(course.periodEnd) }
                 node.contentDescription = listOf(course.name, weekdayWithDate(course.dayOfWeek,
-                    weekDates[course.dayOfWeek] ?: course.date), "$start 至 $end", course.teacher, course.location)
+                    weekDates[course.dayOfWeek] ?: course.date), "$start 至 $end",
+                    if (classHighlight.isActive(course)) "正在上课" else "", course.teacher, course.location)
                     .filter(String::isNotBlank).joinToString("，")
                 if (hit.switchRect != null) node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
                     R.id.accessibility_switch_conflict, "切换冲突课程"))
@@ -302,6 +307,7 @@ class TimetableGridView(context: Context) : View(context) {
         headerPaint.color = ContextCompat.getColor(context, R.color.accent)
         datePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
         updateAgendaMarkerColors(context::getColor)
+        classHighlight.retheme(context::getColor)
         highlightPaint.color = ContextCompat.getColor(context, R.color.today_highlight)
         palette = intArrayOf(
             ContextCompat.getColor(context, R.color.course_1),
@@ -331,6 +337,7 @@ class TimetableGridView(context: Context) : View(context) {
         headerPaint.color = color(R.color.accent)
         datePaint.color = color(R.color.on_surface_muted)
         updateAgendaMarkerColors(color)
+        classHighlight.retheme(color)
         highlightPaint.color = color(R.color.today_highlight)
         palette = intArrayOf(
             color(R.color.course_1), color(R.color.course_2), color(R.color.course_3),
@@ -345,6 +352,20 @@ class TimetableGridView(context: Context) : View(context) {
     fun setTodayHighlight(day: Int) {
         todayColumn = day
         invalidate()
+    }
+
+    internal fun updateClassHighlight(now: ZonedDateTime, animate: Boolean) {
+        val today = now.toLocalDate().toString()
+        val millis = now.toInstant().toEpochMilli()
+        val active = courses.filterTo(mutableSetOf()) { course ->
+            val date = course.date.ifBlank { weekDates[course.dayOfWeek].orEmpty() }
+            if (date != today) return@filterTo false
+            val start = AgendaEvent.millis(date, course.startTime.ifBlank { sectionTime(course.periodStart) })
+            val end = AgendaEvent.millis(date, course.endTime.ifBlank { sectionEndTime(course.periodEnd) })
+            start != null && end != null && millis >= start && millis < end
+        }
+        if (classHighlight.update(active, animate && isShown) &&
+            importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
     }
 
     /** 设置一周日期并显示在星期下方。 */
@@ -548,6 +569,7 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        classHighlight.finish()
         finishDetailsTransition()
         finishCardTransition()
         finishMarkerAnimation()
@@ -800,6 +822,7 @@ class TimetableGridView(context: Context) : View(context) {
         val slot = colorSlots[course.name] ?: Math.floorMod(course.name.hashCode(), palette.size)
         blockPaint.color = if (slot < palette.size) palette[slot] else generatedColor(slot)
         canvas.drawRoundRect(rect, CARD_RADIUS_DP * density, CARD_RADIUS_DP * density, blockPaint)
+        classHighlight.draw(canvas, course, rect, courseCardCornerRadius)
         drawCardText(canvas, hit, rect, switchRect)
         if (course.isRetake) drawRetakeBadge(canvas, rect)
         if (switchRect != null) {
@@ -934,19 +957,6 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     /** 获取节次开始时间。 */
-    private fun sectionTime(section: Int): String = formatMinutes(
-        cn.wyu.timetable.net.TimetableParser.sectionStartMinutes.getOrNull(section - 1)
-    )
-
-    /** 获取节次结束时间。 */
-    private fun sectionEndTime(section: Int): String = formatMinutes(
-        cn.wyu.timetable.net.TimetableParser.sectionEndMinutes(section)
-    )
-
-    private fun formatMinutes(minutes: Int?): String = minutes?.let {
-        "%02d:%02d".format(it / 60, it % 60)
-    }.orEmpty()
-
     private fun drawCentered(canvas: Canvas, value: String, x: Float, y: Float, paint: TextPaint) {
         val old = paint.textAlign
         paint.textAlign = Paint.Align.CENTER
@@ -967,6 +977,15 @@ class TimetableGridView(context: Context) : View(context) {
 
         /** 课表卡片圆角。 */
         private const val CARD_RADIUS_DP = 10f
+
+        private fun formatMinutes(minutes: Int?): String = minutes?.let {
+            "%02d:%02d".format(it / 60, it % 60)
+        }.orEmpty()
+
+        private fun sectionTime(section: Int): String =
+            formatMinutes(TimetableParser.sectionStartMinutes.getOrNull(section - 1))
+
+        private fun sectionEndTime(section: Int): String = formatMinutes(TimetableParser.sectionEndMinutes(section))
 
         private fun sectionsOf(course: Course): Set<Int> =
             course.periods.ifEmpty { (course.periodStart..course.periodEnd).toSet() }
@@ -994,10 +1013,12 @@ class TimetableGridView(context: Context) : View(context) {
         }
 
         /** 连续节次对应的一张卡片。 */
-        private fun card(source: Course, sections: List<Int>): Course = source.copy(
-            periodStart = sections.min(),
-            periodEnd = sections.max(),
-            periods = sections.toSet()
-        )
+        private fun card(source: Course, sections: List<Int>): Course {
+            val start = sections.first()
+            val end = sections.last()
+            return source.copy(periodStart = start, periodEnd = end, periods = sections.toSet(),
+                startTime = if (start == source.periodStart) source.startTime else sectionTime(start),
+                endTime = if (end == source.periodEnd) source.endTime else sectionEndTime(end))
+        }
     }
 }

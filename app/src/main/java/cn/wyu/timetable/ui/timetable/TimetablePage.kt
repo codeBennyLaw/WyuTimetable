@@ -52,6 +52,7 @@ import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -704,7 +705,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         conflictExecutor.shutdown()
     }
 
-    fun onHostResume() { hostActive = true }
+    fun onHostResume() {
+        hostActive = true
+        updateClassHighlight()
+    }
+
+    internal fun updateClassHighlight(animate: Boolean = false) {
+        if (hostActive) pager.updateClassHighlight(ZonedDateTime.now(ZoneId.of("Asia/Shanghai")), animate)
+    }
 
     fun onHostPause() {
         hostActive = false
@@ -799,6 +807,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.nextGrid.setCourses(snapshot.next, colorScope = semester,
             sharedColorSlots = sharedColorSlots)
         pager.setWeekDates(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
+        updateClassHighlight()
         currentTeachingWeek = snapshot.currentWeek
         headerDates = arrayOf(snapshot.previousDates, snapshot.currentDates, snapshot.nextDates)
         val agendaMarkers = AgendaBadge.markers(context, snapshot.agendaMarkers)
@@ -1049,6 +1058,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                     val targetGrid = if (delta < 0) pager.previousGrid else pager.nextGrid
                     targetGrid.setCourses(cards, colorScope = selectedSemester, sharedColorSlots = colorSlots(snapshot))
                     targetGrid.setWeekDates(dates)
+                    updateClassHighlight()
                     val headerIndex = if (delta < 0) 0 else 2
                     headerDates[headerIndex] = dates
                     weekdayHeaders[headerIndex].setWeekDates(dates)
