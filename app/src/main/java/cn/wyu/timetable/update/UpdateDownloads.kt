@@ -80,6 +80,13 @@ object UpdateDownloads {
         publish(State(Stage.FAILED, update))
     }
 
+    internal fun requestInstallation() {
+        // 进程重建时，恢复出的 READY 会自行请求安装。
+        if (state.stage == Stage.READY && !state.autoInstall && !state.permissionRequested) {
+            publish(state.copy(autoInstall = true))
+        }
+    }
+
     fun permissionRequested() {
         publish(state.copy(autoInstall = false, permissionRequested = true))
     }
