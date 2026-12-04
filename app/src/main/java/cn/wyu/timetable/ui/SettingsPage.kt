@@ -635,18 +635,14 @@ class SettingsPage(context: Context,
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val versionRow = WrappingRow(context, gapDp = 4, alignment = Gravity.CENTER_HORIZONTAL)
-        versionRow.addView(versionFooter.apply {
-            gravity = Gravity.CENTER
-            minHeight = Glass.dp(context, 48)
-        })
-        val links = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL, fillWidth = false)
-        listOf(checkUpdatesButton, releaseNotesButton).forEach { action ->
-            action.minHeight = Glass.dp(context, 48)
-            action.setPadding(Glass.dp(context, 4), 0, Glass.dp(context, 4), 0)
-            links.addView(action)
+        val versionRow = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL)
+        val itemPadding = Glass.dp(context, 4)
+        val itemHeight = Glass.dp(context, 48)
+        listOf(versionFooter, checkUpdatesButton, releaseNotesButton).forEach { item ->
+            item.minHeight = itemHeight
+            item.setPadding(itemPadding, 0, itemPadding, 0)
+            versionRow.addView(item)
         }
-        versionRow.addView(links)
         box.addView(versionRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val link = LinearLayout(context).apply {
