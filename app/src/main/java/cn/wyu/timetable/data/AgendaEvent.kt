@@ -39,7 +39,7 @@ data class AgendaEvent(
             return courses.mapNotNull(::from) + exams.mapNotNull { from(it, tags[it.id]) } + tasks.mapNotNull(::from)
         }
 
-        private fun millis(date: String, time: String): Long? = runCatching {
+        internal fun millis(date: String, time: String): Long? = runCatching {
             LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time.take(5)))
                 .atZone(zone).toInstant().toEpochMilli()
         }.getOrNull()
