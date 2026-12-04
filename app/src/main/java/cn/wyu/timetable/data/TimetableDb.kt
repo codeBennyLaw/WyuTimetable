@@ -32,7 +32,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
     }
 
     internal fun currentOwner(): String = readableDatabase.rawQuery("SELECT $CURRENT_OWNER", null).use {
-        check(it.moveToFirst()); it.getString(0)
+        it.moveToFirst()
+        it.getString(0)
     }
 
     internal fun requireOwner(owner: String) {

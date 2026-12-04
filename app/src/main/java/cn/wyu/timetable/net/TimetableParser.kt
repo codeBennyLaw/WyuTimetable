@@ -145,11 +145,11 @@ object TimetableParser {
         val primary = decode(code)
         val legacy = decode(legacyCode)
     // 优先使用包含完整范围的节次字段。
-        val explicit = listOf(primary, legacy).maxWithOrNull(
+        val explicit = listOf(primary, legacy).maxWith(
             compareBy<List<Int>> { it.size }.thenBy { it.maxOrNull() ?: 0 }
-        ).orEmpty()
+        )
     // 课表位置只由节次编码决定，时间仅用于详情和提醒。
-        if (explicit.isNotEmpty()) return explicit.filter { it in 1..10 }.distinct()
+        if (explicit.isNotEmpty()) return explicit
         val start = timePeriod(startTime)
         val end = timePeriod(endTime, start, endBoundary = true)
         return if (start in 1..10 && end in start..10) (start..end).toList() else emptyList()
@@ -175,15 +175,9 @@ object TimetableParser {
     fun timePeriod(value: String, fallback: Int = 0, endBoundary: Boolean = false): Int {
         val minutes = timeMinutes(value)
         if (minutes < 0) return fallback
-        if (!endBoundary) {
-    // 按不晚于时间戳的最近节次归类。
-            return sectionStartMinutes.indexOfLast { it <= minutes }
-                .takeIf { it >= 0 }
-                ?.plus(1)?.coerceIn(1, 10) ?: fallback
-        }
-        return sectionStartMinutes.indices
-            .firstOrNull { minutes <= sectionEndMinutes(it + 1)!! }
-            ?.plus(1) ?: fallback
+        val index = if (endBoundary) sectionFinishMinutes.indexOfFirst { minutes <= it }
+            else sectionStartMinutes.indexOfLast { it <= minutes }
+        return if (index >= 0) index + 1 else fallback
     }
 
     private fun courseType(row: JSONObject): String =

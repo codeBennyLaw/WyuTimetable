@@ -43,11 +43,10 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             AppCore.exams.fetchSemesters(owner, codes, client::fetchExams)
         }
         cancellation?.checkActive()
-        val readGrades = owner != null && (force || previousGrades == null) && tryNetwork()
+        val gradeAccount = owner?.takeIf { (force || previousGrades == null) && tryNetwork() }
         var gradesUpdated = previous?.updatedAt ?: 0L
         val refreshedGrades = runCatching {
-            if (!readGrades) return@runCatching null
-            val account = requireNotNull(owner)
+            val account = gradeAccount ?: return@runCatching null
             val body = AcademicReadClient(authenticated(account)).grades()
             body to AcademicContent.grades(body)
         }
@@ -82,7 +81,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         val errors = listOfNotNull(examRefresh.exceptionOrNull()?.let { "考试：${it.message}" },
             failures.takeIf { it.isNotEmpty() }?.let { "${it.size} 个学期的考试更新失败：${it.values.first().message}" },
             refreshedGrades.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
-        val partial = force && ((refreshed?.refreshed ?: 0) > 0 || (readGrades && refreshedGrades.isSuccess))
+        val partial = force && ((refreshed?.refreshed ?: 0) > 0 || gradeSnapshot != null)
         val error = if (errors.isNotEmpty()) errors.joinToString("\n", prefix = if (partial) "部分更新失败\n" else "")
             else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
         return Snapshot(mapped, options, gradesUpdated, error,
