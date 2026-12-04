@@ -312,14 +312,17 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 16)
                 bottomMargin = Glass.dp(context, 6)
             })
-            val row = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL).apply {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                isBaselineAligned = false
                 clipChildren = false
                 clipToPadding = false
             }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
-                "跟随系统" to PrefsRepository.THEME_SYSTEM).forEach { (label, mode) ->
+                "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
+                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
                     themeButtons[mode] = this
                     compoundDrawablePadding = Glass.dp(context, 3)
                     setOnClickListener {
@@ -329,14 +332,20 @@ class SettingsPage(context: Context,
                             onThemeChanged?.invoke(mode)
                         }
                     }
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (index > 0) marginStart = Glass.dp(context, 8)
                 })
             }
             updateThemeSelection(AppCore.prefs.themeMode)
-            card.addView(row)
+            card.addView(row, LinearLayout.LayoutParams(-1, -2))
             card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = Glass.dp(context, 16)
             })
             card.addView(animationSpeedSlider)
+        }
+        val themePadding = Glass.dp(context, 6)
+        themeButtons.values.forEach { button ->
+            button.setPaddingRelative(themePadding, button.paddingTop, themePadding, button.paddingBottom)
         }
         updateAnimationSpeedLabel()
         bindSlider(animationSpeedSlider, preview = { updateAnimationSpeedLabel() }) {
