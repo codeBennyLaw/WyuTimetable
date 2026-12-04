@@ -46,6 +46,7 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.widget.WidgetUpdater
 import cn.wyu.timetable.ui.setAppTextSize
 import java.util.PriorityQueue
@@ -289,6 +290,11 @@ class MainActivity : AppCompatActivity() {
     private var handledShortcutRequest: String? = null
 
     private fun handleLaunchIntent(intent: Intent?) {
+        if (intent?.action == MainActivityLaunch.ACTION_INSTALL_UPDATE) {
+            intent.action = Intent.ACTION_MAIN
+            UpdateDownloads.requestInstallation()
+            return
+        }
         val shortcutTab = LauncherShortcutActivity.tabFor(intent?.action)
         if (shortcutTab != null) {
             val request = intent?.getStringExtra(LauncherShortcutActivity.EXTRA_REQUEST)

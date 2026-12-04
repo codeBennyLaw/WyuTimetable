@@ -222,14 +222,43 @@ class UpdateFlowTest {
         val ready = requireNotNull(posted())
         assertEquals(before.key, ready.key)
         assertEquals(before.notification.channelId, ready.notification.channelId)
-        assertEquals("点击返回应用安装", ready.notification.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertEquals("点击返回应用", ready.notification.extras.getString(android.app.Notification.EXTRA_TEXT))
+        assertTrue(ready.notification.actions.isNullOrEmpty())
         assertNotNull(ready.notification.contentIntent)
         if (cn.wyu.timetable.reminder.LiveUpdatePlatform.isSupported()) {
             assertEquals(true, cn.wyu.timetable.reminder.LiveUpdatePlatform.isEligible(ready.notification))
-            assertEquals("待安装", android.app.Notification::class.java.getMethod("getShortCriticalText").invoke(ready.notification))
+            assertEquals("已完成", android.app.Notification::class.java.getMethod("getShortCriticalText").invoke(ready.notification))
         }
         main { UpdateDownloads.dismiss(context) }
         await { posted() == null }
+    }
+
+    @Test fun notificationInstallActionRetriesThePendingApkFromTheBackground() {
+        val update = ReleaseUpdates.Update("9.9.9", "测试更新", 0L, 0L, "", null)
+        val directory = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+        val apk = java.io.File.createTempFile("install-action-", ".apk", directory)
+        java.io.File(context.applicationInfo.sourceDir).copyTo(apk, overwrite = true)
+        val allowed = context.packageManager.canRequestPackageInstalls()
+        val target = if (allowed) Intent.ACTION_INSTALL_PACKAGE else android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES
+        val filter = android.content.IntentFilter(target).apply {
+            addDataScheme(if (allowed) "content" else "package")
+            if (allowed) addDataType("application/vnd.android.package-archive")
+        }
+        val monitor = instrumentation.addMonitor(filter,
+            android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null), true)
+        try {
+            main {
+                publish(UpdateDownloads.State(UpdateDownloads.Stage.READY, update, 100, apk))
+                assertTrue(activity.moveTaskToBack(true))
+            }
+            val result = UpdateDownloadNotification.create(context, "app_updates", update.version, 100,
+                finished = true, installable = true)
+            result.actions.single().actionIntent.send()
+            await { monitor.hits == 1 }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            apk.delete()
+        }
     }
 
     @Test fun overlayDragMovesGlassAndControlsTogetherWithoutCancellingTheDownload() {

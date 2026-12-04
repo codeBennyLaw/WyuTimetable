@@ -37,6 +37,7 @@ class UpdateDownloadNotificationTest {
             assertFalse(notification.flags and Notification.FLAG_AUTO_CANCEL != 0)
             assertEquals("版本 2.10.5 · $progress%", notification.extras.getString(Notification.EXTRA_TEXT))
             assertNotNull(notification.contentIntent)
+            assertTrue(notification.actions.isNullOrEmpty())
             assertNull(notification.contentView)
             assertNull(notification.bigContentView)
             assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
@@ -51,11 +52,14 @@ class UpdateDownloadNotificationTest {
     }
 
     @Test fun finishedDownloadKeepsLiveInstallEntryWhereSupported() {
-        val notification = UpdateDownloadNotification.create(context, channel, "4.1.7", 100, finished = true)
+        val notification = UpdateDownloadNotification.create(context, channel, "5.0.0", 100,
+            finished = true, installable = true)
         assertEquals(channel, notification.channelId)
         assertEquals("更新已下载", notification.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("点击返回应用安装", notification.extras.getString(Notification.EXTRA_TEXT))
-        assertNotNull(notification.contentIntent)
+        assertEquals("点击安装更新", notification.extras.getString(Notification.EXTRA_TEXT))
+        val install = notification.actions.single()
+        assertEquals("安装", install.title.toString())
+        assertEquals(notification.contentIntent, install.actionIntent)
         if (LiveUpdatePlatform.isSupported()) {
             assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
             assertEquals(0, notification.flags and Notification.FLAG_AUTO_CANCEL)
@@ -71,6 +75,7 @@ class UpdateDownloadNotificationTest {
         assertEquals("更新下载失败", notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("点击返回应用重试", notification.extras.getString(Notification.EXTRA_TEXT))
         assertNotNull(notification.contentIntent)
+        assertTrue(notification.actions.isNullOrEmpty())
         assertOrdinaryResult(notification)
         if (LiveUpdatePlatform.isSupported()) assertEquals(false, LiveUpdatePlatform.isEligible(notification))
     }
