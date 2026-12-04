@@ -19,7 +19,6 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordLoader
 import cn.wyu.timetable.data.AcademicRecordRow as Row
-import cn.wyu.timetable.data.ExamAssessment
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.data.FitnessGraduation
@@ -891,7 +890,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags + listOfNotNull(assessment.label.takeIf { assessment == ExamAssessment.MIDTERM }))
+            tags = row.tags)
     }
 
     private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)

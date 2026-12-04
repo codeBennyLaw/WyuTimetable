@@ -1509,7 +1509,8 @@ class MoreNavigationTest {
                         assertNull(grade)
                         assertEquals("—", card.hero)
                         assertEquals("暂无成绩", card.heroCaption)
-                        assertTrue(card.tags.contains("期中"))
+                        assertFalse(card.tags.contains("期中"))
+                        assertFalse(card.tags.contains("已出成绩"))
                     }
                 }
             }
