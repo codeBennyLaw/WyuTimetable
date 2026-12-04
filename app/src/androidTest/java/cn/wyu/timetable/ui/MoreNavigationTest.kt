@@ -987,9 +987,14 @@ class MoreNavigationTest {
         try {
             select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
             await { settled(page) && field(page, "loading") == false && gradeRows(page).size == 3 }
+            screenshot("more400-exam-first-section")
             var prefix = emptyList<Any>()
             var first = 0; var top = 0; var frames = 0; var moved = false
             main {
+                val upcoming = descendants(page).filterIsInstance<TextView>().single { it.text == "待考 · 1 场" }
+                val unscheduled = descendants(page).filterIsInstance<TextView>().single { it.text == "时间待定 · 1 场" }
+                assertEquals("首个分区沿用页头留白", 0, upcoming.paddingTop)
+                assertEquals("后续分区保留组间留白", dp(14), unscheduled.paddingTop)
                 prefix = (field(page, "visibleRows") as List<*>).take(field(page, "endedStartPosition") as Int).filterNotNull()
                 // 保持时间待定卡片尾部与已结束分区同时在可见区内。
                 list(page).setSelectionFromTop((field(page, "endedStartPosition") as Int) - 1 + list(page).headerViewsCount, 0)
