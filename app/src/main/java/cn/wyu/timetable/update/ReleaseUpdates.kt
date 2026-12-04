@@ -3,7 +3,6 @@ package cn.wyu.timetable.update
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.SystemClock
 import android.telephony.TelephonyManager
 import cn.wyu.timetable.BuildConfig
 import org.json.JSONArray
@@ -22,9 +21,9 @@ object ReleaseUpdates {
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable"
     private const val MAX_APK_SIZE = 100L * 1024 * 1024
-    private val notesRepository = ReleaseNotesRepository(SystemClock::elapsedRealtime) { page, etag ->
+    private val notesRepository = ReleaseNotesRepository { page, etag ->
         val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
-            "application/vnd.github+json", etag)
+            "application/vnd.github+json", etag, revalidate = true)
         try {
             val unchanged = connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED
             ReleaseNotesRepository.Response(
@@ -60,7 +59,7 @@ object ReleaseUpdates {
         else -> null
     }
 
-    /** 每页最多一百个版本，窗口自动续取全部历史；缓存过期后按页条件请求。 */
+    /** 每页最多一百个版本，打开日志时逐页向 GitHub 确认是否有变化。 */
     fun releaseNotes(page: Int = 1): NotesPage {
         check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
         return notesRepository.load(page)
@@ -279,7 +278,7 @@ object ReleaseUpdates {
     }
 
     private fun request(address: String, accept: String, etag: String? = null,
-        connectTimeout: Int = 10_000, readTimeout: Int = 30_000): HttpURLConnection {
+        connectTimeout: Int = 10_000, readTimeout: Int = 30_000, revalidate: Boolean = false): HttpURLConnection {
         var next = address
         repeat(5) { index ->
             val url = URL(next)
@@ -290,6 +289,7 @@ object ReleaseUpdates {
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "WyuTimetable/${BuildConfig.VERSION_NAME}")
+            if (revalidate) connection.setRequestProperty("Cache-Control", "no-cache")
             if (index == 0) {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
