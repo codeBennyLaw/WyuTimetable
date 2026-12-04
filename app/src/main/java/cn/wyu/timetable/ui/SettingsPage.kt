@@ -310,9 +310,12 @@ class SettingsPage(context: Context,
                 topMargin = Glass.dp(context, 16)
                 bottomMargin = Glass.dp(context, 6)
             })
-            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
             listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
-                "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
+                "跟随系统" to PrefsRepository.THEME_SYSTEM).forEach { (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
                     themeButtons[mode] = this
@@ -324,9 +327,6 @@ class SettingsPage(context: Context,
                             onThemeChanged?.invoke(mode)
                         }
                     }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-        // 三条之间留出间距，避免连成一条。
-                    if (index > 0) marginStart = Glass.dp(context, 8)
                 })
             }
             updateThemeSelection(AppCore.prefs.themeMode)
@@ -633,29 +633,20 @@ class SettingsPage(context: Context,
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val versionRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
+        val versionRow = WrappingRow(context, gapDp = 4, alignment = Gravity.CENTER_HORIZONTAL)
+        versionRow.addView(versionFooter.apply {
             gravity = Gravity.CENTER
+            minHeight = Glass.dp(context, 48)
+        })
+        val links = WrappingRow(context, gapDp = 8, alignment = Gravity.CENTER_HORIZONTAL, fillWidth = false)
+        listOf(checkUpdatesButton, releaseNotesButton).forEach { action ->
+            action.minHeight = Glass.dp(context, 48)
+            action.setPadding(Glass.dp(context, 4), 0, Glass.dp(context, 4), 0)
+            links.addView(action)
         }
-        versionRow.addView(versionFooter, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        fun separator() = TextView(context).apply {
-            text = " · "
-            setAppTextSize(13f)
-            gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-            isClickable = false
-        }
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(checkUpdatesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(separator(), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
-        versionRow.addView(releaseNotesButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        versionRow.addView(links)
         box.addView(versionRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 48)))
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val link = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER

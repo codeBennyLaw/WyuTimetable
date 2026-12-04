@@ -25,6 +25,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         text = label
         setAppTextSize(15f)
         gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(8), 0, dp(8))
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
     }
     private val track = SwitchTrack(context)
@@ -61,7 +62,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
         minimumHeight = dp(44)
-        addView(labelView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
+        addView(labelView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL).apply {
             marginEnd = dp(TRACK_WIDTH_DP + 12)
         })
         addView(track, LayoutParams(dp(TRACK_WIDTH_DP), dp(TRACK_HEIGHT_DP), Gravity.END or Gravity.CENTER_VERTICAL))
