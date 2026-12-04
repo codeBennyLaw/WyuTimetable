@@ -462,7 +462,18 @@ class AppFontScaleTest {
                 assertEquals(if (mode == "light") "浅色" else "深色", selected.text)
                 assertEquals("当前主题", androidx.core.view.ViewCompat.getStateDescription(selected))
                 assertTrue(options.all { it.compoundDrawablesRelative.first()?.bounds?.width() == Glass.dp(activity, 12) })
-                assertTrue(options.all { it.lineCount == 1 && it.layout.getEllipsisCount(0) == 0 })
+                val frames = options.map { it.parent as View }.sortedBy { it.left }
+                val row = frames.first().parent as View
+                assertEquals(row.paddingLeft, frames.first().left)
+                assertEquals(row.width - row.paddingRight, frames.last().right)
+                assertEquals(1, frames.map { it.top to it.height }.distinct().size)
+                assertTrue(frames.maxOf { it.width } - frames.minOf { it.width } <= 1)
+                options.forEach { option ->
+                    val layout = option.layout
+                    assertEquals(option.text.length, layout.getLineEnd(layout.lineCount - 1))
+                    assertTrue((0 until layout.lineCount).all { layout.getEllipsisCount(it) == 0 })
+                    assertTrue(layout.height + option.compoundPaddingTop + option.compoundPaddingBottom <= option.height)
+                }
                 val footer = listOf("versionFooter", "checkUpdatesButton", "releaseNotesButton")
                     .map { field(settings, it) as TextView }
                 val textGaps = footer.zipWithNext { before, after ->
