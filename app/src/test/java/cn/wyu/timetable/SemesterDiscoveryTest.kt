@@ -19,7 +19,8 @@ class SemesterDiscoveryTest {
             Option("202402", "2024-2025-2")
         )
         val login = SemesterDiscovery.loginTimetableOptions("3124000000", today, options, emptyList())
-        assertEquals(listOf("202303", "202401", "202402", "202403", "202601", "202302"), login.map { it.code })
+        assertEquals(listOf("202303", "202401", "202402", "202403", "202501", "202502", "202601", "202302"),
+            login.map { it.code })
         assertEquals("2024-2025学年夏季学期", login.first { it.code == "202403" }.label)
     }
 
@@ -29,5 +30,15 @@ class SemesterDiscoveryTest {
             codes.map { it.code })
         val fallback = SemesterDiscovery.loginTimetableOptions("teacher", today, emptyList(), emptyList())
         assertEquals(SemesterDiscovery.candidateCodes(today).toSet(), fallback.map { it.code }.toSet())
+    }
+
+    @Test fun prefersTimetableSelectorAndChecksTermsOmittedByThePortal() {
+        val html = """<select name="other"><option value="202401">其他选项</option></select>
+            <SELECT ID = 'xnxqdm'><option value="202401">2024-2025-1</option>
+            <option value="202402">2024-2025-2</option></SELECT>"""
+        val options = SemesterDiscovery.parseOptions(html)
+        val candidates = SemesterDiscovery.loginTimetableOptions("3124000000", today, options, listOf("202503"))
+        assertEquals(listOf("2024-2025-1", "2024-2025-2"), options.map { it.label })
+        assertEquals(listOf("202401", "202402", "202501", "202502", "202503", "202601"), candidates.map { it.code })
     }
 }

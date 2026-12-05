@@ -564,6 +564,11 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     /** 返回门户确认有课表或本地仍有课程的学期。 */
     fun semestersWithData(): List<SemesterInfo> = semesters().filter { it.hasData || it.courseCount > 0 }
 
+    /** 只复用当前账号已成功写入的教务学期。 */
+    internal fun syncedSemesterCodes(): Set<String> = db.readableDatabase.rawQuery(
+        "SELECT code FROM semesters WHERE $owned AND has_data = 1 AND last_sync_at > 0", null
+    ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
     /** 旧库仅提供待复查的学期编号，课程内容仍需通过当前账号取得。 */
     internal fun legacySemesterCodes(): List<String> = db.readableDatabase.rawQuery(
         """SELECT code FROM semesters WHERE owner IS NULL AND has_data = 1 AND code GLOB '20[0-9][0-9][0-9][0-9]'

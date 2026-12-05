@@ -14,7 +14,8 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
 /** 只绘制边缘反光，中间保持采样内容。 */
-class LensReflection(private val density: Float, nightFraction: Float = 1f) : Drawable() {
+class LensReflection(private val density: Float, nightFraction: Float = 1f,
+    private val singleRim: Boolean = false) : Drawable() {
     private val rect = RectF()
     private val contourRect = RectF()
     private val innerRimRect = RectF()
@@ -46,13 +47,19 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
 
     override fun onBoundsChange(bounds: Rect) {
         rect.set(bounds)
-        rect.inset(density, density)
-        contourRect.set(bounds)
-        contourRect.inset(1.8f * density, 1.8f * density)
+        // 操作按钮的高光贴着玻璃本身的折射边，避免与光学轮廓分离。
+        val reflectionInset = if (singleRim) light.strokeWidth / 2f else density
+        rect.inset(reflectionInset, reflectionInset)
+        if (singleRim) {
+            contourRect.set(rect)
+        } else {
+            contourRect.set(bounds)
+            contourRect.inset(1.8f * density, 1.8f * density)
+        }
         innerRimRect.set(bounds)
         innerRimRect.inset(3.1f * density, 3.1f * density)
         // 小液滴需要连续的银灰外缘，白色高光放在内侧，避免白底上只剩轨道。
-        compactRim = bounds.height() <= 24f * density
+        compactRim = !singleRim && bounds.height() <= 24f * density
         contour.strokeWidth = (if (compactRim) 1.3f else .85f) * density
         contour.shader = if (compactRim && !contourRect.isEmpty) LinearGradient(
             0f, contourRect.top, 0f, contourRect.bottom,
@@ -79,7 +86,7 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f) : Dr
             else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
         contour.color = if (compactRim) Color.argb(((245f + strain * 160f) * daylight).toInt().coerceAtMost(255), 255, 255, 255)
             else Color.argb(((142f + strain * 160f) * daylight).toInt().coerceAtMost(255), 162, 184, 201)
-        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
+        if (!singleRim) canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
         canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
         if (compactRim && !innerRimRect.isEmpty) {
             innerRim.color = Color.argb((220f * daylight).toInt(), 255, 255, 255)
