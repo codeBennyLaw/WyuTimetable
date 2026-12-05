@@ -8,18 +8,19 @@ object SemesterDiscovery {
 
     /** 解析课表页面中的学期选项。 */
     fun parseOptions(html: String): List<Option> {
-        val optionRegex = Regex("(?s)<option[^>]*value=['\"]?(20\\d{4})['\"]?[^>]*>(.*?)</option>")
-        Regex("(?s)<select[^>]*>.*?</select>").findAll(html).forEach { select ->
-            val options = optionRegex.findAll(select.value)
+        val optionRegex = Regex("(?is)<option\\b[^>]*\\bvalue\\s*=\\s*['\"]?(20\\d{4})(?=['\"\\s>])[^>]*>(.*?)</option>")
+        fun optionsIn(markup: String): List<Option> = optionRegex.findAll(markup)
                 .map { Option(it.groupValues[1], it.groupValues[2].replace(Regex("<[^>]+>"), "").trim()) }
+                .distinctBy { it.code }
                 .toList()
-            if (options.isNotEmpty()) return options.distinctBy { it.code }
+        val selects = Regex("(?is)<select\\b([^>]*)>(.*?)</select>").findAll(html).toList()
+        val semesterSelector = Regex("(?i)\\b(?:name|id)\\s*=\\s*(['\"]?)xnxqdm\\1(?=\\s|$)")
+        val semesterSelects = selects.filter { semesterSelector.containsMatchIn(it.groupValues[1]) }
+        if (semesterSelects.isNotEmpty()) {
+            return semesterSelects.flatMap { optionsIn(it.groupValues[2]) }.distinctBy { it.code }
         }
-    // 部分页面会把选项渲染在 select 外。
-        return optionRegex.findAll(html)
-            .map { Option(it.groupValues[1], it.groupValues[2].replace(Regex("<[^>]+>"), "").trim()) }
-            .distinctBy { it.code }
-            .toList()
+        // 兼容未标记选择器的旧页面和 select 外的选项。
+        return optionsIn(html)
     }
 
 /** 页面结构变化时使用的备用名称。 */
@@ -47,23 +48,25 @@ object SemesterDiscovery {
         return "${match.groupValues[1]}-${match.groupValues[2]}学年$term"
     }
 
-    /** 优先查询入学当年夏季及以后的学期，门户列出的较早学期随后查询。 */
+    /** 优先查询入学当年夏季及以后的学期，并补查门户列表遗漏的候选学期。 */
     internal fun loginTimetableOptions(
-        username: String, today: LocalDate, options: List<Option>, cachedCodes: List<String>
+        username: String, today: LocalDate, options: List<Option>, cachedCodes: Collection<String>
     ): List<Option> {
         val enrollment = username.takeIf { it.length >= 4 && it.all { digit -> digit in '0'..'9' } }
             ?.substring(2, 4)?.toIntOrNull()?.plus(2000)?.takeIf { it <= today.year }
-        val candidates = options.ifEmpty {
-            val current = candidateCodes(today).first()
-            val regular = if (enrollment == null) candidateCodes(today) else buildList {
-                if (enrollment > 2000) add("${enrollment - 1}03")
-                val latest = if (today.monthValue == 7) current.take(4) + "03" else current
-                for (year in enrollment..current.take(4).toInt()) {
-                    addAll(listOf("${year}01", "${year}02", "${year}03").filter { it <= latest })
-                }
+        val current = candidateCodes(today).first()
+        val regular = if (enrollment == null) {
+            if (options.isEmpty()) candidateCodes(today) else listOf(current)
+        } else buildList {
+            if (options.isEmpty() && enrollment > 2000) add("${enrollment - 1}03")
+            val latest = if (today.monthValue == 7) current.take(4) + "03" else current
+            for (year in enrollment..current.take(4).toInt()) {
+                addAll(listOf("${year}01", "${year}02").filter { it <= latest })
+                if (options.isEmpty() && "${year}03" <= latest) add("${year}03")
             }
-            (regular + cachedCodes).distinct().map { Option(it, synthesizeLabel(it)) }
-        }.map { it.copy(label = prettifyLabel(it.label, it.code)) }
+        }
+        val candidates = (options + (regular + cachedCodes).map { Option(it, synthesizeLabel(it)) })
+            .distinctBy { it.code }.map { it.copy(label = prettifyLabel(it.label, it.code)) }
         if (enrollment == null) return candidates.sortedByDescending { timetableOrder(it) }
         val (preferred, earlier) = candidates.partition { timetableOrder(it) >= enrollment * 10 + 2 }
         return preferred.sortedBy { timetableOrder(it) } + earlier.sortedByDescending { timetableOrder(it) }
