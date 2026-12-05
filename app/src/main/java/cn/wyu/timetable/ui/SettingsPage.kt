@@ -174,6 +174,10 @@ class SettingsPage(context: Context,
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val completeTimetablesButton = Button(context).apply {
+        text = "补齐课表"
+        visibility = View.GONE
+    }
     private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
         val summary: TextView, var info: SemesterInfo? = null)
     private val semesterRows = mutableMapOf<String, SemesterRow>()
@@ -262,6 +266,10 @@ class SettingsPage(context: Context,
         }
         collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
+            content.addView(completeTimetablesButton, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.END
+                topMargin = Glass.dp(context, 8)
+            })
         }
         collapsibleCard("notifications", "系统通知", expandedByDefault = false) { content ->
             content.addView(appNotificationSettings)
@@ -367,6 +375,13 @@ class SettingsPage(context: Context,
         })
         addFooter()
         loginButton.setOnDialogClickListener { startLogin() }
+        completeTimetablesButton.setOnClickListener {
+            val owner = AppCore.account.get()?.username ?: return@setOnClickListener
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+            if (AppCore.syncEngine.syncInitialTimetables(owner, today, manual = true)) {
+                showSyncFeedback("正在补齐课表", true)
+            }
+        }
         logoutButton.setOnClickListener {
             AppCore.session.logout()
             loginGeneration++
@@ -430,7 +445,7 @@ class SettingsPage(context: Context,
                 showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
             override fun onDone(semester: String, message: String) {
-                showSyncFeedback(message, false, shortMessage = "同步完成")
+                showSyncFeedback(message, false, shortMessage = if (semester.isEmpty()) null else "同步完成")
                 rebuildSemesters()
             }
             override fun onFailed(message: String) {
@@ -444,6 +459,7 @@ class SettingsPage(context: Context,
                 captchaRow.visibility = View.GONE
             }
             override fun onRunningChanged(running: Boolean) {
+                updateTimetableImportButton(running)
                 if (running) return
                 syncDialogOrigin = null
                 val (user, origin) = pendingLoginSync ?: return
@@ -463,6 +479,7 @@ class SettingsPage(context: Context,
         AppCore.syncEngine.listener = syncListener
         refreshAccountState()
         Widgets.glassButtons(column)
+        completeTimetablesButton.minimumHeight = Glass.dp(context, 48)
     }
 
     fun prefill(name: String) {
@@ -916,6 +933,7 @@ class SettingsPage(context: Context,
                         loginFeedback.show("登录成功", false)
                         logoutButton.visibility = View.VISIBLE
                         onAccountChanged?.invoke()
+                        rebuildSemesters()
                         startLoginSync(user, origin)
                         onDataChanged?.invoke()
                     }
@@ -959,6 +977,8 @@ class SettingsPage(context: Context,
     fun rebuildSemesters() {
         updateLiveCapability()
         val owner = AppCore.db.currentOwner()
+        completeTimetablesButton.visibility = if (owner.isBlank()) View.GONE else View.VISIBLE
+        updateTimetableImportButton(AppCore.syncEngine.isRunning)
         if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
         semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
@@ -972,6 +992,11 @@ class SettingsPage(context: Context,
                 initialReveal.reveal()
             }
         }
+    }
+
+    private fun updateTimetableImportButton(running: Boolean) {
+        completeTimetablesButton.isEnabled = !running
+        completeTimetablesButton.alpha = if (running) 0.45f else 1f
     }
 
     private fun isFinishingContext(): Boolean = (context as? android.app.Activity)?.let {
