@@ -106,9 +106,9 @@ class SyncEngine internal constructor(
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val current = SemesterDiscovery.candidateCodes(today).first()
         val failures = mutableListOf<String>()
-        val summary = syncLoginTimetables(expectedOwner, today, reportProgress = true)
-        if (summary.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
-        if (summary.failures.isNotEmpty() || summary.skipped > 0) failures += "课表"
+        val result = syncLoginTimetables(expectedOwner, today, reportProgress = true)
+        if (result.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
+        if (!result.complete) failures += "课表"
         postProgress("正在获取考试、成绩与体测…")
         failures += AcademicDataSync.refreshAfterLogin(expectedOwner, ::publishChange)
         db.requireOwner(expectedOwner)
@@ -116,34 +116,61 @@ class SyncEngine internal constructor(
         finish { notifyListeners { it.onDone(current, message) } }
     }
 
-    /** 已登录的升级用户也能补齐学期。完成后由日常变更检查接管。 */
-    internal fun syncInitialTimetables(owner: String, today: LocalDate): Boolean {
+    internal fun timetableImportPending(owner: String, today: LocalDate): Boolean =
+        prefs.getString(timetableCoverageKey(owner)) != SemesterDiscovery.candidateCodes(today).first()
+
+    /** 升级或导入中断后复查缺少的学期，手动补齐可直接跳过冷却。 */
+    internal fun syncInitialTimetables(owner: String, today: LocalDate, manual: Boolean = false): Boolean {
         if (owner.isBlank() || db.currentOwner() != owner) return false
-        val attempted = prefs.getString(timetableSyncAttemptKey(owner))
-        if (prefs.getString(timetableSyncCompleteKey(owner)) == "1" || attempted == today.toString() ||
-            (attempted.toLongOrNull() ?: 0L) > System.currentTimeMillis()) return false
+        val retryAt = prefs.getString(timetableRetryAtKey(owner)).toLongOrNull() ?: 0L
+        if (!manual && (!timetableImportPending(owner, today) || retryAt > System.currentTimeMillis())) return false
         return enqueue {
-            syncLoginTimetables(owner, today)
-            finish()
+            try {
+                val result = syncLoginTimetables(owner, today, reportProgress = manual)
+                finish {
+                    if (!manual || db.currentOwner() != owner) return@finish
+                    when {
+                        result.sessionExpired -> notifyListeners { it.onReLoginNeeded(owner) }
+                        !result.complete -> notifyListeners { it.onFailed("部分学期待补齐，请稍后重试") }
+                        else -> notifyListeners { it.onDone("", "课表已补齐") }
+                    }
+                }
+            } catch (_: HttpEngine.SessionExpired) {
+                finish { if (manual && db.currentOwner() == owner) notifyListeners { it.onReLoginNeeded(owner) } }
+            } catch (error: Exception) {
+                Log.w("WyuTimetable", "Timetable import failed", error)
+                finish {
+                    if (manual && db.currentOwner() == owner) {
+                        notifyListeners { it.onFailed(error.message ?: "课表同步失败，请重试") }
+                    }
+                }
+            }
         }
     }
 
-    private fun timetableSyncCompleteKey(owner: String) = "initialTimetableSync:$owner"
-    private fun timetableSyncAttemptKey(owner: String) = "initialTimetableAttempt:$owner"
+    private data class TimetableImportResult(val complete: Boolean, val sessionExpired: Boolean)
 
-    private fun syncLoginTimetables(owner: String, today: LocalDate, reportProgress: Boolean = false): SemesterSyncSummary {
-        db.withTransaction {
-            db.requireOwner(owner)
-            prefs.putString(timetableSyncAttemptKey(owner), today.toString())
+    private fun timetableCoverageKey(owner: String) = "initialTimetableCoverage:$owner"
+    private fun timetableRetryAtKey(owner: String) = "initialTimetableRetryAt:$owner"
+
+    private fun syncLoginTimetables(owner: String, today: LocalDate, reportProgress: Boolean = false): TimetableImportResult {
+        db.requireOwner(owner)
+        try {
+            if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
+            val active = session.engineForOwner(owner)
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(120)
+            return active.withRequestDeadline(deadline) { importTimetableTerms(owner, today, reportProgress, active, deadline) }
+        } finally {
+            db.withTransaction {
+                if (db.currentOwner() == owner) {
+                    prefs.putString(timetableRetryAtKey(owner), (System.currentTimeMillis() + 60_000L).toString())
+                }
+            }
         }
-        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(120)
-        if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
-        val active = session.engineForOwner(owner)
-        return active.withRequestDeadline(deadline) { importTimetableTerms(owner, today, reportProgress, active, deadline) }
     }
 
     private fun importTimetableTerms(owner: String, today: LocalDate, reportProgress: Boolean,
-                                    active: HttpEngine, deadline: Long): SemesterSyncSummary {
+                                    active: HttpEngine, deadline: Long): TimetableImportResult {
         val client = AcademicApiClient(active)
         val current = SemesterDiscovery.candidateCodes(today).first()
         val options = try {
@@ -154,11 +181,11 @@ class SyncEngine internal constructor(
             Log.w("WyuTimetable", "Unable to read timetable semester options", error)
             emptyList()
         }
-        val cached = if (options.isEmpty()) {
-            courses.semesters().map { it.code }.filter { it.matches(Regex("20\\d{4}")) } + courses.legacySemesterCodes()
-        } else emptyList()
-        val progressKey = "initialTimetableImported:$owner"
-        val done = prefs.getString(progressKey).split(',').filter(String::isNotBlank).toMutableSet()
+        val (cached, done) = db.withTransaction {
+            db.requireOwner(owner)
+            // 学期刷新时间与课程同一事务落库，可恢复已经写入的 5.0.0 课表。
+            courses.legacySemesterCodes().toSet() to courses.syncedSemesterCodes()
+        }
         val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
             .filterNot { it.code in done }.map { SemesterSyncTarget(it.code, it.label) }
         val imported = mutableListOf<String>()
@@ -168,32 +195,20 @@ class SyncEngine internal constructor(
             canContinue = { System.nanoTime() < deadline }) { target ->
             val result = run(target.code, target.label, owner, clientFor = { client },
                 authenticated = active, skipEmpty = true, progress = {})
-            if (result != null) {
-                db.withTransaction {
-                    db.requireOwner(owner)
-                    if (session.engine !== active) throw HttpEngine.SessionExpired("登录会话已变化")
-                    done += target.code
-                    prefs.putString(progressKey, done.joinToString(","))
-                }
-                imported += target.code
-            }
+            if (result != null) imported += target.code
         }
-        if (!summary.sessionExpired && (summary.skipped > 0 || System.nanoTime() >= deadline)) db.withTransaction {
-            db.requireOwner(owner)
-            prefs.putString(timetableSyncAttemptKey(owner), (System.currentTimeMillis() + 60_000L).toString())
-        }
-        if (options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0) db.withTransaction {
+        val complete = options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0
+        db.withTransaction {
             db.requireOwner(owner)
             if (session.engine === active) {
-                prefs.putString(timetableSyncCompleteKey(owner), "1")
-                prefs.putString(progressKey, "")
+                prefs.putString(timetableCoverageKey(owner), if (complete) current else "")
             }
         }
         if (imported.isNotEmpty() && db.currentOwner() == owner && session.engine === active) notifyHook {
             val hook = afterBatchSync
             if (hook != null) hook(imported) else afterSync?.invoke(imported.first())
         }
-        return summary
+        return TimetableImportResult(complete, summary.sessionExpired)
     }
 
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */
@@ -529,10 +544,12 @@ class SyncEngine internal constructor(
         }
 
         val initial = saveSchedule()
-        if (initial.before.entries != initial.after.entries || initial.calendarChanged) {
+        if (initial.before.entries != initial.after.entries || initial.calendarChanged || initial.semesterLabelChanged) {
             publishChange(AcademicDataChange(timetableSemesters = setOf(code),
                 examCourseHintsChanged = initial.before.examHints != initial.after.examHints,
-                affectedDates = agendaDates(initial.before, initial.after, initial.calendarChanged)))
+                semesterMetadataChanged = initial.semesterLabelChanged,
+                affectedDates = agendaDates(initial.before, initial.after, initial.calendarChanged)
+                    .takeUnless { initial.semesterLabelChanged }))
         }
         progress("课表已显示，正在补全课程信息…")
         val firstByIdentity = firstPass.associateBy { it.identityKey }
@@ -557,10 +574,12 @@ class SyncEngine internal constructor(
             if (before.entries != after.entries) recordTimetableSync(code, label, owner, true, before.visibleCount)
             before to after
         }
-        if (metadata?.let { (before, after) -> before.entries != after.entries } == true || initial.semesterLabelChanged) {
-            publishChange(AcademicDataChange(timetableSemesters = setOf(code),
-                examCourseHintsChanged = metadata?.let { (before, after) -> before.examHints != after.examHints } == true,
-                affectedDates = metadata?.let { (before, after) -> agendaDates(before, after) }.takeUnless { initial.semesterLabelChanged }))
+        metadata?.let { (before, after) ->
+            if (before.entries != after.entries) {
+                publishChange(AcademicDataChange(timetableSemesters = setOf(code),
+                    examCourseHintsChanged = before.examHints != after.examHints,
+                    affectedDates = agendaDates(before, after)))
+            }
         }
         // 成功但无课程变化也通知设置页重读时间，不触发课表重绘和后台排程。
         publishChange(AcademicDataChange(semesterMetadataChanged = true))
