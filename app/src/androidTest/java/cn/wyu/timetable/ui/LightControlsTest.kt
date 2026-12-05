@@ -29,6 +29,28 @@ class LightControlsTest {
     private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)!!
 
+    @Test fun actionButtonReflectionStaysOnOneEdgeInBothThemes() {
+        val density = 3f
+        for (night in listOf(0f, 1f)) {
+            val image = Bitmap.createBitmap(180, 90, Bitmap.Config.ARGB_8888)
+            val rim = LensReflection(density, night, singleRim = true)
+            rim.setBounds(0, 0, image.width, image.height)
+            rim.draw(Canvas(image))
+            val area = (image.width / 4)..(image.width * 3 / 4)
+            val edge = (density * 2).toInt()
+            for (x in area) {
+                for (y in edge until image.height - edge) {
+                    assertEquals("反光不应在胶囊内部另画一圈", 0, Color.alpha(image.getPixel(x, y)))
+                }
+            }
+            assertTrue((0 until edge).any { y -> area.any { x -> Color.alpha(image.getPixel(x, y)) > 0 } })
+            assertTrue((image.height - edge until image.height).any { y ->
+                area.any { x -> Color.alpha(image.getPixel(x, y)) > 0 }
+            })
+            image.recycle()
+        }
+    }
+
     @Test fun lightControlsHaveVisibleEdgesAndReadableLabelsWithoutChangingTheirOptics() {
         val saved = mutableMapOf<String, String>()
         main {

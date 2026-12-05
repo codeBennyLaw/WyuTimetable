@@ -13,6 +13,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.LensReflection
 import cn.wyu.timetable.ui.ThemePalette
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -40,13 +41,12 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         button.background = null
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         (material as? LiquidGlassView)?.let {
-            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 18)
-            it.setBlurRadius(1.6f)
+            it.foreground = LensReflection(resources.displayMetrics.density, singleRim = true)
+            GlassMaterial.applyDockButton(it, context)
         }
-        Glass.clipToRoundedSurface(this, 18)
         // 采样仅绘制当前底色，不回采按钮、文字或玻璃自身，避免递归与残影。
         Glass.bind(material, this)
-        AnchoredTouch.rebind(button, 18, GlassMaterial.AnchoredPull(this,
+        AnchoredTouch.rebind(button, GlassMaterial.AnchoredPull(this,
             maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
         val night = Glass.isNight(context)
         retheme(1f, night, night)
@@ -62,12 +62,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     fun bindDialogSurface(surface: ViewGroup) {
         dialogSurface = java.lang.ref.WeakReference(surface)
         backdrop = null
-        // 玻璃自己裁切为胶囊，避免外层固定圆角与反光描边叠成两个轮廓。
-        clipToOutline = false
-        (material as? LiquidGlassView)?.let { GlassMaterial.applyDockButton(it, context) }
-        updateDialogCorners()
-        val night = Glass.isNight(context)
-        retheme(1f, night, night)
+        invalidate()
     }
 
     fun setSamplingEnabled(enabled: Boolean) {
@@ -124,10 +119,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (changed && dialogSurface != null) updateDialogCorners()
-    }
-
-    private fun updateDialogCorners() {
+        if (!changed) return
         val radius = minOf(material.width, material.height) / 2f
         if (material is LiquidGlassView) material.setCornerRadius(radius)
         else (material.background as GradientDrawable).cornerRadius = radius
