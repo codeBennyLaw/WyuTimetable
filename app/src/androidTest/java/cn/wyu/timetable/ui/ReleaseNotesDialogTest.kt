@@ -540,6 +540,34 @@ class ReleaseNotesDialogTest {
         }
     }
 
+    @Test fun offlineDirectoryRemainsVisibleUntilGitHubRetrySucceeds() {
+        val pending = mutableListOf<Runnable>()
+        val requested = mutableListOf<Int>()
+        lateinit var directory: Dialog
+        main {
+            directory = ReleaseNotesDialog.show(activity,
+                ReleaseUpdates.NotesPage(listOf(note(1)), null, offline = true), Executor { pending += it }) { page ->
+                requested += page
+                ReleaseUpdates.NotesPage(listOf(note(2), note(1, "刷新后的说明")), null)
+            }
+        }
+        await { text(root(), "重试加载")?.isShown == true }
+        main {
+            assertNotNull(text(root(), "暂未刷新 · 显示已有日志"))
+            assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
+            click("重试加载")
+            assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
+            assertTrue(requested.isEmpty())
+        }
+        pending.single().run()
+        await { described(directory, "查看 v2.2.0 更新日志") != null }
+        main {
+            assertEquals(listOf(1), requested)
+            assertEquals(1, descendants(root()).count { it.contentDescription == "查看 v2.1.0 更新日志" })
+            assertEquals(View.GONE, text(root(), "重试加载")!!.visibility)
+        }
+    }
+
     @Test fun updatePromptRendersMarkdownBeyond600CharactersAndDownloadsOnlyAfterDismissal() {
         val tail = "新版本日志末尾"
         var downloads = 0

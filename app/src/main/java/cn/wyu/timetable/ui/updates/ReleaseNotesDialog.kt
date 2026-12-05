@@ -94,6 +94,7 @@ internal object ReleaseNotesDialog {
         directory.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
         val seen = mutableSetOf<String>()
         var nextPage = first?.nextPage
+        var showingOfflineNotes = false
         var busy = false
         val closed = AtomicBoolean(false)
         var details: Dialog? = null
@@ -109,6 +110,7 @@ internal object ReleaseNotesDialog {
         }
 
         fun append(page: ReleaseUpdates.NotesPage) {
+            showingOfflineNotes = page.offline
             page.notes.forEach { release ->
                 val key = if (release.id > 0) "id:${release.id}" else "tag:${release.version}"
                 if (!seen.add(key)) return@forEach
@@ -125,7 +127,7 @@ internal object ReleaseNotesDialog {
                 row.addView(TextView(activity).apply {
                     val badge = when {
                         release.version.removePrefix("v") == BuildConfig.VERSION_NAME -> " · 当前版本"
-                        seen.size == 1 -> " · 最新发布"
+                        seen.size == 1 && !page.offline -> " · 最新发布"
                         else -> ""
                     }
                     text = release.version + badge + " ›"
@@ -152,20 +154,21 @@ internal object ReleaseNotesDialog {
             }
             nextPage = page.nextPage
             status.text = when {
+                page.offline -> "暂未刷新 · 显示已有日志"
                 nextPage != null -> "正在加载全部版本…（已加载 ${seen.size} 个）"
                 seen.isEmpty() -> "暂无更新日志"
                 else -> "共 ${seen.size} 个版本 · 点选查看更新说明"
             }
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
-            retry.visibility = View.GONE
+            retry.visibility = if (page.offline) View.VISIBLE else View.GONE
         }
 
-        fun loadRemaining() {
-            val page = nextPage ?: return
+        fun loadRemaining(refreshFirstPage: Boolean = false) {
+            val page = if (refreshFirstPage) 1 else nextPage ?: return
             if (busy || closed.get()) return
             busy = true
             retry.visibility = View.GONE
-            status.text = "正在加载全部版本…（已加载 ${seen.size} 个）"
+            status.text = if (refreshFirstPage) "正在刷新更新日志…" else "正在加载全部版本…（已加载 ${seen.size} 个）"
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
             io.execute {
                 if (closed.get()) return@execute
@@ -174,8 +177,12 @@ internal object ReleaseNotesDialog {
                     busy = false
                     if (!alive()) return@runOnUiThread
                     result.onSuccess {
+                        if (refreshFirstPage && !it.offline) {
+                            seen.clear()
+                            rows.removeAllViews()
+                        }
                         append(it)
-                        loadRemaining()
+                        if (!it.offline) loadRemaining()
                     }.onFailure {
                         status.text = "加载失败，已加载的版本仍可查看"
                         status.setTextColor(activity.getColor(R.color.countdown_next))
@@ -253,7 +260,13 @@ internal object ReleaseNotesDialog {
                 }
             }
         }
-        retry.setOnDialogClickListener { if (seen.isEmpty()) loadFirst() else loadRemaining() }
+        retry.setOnDialogClickListener {
+            when {
+                showingOfflineNotes -> loadRemaining(refreshFirstPage = true)
+                seen.isEmpty() -> loadFirst()
+                else -> loadRemaining()
+            }
+        }
         first?.let(::append)
         dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, negative = null,
             fixedHeight = true, onDismissed = {
