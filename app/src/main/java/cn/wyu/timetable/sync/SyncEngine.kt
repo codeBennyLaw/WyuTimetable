@@ -116,8 +116,10 @@ class SyncEngine internal constructor(
         finish { notifyListeners { it.onDone(current, message) } }
     }
 
-    internal fun timetableImportPending(owner: String, today: LocalDate): Boolean =
-        prefs.getString(timetableCoverageKey(owner)) != SemesterDiscovery.candidateCodes(today).first()
+    internal fun timetableImportPending(owner: String, today: LocalDate): Boolean {
+        val checked = prefs.getString(timetableCoverageKey(owner))
+        return checked != today.toString() && checked != SemesterDiscovery.candidateCodes(today).first()
+    }
 
     /** 升级或导入中断后复查缺少的学期，手动补齐可直接跳过冷却。 */
     internal fun syncInitialTimetables(owner: String, today: LocalDate, manual: Boolean = false): Boolean {
@@ -132,7 +134,8 @@ class SyncEngine internal constructor(
                     when {
                         result.sessionExpired -> notifyListeners { it.onReLoginNeeded(owner) }
                         !result.complete -> notifyListeners { it.onFailed("部分学期待补齐，请稍后重试") }
-                        else -> notifyListeners { it.onDone("", "课表已补齐") }
+                        result.imported == 0 -> notifyListeners { it.onDone("", "暂无更多课表") }
+                        else -> notifyListeners { it.onDone("", "已补齐 ${result.imported} 个学期") }
                     }
                 }
             } catch (_: HttpEngine.SessionExpired) {
@@ -148,7 +151,7 @@ class SyncEngine internal constructor(
         }
     }
 
-    private data class TimetableImportResult(val complete: Boolean, val sessionExpired: Boolean)
+    private data class TimetableImportResult(val complete: Boolean, val sessionExpired: Boolean, val imported: Int)
 
     private fun timetableCoverageKey(owner: String) = "initialTimetableCoverage:$owner"
     private fun timetableRetryAtKey(owner: String) = "initialTimetableRetryAt:$owner"
@@ -189,26 +192,34 @@ class SyncEngine internal constructor(
         val targets = SemesterDiscovery.loginTimetableOptions(owner, today, options, cached)
             .filterNot { it.code in done }.map { SemesterSyncTarget(it.code, it.label) }
         val imported = mutableListOf<String>()
+        val empty = mutableListOf<String>()
         val summary = SemesterSyncQueue.run(targets,
             onProgress = { index, total, _ -> if (reportProgress) postProgress("正在同步课表 $index/$total") },
             isSessionExpired = { it is HttpEngine.SessionExpired || db.currentOwner() != owner },
             canContinue = { System.nanoTime() < deadline }) { target ->
             val result = run(target.code, target.label, owner, clientFor = { client },
                 authenticated = active, skipEmpty = true, progress = {})
-            if (result != null) imported += target.code
+            if (result != null) imported += target.code else empty += target.code
         }
         val complete = options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0
+        // 已开始的常规学期即使返回空表，也留到下一次每日检查重新探测。
+        val first = (done + imported).minOrNull() ?: current
+        val coverage = when {
+            !complete -> ""
+            empty.any { it >= first && it <= current && !it.endsWith("03") } -> today.toString()
+            else -> current
+        }
         db.withTransaction {
             db.requireOwner(owner)
             if (session.engine === active) {
-                prefs.putString(timetableCoverageKey(owner), if (complete) current else "")
+                prefs.putString(timetableCoverageKey(owner), coverage)
             }
         }
         if (imported.isNotEmpty() && db.currentOwner() == owner && session.engine === active) notifyHook {
             val hook = afterBatchSync
             if (hook != null) hook(imported) else afterSync?.invoke(imported.first())
         }
-        return TimetableImportResult(complete, summary.sessionExpired)
+        return TimetableImportResult(complete, summary.sessionExpired, imported.size)
     }
 
     /** 每日比对统一确认，串行应用；确认后产生的更新不能覆盖为较早的快照。 */

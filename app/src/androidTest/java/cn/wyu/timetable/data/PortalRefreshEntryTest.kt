@@ -92,12 +92,12 @@ class PortalRefreshEntryTest {
                     assertTrue(courses.weekDates(semester, 1).isEmpty())
                     assertTrue(courses.apiRows(semester).isEmpty())
 
-                    fun restore(manual: Boolean = false) {
+                    fun restore(manual: Boolean = false, day: LocalDate = today) {
                         val finished = CountDownLatch(1)
                         engine.listener = object : SyncEngine.Listener {
                             override fun onRunningChanged(running: Boolean) { if (!running) finished.countDown() }
                         }
-                        assertTrue(engine.syncInitialTimetables(owner, today, manual))
+                        assertTrue(engine.syncInitialTimetables(owner, day, manual))
                         assertTrue("等待历史学期恢复", finished.await(30, SECONDS))
                     }
                     restore()
@@ -136,6 +136,16 @@ class PortalRefreshEntryTest {
                     assertEquals("已编辑的第一学期课程", courses.find(editedId)?.name)
                     assertFalse(engine.timetableImportPending(owner, today))
                     assertFalse(engine.syncInitialTimetables(owner, today))
+                    // 某个常规学期曾合法返回空表，下一次每日检查仍能补到课表。
+                    val tomorrow = today.plusDays(1)
+                    assertTrue(engine.timetableImportPending(owner, tomorrow))
+                    requested.clear()
+                    portal.set(mapOf("202402" to schedule("202402", "稍后开放的课程")))
+                    prefs.putString("initialTimetableRetryAt:$owner", "0")
+                    restore(day = tomorrow)
+                    assertEquals(listOf("202402", "202302"), requested)
+                    assertEquals("稍后开放的课程", courses.apiRows("202402").single().name)
+                    assertFalse(engine.timetableImportPending(owner, tomorrow.plusDays(1)))
                     assertNull(courses.find(legacyId))
                     db.readableDatabase.rawQuery("SELECT location FROM courses WHERE id = ? AND owner IS NULL",
                         arrayOf(legacyId.toString())).use {
