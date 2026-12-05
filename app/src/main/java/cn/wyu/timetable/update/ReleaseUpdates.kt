@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.telephony.TelephonyManager
+import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,15 +22,21 @@ object ReleaseUpdates {
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable"
     private const val MAX_APK_SIZE = 100L * 1024 * 1024
-    private val notesRepository = ReleaseNotesRepository { page, etag ->
-        val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
-            "application/vnd.github+json", etag, revalidate = true)
-        try {
-            val unchanged = connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED
-            ReleaseNotesRepository.Response(
-                body = if (unchanged) null else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() },
-                etag = connection.getHeaderField("ETag"), notModified = unchanged)
-        } finally { connection.disconnect() }
+    private val notesRepository by lazy {
+        val context = AppCore.context
+        ReleaseNotesRepository(File(context.filesDir, "github-release-notes.json"), bundledNotes = {
+            context.assets.open("github-release-notes.json").bufferedReader().use { it.readText() }
+        }) { page, etag ->
+            check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
+            val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
+                "application/vnd.github+json", etag, connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
+            try {
+                val unchanged = connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED
+                ReleaseNotesRepository.Response(
+                    body = if (unchanged) null else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() },
+                    etag = connection.getHeaderField("ETag"), notModified = unchanged)
+            } finally { connection.disconnect() }
+        }
     }
     private data class Latest(val etag: String, val result: Check)
     private val latest = ConcurrentHashMap<Source, Latest>()
@@ -51,7 +58,7 @@ object ReleaseUpdates {
     }
 
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
-    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?)
+    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false)
 
     internal fun credentialSource(address: String): Source? = when {
         address.startsWith("$API/") -> Source.GITHUB
@@ -60,10 +67,7 @@ object ReleaseUpdates {
     }
 
     /** 每页最多一百个版本，打开日志时逐页向 GitHub 确认是否有变化。 */
-    fun releaseNotes(page: Int = 1): NotesPage {
-        check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
-        return notesRepository.load(page)
-    }
+    fun releaseNotes(page: Int = 1): NotesPage = notesRepository.load(page)
 
     fun check(context: Context): Check {
         val country = runCatching {
