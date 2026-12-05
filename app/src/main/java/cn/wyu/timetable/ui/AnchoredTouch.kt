@@ -27,7 +27,7 @@ import kotlin.math.min
 internal class AnchoredTouch private constructor(
     private val view: View,
     private val pull: GlassMaterial.AnchoredPull?,
-    cornerDp: Int,
+    cornerDp: Int?,
     private val onMotion: ((Float) -> Unit)?
 ) : View.OnTouchListener, View.OnAttachStateChangeListener {
     private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
@@ -151,13 +151,13 @@ internal class AnchoredTouch private constructor(
         /** 由真实窗口接续点击反馈，入口留在原位，不在其后再播放一次按压回弹。 */
         fun handoff(view: View) { installed[view]?.get()?.finish(reset = true) }
 
-        fun rebind(view: View, cornerDp: Int, pull: GlassMaterial.AnchoredPull) {
+        fun rebind(view: View, pull: GlassMaterial.AnchoredPull) {
             installed.remove(view)?.get()?.let {
                 it.finish(reset = true)
                 view.overlay.remove(it.glow)
                 view.removeOnAttachStateChangeListener(it)
             }
-            install(view, cornerDp, pull)
+            installed[view] = WeakReference(AnchoredTouch(view, pull, null, null))
         }
 
         /** 普通文字入口只显示跟手白光，不启动形变或位移弹簧。 */
@@ -182,9 +182,9 @@ internal class AnchoredTouch private constructor(
 }
 
 /** 触点最亮、向四周连续衰减的跟手光圈，始终限制在控件圆角内。 */
-internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
+internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
     private val density = view.resources.displayMetrics.density
-    private val corner = cornerDp * density
+    private val corner = cornerDp?.let { it * density }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip = Path()
     private val rect = RectF()
@@ -254,7 +254,8 @@ internal class TouchGlow(private val view: View, cornerDp: Int) : Drawable() {
         paint.alpha = (strength * drawableAlpha).toInt()
         rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
         clip.rewind()
-        clip.addRoundRect(rect, corner, corner, Path.Direction.CW)
+        val radius = corner ?: min(rect.width(), rect.height()) / 2f
+        clip.addRoundRect(rect, radius, radius, Path.Direction.CW)
         val save = canvas.save()
         canvas.clipPath(clip)
         canvas.drawCircle(x, y, radius, paint)

@@ -1190,6 +1190,12 @@ class MoreNavigationTest {
             assertTrue(buttons.isNotEmpty()); assertTrue(buttons.filterNot { it is android.widget.CompoundButton }.all { it.parent is GlassActionFrame })
             val login = field(settings, "loginButton") as View
             val logout = field(settings, "logoutButton") as View
+            val loginGlass = login.parent as GlassActionFrame
+            assertFalse("外层容器不再叠加固定圆角裁切", loginGlass.clipToOutline)
+            val material = field(loginGlass, "material") as View
+            if (material is com.qmdeve.liquidglass.widget.LiquidGlassView) {
+                assertEquals(minOf(material.width, material.height) / 2f, field(material, "cornerRadius") as Float, .1f)
+            }
             assertEquals(login.visibility, (login.parent as View).visibility)
             assertEquals(logout.visibility, (logout.parent as View).visibility)
             assertEquals("检查更新", (field(settings, "checkUpdatesButton") as TextView).text.toString())
