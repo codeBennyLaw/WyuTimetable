@@ -180,6 +180,8 @@ APK 输出到 `app/build/outputs/apk/`。正式构建通过 `WYUTIMETABLE_RELEAS
 
 私有 GitHub 和 Gitee 更新源沿用构建配置中的 `githubReleaseToken` 和 `giteeReleaseToken`，依次从 Gradle 属性、环境变量（`GITHUB_RELEASE_TOKEN`、`GITEE_RELEASE_TOKEN`）或本机 `local.properties` 读取。令牌会进入 APK，可从包内提取，供应用使用的令牌应仅有对应仓库的读取权限。双平台发行版使用相同版本标签和同一个正式 APK。
 
+更新日志仅从 GitHub 联网刷新。`app/src/main/assets/github-release-notes.json` 是首次离线打开时使用的副本，从 GitHub 已发布的版本导出 `id`、`tag_name`、`body` 和 `published_at`，构建可直接使用这份副本。
+
 ## 参考与依赖
 
 - 液态玻璃：[QmDeve/AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)，项目内保留 MIT 许可证。

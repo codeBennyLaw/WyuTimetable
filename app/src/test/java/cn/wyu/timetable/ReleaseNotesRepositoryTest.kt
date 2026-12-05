@@ -4,10 +4,13 @@ import cn.wyu.timetable.update.ReleaseNotesRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.time.Instant
 
 class ReleaseNotesRepositoryTest {
+    @get:Rule val files = TemporaryFolder()
     private val pageSize = ReleaseNotesRepository.PAGE_SIZE
     private fun body(count: Int, prefix: String = "v1", draft: Boolean = false,
         notes: String = "## 更新\n\n- **完整说明**") = JSONArray().apply {
@@ -111,9 +114,52 @@ class ReleaseNotesRepositoryTest {
         }
         val first = repository.load(1)
         assertNull(first.notes.single().publishedAt)
-        assertTrue(runCatching { repository.load(1) }.isFailure)
+        assertEquals(first.copy(offline = true), repository.load(1))
         assertSame(first, repository.load(1))
         assertEquals(listOf(null, "first", "first"), etags)
         assertTrue(runCatching { repository.load(0) }.isFailure)
+    }
+
+    @Test fun firstOfflineOpenUsesBundledGitHubNotesThenRetriesWithoutAnEtag() {
+        val requests = mutableListOf<String?>()
+        val repository = ReleaseNotesRepository(bundledNotes = { body(1, "v5.0", notes = "随包发布说明") }) { _, etag ->
+            requests += etag
+            if (requests.size == 1) throw java.net.SocketTimeoutException()
+            ReleaseNotesRepository.Response(body(1, "v5.0", notes = "GitHub 编辑后的说明"), "fresh")
+        }
+        val offline = repository.load(1)
+        assertTrue(offline.offline)
+        assertEquals("随包发布说明", offline.notes.single().notes)
+        assertNull(offline.nextPage)
+        val online = repository.load(1)
+        assertFalse(online.offline)
+        assertEquals("GitHub 编辑后的说明", online.notes.single().notes)
+        assertEquals(listOf(null, null), requests)
+    }
+
+    @Test fun offlineRestartKeepsTheLastGoodNotesAndConditionalRequests() {
+        val file = files.root.resolve("stored-notes.json")
+        val bundled = { body(1, notes = "旧的随包说明") }
+        val first = ReleaseNotesRepository(file, bundled) { _, _ ->
+            ReleaseNotesRepository.Response(body(pageSize, notes = "最近读取的说明"), "first")
+        }.load(1)
+        val etags = mutableListOf<String?>()
+        val reopened = ReleaseNotesRepository(file, bundled) { _, etag ->
+            etags += etag
+            when (etags.size) {
+                1 -> error("GitHub HTTP 503")
+                2 -> ReleaseNotesRepository.Response(notModified = true)
+                else -> ReleaseNotesRepository.Response(body(1, notes = "修改后的说明"), "edited")
+            }
+        }
+        assertEquals(first.copy(nextPage = null, offline = true), reopened.load(1))
+        assertEquals(first, reopened.load(1))
+        assertEquals("修改后的说明", reopened.load(1).notes.single().notes)
+        assertEquals(listOf("first", "first", "first"), etags)
+        val latest = ReleaseNotesRepository(file, bundled) { _, etag ->
+            assertEquals("edited", etag)
+            error("离线")
+        }.load(1)
+        assertEquals("修改后的说明", latest.notes.single().notes)
     }
 }
