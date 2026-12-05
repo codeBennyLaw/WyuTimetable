@@ -19,8 +19,18 @@ internal object StartupChangeScanner {
                 return@Thread
             }
             val before = AppCore.account.get()
-            if (before?.username != owner || !before.hasPassword) {
+            if (before?.username != owner) {
                 onResult(empty, ScanStatus.SUCCESS)
+                return@Thread
+            }
+            val date = LocalDate.parse(today)
+            if (AppCore.syncEngine.syncInitialTimetables(owner, date)) {
+                onResult(empty, ScanStatus.BUSY)
+                return@Thread
+            }
+            val pending = AppCore.syncEngine.timetableImportPending(owner, date)
+            if (!before.hasPassword) {
+                onResult(empty, if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS)
                 return@Thread
             }
             val ready = runCatching { AppCore.session.ensureSession(silent = true) }.getOrDefault(false)
@@ -28,11 +38,8 @@ internal object StartupChangeScanner {
                 onResult(empty, ScanStatus.FAILED)
                 return@Thread
             }
-            if (AppCore.syncEngine.syncInitialTimetables(owner, LocalDate.parse(today))) {
-                onResult(empty, ScanStatus.BUSY)
-                return@Thread
-            }
-            var status = ScanStatus.SUCCESS
+            // 普通检查成功时，仍允许下次回到前台继续未完成的学期导入。
+            var status = if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS
             fun failed() { if (status == ScanStatus.SUCCESS) status = ScanStatus.FAILED }
             fun <T> checkSource(default: T, check: () -> T): T {
                 if (AppCore.syncEngine.isRunning) {

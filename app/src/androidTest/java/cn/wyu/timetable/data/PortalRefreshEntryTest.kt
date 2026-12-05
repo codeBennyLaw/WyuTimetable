@@ -27,11 +27,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class PortalRefreshEntryTest {
-    @Test fun initialSyncLoadsAllAvailableTimetablesInOrderWithoutAdoptingUnknownRows() {
+    @Test fun initialSyncRepairsPartialUpgradeAndResumesWithoutOverwritingImportedTerms() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "legacy-refresh-${UUID.randomUUID()}"
         val semester = "202501"
         val summer = "202303"
+        val saved = "202401"
+        val omitted = "202502"
+        val current = "202601"
         val monday = LocalDate.parse("2025-09-08")
         val owner = "3124000000"
         try {
@@ -45,7 +48,6 @@ class PortalRefreshEntryTest {
                 val requested = mutableListOf<String>()
                 val requestSemester = AtomicReference("")
                 val options = """<select name="xnxqdm">
-                    <option value="202601">2026-2027-1</option>
                     <option value="202302">2023-2024-2</option>
                     <option value="202501">2025-2026-1</option>
                     <option value="$summer">2024年夏季学期</option>
@@ -81,21 +83,28 @@ class PortalRefreshEntryTest {
                     swaps.save(checkNotNull(DaySwapPlan().add(monday.toString(), monday.plusWeeks(1).toString())))
                     assertFalse(engine.syncInitialTimetables(owner, today))
                     account.save(owner, "样例", null, null)
+                    // 5.0.0 的已完成及同日尝试标记不能掩盖实际缺少的学期。
+                    prefs.putString("initialTimetableSync:$owner", "1")
+                    prefs.putString("initialTimetableAttempt:$owner", today.toString())
+                    courses.upsertSemester(SemesterInfo(saved, "已导入的第一学期", true, 1, 123L))
+                    val editedId = courses.insert(old.copy(semester = saved, name = "已编辑的第一学期课程"))
                     assertNull(courses.semesterLabel(semester))
                     assertTrue(courses.weekDates(semester, 1).isEmpty())
                     assertTrue(courses.apiRows(semester).isEmpty())
 
-                    fun restore(day: LocalDate) {
+                    fun restore(manual: Boolean = false, day: LocalDate = today) {
                         val finished = CountDownLatch(1)
                         engine.listener = object : SyncEngine.Listener {
                             override fun onRunningChanged(running: Boolean) { if (!running) finished.countDown() }
                         }
-                        assertTrue(engine.syncInitialTimetables(owner, day))
+                        assertTrue(engine.syncInitialTimetables(owner, day, manual))
                         assertTrue("等待历史学期恢复", finished.await(30, SECONDS))
                     }
-                    restore(today)
+                    restore()
                     assertTrue(courses.apiRows(semester).isEmpty())
-                    assertEquals(listOf(summer, semester, "202601", "202302"), requested)
+                    val missing = listOf(summer, "202402", semester, omitted, current, "202302")
+                    assertEquals(missing, requested)
+                    assertTrue(engine.timetableImportPending(owner, today))
                     assertFalse(engine.syncInitialTimetables(owner, today))
 
                     fun schedule(code: String, name: String): String {
@@ -106,16 +115,37 @@ class PortalRefreshEntryTest {
                         return JSONObject().put("code", 0).put("data", JSONArray(listOf(lesson))).toString()
                     }
                     requested.clear()
-                    portal.set(mapOf(semester to schedule(semester, old.name), summer to schedule(summer, "夏季课程")))
-                    restore(today.plusDays(1))
-                    assertEquals(listOf(summer, semester, "202601", "202302"), requested)
-                    assertEquals(setOf(summer, semester), courses.semestersWithData().map { it.code }.toSet())
+                    portal.set(mapOf(semester to schedule(semester, old.name), summer to schedule(summer, "夏季课程"),
+                        omitted to schedule(omitted, "下学期课程"), current to "{}"))
+                    restore(manual = true)
+                    assertEquals(missing, requested)
+                    assertEquals(setOf(saved, summer, semester, omitted), courses.semestersWithData().map { it.code }.toSet())
                     assertEquals("2024年夏季学期", courses.semesterLabel(summer))
                     assertEquals("教务教室", courses.apiRows(semester).single().location)
                     assertNotNull(courses.semesterLabel(semester))
                     assertEquals(monday.toString(), courses.weekDates(semester, 1)[1])
                     assertTrue(courses.displayedWeekCoursesWithSwaps(semester, 2).any { it.name == old.name })
-                    assertFalse(engine.syncInitialTimetables(owner, today.plusDays(2)))
+                    assertTrue(engine.timetableImportPending(owner, today))
+                    requested.clear()
+                    portal.set(mapOf(current to schedule(current, "本学期课程")))
+                    prefs.putString("initialTimetableRetryAt:$owner", "0")
+                    restore()
+                    assertEquals(listOf("202402", current, "202302"), requested)
+                    assertEquals("本学期课程", courses.apiRows(current).single().name)
+                    assertEquals(123L, courses.semesterLastSync(saved))
+                    assertEquals("已编辑的第一学期课程", courses.find(editedId)?.name)
+                    assertFalse(engine.timetableImportPending(owner, today))
+                    assertFalse(engine.syncInitialTimetables(owner, today))
+                    // 某个常规学期曾合法返回空表，下一次每日检查仍能补到课表。
+                    val tomorrow = today.plusDays(1)
+                    assertTrue(engine.timetableImportPending(owner, tomorrow))
+                    requested.clear()
+                    portal.set(mapOf("202402" to schedule("202402", "稍后开放的课程")))
+                    prefs.putString("initialTimetableRetryAt:$owner", "0")
+                    restore(day = tomorrow)
+                    assertEquals(listOf("202402", "202302"), requested)
+                    assertEquals("稍后开放的课程", courses.apiRows("202402").single().name)
+                    assertFalse(engine.timetableImportPending(owner, tomorrow.plusDays(1)))
                     assertNull(courses.find(legacyId))
                     db.readableDatabase.rawQuery("SELECT location FROM courses WHERE id = ? AND owner IS NULL",
                         arrayOf(legacyId.toString())).use {
