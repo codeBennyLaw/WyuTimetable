@@ -18,11 +18,13 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.text.Layout
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -174,9 +176,14 @@ class SettingsPage(context: Context,
     private val loginButton = Button(context).apply { text = "登录" }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val completeTimetablesButton = Button(context).apply {
-        text = "补齐课表"
+    private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
+    private val completeTimetablesTarget = FrameLayout(context).apply {
+        minimumHeight = Glass.dp(context, 48)
         visibility = View.GONE
+        addView(completeTimetablesButton, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
+        addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+            view.touchDelegate = TouchDelegate(Rect(0, 0, right - left, bottom - top), completeTimetablesButton)
+        }
     }
     private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
         val summary: TextView, var info: SemesterInfo? = null)
@@ -266,9 +273,8 @@ class SettingsPage(context: Context,
         }
         collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
-            content.addView(completeTimetablesButton, LinearLayout.LayoutParams(-2, -2).apply {
+            content.addView(completeTimetablesTarget, LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = Gravity.END
-                topMargin = Glass.dp(context, 8)
             })
         }
         collapsibleCard("notifications", "系统通知", expandedByDefault = false) { content ->
@@ -479,7 +485,6 @@ class SettingsPage(context: Context,
         AppCore.syncEngine.listener = syncListener
         refreshAccountState()
         Widgets.glassButtons(column)
-        completeTimetablesButton.minimumHeight = Glass.dp(context, 48)
     }
 
     fun prefill(name: String) {
@@ -977,7 +982,7 @@ class SettingsPage(context: Context,
     fun rebuildSemesters() {
         updateLiveCapability()
         val owner = AppCore.db.currentOwner()
-        completeTimetablesButton.visibility = if (owner.isBlank()) View.GONE else View.VISIBLE
+        completeTimetablesTarget.visibility = if (owner.isBlank()) View.GONE else View.VISIBLE
         updateTimetableImportButton(AppCore.syncEngine.isRunning)
         if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
         semesterOwner = owner
