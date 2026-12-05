@@ -81,7 +81,7 @@ internal object ReleaseNotesDialog {
         val directory = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false
             visibility = if (first == null) View.GONE else View.VISIBLE
-            addView(status); addView(rows)
+            addView(status)
         }
         content.addView(loading, LinearLayout.LayoutParams(-1, -2))
         content.addView(directory, LinearLayout.LayoutParams(-1, -2))
@@ -91,7 +91,8 @@ internal object ReleaseNotesDialog {
             text = "重试加载"
             visibility = View.GONE
         }
-        directory.addView(retry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 12) })
+        directory.addView(retry, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Glass.dp(activity, 8) })
+        directory.addView(rows)
         val seen = mutableSetOf<String>()
         var nextPage = first?.nextPage
         var showingOfflineNotes = false

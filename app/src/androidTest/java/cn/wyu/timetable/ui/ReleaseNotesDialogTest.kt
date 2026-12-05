@@ -546,7 +546,7 @@ class ReleaseNotesDialogTest {
         lateinit var directory: Dialog
         main {
             directory = ReleaseNotesDialog.show(activity,
-                ReleaseUpdates.NotesPage(listOf(note(1)), null, offline = true), Executor { pending += it }) { page ->
+                ReleaseUpdates.NotesPage((1L..44L).map(::note), null, offline = true), Executor { pending += it }) { page ->
                 requested += page
                 ReleaseUpdates.NotesPage(listOf(note(2), note(1, "刷新后的说明")), null)
             }
@@ -555,6 +555,7 @@ class ReleaseNotesDialogTest {
         main {
             assertNotNull(text(root(), "暂未刷新 · 显示已有日志"))
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
+            assertTrue("长目录的重试入口应在首屏", text(root(), "重试加载")!!.getGlobalVisibleRect(android.graphics.Rect()))
             click("重试加载")
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
             assertTrue(requested.isEmpty())
