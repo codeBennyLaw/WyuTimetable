@@ -32,6 +32,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
+import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.CourseReminderReceiver
@@ -39,8 +40,10 @@ import cn.wyu.timetable.ExamReminderReceiver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.data.AccountRow
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
@@ -55,9 +58,10 @@ import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage(context: Context,
-    private val login: (String, String, String?, CaptchaState?) -> LoginOutcome =
-        { user, password, captcha, state -> AppCore.session.login(user, password, captcha, state) },
+    private val login: (String, String, String?, CaptchaState?, Boolean) -> LoginOutcome =
+        { user, password, captcha, state, remember -> AppCore.session.login(user, password, captcha, state, remember) },
     restoredState: android.os.Bundle? = null,
+    private val probeSession: () -> Boolean = { AppCore.session.probe() },
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -150,21 +154,36 @@ class SettingsPage(context: Context,
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val updateFeedback by lazy { RefreshFeedback(context, column) }
+    private enum class LoginState { SIGNED_OUT, CHECKING, VALID, EXPIRED, UNAVAILABLE }
+    private var loginState = LoginState.SIGNED_OUT
+    private var savedPasswordOwner: String? = null
+    private var loginInProgress = false
+    private var sessionCheckInProgress = false
+    private val loginForm = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val status = TextView(context).apply {
         text = "未登录"
-        setSingleLine(true)
-        ellipsize = android.text.TextUtils.TruncateAt.END
         setAppTextSize(13f)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
+    private val accountLabel = TextView(context).apply { setAppTextSize(13f) }
     private val loginHint = TextView(context).apply {
         text = "请使用“统一认证登录”的账号与密码"
         setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val username = EditText(context).apply { hint = "学号"; setAppTextSize(15f) }
+    private val username = EditText(context).apply {
+        hint = "学号"; setAppTextSize(15f)
+        setAutofillHints(View.AUTOFILL_HINT_USERNAME)
+    }
     private val password = EditText(context).apply {
         hint = "密码"; setAppTextSize(15f); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setAutofillHints(View.AUTOFILL_HINT_PASSWORD)
+        isSaveEnabled = false
+    }
+    private val rememberPassword = CheckBox(context).apply {
+        text = "在此设备加密保存密码"
+        minimumHeight = Glass.dp(context, 48)
     }
     private val captchaRow = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
@@ -172,9 +191,11 @@ class SettingsPage(context: Context,
     private val captchaImage = ImageView(context).apply {
         layoutParams = LinearLayout.LayoutParams(Glass.dp(context, 110), Glass.dp(context, 44))
     }
-    private val captchaInput = EditText(context).apply { hint = "验证码"; setAppTextSize(15f) }
+    private val captchaInput = EditText(context).apply { hint = "验证码"; setAppTextSize(15f); isSaveEnabled = false }
     private val loginButton = Button(context).apply { text = "登录" }
+    private val checkSessionButton = Button(context).apply { text = "重新检查"; visibility = View.GONE }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
+    private val accountActions = WrappingRow(context, gapDp = 8, alignment = Gravity.END)
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
     private val completeTimetablesTarget = FrameLayout(context).apply {
@@ -238,7 +259,7 @@ class SettingsPage(context: Context,
     private val courseNotificationSettings = permissionButton("开启上课通知") { openNotificationSettings(CourseReminderReceiver.CHANNEL) }
     private val examNotificationSettings = permissionButton("开启考试通知") { openNotificationSettings(ExamReminderReceiver.CHANNEL) }
     private val reminderExactAlarmButton = permissionButton("开启准点提醒权限", ::openExactAlarmSettings)
-    private var pendingCaptcha: CaptchaState? = null
+    private var pendingCaptcha: Pair<String, CaptchaState>? = null
     private var loginGeneration = 0
     private lateinit var syncListener: SyncEngine.Listener
 
@@ -249,27 +270,25 @@ class SettingsPage(context: Context,
         descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         addView(column)
         card("登录教务系统") { card ->
-            card.addView(loginHint)
-            card.addView(username)
-            card.addView(password)
+            card.addView(status)
+            card.addView(accountLabel)
+            card.addView(loginForm)
+            loginForm.addView(loginHint)
+            fun addField(view: View) {
+                loginForm.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
+            }
+            addField(username)
+            addField(password)
             captchaRow.addView(captchaImage)
             captchaRow.addView(captchaInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = Glass.dp(context, 8)
             })
-            card.addView(captchaRow)
-        // 两个选项并列显示，避免被误解为流程步骤。
-            val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-            actions.addView(loginButton, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            actions.addView(logoutButton, LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = Glass.dp(context, 8)
-            })
-            card.addView(actions)
-            card.addView(status, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = Glass.dp(context, 6)
-            })
+            addField(captchaRow)
+            loginForm.addView(rememberPassword)
+            loginForm.addView(loginButton, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+            accountActions.addView(checkSessionButton)
+            accountActions.addView(logoutButton)
+            card.addView(accountActions)
         }
         collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
@@ -381,6 +400,11 @@ class SettingsPage(context: Context,
         })
         addFooter()
         loginButton.setOnDialogClickListener { startLogin() }
+        checkSessionButton.setOnClickListener { refreshLoginStatus() }
+        username.doAfterTextChanged {
+            updatePasswordHint()
+            if (pendingCaptcha?.first != username.text.toString().trim()) clearCaptcha()
+        }
         completeTimetablesButton.setOnClickListener {
             val owner = AppCore.account.get()?.username ?: return@setOnClickListener
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
@@ -389,13 +413,16 @@ class SettingsPage(context: Context,
             }
         }
         logoutButton.setOnClickListener {
+            if (loginState != LoginState.VALID && loginState != LoginState.UNAVAILABLE) return@setOnClickListener
             AppCore.session.logout()
             loginGeneration++
-            loginButton.isEnabled = true
-            pendingCaptcha = null
-            captchaRow.visibility = View.GONE
-            logoutButton.visibility = View.GONE
-            status.text = "未登录"
+            savedPasswordOwner = null
+            pendingLoginSync = null
+            username.text.clear()
+            password.text.clear()
+            rememberPassword.isChecked = false
+            clearCaptcha()
+            renderLoginState(LoginState.SIGNED_OUT)
             loginFeedback.show("已退出登录", false)
             onAccountChanged?.invoke()
             rebuildSemesters()
@@ -453,16 +480,15 @@ class SettingsPage(context: Context,
             override fun onDone(semester: String, message: String) {
                 showSyncFeedback(message, false, shortMessage = if (semester.isEmpty()) null else "同步完成")
                 rebuildSemesters()
+                if (isShown && loginState == LoginState.EXPIRED) refreshLoginStatus()
             }
             override fun onFailed(message: String) {
                 showSyncFailure(message)
                 rebuildSemesters()
             }
             override fun onReLoginNeeded(username: String) {
-                status.text = "需要重新登录"
+                markLoginExpired(username)
                 showSyncFeedback("请重新登录", false, false)
-                this@SettingsPage.username.setText(username)
-                captchaRow.visibility = View.GONE
             }
             override fun onRunningChanged(running: Boolean) {
                 updateTimetableImportButton(running)
@@ -483,13 +509,16 @@ class SettingsPage(context: Context,
             }
         }
         AppCore.syncEngine.listener = syncListener
-        refreshAccountState()
+        val account = AppCore.account.get()
+        if (account != null) {
+            setLoginAccount(account)
+            renderLoginState(LoginState.CHECKING)
+        } else renderLoginState(LoginState.SIGNED_OUT)
         Widgets.glassButtons(column)
     }
 
     fun prefill(name: String) {
-        username.setText(name)
-        status.text = "需要重新登录"
+        markLoginExpired(name)
         showSyncFeedback("请重新登录", false, false)
     }
 
@@ -642,6 +671,7 @@ class SettingsPage(context: Context,
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
+        colorLoginStatus()
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
@@ -898,60 +928,146 @@ class SettingsPage(context: Context,
         })
     }
 
-    private fun refreshAccountState() {
-        val row = AppCore.account.get()
-        if (row != null && row.username.isNotEmpty()) {
-            username.setText(row.username)
-            logoutButton.visibility = View.VISIBLE
-            status.text = if (row.displayName.isNotEmpty()) "已登录：${row.displayName}" else "已登录：${row.username}"
+    private fun canUseSavedPassword() = savedPasswordOwner == username.text.toString().trim()
+
+    private fun updatePasswordHint() {
+        val useSaved = canUseSavedPassword()
+        val savedHint = "留空使用已保存的密码"
+        if ((password.hint == savedHint) != useSaved) rememberPassword.isChecked = useSaved
+        password.hint = if (useSaved) savedHint else "密码"
+    }
+
+    private fun setLoginAccount(row: AccountRow) {
+        savedPasswordOwner = row.username.takeIf { row.hasPassword }
+        if (username.text.isBlank()) username.setText(row.username) else updatePasswordHint()
+        val name = row.displayName.takeUnless { it.isBlank() || it == row.username }
+        accountLabel.text = if (name == null) row.username else "$name（${row.username}）"
+    }
+
+    private fun clearCaptcha() {
+        pendingCaptcha = null
+        captchaRow.visibility = View.GONE
+        captchaInput.text.clear()
+        captchaImage.setImageDrawable(null)
+    }
+
+    private fun renderLoginState(state: LoginState) {
+        loginState = state
+        status.text = when (state) {
+            LoginState.SIGNED_OUT -> "未登录"
+            LoginState.CHECKING -> "正在检查登录状态…"
+            LoginState.VALID -> "登录有效"
+            LoginState.EXPIRED -> "登录已失效，请重新登录"
+            LoginState.UNAVAILABLE -> "暂时无法确认登录状态"
+        }
+        val showForm = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
+        val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
+        loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
+        accountLabel.visibility = if (showForm) View.GONE else View.VISIBLE
+        accountActions.visibility = if (canLogout) View.VISIBLE else View.GONE
+        logoutButton.visibility = if (canLogout) View.VISIBLE else View.GONE
+        checkSessionButton.visibility = if (state == LoginState.UNAVAILABLE) View.VISIBLE else View.GONE
+        if (state == LoginState.VALID) {
+            password.text.clear()
+            clearCaptcha()
+        }
+        colorLoginStatus()
+    }
+
+    private fun colorLoginStatus() {
+        status.setTextColor(semesterColor(when (loginState) {
+            LoginState.VALID -> R.color.countdown_live
+            LoginState.EXPIRED, LoginState.UNAVAILABLE -> R.color.countdown_next
+            else -> R.color.on_surface_muted
+        }))
+        accountLabel.setTextColor(semesterColor(R.color.on_surface_muted))
+    }
+
+    internal fun refreshLoginStatus() {
+        if (sessionCheckInProgress || loginInProgress) return
+        val row = AppCore.account.get() ?: return
+        setLoginAccount(row)
+        renderLoginState(LoginState.CHECKING)
+        sessionCheckInProgress = true
+        val engine = AppCore.session.engine
+        val generation = ++loginGeneration
+        io.execute {
+            val result = runCatching {
+                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8), probeSession)
+            }
+            main.post {
+                if (generation != loginGeneration || isFinishingContext()) return@post
+                sessionCheckInProgress = false
+                if (AppCore.session.engine !== engine) {
+                    if (AppCore.account.get() == null) renderLoginState(LoginState.SIGNED_OUT)
+                    else refreshLoginStatus()
+                    return@post
+                }
+                renderLoginState(result.fold(
+                    onSuccess = { if (it) LoginState.VALID else LoginState.EXPIRED },
+                    onFailure = { LoginState.UNAVAILABLE }))
+            }
         }
     }
 
+    private fun markLoginExpired(name: String) {
+        if (loginInProgress) return
+        val row = AppCore.account.get()?.takeIf { it.username == name } ?: return
+        loginGeneration++
+        sessionCheckInProgress = false
+        setLoginAccount(row)
+        renderLoginState(LoginState.EXPIRED)
+    }
+
+    private fun setLoginBusy(busy: Boolean) {
+        loginInProgress = busy
+        listOf(username, password, captchaInput, rememberPassword, loginButton).forEach { it.isEnabled = !busy }
+    }
+
     private fun startLogin() {
-        if (!loginButton.isEnabled) return
+        if (loginInProgress || loginForm.visibility != View.VISIBLE) return
         val origin = DialogOrigin.current
         val user = username.text.toString().trim()
         val pass = password.text.toString()
         androidx.core.view.ViewCompat.getWindowInsetsController(this)?.hide(
             androidx.core.view.WindowInsetsCompat.Type.ime())
-        if (user.isEmpty() || pass.isEmpty()) {
+        if (user.isEmpty() || (pass.isEmpty() && !canUseSavedPassword())) {
             loginFeedback.show("请填写学号密码", false, false)
             return
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
-        val state = pendingCaptcha
+        val state = pendingCaptcha?.second
+        val remember = rememberPassword.isChecked
         val generation = ++loginGeneration
-        loginButton.isEnabled = false
+        setLoginBusy(true)
         loginFeedback.show("登录中…", true)
         io.execute {
-            val outcome = runCatching { login(user, pass, captcha, state) }.getOrElse { LoginOutcome.failure(it) }
+            val outcome = runCatching { login(user, pass, captcha, state, remember) }.getOrElse { LoginOutcome.failure(it) }
             main.post {
                 if (isFinishingContext() || generation != loginGeneration) return@post
-                loginButton.isEnabled = true
+                setLoginBusy(false)
                 when (outcome) {
                     is LoginOutcome.Success -> {
-                        pendingCaptcha = null
-                        captchaRow.visibility = View.GONE
-                        captchaInput.text.clear()
-                        password.text.clear()
-                        status.text = "已登录：${outcome.displayName.ifBlank { user }}"
-                        loginFeedback.show("登录成功", false)
-                        logoutButton.visibility = View.VISIBLE
+                        val row = AppCore.account.get()
+                        if (row != null) setLoginAccount(row)
+                        else accountLabel.text = outcome.displayName.ifBlank { user }
+                        renderLoginState(LoginState.VALID)
+                        loginFeedback.show(if (remember && row?.hasPassword != true) "登录成功，密码未保存" else "登录成功", false)
                         onAccountChanged?.invoke()
                         rebuildSemesters()
                         startLoginSync(user, origin)
                         onDataChanged?.invoke()
                     }
                     is LoginOutcome.NeedCaptcha -> {
-                        pendingCaptcha = outcome.state
+                        pendingCaptcha = user to outcome.state
+                        captchaInput.text.clear()
                         captchaImage.setImageBitmap(BitmapFactory.decodeByteArray(
                             outcome.image, 0, outcome.image.size))
                         captchaRow.visibility = View.VISIBLE
                         loginFeedback.show("请输入验证码", false, false)
                     }
                     is LoginOutcome.Failed -> {
-                        pendingCaptcha = null
-                        captchaRow.visibility = View.GONE
+                        clearCaptcha()
                         loginFeedback.show(outcome.message, false, false)
                     }
                 }
