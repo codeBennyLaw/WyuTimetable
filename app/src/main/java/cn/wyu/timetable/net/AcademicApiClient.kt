@@ -5,6 +5,8 @@ import cn.wyu.timetable.sync.SemesterLessonResolver
 import cn.wyu.timetable.net.HttpEngine.SessionExpired
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 /** 只读教务课表接口，认证由 SessionManager 负责。 */
 class AcademicApiClient(private val engine: HttpEngine) {
@@ -16,7 +18,15 @@ class AcademicApiClient(private val engine: HttpEngine) {
 
         /** 门户要求课表请求携带欢迎页来源。 */
         const val PAGE_REFERER = "$BASE_URL/new/welcome.page?ui=new"
-        private val timetableContextLock = Any()
+        private val timetableContextLock = ReentrantLock()
+
+        // 保护门户的页面上下文，同时让取消和超时都能退出排队。
+        private inline fun <T> withTimetableContext(work: () -> T): T {
+            if (!timetableContextLock.tryLock(HttpEngine.remainingMillis(30_000).toLong(), TimeUnit.MILLISECONDS)) {
+                throw HttpEngine.RequestBudgetExpired()
+            }
+            try { return work() } finally { timetableContextLock.unlock() }
+        }
 
 /** 数据包格式错误不能当作空课表。 */
         internal fun decodeSemesterBody(body: String, semester: String): List<BulkCourse> {
@@ -33,7 +43,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
 
     class ApiException(message: String) : Exception(message)
 
-    fun fetchExams(semester: String): List<Exam> = synchronized(timetableContextLock) {
+    fun fetchExams(semester: String): List<Exam> = withTimetableContext {
         require(semester.matches(Regex("20\\d{4}")))
         val page = "$base/new/student/xsksrw/list.page"
         val navigation = engine.request("GET", page, referer = PAGE_REFERER)
@@ -64,7 +74,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
                 }
                 val monday = if (needsAnchor) WeekMath.portalMonday(fetchWeekDates(semester, 1))
                     ?: throw ApiException("学期日期不可用，已保留本地考试") else null
-                return@synchronized ExamParser.decode(
+                return@withTimetableContext ExamParser.decode(
                     JSONObject().put("rows", all).put("total", total).toString(), semester, monday)
             }
             if (rows.length() == 0 || all.length() > total) throw ApiException("考试数据未完整返回，已保留本地数据")
@@ -72,7 +82,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
         throw ApiException("考试分页超过限制，已保留本地数据")
     }
 
-    fun fetchWeek(semesterCode: String, week: Int): ApiResult = synchronized(timetableContextLock) {
+    fun fetchWeek(semesterCode: String, week: Int): ApiResult = withTimetableContext {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
         require(week in 1..30) { "周次应为 1-30" }
         val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=$week"
@@ -108,7 +118,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     /** 一次请求获取整个学期课程。 */
-    fun fetchSemesterBulk(semesterCode: String): List<BulkCourse> = synchronized(timetableContextLock) {
+    fun fetchSemesterBulk(semesterCode: String): List<BulkCourse> = withTimetableContext {
         require(semesterCode.matches(Regex("20\\d{4}"))) { "学期代码格式应为 YYYYSS" }
         val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=1"
         val navigation = engine.request("GET", page, referer = PAGE_REFERER)
@@ -122,7 +132,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     /** 复用已获取的学期日历，仅对教师、场地被合并的周补查实际安排。 */
     fun resolveSemesterLessons(semester: String, bulk: List<BulkCourse>, calendar: PortalWeekCalendar): List<BulkCourse> =
         SemesterLessonResolver.resolve(bulk) { week ->
-            synchronized(timetableContextLock) {
+            withTimetableContext {
                 require(semester.matches(Regex("20\\d{4}")) && week in 1..30)
                 val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=$week"
                 val navigation = engine.request("GET", page, referer = PAGE_REFERER)
@@ -224,7 +234,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     /** 获取教学周日期，也用于判断学期是否有课表。 */
-    fun fetchWeekDates(semesterCode: String, week: Int, pageUrl: String? = null): List<Pair<Int, String>> = synchronized(timetableContextLock) {
+    fun fetchWeekDates(semesterCode: String, week: Int, pageUrl: String? = null): List<Pair<Int, String>> = withTimetableContext {
         val page = pageUrl ?: "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=$week"
         if (pageUrl == null && engine.request("GET", page, referer = PAGE_REFERER).status !in 200..299) {
             throw ApiException("课表日期页面未就绪")
@@ -236,7 +246,7 @@ class AcademicApiClient(private val engine: HttpEngine) {
     }
 
     /** 获取包含学期选择器的课表页面源码。 */
-    fun fetchTimetablePageHtml(semesterCode: String): String = synchronized(timetableContextLock) {
+    fun fetchTimetablePageHtml(semesterCode: String): String = withTimetableContext {
         val page = "$base/new/student/xsgrkb/week.page?xnxqdm=$semesterCode&zc=1"
         val response = engine.request("GET", page, referer = PAGE_REFERER)
         if (response.status !in 200..299) throw ApiException("读取学期列表失败，已保留本地数据")

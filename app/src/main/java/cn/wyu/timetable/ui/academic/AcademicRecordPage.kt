@@ -621,7 +621,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun load(force: Boolean, allowNetwork: Boolean = true) {
         if (loading) return
         val manualPermit = if (force) AppCore.syncEngine.acquireReadRefresh() ?: return else null
-        val cancellation = if (force) cn.wyu.timetable.sync.RefreshCancellation() else null
+        val cancellation = if (force || allowNetwork) cn.wyu.timetable.sync.RefreshCancellation() else null
         val request = ++token
         loading = true
         updateRefreshAvailability()

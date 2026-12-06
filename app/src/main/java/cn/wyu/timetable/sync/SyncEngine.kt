@@ -16,6 +16,7 @@ import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.net.HttpEngine
 
 internal data class AcademicDataChange(
@@ -110,7 +111,9 @@ class SyncEngine internal constructor(
         if (result.sessionExpired) throw HttpEngine.SessionExpired("登录已失效")
         if (!result.complete) failures += "课表"
         postProgress("正在获取考试、成绩与体测…")
-        failures += AcademicDataSync.refreshAfterLogin(expectedOwner, ::publishChange)
+        failures += HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(90)) {
+            AcademicDataSync.refreshAfterLogin(expectedOwner, ::publishChange)
+        }
         db.requireOwner(expectedOwner)
         val message = if (failures.isEmpty()) "课表、考试、成绩与体测已更新" else "部分信息已更新；${failures.joinToString("、")}获取失败，可在对应页面重试"
         finish { notifyListeners { it.onDone(current, message) } }
@@ -158,11 +161,13 @@ class SyncEngine internal constructor(
 
     private fun syncLoginTimetables(owner: String, today: LocalDate, reportProgress: Boolean = false): TimetableImportResult {
         db.requireOwner(owner)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
         try {
-            if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
-            val active = session.engineForOwner(owner)
-            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(120)
-            return active.withRequestDeadline(deadline) { importTimetableTerms(owner, today, reportProgress, active, deadline) }
+            return HttpEngine.withRequestDeadline(deadline) {
+                if (!session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("登录已失效")
+                val active = session.engineForOwner(owner)
+                importTimetableTerms(owner, today, reportProgress, active, deadline)
+            }
         } finally {
             db.withTransaction {
                 if (db.currentOwner() == owner) {
