@@ -14,15 +14,15 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewTreeObserver
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
-import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
@@ -85,17 +85,9 @@ internal object ReleaseNotesDialog {
         }
         content.addView(loading, LinearLayout.LayoutParams(-1, -2))
         content.addView(directory, LinearLayout.LayoutParams(-1, -2))
-        val retry = Button(activity).apply {
-            Widgets.styleButton(this)
-            minHeight = Glass.dp(activity, 48)
-            text = "重试加载"
-            visibility = View.GONE
-        }
-        directory.addView(retry, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Glass.dp(activity, 8) })
         directory.addView(rows)
         val seen = mutableSetOf<String>()
         var nextPage = first?.nextPage
-        var showingOfflineNotes = false
         var busy = false
         val closed = AtomicBoolean(false)
         var details: Dialog? = null
@@ -104,6 +96,7 @@ internal object ReleaseNotesDialog {
         var loadingDraw: ViewTreeObserver.OnPreDrawListener? = null
         var transition: ValueAnimator? = null
         lateinit var dialog: Dialog
+        lateinit var refresh: DockRefreshButton
         fun alive() = !closed.get() && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed
         fun stopLoadingDraw() {
             loadingDraw?.let { if (loading.viewTreeObserver.isAlive) loading.viewTreeObserver.removeOnPreDrawListener(it) }
@@ -111,8 +104,8 @@ internal object ReleaseNotesDialog {
         }
 
         fun append(page: ReleaseUpdates.NotesPage) {
-            showingOfflineNotes = page.offline
-            page.notes.forEach { release ->
+            val notes = if (page.offline && seen.isNotEmpty()) emptyList() else page.notes
+            notes.forEach { release ->
                 val key = if (release.id > 0) "id:${release.id}" else "tag:${release.version}"
                 if (!seen.add(key)) return@forEach
                 val row = LinearLayout(activity).apply {
@@ -161,14 +154,18 @@ internal object ReleaseNotesDialog {
                 else -> "共 ${seen.size} 个版本 · 点选查看更新说明"
             }
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
-            retry.visibility = if (page.offline) View.VISIBLE else View.GONE
+        }
+
+        fun showLoadFailure() {
+            status.text = if (seen.isEmpty()) "暂时无法获取更新日志" else "加载失败，已加载的版本仍可查看"
+            status.setTextColor(activity.getColor(R.color.countdown_next))
         }
 
         fun loadRemaining(refreshFirstPage: Boolean = false) {
             val page = if (refreshFirstPage) 1 else nextPage ?: return
             if (busy || closed.get()) return
             busy = true
-            retry.visibility = View.GONE
+            refresh.setBusy(true)
             status.text = if (refreshFirstPage) "正在刷新更新日志…" else "正在加载全部版本…（已加载 ${seen.size} 个）"
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
             io.execute {
@@ -184,17 +181,15 @@ internal object ReleaseNotesDialog {
                         }
                         append(it)
                         if (!it.offline) loadRemaining()
-                    }.onFailure {
-                        status.text = "加载失败，已加载的版本仍可查看"
-                        status.setTextColor(activity.getColor(R.color.countdown_next))
-                        retry.visibility = View.VISIBLE
-                    }
+                    }.onFailure { showLoadFailure() }
+                    refresh.setBusy(busy)
                 }
             }
         }
         fun loadFirst() {
             if (busy || !alive()) return
             busy = true
+            refresh.setBusy(true)
             var started: Long? = null
             directory.visibility = View.GONE; loading.visibility = View.VISIBLE; loading.alpha = 1f
             stopLoadingDraw()
@@ -214,12 +209,7 @@ internal object ReleaseNotesDialog {
                     val delivery = Runnable {
                         pendingFirst = null
                         if (!alive() || !GlassDialog.canInteract(content)) return@Runnable
-                        busy = false
-                        result.onSuccess(::append).onFailure {
-                            status.text = "暂时无法获取更新日志，请重试"
-                            status.setTextColor(activity.getColor(R.color.countdown_next))
-                            retry.visibility = View.VISIBLE
-                        }
+                        result.onSuccess(::append).onFailure { showLoadFailure() }
                         var swapped = false
                         fun swap() {
                             if (swapped) return
@@ -229,7 +219,9 @@ internal object ReleaseNotesDialog {
                         }
                         fun finishReveal() {
                             swap(); directory.alpha = 1f
+                            busy = false
                             if (result.isSuccess) loadRemaining()
+                            refresh.setBusy(busy)
                         }
                         if (!ValueAnimator.areAnimatorsEnabled()) finishReveal() else {
                             transition = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -261,16 +253,15 @@ internal object ReleaseNotesDialog {
                 }
             }
         }
-        retry.setOnDialogClickListener {
-            when {
-                showingOfflineNotes -> loadRemaining(refreshFirstPage = true)
-                seen.isEmpty() -> loadFirst()
-                else -> loadRemaining()
-            }
+        refresh = DockRefreshButton(activity, "刷新更新日志", dialogAction = true, compact = true) {
+            loadRemaining(refreshFirstPage = true)
+        }.apply {
+            val size = Glass.dp(activity, 48)
+            layoutParams = FrameLayout.LayoutParams(size, size)
         }
         first?.let(::append)
         dialog = GlassDialog.show(activity, "更新日志", content = content, origin = origin, negative = null,
-            fixedHeight = true, onDismissed = {
+            fixedHeight = true, footerAction = refresh, onDismissed = {
                 closed.set(true)
                 stopLoadingDraw()
                 pendingFirst?.let(handler::removeCallbacks); pendingFirst = null
