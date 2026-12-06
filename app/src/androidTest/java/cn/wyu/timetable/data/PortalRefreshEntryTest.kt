@@ -178,10 +178,14 @@ class PortalRefreshEntryTest {
                 val exams = ExamRepository(db)
                 val prefs = PrefsRepository(db)
                 val portal = AtomicReference("{}")
+                val probeGate = AtomicReference<BlockedRequest?>()
                 val taskGate = AtomicReference<BlockedRequest?>()
                 val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
                     .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
                 val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
+                    if (url.path.endsWith("/welcome.page")) {
+                        probeGate.getAndSet(null)?.let { gate -> return@HttpEngine gate.response(url) }
+                    }
                     if (url.path.endsWith("/xskcrw/find.page")) {
                         taskGate.getAndSet(null)?.let { gate -> return@HttpEngine gate.response(url) }
                     }
@@ -282,6 +286,25 @@ class PortalRefreshEntryTest {
                         assertEquals(firstChange, prefs.getString("scheduleContentChangedAt:fixture:$semester"))
                         assertEquals(refreshCount, backgroundRefreshes.get())
                     } finally { gate.disconnected.countDown() }
+                    val stalledProbe = BlockedRequest()
+                    val timedOut = CountDownLatch(1)
+                    val failure = AtomicReference<String>()
+                    engine.listener = object : SyncEngine.Listener {
+                        override fun onFailed(message: String) { failure.set(message) }
+                        override fun onRunningChanged(running: Boolean) { if (!running) timedOut.countDown() }
+                    }
+                    probeGate.set(stalledProbe)
+                    try {
+                        assertTrue(engine.syncManualSemester(semester, "样例",
+                            cn.wyu.timetable.sync.RefreshCancellation(timeoutMillis = 1_500L)))
+                        assertTrue("刷新开始检查会话", stalledProbe.started.await(3, SECONDS))
+                        assertTrue("超时主动关闭阻塞的请求", stalledProbe.disconnected.await(4, SECONDS))
+                        assertTrue("任务超时后释放刷新互斥", timedOut.await(4, SECONDS))
+                        assertEquals("刷新超时", failure.get())
+                        assertEquals(cached, courses.allRows(semester))
+                        assertEquals(calendar, courses.weekDates(semester, 1))
+                        assertEquals(lastChecked, courses.semesterLastSync(semester))
+                    } finally { stalledProbe.disconnected.countDown() }
                     publish("取消后重试教室")
                     run(true) { engine.syncManualSemester(semester, "样例", cn.wyu.timetable.sync.RefreshCancellation()) }
                     assertLocal("取消后重试教室")

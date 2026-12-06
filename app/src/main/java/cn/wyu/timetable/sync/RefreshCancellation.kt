@@ -3,11 +3,14 @@ package cn.wyu.timetable.sync
 import java.net.HttpURLConnection
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/** 一次手动刷新拥有独立的取消信号与网络连接。 */
-internal class RefreshCancellation {
-    private enum class State { FETCHING, CANCELLED, SEALED }
+/** 一次手动刷新共用取消信号、当前连接和整体超时。 */
+internal class RefreshCancellation(private val timeoutMillis: Long = 90_000L) {
+    private enum class State { FETCHING, CANCELLED, TIMED_OUT, SEALED }
+    class TimedOut : Exception("刷新超时")
     private val state = AtomicReference(State.FETCHING)
     private val connectionLock = Any()
     private var worker: Thread? = null
@@ -16,8 +19,10 @@ internal class RefreshCancellation {
     val isCancelled: Boolean get() = state.get() == State.CANCELLED
     val canCancel: Boolean get() = state.get() == State.FETCHING
 
-    fun cancel(): Boolean {
-        if (!state.compareAndSet(State.FETCHING, State.CANCELLED)) return false
+    fun cancel(): Boolean = stop(State.CANCELLED)
+
+    private fun stop(reason: State): Boolean {
+        if (!state.compareAndSet(State.FETCHING, reason)) return false
         val active = synchronized(connectionLock) {
             worker?.interrupt()
             connection
@@ -27,7 +32,11 @@ internal class RefreshCancellation {
     }
 
     fun checkActive() {
-        if (isCancelled) throw CancellationException("已取消刷新")
+        when (state.get()) {
+            State.CANCELLED -> throw CancellationException("已取消刷新")
+            State.TIMED_OUT -> throw TimedOut()
+            else -> Unit
+        }
     }
 
     /** 在事务的最后一步决定取消和提交谁先发生。 */
@@ -49,6 +58,7 @@ internal class RefreshCancellation {
         val previous = active.get()
         active.set(this)
         synchronized(connectionLock) { worker = Thread.currentThread() }
+        val timeout = timeoutExecutor.schedule({ stop(State.TIMED_OUT) }, timeoutMillis, TimeUnit.MILLISECONDS)
         return try {
             checkActive()
             work().also { seal() }
@@ -56,10 +66,11 @@ internal class RefreshCancellation {
             seal()
             throw failure
         } finally {
+            timeout.cancel(false)
             synchronized(connectionLock) {
                 worker = null
                 connection = null
-                if (isCancelled) Thread.interrupted()
+                if (isCancelled || state.get() == State.TIMED_OUT) Thread.interrupted()
             }
             if (previous == null) active.remove() else active.set(previous)
         }
@@ -68,6 +79,7 @@ internal class RefreshCancellation {
     companion object {
         private val active = ThreadLocal<RefreshCancellation>()
         private val disconnectExecutor = Executors.newCachedThreadPool()
+        private val timeoutExecutor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
         fun current(): RefreshCancellation? = active.get()
     }
 }
