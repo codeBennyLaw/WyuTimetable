@@ -169,7 +169,7 @@ class ReleaseNotesDialogTest {
         capture("401-release-notes-loaded")
     }
 
-    @Test fun firstRequestFailureRetriesInsideTheWindowAndLateRequestsCannotReopenIt() {
+    @Test fun firstRequestFailureCanBeRefreshedAndLateRequestsCannotReopenTheWindow() {
         val pending = mutableListOf<Runnable>()
         var requests = 0
         lateinit var directory: Dialog
@@ -180,11 +180,13 @@ class ReleaseNotesDialogTest {
             }
         }
         pending.removeAt(0).run()
-        await { text(root(), "重试加载")?.isShown == true }
+        await { refresh(directory).isEnabled }
         main {
-            assertNotNull(text(root(), "暂时无法获取更新日志，请重试"))
-            click("重试加载"); click("重试加载")
-            assertEquals("失败重试仍只提交一个任务", 1, pending.size)
+            assertNotNull(text(root(), "暂时无法获取更新日志"))
+            refresh(directory).performClick()
+            assertFalse(refresh(directory).isEnabled)
+            refresh(directory).performClick()
+            assertEquals("连续点击只提交一次刷新", 1, pending.size)
         }
         pending.removeAt(0).run()
         await { text(root(), "暂无更新日志")?.isShown == true }
@@ -505,28 +507,30 @@ class ReleaseNotesDialogTest {
             assertEquals(1, descendants(root()).count { it.contentDescription == "查看 v2.10.0 更新日志" })
             assertEquals(height, descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height)
             assertEquals("自动追加版本不跳动浏览位置", anchor, scroll.scrollY)
-            assertEquals(View.GONE, text(root(), "重试加载")!!.visibility)
+            assertTrue(refresh(directory).isEnabled)
             assertNotNull(text(root(), "共 12 个版本 · 点选查看更新说明"))
         }
     }
 
-    @Test fun failedPageCanBeRetriedAndClosingWhileLoadingCannotReopenTheDirectory() {
+    @Test fun failedPageCanBeRefreshedAndClosingWhileLoadingCannotReopenTheDirectory() {
         val pending = mutableListOf<Runnable>()
-        var attempts = 0
+        val requested = mutableListOf<Int>()
         lateinit var directory: Dialog
         main {
             directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(listOf(note(1)), 2),
                 Executor { pending += it }) {
-                if (attempts++ == 0) error("模拟网络中断")
+                requested += it
+                if (requested.size == 1) error("模拟网络中断")
                 ReleaseUpdates.NotesPage(listOf(note(2)), 3)
             }
         }
         pending.removeAt(0).run()
-        await { text(root(), "重试加载")?.visibility == View.VISIBLE }
+        await { refresh(directory).isEnabled }
         main {
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
-            click("重试加载"); click("重试加载")
-            assertEquals("重试也不能重复提交请求", 1, pending.size)
+            refresh(directory).performClick()
+            refresh(directory).performClick()
+            assertEquals("连续点击只提交一次刷新", 1, pending.size)
         }
         pending.removeAt(0).run()
         await { described(directory, "查看 v2.2.0 更新日志") != null }
@@ -535,12 +539,12 @@ class ReleaseNotesDialogTest {
         pending.removeAt(0).run()
         instrumentation.waitForIdleSync()
         main {
-            assertEquals("关闭后不再发送已排队的请求", 2, attempts)
+            assertEquals("刷新从首页开始，关闭后停止请求", listOf(2, 1), requested)
             assertTrue("后台结果不能重新打开已关闭目录", dialogs().isEmpty())
         }
     }
 
-    @Test fun offlineDirectoryRemainsVisibleUntilGitHubRetrySucceeds() {
+    @Test fun footerRefreshStaysAtTheBottomWhileBrowsingOfflineAndReplacesRowsOnSuccess() {
         val pending = mutableListOf<Runnable>()
         val requested = mutableListOf<Int>()
         lateinit var directory: Dialog
@@ -551,12 +555,25 @@ class ReleaseNotesDialogTest {
                 ReleaseUpdates.NotesPage(listOf(note(2), note(1, "刷新后的说明")), null)
             }
         }
-        await { text(root(), "重试加载")?.isShown == true }
+        await { refresh(directory).isShown && refresh(directory).width > 0 }
         main {
             assertNotNull(text(root(), "暂未刷新 · 显示已有日志"))
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
-            assertTrue("长目录的重试入口应在首屏", text(root(), "重试加载")!!.getGlobalVisibleRect(android.graphics.Rect()))
-            click("重试加载")
+            val action = refresh(directory)
+            val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single()
+            val scroll = descendants(root()).filterIsInstance<ScrollView>().single()
+            val position = IntArray(2).also(action::getLocationOnScreen)
+            val panelPosition = IntArray(2).also(panel::getLocationOnScreen)
+            assertTrue("刷新入口在面板下方且靠右", position[0] > panelPosition[0] + panel.width / 2 &&
+                position[1] > panelPosition[1] + panel.height / 2)
+            assertEquals("刷新入口为 48dp 圆形", Glass.dp(activity, 48), action.width)
+            assertEquals(action.width, action.height)
+            assertFalse(descendants(scroll).any { it === action })
+            scroll.scrollTo(0, scroll.getChildAt(0).height)
+            assertTrue(scroll.scrollY > 0)
+            assertArrayEquals(position, IntArray(2).also(action::getLocationOnScreen))
+            action.performClick()
+            assertFalse(action.isEnabled)
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
             assertTrue(requested.isEmpty())
         }
@@ -565,7 +582,7 @@ class ReleaseNotesDialogTest {
         main {
             assertEquals(listOf(1), requested)
             assertEquals(1, descendants(root()).count { it.contentDescription == "查看 v2.1.0 更新日志" })
-            assertEquals(View.GONE, text(root(), "重试加载")!!.visibility)
+            assertTrue(refresh(directory).isEnabled)
         }
     }
 
@@ -626,6 +643,7 @@ class ReleaseNotesDialogTest {
     private fun root() = dialogs().last().window!!.decorView
     private fun text(root: View, value: String) = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
     private fun click(value: String) { text(root(), value)!!.performClick() }
+    private fun refresh(dialog: Dialog) = described(dialog, "刷新更新日志")!!
     private fun described(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).firstOrNull { it.contentDescription == value }
     private fun descendants(root: View): List<View> = listOf(root) + if (root is ViewGroup)
         (0 until root.childCount).flatMap { descendants(root.getChildAt(it)) } else emptyList()
