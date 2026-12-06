@@ -29,6 +29,7 @@ internal fun shortFailureMessage(message: String, fallback: String): String = wh
     message.contains("请先") && message.contains("登录") -> "请先登录"
     message.contains("登录") -> "请重新登录"
     message.contains("账号已变化") -> "账号已变化"
+    message.contains("刷新超时") -> "刷新超时"
     message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
     else -> fallback
 }
