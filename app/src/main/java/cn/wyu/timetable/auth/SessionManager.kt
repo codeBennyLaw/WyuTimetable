@@ -35,8 +35,14 @@ class SessionManager internal constructor(
         return Transport(jar, engineFor(jar))
     }
 
-    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null): LoginOutcome {
+    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null,
+        rememberPassword: Boolean = false): LoginOutcome {
+        val secret: String
         val attempt = synchronized(lock) {
+            secret = password.ifEmpty {
+                val saved = account.get()?.takeIf { it.username == username }?.sealedPassword()
+                saved?.let(vault::decrypt) ?: return LoginOutcome.Failed("已保存的密码不可用，请手动输入")
+            }
             val previous = challenge
             val staged = if (state == null) transport() else {
                 if (previous == null || previous.state !== state || previous.attempt.username != username) return staleLogin()
@@ -46,11 +52,13 @@ class SessionManager internal constructor(
             challenge = null
             Attempt(++sequence, username, staged).also { running = it }
         }
-        return authenticate(attempt, password, captcha, state, keepChallenge = true)
+        return authenticate(attempt, secret, captcha, state, keepChallenge = true) {
+            if (rememberPassword) vault.encrypt(secret) else null
+        }
     }
 
     private fun authenticate(attempt: Attempt, password: String, captcha: String?, state: CaptchaState?,
-        keepChallenge: Boolean): LoginOutcome {
+        keepChallenge: Boolean, savedPassword: () -> PasswordVault.Sealed?): LoginOutcome {
         try {
             val candidate = attempt.transport.engine
             val username = attempt.username
@@ -62,7 +70,7 @@ class SessionManager internal constructor(
                     ChengfangAuthClient(candidate).login(username, password, null)
                 } else cas
             }
-            val sealed = if (outcome is LoginOutcome.Success) vault.encrypt(password) else null
+            val sealed = if (outcome is LoginOutcome.Success) savedPassword() else null
             return synchronized(lock) {
                 cn.wyu.timetable.sync.RefreshCancellation.current()?.checkActive()
                 if (sequence != attempt.number) return@synchronized staleLogin()
@@ -92,15 +100,20 @@ class SessionManager internal constructor(
 
     fun loggedIn(): Boolean = account.get() != null && probe()
 
+    private fun cn.wyu.timetable.data.AccountRow.sealedPassword(): PasswordVault.Sealed? {
+        val cipher = passwordCipher ?: return null
+        val iv = passwordIv ?: return null
+        return PasswordVault.Sealed(cipher, iv)
+    }
+
     /** 检查并续期当前会话，用户的登录与验证码操作优先。 */
     fun ensureSession(silent: Boolean = false): Boolean {
         val (before, row, beforeSequence) = synchronized(lock) {
             Triple(current, account.get() ?: return false, sequence)
         }
         if (SessionProbe.check(before.engine) != null) return synchronized(lock) { current === before }
-        val cipher = row.passwordCipher ?: return false
-        val iv = row.passwordIv ?: return false
-        val password = vault.decrypt(PasswordVault.Sealed(cipher, iv))
+        val saved = row.sealedPassword() ?: return false
+        val password = vault.decrypt(saved)
         fun requestLogin() = synchronized(lock) {
             if (!silent && sequence == beforeSequence) onReLoginNeeded?.invoke(row.username)
         }
@@ -109,7 +122,7 @@ class SessionManager internal constructor(
             if (current !== before || sequence != beforeSequence || running != null || challenge != null) return false
             Attempt(++sequence, row.username, transport()).also { running = it }
         }
-        return authenticate(attempt, password, null, null, keepChallenge = false).sessionReady {
+        return authenticate(attempt, password, null, null, keepChallenge = false) { saved }.sessionReady {
             synchronized(lock) {
                 if (!silent && sequence == attempt.number) onReLoginNeeded?.invoke(row.username)
             }

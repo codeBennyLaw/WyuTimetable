@@ -106,6 +106,30 @@ class SessionIsolationTest {
         assertNotSame(before, manager.engine)
         assertEquals("fixture", account.get()?.username)
         assertEquals("renewed", account.loadCookies().single().value)
+        assertArrayEquals(sealed.cipher, account.get()?.passwordCipher)
+    }
+
+    @Test fun rememberingIsOptionalAndTheSavedSecretCanOnlyBeReusedByItsOwner() = withAccount { account, vault ->
+        val manager = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
+            if (url.host == "authserver.wyu.edu.cn") Response(url, 302, headers =
+                mapOf("Location" to listOf("https://jxgl.wyu.edu.cn/new/welcome.page?ui=new")))
+            else Response(url, 200, "userName: 'fixture'")
+        } })
+        assertTrue(manager.login("fixture", "fixture-password") is LoginOutcome.Success)
+        assertFalse(account.get()!!.hasPassword)
+        assertTrue(manager.login("fixture", "fixture-password", rememberPassword = true) is LoginOutcome.Success)
+        val stored = account.get()!!
+        val cipher = checkNotNull(stored.passwordCipher)
+        assertNotEquals("fixture-password", String(cipher, Charsets.UTF_8))
+        assertEquals("fixture-password", vault.decrypt(PasswordVault.Sealed(cipher, stored.passwordIv!!)))
+        assertTrue(manager.login("other", "", rememberPassword = true) is LoginOutcome.Failed)
+        assertEquals("fixture", account.get()?.username)
+        assertTrue(manager.login("fixture", "", rememberPassword = true) is LoginOutcome.Success)
+        assertTrue(account.get()!!.hasPassword)
+        assertTrue(manager.login("fixture", "", rememberPassword = false) is LoginOutcome.Success)
+        assertFalse(account.get()!!.hasPassword)
+        assertTrue(manager.login("fixture", "") is LoginOutcome.Failed)
+        assertTrue(manager.probe())
     }
 
     @Test fun versionTenCookiesRemainInTheDatabaseWithoutRestoringAnUnownedSession() {
