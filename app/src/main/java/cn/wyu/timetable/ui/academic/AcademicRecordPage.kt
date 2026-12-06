@@ -841,12 +841,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (postponed && arrangement != null) return arrangement
         val phase = if (arrangement != null) examState(row).phase else null
         val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
-        val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() },
-            grade.credits.takeIf { arrangement != null && it.isNotBlank() }?.let { "$it 学分" }).joinToString(" · ")
+        val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() }).joinToString(" · ")
         val pendingHero = when { postponed -> ""; pending -> status; else -> grade.score }
-        val resultFields = arrangement?.fields?.let { fields ->
-            if (pending || grade.points.isBlank()) fields else fields + ("绩点" to grade.points)
-        } ?: listOf("学分" to grade.credits.ifBlank { "—" }, "绩点" to if (pending) "—" else grade.points.ifBlank { "—" })
+        val metrics = listOf("绩点" to grade.points.takeUnless { pending }.orEmpty(), "学分" to grade.credits)
+        val resultFields = if (arrangement == null) metrics.map { (label, value) -> label to value.ifBlank { "—" } }
+            else arrangement.fields + metrics.filter { it.second.isNotBlank() }
         val badge = arrangement?.badge ?: status.takeUnless { pending }.orEmpty()
         val published = !pending && (phase == null || phase == ExamPresentation.Phase.COMPLETED)
         val tags = (arrangement?.tags ?: row.tags) + listOfNotNull(

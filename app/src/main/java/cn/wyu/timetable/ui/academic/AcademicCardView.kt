@@ -38,9 +38,10 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     }
     private val footer = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
     private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-    private val fieldLabels = List(4) { label(12) }
-    private val fieldValues = List(4) { DataValueText(context).apply { setAppTextSize(14f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
-    private val fieldRows = List(4) { LinearLayout(context).apply { gravity = Gravity.TOP } }
+    // 考试与成绩合并后，时间、考场、座位、绩点和学分各占一行。
+    private val fieldLabels = List(5) { label(12) }
+    private val fieldValues = List(fieldLabels.size) { DataValueText(context).apply { setAppTextSize(14f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
+    private val fieldRows = List(fieldLabels.size) { LinearLayout(context).apply { gravity = Gravity.TOP } }
     private val divider = View(context)
     private val fields = LinearLayout(context).apply { orientation = VERTICAL }
     var boundContent: AcademicCardContent? = null

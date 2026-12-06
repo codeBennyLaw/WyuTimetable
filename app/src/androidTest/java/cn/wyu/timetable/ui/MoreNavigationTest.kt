@@ -1398,6 +1398,14 @@ class MoreNavigationTest {
                 assertNotNull(field(merged, "exam")); assertNotNull(field(merged, "grade"))
                 assertEquals(listOf("补考", "重修"), field(merged, "tags"))
                 assertEquals("重修未传播到其他课程", 1, actual.count { (field(it, "tags") as List<*>).contains("重修") })
+                val visibleRows = field(page, "visibleRows") as List<*>
+                fun details(title: String): List<String> {
+                    val position = visibleRows.indexOf(actual.single { field(it, "title") == title })
+                    return texts(dataAdapter(page).getView(position, null, list(page)))
+                }
+                assertTrue(details("操作系统").windowed(6).contains(listOf("座位", "08 号座", "绩点", "3.6", "学分", "3")))
+                assertTrue(details("高等数学（下）").windowed(4).contains(listOf("绩点", "0", "学分", "4")))
+                assertTrue(details("软件测试技术").windowed(4).contains(listOf("绩点", "—", "学分", "2")))
             }
             for (night in listOf(false, true)) {
                 main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night); list(page).setSelectionFromTop(0, list(page).paddingTop) }
