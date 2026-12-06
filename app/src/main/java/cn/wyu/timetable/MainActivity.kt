@@ -398,6 +398,7 @@ class MainActivity : AppCompatActivity() {
         if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
+        if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
@@ -707,6 +708,7 @@ class MainActivity : AppCompatActivity() {
                     settingsPage = it
                 }
                 page.alignWithDock(bottomInset)
+                if (wasCreated || from != target) page.refreshLoginStatus()
                 if (wasCreated) page.rebuildSemesters()
                 page
             }

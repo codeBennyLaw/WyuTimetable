@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.ListView
@@ -43,6 +44,9 @@ class LoginFeedbackTest {
     private val gates = mutableListOf<CountDownLatch>()
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
+    private var probe: () -> Boolean = { true }
+    private var fixtureAccount = false
+    @Volatile private var lastLogin: Pair<Boolean, Boolean>? = null
     private val button get() = field(settings, "loginButton") as Button
     private val status get() = field(settings, "status") as TextView
     private val feedback get() = (field(settings, "loginFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
@@ -58,7 +62,11 @@ class LoginFeedbackTest {
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         main {
-            settings = SettingsPage(activity, login = { _, _, _, _ -> requests.incrementAndGet(); outcome() })
+            settings = SettingsPage(activity, login = { _, password, _, _, remember ->
+                lastLogin = password.isEmpty() to remember
+                requests.incrementAndGet()
+                outcome()
+            }, probeSession = { probe() })
             activity.javaClass.getDeclaredField("settingsPage").apply { isAccessible = true }.set(activity, settings)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
             settings.rebuildSemesters()
@@ -70,6 +78,10 @@ class LoginFeedbackTest {
         gates.forEach { it.countDown() }
         main {
             if (::activity.isInitialized) activity.finish()
+            if (fixtureAccount) {
+                AppCore.session.logout()
+                java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("login-panel-test") }
+            }
             layoutSemester?.let { AppCore.courses.deleteSemesters(listOf(it)) }
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         }
@@ -136,7 +148,10 @@ class LoginFeedbackTest {
         main { fill(); button.performClick() }
         await { feedback.contentDescription == "登录成功" && button.isEnabled }
         main {
-            assertEquals("已登录：测试用户", status.text.toString())
+            assertEquals("登录有效", status.text.toString())
+            assertEquals("测试用户", (field(settings, "accountLabel") as TextView).text.toString())
+            assertFalse(button.isShown)
+            assertTrue((field(settings, "logoutButton") as Button).isShown)
             assertEquals("", (field(settings, "password") as EditText).text.toString())
             assertEquals(View.GONE, (field(feedback, "progress") as View).visibility)
             assertBottomFeedback()
@@ -144,6 +159,48 @@ class LoginFeedbackTest {
         capture("login-success")
         await { !AppCore.syncEngine.isRunning }
         await { feedback.visibility == View.GONE }
+    }
+
+    @Test fun accountStatusControlsActionsAndSavedPasswordDoesNotFillTheTextField() {
+        val password = field(settings, "password") as EditText
+        val remember = field(settings, "rememberPassword") as CheckBox
+        val logout = field(settings, "logoutButton") as Button
+        val recheck = field(settings, "checkSessionButton") as Button
+        main {
+            assertFalse(remember.isChecked)
+            val sealed = checkNotNull(cn.wyu.timetable.auth.PasswordVault("login-panel-test").encrypt("fixture-password"))
+            AppCore.account.save("fixture", "测试用户", sealed.cipher, sealed.iv)
+            fixtureAccount = true
+            settings.rebuildSemesters()
+            probe = { throw HttpEngine.ConnectionUnavailable() }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "暂时无法确认登录状态" && recheck.isShown }
+        main {
+            assertFalse(password.isShown)
+            probe = { true }
+            recheck.performClick()
+        }
+        await { status.text == "登录有效" && logout.isShown }
+        capture("login-panel-valid")
+        main {
+            assertFalse(recheck.isShown)
+            assertFalse(button.isShown)
+            assertFalse(password.isShown)
+            probe = { false }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "登录已失效，请重新登录" && button.isShown }
+        capture("login-panel-expired")
+        main {
+            assertFalse(logout.isShown)
+            assertEquals("留空使用已保存的密码", password.hint)
+            assertEquals("", password.text.toString())
+            assertTrue(remember.isChecked)
+            remember.isChecked = false
+            button.performClick()
+        }
+        await { lastLogin == (true to false) }
     }
 
     @Test fun syncProgressCompletionAndErrorsNeverMoveTheSettingsCards() {
