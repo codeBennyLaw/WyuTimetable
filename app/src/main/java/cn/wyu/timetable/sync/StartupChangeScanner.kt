@@ -6,8 +6,10 @@ import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
+import java.util.concurrent.TimeUnit
 
 /** 在后台对照教务与本地数据，汇总为一份待确认的变更。 */
 internal object StartupChangeScanner {
@@ -33,28 +35,30 @@ internal object StartupChangeScanner {
                 onResult(empty, if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS)
                 return@Thread
             }
-            val ready = runCatching { AppCore.session.ensureSession(silent = true) }.getOrDefault(false)
-            if (!ready) {
-                onResult(empty, ScanStatus.FAILED)
-                return@Thread
-            }
-            // 普通检查成功时，仍允许下次回到前台继续未完成的学期导入。
-            var status = if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS
-            fun failed() { if (status == ScanStatus.SUCCESS) status = ScanStatus.FAILED }
-            fun <T> checkSource(default: T, check: () -> T): T {
-                if (AppCore.syncEngine.isRunning) {
-                    status = ScanStatus.BUSY
-                    return default
+            HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
+                val ready = runCatching { AppCore.session.ensureSession(silent = true) }.getOrDefault(false)
+                if (!ready) {
+                    onResult(empty, ScanStatus.FAILED)
+                    return@withRequestDeadline
                 }
-                return runCatching { AppCore.db.requireOwner(owner); check() }
-                    .onFailure { failed(); Log.w("WyuTimetable", "Daily academic check failed", it) }
-                    .getOrDefault(default)
+                // 普通检查成功时，仍允许下次回到前台继续未完成的学期导入。
+                var status = if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS
+                fun failed() { if (status == ScanStatus.SUCCESS) status = ScanStatus.FAILED }
+                fun <T> checkSource(default: T, check: () -> T): T {
+                    if (AppCore.syncEngine.isRunning) {
+                        status = ScanStatus.BUSY
+                        return default
+                    }
+                    return runCatching { AppCore.db.requireOwner(owner); check() }
+                        .onFailure { failed(); Log.w("WyuTimetable", "Daily academic check failed", it) }
+                        .getOrDefault(default)
+                }
+                val schedule = checkSource<ScheduleChangeSnapshot?>(null) { checkScheduleChanges(today, owner) }
+                val records = checkSource(emptyList()) { AcademicDataSync.compare(today, ::failed) }
+                val newCodes = records.filter { it.kind == "GRADES" }.flatMap { gradeSemesters(it.body) }
+                val exams = checkSource(emptyList()) { checkExamChanges(today, owner, newCodes, ::failed) }
+                onResult(StartupChanges(schedule, exams.firstOrNull(), records, exams.drop(1)), status)
             }
-            val schedule = checkSource<ScheduleChangeSnapshot?>(null) { checkScheduleChanges(today, owner) }
-            val records = checkSource(emptyList()) { AcademicDataSync.compare(today, ::failed) }
-            val newCodes = records.filter { it.kind == "GRADES" }.flatMap { gradeSemesters(it.body) }
-            val exams = checkSource(emptyList()) { checkExamChanges(today, owner, newCodes, ::failed) }
-            onResult(StartupChanges(schedule, exams.firstOrNull(), records, exams.drop(1)), status)
         }, "daily-academic-compare").start()
     }
 
