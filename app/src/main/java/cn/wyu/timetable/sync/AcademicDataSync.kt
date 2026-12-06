@@ -28,7 +28,6 @@ internal object AcademicDataSync {
 
     fun compare(today: String, onFailure: () -> Unit): List<AcademicChangeSnapshot> {
         val account = AppCore.account.get() ?: return emptyList()
-        if (!account.hasPassword) return emptyList()
         val cache = AcademicReadRepository(AppCore.db)
         return kinds.mapNotNull { kind ->
             if (AppCore.prefs.getString("academicChecked:$kind:${account.username}") == today) return@mapNotNull null

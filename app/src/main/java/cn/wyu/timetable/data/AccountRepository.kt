@@ -47,8 +47,7 @@ class AccountRepository(private val db: TimetableDb) {
         cookies: List<CookieJar.Entry>) = db.withTransaction { writable ->
         val stored = get()
         if (stored != null && stored.username != username) writable.delete("http_cookies", "owner = ?", arrayOf(stored.username))
-        val previous = stored?.takeIf { it.username == username }
-        save(username, displayName, cipher ?: previous?.passwordCipher, iv ?: previous?.passwordIv)
+        save(username, displayName, cipher, iv)
         saveCookies(cookies)
     }
 

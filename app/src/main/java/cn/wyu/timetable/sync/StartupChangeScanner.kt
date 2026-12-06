@@ -31,10 +31,6 @@ internal object StartupChangeScanner {
                 return@Thread
             }
             val pending = AppCore.syncEngine.timetableImportPending(owner, date)
-            if (!before.hasPassword) {
-                onResult(empty, if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS)
-                return@Thread
-            }
             HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
                 val ready = runCatching { AppCore.session.ensureSession(silent = true) }.getOrDefault(false)
                 if (!ready) {
