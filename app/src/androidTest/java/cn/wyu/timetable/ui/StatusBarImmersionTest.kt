@@ -122,8 +122,8 @@ class StatusBarImmersionTest {
                     assertFalse(dialog.window!!.isStatusBarContrastEnforced)
                     assertEquals(0f, dialog.window!!.attributes.dimAmount, 0f)
                 }
-                // 弹窗自身的背景遮罩压暗 32%，透明状态栏也应透出相同的标记色。
-                assertMarkerInActualStatusBar(capture("statusbar-$mode-dialog-proof"), dimAmount = .32f)
+                // 用状态栏下方同一色块作参照，检验遮罩过渡中两处仍透出同一颜色。
+                assertMarkerInActualStatusBar(capture("statusbar-$mode-dialog-proof"), compareContent = true)
             } finally {
                 main { dialog.dismiss() }
             }
@@ -166,15 +166,18 @@ class StatusBarImmersionTest {
         capture("statusbar-input-keyboard").recycle()
     }
 
-    private fun assertMarkerInActualStatusBar(bitmap: Bitmap, dimAmount: Float = 0f) {
+    private fun assertMarkerInActualStatusBar(bitmap: Bitmap, compareContent: Boolean = false) {
         var top = 0
         main { top = topInset() }
-        val pixel = bitmap.getPixel(bitmap.width / 2, top / 2)
+        val x = bitmap.width / 2
+        val pixel = bitmap.getPixel(x, top / 2)
+        val reference = if (compareContent) bitmap.getPixel(x, top * 2) else Color.MAGENTA
         bitmap.recycle()
-        val expected = (255 * (1f - dimAmount)).toInt()
+        assertTrue("下方内容应保留洋红色标记", Color.red(reference) > 150 &&
+            Color.blue(reference) > 150 && Color.green(reference) < 40)
         assertTrue("真实状态栏像素应透出下方卡片，实际 ${Integer.toHexString(pixel)}",
-            Color.red(pixel) in expected - 15..expected + 15 &&
-                Color.blue(pixel) in expected - 15..expected + 15 && Color.green(pixel) < 40)
+            kotlin.math.abs(Color.red(pixel) - Color.red(reference)) <= 15 &&
+                kotlin.math.abs(Color.blue(pixel) - Color.blue(reference)) <= 15 && Color.green(pixel) < 40)
     }
 
     private fun capture(name: String): Bitmap {
