@@ -114,7 +114,7 @@ class InitialContentRevealTest {
                     started.countDown()
                     check(release.await(12, TimeUnit.SECONDS))
                     true
-                })
+                }, readStudentProfile = { cn.wyu.timetable.net.StudentProfile("first-frame-fixture", "测试用户", "", "", "") })
                 host.addView(page, FrameLayout.LayoutParams(-1, -1))
                 column = view("column")
                 status = view("status") as TextView

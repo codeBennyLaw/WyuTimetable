@@ -44,7 +44,9 @@ import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.AccountRow
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
+import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.StudentProfile
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
@@ -59,11 +61,12 @@ import cn.wyu.timetable.ui.feedback.shortFailureMessage
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
-class SettingsPage(context: Context,
+class SettingsPage internal constructor(context: Context,
     private val login: (String, String, String?, CaptchaState?, Boolean) -> LoginOutcome =
         { user, password, captcha, state, remember -> AppCore.session.login(user, password, captcha, state, remember) },
     restoredState: android.os.Bundle? = null,
     private val probeSession: () -> Boolean = { AppCore.session.probe() },
+    private val readStudentProfile: (HttpEngine) -> StudentProfile = { AcademicReadClient(it).studentProfile() },
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
     init { setWillNotDraw(false) }
@@ -131,6 +134,7 @@ class SettingsPage(context: Context,
 
     private val authIo = Executors.newSingleThreadExecutor()
     private val semesterIo = Executors.newSingleThreadExecutor()
+    private val profileIo = Executors.newSingleThreadExecutor()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
@@ -157,7 +161,12 @@ class SettingsPage(context: Context,
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val updateFeedback by lazy { RefreshFeedback(context, column) }
     private enum class LoginState { SIGNED_OUT, CHECKING, VALID, EXPIRED, UNAVAILABLE }
+    private data class ProfileSession(val username: String, val engine: HttpEngine)
     private var loginState = LoginState.SIGNED_OUT
+    private var accountUsername = ""
+    private var accountName = ""
+    private var loadedProfile: Pair<ProfileSession, StudentProfile>? = null
+    private var loadingProfile: ProfileSession? = null
     private var savedPasswordOwner: String? = null
     private var loginInProgress = false
     private var sessionCheckInProgress = false
@@ -168,7 +177,7 @@ class SettingsPage(context: Context,
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
-    private val accountLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val studentProfile = StudentProfileView(context)
     private val loginHint = TextView(context).apply {
         text = "请使用“统一认证登录”的账号与密码"
         setAppTextSize(13f)
@@ -272,9 +281,9 @@ class SettingsPage(context: Context,
         isFocusableInTouchMode = true
         descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         addView(column)
-        card("登录教务系统") { card ->
+        card("个人信息") { card ->
             card.addView(status)
-            card.addView(accountLabel)
+            card.addView(studentProfile)
             card.addView(loginForm)
             loginForm.addView(loginHint)
             fun addField(view: View) {
@@ -575,8 +584,11 @@ class SettingsPage(context: Context,
     internal fun dispose() {
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         main.removeCallbacksAndMessages(null)
+        loadedProfile = null
+        loadingProfile = null
         authIo.shutdown()
         semesterIo.shutdown()
+        profileIo.shutdown()
         releaseIo.shutdownNow()
     }
 
@@ -932,8 +944,12 @@ class SettingsPage(context: Context,
     private fun setLoginAccount(row: AccountRow) {
         savedPasswordOwner = row.username.takeIf { row.hasPassword }
         if (username.text.isBlank()) username.setText(row.username) else updatePasswordHint()
-        val name = row.displayName.takeUnless { it.isBlank() || it == row.username }
-        accountLabel.text = if (name == null) row.username else "$name（${row.username}）"
+        if (accountUsername != row.username) {
+            loadedProfile = null
+            loadingProfile = null
+        }
+        accountUsername = row.username
+        accountName = row.displayName.takeUnless { it == row.username }.orEmpty()
     }
 
     private fun clearCaptcha() {
@@ -955,13 +971,14 @@ class SettingsPage(context: Context,
         val showForm = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
         val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
-        accountLabel.visibility = if (showForm) View.GONE else View.VISIBLE
+        studentProfile.visibility = if (state == LoginState.VALID) View.VISIBLE else View.GONE
         accountActions.visibility = if (canLogout) View.VISIBLE else View.GONE
         logoutButton.visibility = if (canLogout) View.VISIBLE else View.GONE
         checkSessionButton.visibility = if (state == LoginState.UNAVAILABLE) View.VISIBLE else View.GONE
         if (state == LoginState.VALID) {
             password.text.clear()
             clearCaptcha()
+            refreshStudentProfile()
         }
         colorLoginStatus()
     }
@@ -972,7 +989,35 @@ class SettingsPage(context: Context,
             LoginState.EXPIRED, LoginState.UNAVAILABLE -> R.color.countdown_next
             else -> R.color.on_surface_muted
         }))
-        accountLabel.setTextColor(semesterColor(R.color.on_surface_muted))
+        studentProfile.retheme(::semesterColor)
+    }
+
+    private fun refreshStudentProfile() {
+        val owner = accountUsername
+        val name = accountName
+        val session = ProfileSession(owner, AppCore.session.engine)
+        val cached = loadedProfile?.takeIf { it.first == session }?.second
+        studentProfile.bind(owner, name, cached)
+        if (cached != null || loadingProfile == session || AppCore.account.get()?.username != owner) return
+        loadingProfile = session
+        profileIo.execute {
+            val profile = runCatching {
+                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
+                    readStudentProfile(session.engine).takeIf { it.studentNumber.isBlank() || it.studentNumber == owner }
+                }
+            }.getOrNull()
+            main.post {
+                if (loadingProfile != session) return@post
+                loadingProfile = null
+                if (isFinishingContext() || AppCore.account.get()?.username != owner) return@post
+                if (AppCore.session.engine !== session.engine) {
+                    if (loginState == LoginState.VALID) refreshLoginStatus()
+                    return@post
+                }
+                loadedProfile = profile?.let { session to it }
+                if (loginState == LoginState.VALID) studentProfile.bind(owner, name, profile, failed = profile == null)
+            }
+        }
     }
 
     internal fun refreshLoginStatus() {
@@ -1027,6 +1072,11 @@ class SettingsPage(context: Context,
         loginGeneration++
         sessionCheckInProgress = false
         savedPasswordOwner = null
+        accountUsername = ""
+        accountName = ""
+        loadedProfile = null
+        loadingProfile = null
+        studentProfile.bind("", "")
         pendingLoginSync = null
         username.text.clear()
         password.text.clear()
@@ -1070,7 +1120,7 @@ class SettingsPage(context: Context,
                     is LoginOutcome.Success -> {
                         val row = AppCore.account.get()
                         if (row != null) setLoginAccount(row)
-                        else accountLabel.text = outcome.displayName.ifBlank { user }
+                        else { accountUsername = user; accountName = outcome.displayName }
                         renderLoginState(LoginState.VALID)
                         loginFeedback.show(if (remember && row?.hasPassword != true) "登录成功，密码未保存" else "登录成功", false)
                         onAccountChanged?.invoke()

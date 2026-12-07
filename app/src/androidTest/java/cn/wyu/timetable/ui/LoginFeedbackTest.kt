@@ -20,6 +20,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.StudentProfile
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import cn.wyu.timetable.sync.SemesterSyncFailure
@@ -48,6 +49,9 @@ class LoginFeedbackTest {
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
     private var probe: () -> Boolean = { true }
+    private var profile: () -> StudentProfile = {
+        StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
+    }
     private var fixtureAccount = false
     @Volatile private var lastLogin: Pair<Boolean, Boolean>? = null
     private val button get() = field(settings, "loginButton") as Button
@@ -69,7 +73,7 @@ class LoginFeedbackTest {
                 lastLogin = password.isEmpty() to remember
                 requests.incrementAndGet()
                 outcome()
-            }, probeSession = { probe() })
+            }, probeSession = { probe() }, readStudentProfile = { profile() })
             activity.javaClass.getDeclaredField("settingsPage").apply { isAccessible = true }.set(activity, settings)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
             settings.rebuildSemesters()
@@ -152,7 +156,7 @@ class LoginFeedbackTest {
         await { feedback.contentDescription == "登录成功" && button.isEnabled }
         main {
             assertEquals("登录有效", status.text.toString())
-            assertEquals("测试用户", (field(settings, "accountLabel") as TextView).text.toString())
+            assertTrue(profileTexts().contains("测试用户"))
             assertFalse(button.isShown)
             assertTrue((field(settings, "logoutButton") as Button).isShown)
             assertEquals("", (field(settings, "password") as EditText).text.toString())
@@ -182,6 +186,7 @@ class LoginFeedbackTest {
             recheck.performClick()
         }
         await { status.text == "登录有效" && logout.isShown }
+        await { profileTexts().containsAll(listOf("学籍样例", "学号 fixture", "样例学院", "软件工程（工业软件）", "240001")) }
         capture("login-panel-valid")
         main {
             assertFalse(recheck.isShown)
@@ -194,6 +199,7 @@ class LoginFeedbackTest {
         capture("login-panel-expired")
         main {
             assertFalse(logout.isShown)
+            assertFalse((field(settings, "studentProfile") as View).isShown)
             assertEquals("留空使用已保存的密码", password.hint)
             assertEquals("", password.text.toString())
             assertTrue(remember.isChecked)
@@ -211,8 +217,16 @@ class LoginFeedbackTest {
 
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
         val logout = field(settings, "logoutButton") as Button
+        val profileStarted = CountDownLatch(1)
+        val finishProfile = CountDownLatch(1).also { gates += it }
+        profile = {
+            profileStarted.countDown()
+            check(finishProfile.await(15, TimeUnit.SECONDS))
+            StudentProfile("fixture", "旧账号资料", "样例学院", "样例专业", "240001")
+        }
         main { seedLoginAccount(); settings.refreshLoginStatus() }
         await { status.text == "登录有效" && logout.isShown }
+        assertTrue(profileStarted.await(3, TimeUnit.SECONDS))
         fun open(): android.app.Dialog {
             main { logout.performClick() }
             lateinit var dialog: android.app.Dialog
@@ -254,8 +268,18 @@ class LoginFeedbackTest {
             descendants(confirmation.window!!.decorView).filterIsInstance<TextView>().single { it.text == "确认" }.performClick()
         }
         await { !GlassDialog.hasOpenDialogs(activity) && status.text == "未登录" && button.isShown }
-        main { assertNull(AppCore.account.get()) }
+        finishProfile.countDown()
+        (field(settings, "profileIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
+        instrumentation.waitForIdleSync()
+        main {
+            assertNull(AppCore.account.get())
+            assertFalse((field(settings, "studentProfile") as View).isShown)
+            assertFalse(profileTexts().contains("旧账号资料"))
+        }
     }
+
+    private fun profileTexts() = descendants(field(settings, "studentProfile") as View)
+        .filterIsInstance<TextView>().map { it.text.toString() }.toList()
 
     private fun seedLoginAccount() {
         val sealed = checkNotNull(cn.wyu.timetable.auth.PasswordVault("login-panel-test").encrypt("fixture-password"))
