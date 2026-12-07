@@ -22,7 +22,7 @@ internal class DataValueText(context: Context) : TextView(context) {
     private var revision = 0
     internal val isTransitioning: Boolean get() = progress < 1f
 
-    fun show(value: CharSequence, old: CharSequence?, delay: Long = 0) {
+    fun show(value: CharSequence, old: CharSequence?, delay: Long = 0, oldColor: Int = currentTextColor) {
         if (old != null && TextUtils.equals(text, value) && (isTransitioning || TextUtils.equals(old, value))) return
         val previousLayout = layout
         val carry = if (outgoing.isEmpty() || !TextUtils.equals(text, old) || previousLayout == null) emptyList()
@@ -39,7 +39,7 @@ internal class DataValueText(context: Context) : TextView(context) {
             if (revision != request) return@doOnPreDraw
             val target = layout
             if (!isShown || target == null || target.width <= 0) { finish(); return@doOnPreDraw }
-            outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(old, target), 1f)) }
+            outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(old, target, oldColor), 1f)) }
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 startDelay = delay
                 duration = 170L
@@ -59,8 +59,8 @@ internal class DataValueText(context: Context) : TextView(context) {
         invalidate()
     }
 
-    private fun makeLayout(value: CharSequence, target: Layout): Layout =
-        StaticLayout.Builder.obtain(value, 0, value.length, TextPaint(paint), target.width)
+    private fun makeLayout(value: CharSequence, target: Layout, color: Int = currentTextColor): Layout =
+        StaticLayout.Builder.obtain(value, 0, value.length, TextPaint(paint).apply { this.color = color }, target.width)
             .setAlignment(target.alignment)
             .setIncludePad(includeFontPadding)
             .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)

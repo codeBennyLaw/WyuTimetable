@@ -45,6 +45,7 @@ import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
 import cn.wyu.timetable.ui.setAppTextSize
@@ -146,7 +147,10 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 AppCore.courses.teachingWeeks())
         }
     }
-    private val countdown = text(12, R.color.countdown_next).apply {
+    private var countdownPhase: String? = null
+    private val countdown = DataValueText(context).apply {
+        setAppTextSize(12f)
+        fontFeatureSettings = "'tnum'"
         minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTypeface(typeface, Typeface.BOLD)
@@ -689,14 +693,20 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             CountdownMode.FORCE_HOLIDAY -> null
         }
         if (countdownMode != CountdownMode.FORCE_NEXT_START) emptyNextDeadline = 0L
-        countdown.text = if (countdownMode == CountdownMode.FORCE_HOLIDAY) "恭喜放假啦！"
+        val value = if (countdownMode == CountdownMode.FORCE_HOLIDAY) "恭喜放假啦！"
         else if (selection == null) "暂无后续课程或考试" else {
             val seconds = (selection.remaining + 999) / 1_000
             val days = seconds / 86_400
             val clock = "%02d:%02d:%02d".format((seconds % 86_400) / 3_600, (seconds % 3_600) / 60, seconds % 60)
             "${selection.label}\n${if (days > 0) "${days}天 " else ""}$clock"
         }
-        countdown.contentDescription = countdown.text.toString().replace('\n', '，')
+        val phase = value.substringBefore('\n')
+        val previous = countdown.text.takeIf { countdownPhase != null && countdownPhase != phase && running && isShown }
+        val oldColor = countdown.currentTextColor
+        countdownPhase = phase
+        if (previous != null) countdown.show(value, previous, oldColor = oldColor)
+        else if (countdown.text.toString() != value) countdown.text = value
+        countdown.contentDescription = value.replace('\n', '，')
         countdown.tag = when {
             countdownMode == CountdownMode.FORCE_HOLIDAY -> R.color.countdown_holiday
             selection?.active == true -> R.color.countdown_live

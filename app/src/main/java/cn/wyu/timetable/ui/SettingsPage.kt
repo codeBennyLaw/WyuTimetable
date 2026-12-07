@@ -61,6 +61,7 @@ import java.util.Date
 import java.util.concurrent.Executors
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
@@ -194,7 +195,8 @@ class SettingsPage internal constructor(context: Context,
         gradientRadius = size / 2f
         setBounds(0, 0, size, size)
     }
-    private val status = TextView(context).apply {
+    private var statusAnimator: ValueAnimator? = null
+    private val status = DataValueText(context).apply {
         setAppTextSize(13f)
         gravity = Gravity.CENTER_VERTICAL
         compoundDrawablePadding = Glass.dp(context, 4)
@@ -591,6 +593,8 @@ class SettingsPage internal constructor(context: Context,
     }
 
     override fun onDetachedFromWindow() {
+        statusAnimator?.cancel()
+        statusAnimator = null
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
@@ -698,7 +702,7 @@ class SettingsPage internal constructor(context: Context,
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
-        colorLoginStatus()
+        colorLoginStatus(animate = false)
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
@@ -1047,14 +1051,33 @@ class SettingsPage internal constructor(context: Context,
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)))
     }
 
-    private fun colorLoginStatus() {
+    private fun colorLoginStatus(animate: Boolean = true) {
         val indicator = if (loginInProgress) LoginState.SIGNING_IN else loginState
-        status.text = indicator.label
         val color = semesterColor(indicator.color)
+        val changed = status.text.toString() != indicator.label
+        if (changed) {
+            val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() && ValueAnimator.areAnimatorsEnabled() }
+            status.show(indicator.label, previous)
+            statusAnimator?.cancel()
+            statusAnimator = previous?.let {
+                ValueAnimator.ofArgb(status.currentTextColor, color).apply {
+                    duration = 170L
+                    addUpdateListener { frame -> applyStatusColor(frame.animatedValue as Int) }
+                    start()
+                }
+            }
+        } else if (!animate) {
+            statusAnimator?.cancel()
+            statusAnimator = null
+        }
+        if (statusAnimator?.isRunning != true) applyStatusColor(color)
+        studentProfile.retheme(::semesterColor)
+    }
+
+    private fun applyStatusColor(color: Int) {
         status.setTextColor(color)
         statusLight.colors = intArrayOf(ColorUtils.blendARGB(color, Color.WHITE, .3f), color,
             ColorUtils.setAlphaComponent(color, 0))
-        studentProfile.retheme(::semesterColor)
     }
 
     private fun refreshStudentProfile() {
