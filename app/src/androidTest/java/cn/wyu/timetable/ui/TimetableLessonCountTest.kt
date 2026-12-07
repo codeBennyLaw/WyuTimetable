@@ -114,6 +114,34 @@ class TimetableLessonCountTest {
         awaitCount(5, week = 1)
     }
 
+    @Test fun dateHighlightTransitionsAndDoesNotReplayOnAHiddenGrid() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        val grid = pager.currentGrid
+        val frames = mutableListOf<Float>()
+        val observer = ViewTreeObserver.OnPreDrawListener {
+            frames += field(grid, "todayProgress") as Float
+            true
+        }
+        try {
+            main {
+                grid.setTodayHighlight(1)
+                grid.viewTreeObserver.addOnPreDrawListener(observer)
+                grid.setTodayHighlight(2, animate = true)
+            }
+            await { frames.any { it in .05f.. .95f } && field(grid, "todayProgress") == 1f }
+            main {
+                assertEquals(1, field(page, "displayedWeek"))
+                grid.visibility = View.INVISIBLE
+                grid.setTodayHighlight(3, animate = true)
+                assertEquals(3, field(grid, "todayColumn"))
+                assertEquals(1f, field(grid, "todayProgress") as Float, 0f)
+                grid.visibility = View.VISIBLE
+            }
+        } finally {
+            main { grid.viewTreeObserver.removeOnPreDrawListener(observer); grid.visibility = View.VISIBLE }
+        }
+    }
+
     @Test fun continuousBlocksAndSingleSectionsEachCountOnce() {
         main {
             insert(3, 1, setOf(1, 2, 3, 4), "四小节连堂")
