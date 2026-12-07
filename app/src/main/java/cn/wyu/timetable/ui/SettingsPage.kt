@@ -152,7 +152,6 @@ class SettingsPage(context: Context,
         orientation = LinearLayout.VERTICAL
         setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 96))
     }
-    private val initialReveal = InitialContentReveal(column)
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val updateFeedback by lazy { RefreshFeedback(context, column) }
@@ -199,6 +198,7 @@ class SettingsPage(context: Context,
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val accountActions = WrappingRow(context, gapDp = 8, alignment = Gravity.END)
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val semesterReveal = InitialContentReveal(semesterBox)
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
     private val completeTimetablesTarget = FrameLayout(context).apply {
         minimumHeight = Glass.dp(context, 48)
@@ -1128,7 +1128,7 @@ class SettingsPage(context: Context,
                 if (owner != AppCore.db.currentOwner()) { rebuildSemesters(); return@post }
                 if (list != null || semesterBox.childCount == 0) renderSemesters(list.orEmpty(), owner.isNotBlank())
                 restoreScrollAnchor()
-                initialReveal.reveal()
+                semesterReveal.reveal()
             }
         }
     }
