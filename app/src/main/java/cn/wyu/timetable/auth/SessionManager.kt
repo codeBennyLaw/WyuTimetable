@@ -35,8 +35,7 @@ class SessionManager internal constructor(
         return Transport(jar, engineFor(jar))
     }
 
-    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null,
-        rememberPassword: Boolean = false): LoginOutcome {
+    fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null): LoginOutcome {
         val secret: String
         val saved: PasswordVault.Sealed?
         val attempt = synchronized(lock) {
@@ -54,7 +53,7 @@ class SessionManager internal constructor(
             Attempt(++sequence, username, staged).also { running = it }
         }
         return authenticate(attempt, secret, captcha, state, keepChallenge = true) {
-            if (rememberPassword) saved ?: vault.encrypt(secret) else null
+            saved ?: vault.encrypt(secret)
         }
     }
 
