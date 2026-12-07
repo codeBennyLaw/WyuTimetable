@@ -64,12 +64,8 @@ class MainActivity : AppCompatActivity() {
     override fun getResources(): Resources {
         val original = super.getResources()
         val percent = AppFontScale.percent
-        val night = when (AppCore.prefs.themeMode) {
-            PrefsRepository.THEME_DARK -> Configuration.UI_MODE_NIGHT_YES
-            PrefsRepository.THEME_LIGHT -> Configuration.UI_MODE_NIGHT_NO
-            else -> if ((Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        }
+        val night = if (resolveNight(AppCore.prefs.themeMode)) Configuration.UI_MODE_NIGHT_YES
+            else Configuration.UI_MODE_NIGHT_NO
         fontResources?.takeIf {
             fontResourcePercent == percent && fontResourceNight == night &&
                 fontResourceSource == original.configuration && it.configuration.fontScale == percent / 100f &&
@@ -757,12 +753,14 @@ class MainActivity : AppCompatActivity() {
     private fun isNight(configuration: Configuration): Boolean =
         (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    private fun resolveNight(mode: String): Boolean = when (mode) {
+        PrefsRepository.THEME_DARK -> true
+        PrefsRepository.THEME_LIGHT -> false
+        else -> isNight(Resources.getSystem().configuration)
+    }
+
     private fun requestTheme(mode: String) {
-        val target = when (mode) {
-            PrefsRepository.THEME_DARK -> true
-            PrefsRepository.THEME_LIGHT -> false
-            else -> isNight(Resources.getSystem().configuration)
-        }
+        val target = resolveNight(mode)
         // 资源更新后直接重绘已有页面。
         TimetableApplication.applyTheme(mode)
         configureSystemBars(target)
@@ -844,7 +842,7 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
-        applyThemeInPlace(isNight(newConfig))
+        applyThemeInPlace(resolveNight(AppCore.prefs.themeMode))
         widgetRefresh.request()
     }
 
