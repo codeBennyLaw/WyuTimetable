@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import android.content.ContentValues
+import cn.wyu.timetable.auth.PasswordVault
 import cn.wyu.timetable.net.CookieJar
 
 data class AccountRow(
@@ -17,7 +18,7 @@ data class AccountRow(
 class AccountRepository(private val db: TimetableDb) {
 
     fun get(): AccountRow? =
-        db.readableDatabase.query("account", null, "id = 1", null, null, null, null).use { cursor ->
+        db.readableDatabase.query("account", null, "id = 1 AND active = 1", null, null, null, null).use { cursor ->
             if (!cursor.moveToFirst()) return null
             AccountRow(
                 username = cursor.getString(cursor.getColumnIndexOrThrow("username")).orEmpty(),
@@ -29,7 +30,7 @@ class AccountRepository(private val db: TimetableDb) {
         }
 
     fun save(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?) {
-        val existing = get()
+        val previousOwner = db.currentOwner()
         val values = ContentValues().apply {
             put("id", 1)
             put("username", username)
@@ -37,10 +38,11 @@ class AccountRepository(private val db: TimetableDb) {
             put("password_cipher", cipher)
             put("password_iv", iv)
             put("last_login_at", System.currentTimeMillis())
+            put("active", 1)
         }
-        if (existing == null) db.writableDatabase.insertOrThrow("account", null, values)
-        else db.writableDatabase.update("account", values, "id = 1", null)
-        if (existing?.username != username) db.coursesChanged()
+        val writable = db.writableDatabase
+        if (writable.update("account", values, "id = 1", null) == 0) writable.insertOrThrow("account", null, values)
+        if (previousOwner != username) db.coursesChanged()
     }
 
     internal fun establishSession(username: String, displayName: String, cipher: ByteArray?, iv: ByteArray?,
@@ -51,15 +53,21 @@ class AccountRepository(private val db: TimetableDb) {
         saveCookies(cookies)
     }
 
-    fun clearPassword() {
-        db.writableDatabase.update("account", ContentValues().apply {
-            putNull("password_cipher"); putNull("password_iv")
-        }, "id = 1", null)
+    internal fun savedUsername(): String? = db.readableDatabase.query("account", arrayOf("username"),
+        "id = 1 AND password_cipher IS NOT NULL AND password_iv IS NOT NULL", null, null, null, null).use {
+        if (it.moveToFirst()) it.getString(0) else null
     }
 
-    fun clearAll() = db.withTransaction { writable ->
+    internal fun savedPassword(username: String): PasswordVault.Sealed? =
+        db.readableDatabase.query("account", arrayOf("password_cipher", "password_iv"),
+            "id = 1 AND username = ? AND password_cipher IS NOT NULL AND password_iv IS NOT NULL",
+            arrayOf(username), null, null, null).use {
+            if (it.moveToFirst()) PasswordVault.Sealed(it.getBlob(0), it.getBlob(1)) else null
+        }
+
+    fun clearSession() = db.withTransaction { writable ->
         writable.delete("http_cookies", "owner = ?", arrayOf(db.currentOwner()))
-        writable.delete("account", null, null)
+        writable.update("account", ContentValues().apply { put("active", 0) }, "id = 1", null)
         db.coursesChanged()
     }
 

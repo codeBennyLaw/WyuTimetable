@@ -1,5 +1,6 @@
 package cn.wyu.timetable.data
 
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.auth.LoginOutcome
@@ -147,18 +148,61 @@ class SessionIsolationTest {
                 sqlite.execSQL("DROP INDEX idx_exams_owner_date")
                 sqlite.execSQL("DROP INDEX idx_exams_owner_sem_date")
                 sqlite.execSQL("CREATE INDEX idx_exams_date ON exams(date)")
+                useLegacyAccountSchema(sqlite)
                 sqlite.version = 10
             }
             TimetableDb(context, name).use { db ->
                 val account = AccountRepository(db)
                 assertTrue(account.loadCookies().isEmpty())
-                account.clearAll()
+                account.clearSession()
                 db.readableDatabase.rawQuery("SELECT COUNT(*) FROM http_cookies WHERE owner IS NULL", null).use {
                     assertTrue(it.moveToFirst())
                     assertEquals(1, it.getInt(0))
                 }
             }
         } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun versionTwelvePasswordRemainsReusableAfterLogoutWithoutAnActiveOwner() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "legacy-account-${UUID.randomUUID()}.db"
+        val vault = PasswordVault(name)
+        val sealed = checkNotNull(vault.encrypt("fixture-password"))
+        try {
+            TimetableDb(context, name).use { db ->
+                AccountRepository(db).save("fixture", "样例", sealed.cipher, sealed.iv)
+                useLegacyAccountSchema(db.writableDatabase)
+                db.writableDatabase.version = 12
+            }
+            TimetableDb(context, name).use { db ->
+                val account = AccountRepository(db)
+                assertEquals("fixture", db.currentOwner())
+                account.clearSession()
+            }
+            TimetableDb(context, name).use { db ->
+                val account = AccountRepository(db)
+                val session = SessionManager(account, vault)
+                assertNull(account.get())
+                assertEquals("", db.currentOwner())
+                assertFalse(session.ensureSession())
+                assertEquals("fixture", account.savedUsername())
+                assertArrayEquals(sealed.cipher, account.savedPassword("fixture")?.cipher)
+                assertNull(account.savedPassword("different-fixture"))
+            }
+        } finally {
+            context.deleteDatabase(name)
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(name) }
+        }
+    }
+
+    private fun useLegacyAccountSchema(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE account RENAME TO account_fixture")
+        db.execSQL("""CREATE TABLE account(
+            id INTEGER PRIMARY KEY CHECK(id = 1), username TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '',
+            password_cipher BLOB, password_iv BLOB, last_login_at INTEGER NOT NULL DEFAULT 0)""")
+        db.execSQL("""INSERT INTO account SELECT id,username,display_name,password_cipher,password_iv,last_login_at
+            FROM account_fixture""")
+        db.execSQL("DROP TABLE account_fixture")
     }
 
     private fun withAccount(test: (AccountRepository, PasswordVault) -> Unit) {

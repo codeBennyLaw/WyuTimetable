@@ -38,9 +38,10 @@ class SessionManager internal constructor(
     fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null,
         rememberPassword: Boolean = false): LoginOutcome {
         val secret: String
+        val saved: PasswordVault.Sealed?
         val attempt = synchronized(lock) {
+            saved = if (password.isEmpty()) account.savedPassword(username) else null
             secret = password.ifEmpty {
-                val saved = account.get()?.takeIf { it.username == username }?.sealedPassword()
                 saved?.let(vault::decrypt) ?: return LoginOutcome.Failed("已保存的密码不可用，请手动输入")
             }
             val previous = challenge
@@ -53,7 +54,7 @@ class SessionManager internal constructor(
             Attempt(++sequence, username, staged).also { running = it }
         }
         return authenticate(attempt, secret, captcha, state, keepChallenge = true) {
-            if (rememberPassword) vault.encrypt(secret) else null
+            if (rememberPassword) saved ?: vault.encrypt(secret) else null
         }
     }
 
@@ -130,7 +131,7 @@ class SessionManager internal constructor(
     }
 
     fun logout() = synchronized(lock) {
-        account.clearAll()
+        account.clearSession()
         sequence++
         running?.transport?.engine?.retire()
         running = null
