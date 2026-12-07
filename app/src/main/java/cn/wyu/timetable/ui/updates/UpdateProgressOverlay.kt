@@ -53,6 +53,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
     }
+    private val spinner = ProgressBar(context).apply { isIndeterminate = true }
+    private val statusMark = TextView(context).apply {
+        setAppTextSize(14f)
+        includeFontPadding = false
+        gravity = Gravity.CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val statusSize = Glass.dp(context, 20)
+    private val statusGap = Glass.dp(context, 8)
+    private var statusColors = Triple(0, 0, 0)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
     private val action = TextView(context).apply {
         setAppTextSize(13f)
@@ -152,7 +162,14 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         visibility = View.GONE
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(label)
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(FrameLayout(context).apply {
+                    addView(spinner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    addView(statusMark, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                }, LinearLayout.LayoutParams(statusSize, statusSize).apply { marginEnd = statusGap })
+                addView(label, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(progress, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 3)).apply {
                 topMargin = Glass.dp(context, 5)
             })
@@ -328,7 +345,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             val actionParams = action.layoutParams as LinearLayout.LayoutParams
             action.measuredWidth + actionParams.leftMargin + actionParams.rightMargin
         } else 0
-        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth + actionSpace +
+        val minimumWidth = maxOf(Glass.dp(context, 152), row.paddingLeft + row.paddingRight + close.measuredWidth + actionSpace + statusSize + statusGap +
             kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + Glass.dp(context, 4))
         if (availableRight - availableLeft < minimumWidth) {
             availableLeft = left; availableRight = right
@@ -397,14 +414,21 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 .setDuration(180L))
         }
         val copy = when (state.stage) {
-            UpdateDownloads.Stage.DOWNLOADING -> "更新下载 ${state.progress}%"
-            UpdateDownloads.Stage.READY -> "更新已下载"
-            UpdateDownloads.Stage.FAILED -> "更新下载失败"
-            UpdateDownloads.Stage.COMPLETE -> "下载完成"
+            UpdateDownloads.Stage.DOWNLOADING -> "下载 ${state.progress}%"
+            UpdateDownloads.Stage.READY, UpdateDownloads.Stage.COMPLETE -> "下载完成"
+            UpdateDownloads.Stage.FAILED -> "下载失败"
             else -> ""
         }
         if (changeStage) label.show(copy, label.text) else if (label.text.toString() != copy) label.text = copy
-        progress.visibility = if (state.stage == UpdateDownloads.Stage.DOWNLOADING) View.VISIBLE else View.GONE
+        val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
+        val failed = state.stage == UpdateDownloads.Stage.FAILED
+        if (before != state.stage) {
+            spinner.visibility = if (downloading) View.VISIBLE else View.GONE
+            statusMark.visibility = if (downloading) View.GONE else View.VISIBLE
+            statusMark.text = if (failed) "!" else "✓"
+            statusMark.setTextColor(if (failed) statusColors.third else statusColors.second)
+        }
+        progress.visibility = if (downloading) View.VISIBLE else View.GONE
         progress.setProgress(state.progress, motion && before == UpdateDownloads.Stage.DOWNLOADING &&
             state.stage == before && state.progress >= progress.progress)
         action.visibility = if (state.stage == UpdateDownloads.Stage.READY || state.stage == UpdateDownloads.Stage.FAILED)
@@ -463,6 +487,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             surface.background = fallback
         }
         label.setTextColor(color(R.color.on_surface))
+        statusColors = Triple(color(R.color.accent), color(R.color.countdown_live), color(R.color.countdown_next))
+        spinner.indeterminateTintList = ColorStateList.valueOf(statusColors.first)
+        statusMark.setTextColor(if (renderedStage == UpdateDownloads.Stage.FAILED) statusColors.third else statusColors.second)
         close.setTextColor(color(R.color.on_surface_muted))
         action.setTextColor(color(R.color.accent))
         (action.background as? GradientDrawable)?.setColor(color(R.color.button_fill))

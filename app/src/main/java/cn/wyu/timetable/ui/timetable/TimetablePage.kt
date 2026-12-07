@@ -307,7 +307,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         override fun onFailed(message: String) {
             if (manualRefreshSemester != null) {
                 manualRefreshSemester = null
-                refreshFeedback.show(message, false, false)
+                refreshFeedback.show(message, busy = false, success = false,
+                    shortMessage = cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "课表刷新失败"))
             }
         }
         override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")

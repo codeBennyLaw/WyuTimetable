@@ -114,6 +114,43 @@ class FeedbackConcurrencyTest {
         }
     }
 
+    @Test fun dailyScanUpdatesInPlaceAcrossTabsAndShowsItsWarningBeforeTheNextNotice() {
+        val scene = field(activity, "scene") as ViewGroup
+        val daily = RefreshFeedback(activity, scene)
+        val next = RefreshFeedback(activity, scene)
+        val phases = cn.wyu.timetable.sync.DailyScanPhase.entries
+        var reviewReady = false
+        main { daily.show(phases.first().progressText, busy = true, updateInPlace = true) }
+        await { daily.isShown && daily.alpha == 1f && !daily.isLayoutRequested }
+        assertLow(daily)
+        main {
+            next.show("登录成功", busy = false)
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.AGENDA)
+        }
+        for (phase in phases.drop(1)) {
+            main {
+                daily.show(phase.progressText, busy = true, updateInPlace = true)
+                assertTrue(daily.isShown)
+                assertFalse(daily.isHiding)
+                assertTrue((field(daily, "progress") as View).isShown)
+                assertEquals(phase.progressText, (field(daily, "label") as TextView).text)
+                assertFalse(next.isShown)
+            }
+        }
+        main {
+            daily.show("学分检测失败", busy = false, success = false, autoDismissMillis = 600,
+                updateInPlace = true, afterHidden = { reviewReady = true })
+            assertTrue(daily.isShown)
+            assertFalse(daily.isHiding)
+            assertFalse((field(daily, "progress") as View).isShown)
+            val symbol = field(daily, "symbol") as TextView
+            assertEquals("!", symbol.text)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), symbol.currentTextColor)
+            assertFalse(reviewReady)
+        }
+        await { reviewReady && !daily.isShown && next.isShown }
+    }
+
     @Test fun standaloneRefreshStaysLowAcrossRaisedActionsAndReadingPages() {
         val showReturn = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType).apply { isAccessible = true }
@@ -491,6 +528,11 @@ class FeedbackConcurrencyTest {
             await { download.isShown && download.alpha == 1f && !download.isLayoutRequested }
             main {
                 val label = field(download, "label") as TextView
+                val status = field(download, "statusMark") as TextView
+                assertTrue(status.isShown)
+                assertFalse((field(download, "spinner") as View).isShown)
+                assertEquals(if (stage == UpdateDownloads.Stage.READY) "✓" else "!", status.text)
+                assertEquals(if (stage == UpdateDownloads.Stage.READY) "下载完成" else "下载失败", label.text.toString())
                 val action = field(download, "action") as View
                 val close = field(download, "close") as View
                 assertTrue("安装／重试和关闭保持完整触摸尺寸", action.width >= dp(48) && close.width >= dp(48))
