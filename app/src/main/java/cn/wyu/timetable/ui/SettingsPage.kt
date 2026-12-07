@@ -14,6 +14,7 @@ import android.widget.Toast
 import cn.wyu.timetable.update.ReleaseUpdates
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -31,6 +32,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
 import androidx.core.view.doOnPreDraw
 import androidx.core.widget.doAfterTextChanged
@@ -42,6 +44,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.AccountRow
+import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.net.AcademicReadClient
@@ -160,22 +163,38 @@ class SettingsPage internal constructor(context: Context,
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val updateFeedback by lazy { RefreshFeedback(context, column) }
-    private enum class LoginState { SIGNED_OUT, CHECKING, VALID, EXPIRED, UNAVAILABLE }
+    private enum class LoginState(val label: String, val color: Int) {
+        SIGNED_OUT("未登录", R.color.on_surface_muted),
+        CHECKING("正在校验", R.color.accent),
+        VALID("登录有效", R.color.countdown_live),
+        EXPIRED("登录失效", R.color.countdown_next),
+        UNAVAILABLE("暂无法校验", R.color.on_surface_muted)
+    }
     private data class ProfileSession(val username: String, val engine: HttpEngine)
     private var loginState = LoginState.SIGNED_OUT
     private var accountUsername = ""
     private var accountName = ""
-    private var loadedProfile: Pair<ProfileSession, StudentProfile>? = null
+    private val profileCache = AcademicReadRepository(AppCore.db)
+    private var cachedProfile: StudentProfile? = null
+    private var refreshedProfile: ProfileSession? = null
     private var loadingProfile: ProfileSession? = null
     private var savedPasswordOwner: String? = null
     private var loginInProgress = false
     private var sessionCheckInProgress = false
     private val loginForm = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val statusLight = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        gradientType = GradientDrawable.RADIAL_GRADIENT
+        val size = Glass.dp(context, 16)
+        gradientRadius = size / 2f
+        setBounds(0, 0, size, size)
+    }
     private val status = TextView(context).apply {
-        text = "未登录"
         setAppTextSize(13f)
+        gravity = Gravity.CENTER_VERTICAL
+        compoundDrawablePadding = Glass.dp(context, 4)
+        setCompoundDrawablesRelative(statusLight, null, null, null)
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
     private val studentProfile = StudentProfileView(context)
     private val loginHint = TextView(context).apply {
@@ -206,7 +225,7 @@ class SettingsPage internal constructor(context: Context,
     private val loginButton = Button(context).apply { text = "登录" }
     private val checkSessionButton = Button(context).apply { text = "重新检查"; visibility = View.GONE }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
-    private val accountActions = WrappingRow(context, gapDp = 8, alignment = Gravity.END)
+    private val accountActions = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false)
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val semesterReveal = InitialContentReveal(semesterBox)
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
@@ -282,7 +301,6 @@ class SettingsPage internal constructor(context: Context,
         descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         addView(column)
         card("个人信息") { card ->
-            card.addView(status)
             card.addView(studentProfile)
             card.addView(loginForm)
             loginForm.addView(loginHint)
@@ -303,7 +321,12 @@ class SettingsPage internal constructor(context: Context,
             })
             accountActions.addView(checkSessionButton)
             accountActions.addView(logoutButton)
-            card.addView(accountActions)
+            card.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = Glass.dp(context, 44)
+                addView(status, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+                addView(accountActions, LinearLayout.LayoutParams(-2, -2))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
         }
         collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
@@ -584,7 +607,8 @@ class SettingsPage internal constructor(context: Context,
     internal fun dispose() {
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         main.removeCallbacksAndMessages(null)
-        loadedProfile = null
+        cachedProfile = null
+        refreshedProfile = null
         loadingProfile = null
         authIo.shutdown()
         semesterIo.shutdown()
@@ -944,12 +968,22 @@ class SettingsPage internal constructor(context: Context,
     private fun setLoginAccount(row: AccountRow) {
         savedPasswordOwner = row.username.takeIf { row.hasPassword }
         if (username.text.isBlank()) username.setText(row.username) else updatePasswordHint()
-        if (accountUsername != row.username) {
-            loadedProfile = null
-            loadingProfile = null
-        }
+        val changedOwner = accountUsername != row.username
         accountUsername = row.username
         accountName = row.displayName.takeUnless { it == row.username }.orEmpty()
+        if (!changedOwner) return
+        cachedProfile = null
+        refreshedProfile = null
+        loadingProfile = null
+        val owner = row.username
+        profileIo.execute {
+            val profile = runCatching { profileCache.studentProfile(owner) }.getOrNull() ?: return@execute
+            main.post {
+                if (profileIo.isShutdown || accountUsername != owner || AppCore.account.get()?.username != owner) return@post
+                cachedProfile = profile
+                studentProfile.bind(owner, accountName, profile)
+            }
+        }
     }
 
     private fun clearCaptcha() {
@@ -961,17 +995,12 @@ class SettingsPage internal constructor(context: Context,
 
     private fun renderLoginState(state: LoginState) {
         loginState = state
-        status.text = when (state) {
-            LoginState.SIGNED_OUT -> "未登录"
-            LoginState.CHECKING -> "正在检查登录状态…"
-            LoginState.VALID -> "登录有效"
-            LoginState.EXPIRED -> "登录已失效，请重新登录"
-            LoginState.UNAVAILABLE -> "暂时无法确认登录状态"
-        }
+        status.text = state.label
         val showForm = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
         val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
-        studentProfile.visibility = if (state == LoginState.VALID) View.VISIBLE else View.GONE
+        studentProfile.visibility = if (accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT) View.VISIBLE else View.GONE
+        if (studentProfile.visibility == View.VISIBLE) studentProfile.bind(accountUsername, accountName, cachedProfile)
         accountActions.visibility = if (canLogout) View.VISIBLE else View.GONE
         logoutButton.visibility = if (canLogout) View.VISIBLE else View.GONE
         checkSessionButton.visibility = if (state == LoginState.UNAVAILABLE) View.VISIBLE else View.GONE
@@ -984,21 +1013,17 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private fun colorLoginStatus() {
-        status.setTextColor(semesterColor(when (loginState) {
-            LoginState.VALID -> R.color.countdown_live
-            LoginState.EXPIRED, LoginState.UNAVAILABLE -> R.color.countdown_next
-            else -> R.color.on_surface_muted
-        }))
+        val color = semesterColor(loginState.color)
+        status.setTextColor(color)
+        statusLight.colors = intArrayOf(ColorUtils.blendARGB(color, Color.WHITE, .3f), color,
+            ColorUtils.setAlphaComponent(color, 0))
         studentProfile.retheme(::semesterColor)
     }
 
     private fun refreshStudentProfile() {
         val owner = accountUsername
-        val name = accountName
         val session = ProfileSession(owner, AppCore.session.engine)
-        val cached = loadedProfile?.takeIf { it.first == session }?.second
-        studentProfile.bind(owner, name, cached)
-        if (cached != null || loadingProfile == session || AppCore.account.get()?.username != owner) return
+        if (refreshedProfile == session || loadingProfile == session || AppCore.account.get()?.username != owner) return
         loadingProfile = session
         profileIo.execute {
             val profile = runCatching {
@@ -1006,6 +1031,9 @@ class SettingsPage internal constructor(context: Context,
                     readStudentProfile(session.engine).takeIf { it.studentNumber.isBlank() || it.studentNumber == owner }
                 }
             }.getOrNull()
+            if (profile != null && AppCore.session.engine === session.engine) {
+                runCatching { profileCache.putStudentProfile(owner, profile) }
+            }
             main.post {
                 if (loadingProfile != session) return@post
                 loadingProfile = null
@@ -1014,8 +1042,12 @@ class SettingsPage internal constructor(context: Context,
                     if (loginState == LoginState.VALID) refreshLoginStatus()
                     return@post
                 }
-                loadedProfile = profile?.let { session to it }
-                if (loginState == LoginState.VALID) studentProfile.bind(owner, name, profile, failed = profile == null)
+                if (profile != null) {
+                    refreshedProfile = session
+                    cachedProfile = profile
+                }
+                studentProfile.bind(owner, accountName, cachedProfile,
+                    failed = loginState == LoginState.VALID && cachedProfile == null)
             }
         }
     }
@@ -1074,7 +1106,8 @@ class SettingsPage internal constructor(context: Context,
         savedPasswordOwner = null
         accountUsername = ""
         accountName = ""
-        loadedProfile = null
+        cachedProfile = null
+        refreshedProfile = null
         loadingProfile = null
         studentProfile.bind("", "")
         pendingLoginSync = null

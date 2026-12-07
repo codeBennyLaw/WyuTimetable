@@ -19,6 +19,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.StudentProfile
 import cn.wyu.timetable.data.SemesterInfo
@@ -87,6 +88,7 @@ class LoginFeedbackTest {
             if (::activity.isInitialized) activity.finish()
             if (fixtureAccount) {
                 AppCore.session.logout()
+                AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf("fixture"))
                 java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("login-panel-test") }
             }
             layoutSemester?.let { AppCore.courses.deleteSemesters(listOf(it)) }
@@ -179,7 +181,7 @@ class LoginFeedbackTest {
             probe = { throw HttpEngine.ConnectionUnavailable() }
             settings.refreshLoginStatus()
         }
-        await { status.text == "暂时无法确认登录状态" && recheck.isShown }
+        await { status.text == "暂无法校验" && recheck.isShown }
         main {
             assertFalse(password.isShown)
             probe = { true }
@@ -189,17 +191,19 @@ class LoginFeedbackTest {
         await { profileTexts().containsAll(listOf("学籍样例", "学号 fixture", "样例学院", "软件工程（工业软件）", "240001")) }
         capture("login-panel-valid")
         main {
+            assertEquals("样例学院", AcademicReadRepository(AppCore.db).studentProfile("fixture")?.department)
             assertFalse(recheck.isShown)
             assertFalse(button.isShown)
             assertFalse(password.isShown)
             probe = { false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "登录已失效，请重新登录" && button.isShown && !remember.isLayoutRequested && button.width > 0 }
+        await { status.text == "登录失效" && button.isShown && !remember.isLayoutRequested && button.width > 0 }
         capture("login-panel-expired")
         main {
             assertFalse(logout.isShown)
-            assertFalse((field(settings, "studentProfile") as View).isShown)
+            assertTrue((field(settings, "studentProfile") as View).isShown)
+            assertTrue(profileTexts().contains("样例学院"))
             assertEquals("留空使用已保存的密码", password.hint)
             assertEquals("", password.text.toString())
             assertTrue(remember.isChecked)
