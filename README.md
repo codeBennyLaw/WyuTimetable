@@ -53,7 +53,7 @@
 | `account` | 当前账号与加密认证信息 | 主键 `id`，限定为 `1` |
 | `http_cookies` | 当前账号的教务登录会话 Cookie | 主键 `id`；`(owner, domain, name, path)` 唯一 |
 | `app_prefs` | 主题、字号、动画速度和提醒等设置 | 主键 `key` |
-| `academic_read_cache` | 按账号和类别保存成绩、体测、创新学分 JSON 缓存 | 联合主键 `(owner, kind)` |
+| `academic_read_cache` | 按账号和类别保存成绩、体测、创新学分及个人资料 JSON 缓存 | 联合主键 `(owner, kind)` |
 | `agenda_tasks` | 自建日程及标签 | 主键 `id` |
 | `exams` | 教务考试安排 | 联合主键 `(owner, id)` |
 
