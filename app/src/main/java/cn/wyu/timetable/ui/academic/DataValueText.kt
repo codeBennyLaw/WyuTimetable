@@ -18,7 +18,7 @@ import android.widget.TextView
 import androidx.core.view.doOnPreDraw
 
 /** 交叠变化的文字，尺寸、点击范围和读屏文本以新值为准。 */
-internal class DataValueText(context: Context) : TextView(context) {
+internal open class DataValueText(context: Context) : TextView(context) {
     private var animation: ValueAnimator? = null
     private data class Glyphs(val layout: Layout, val alpha: Float)
     private var outgoing = emptyList<Glyphs>()
