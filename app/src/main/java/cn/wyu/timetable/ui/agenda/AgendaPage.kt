@@ -151,6 +151,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private val countdown = DataValueText(context).apply {
         setAppTextSize(12f)
         fontFeatureSettings = "'tnum'"
+        tag = R.color.countdown_next
+        setTextColor(theme.color(R.color.countdown_next, toneFraction, toneFromNight, toneNight))
         minHeight = Glass.dp(context, 48)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTypeface(typeface, Typeface.BOLD)

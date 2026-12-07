@@ -280,6 +280,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         priorFitnessCards = emptyMap()
         finishVisibleValueTransitions()
         summary.finish()
+        status.finish()
+        status.animate().cancel()
+        if (statusTarget.isEmpty()) { status.visibility = GONE; status.text = "" }
+        status.alpha = 1f
         filter.finishText()
     }
     fun invalidateData() {

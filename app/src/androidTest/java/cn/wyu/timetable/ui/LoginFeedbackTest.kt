@@ -123,7 +123,8 @@ class LoginFeedbackTest {
         var original = ""
         main { fill(); original = status.text.toString(); button.performClick(); button.performClick() }
         try {
-            await { status.text == "登录中" && requests.get() == 1 && !status.isLayoutRequested && !button.isLayoutRequested }
+            await { status.text == "登录中" && requests.get() == 1 && !status.isLayoutRequested &&
+                !button.isLayoutRequested && status.currentTextColor == activity.getColor(R.color.countdown_holiday) }
             main {
                 assertFalse(button.isEnabled)
                 assertFalse(feedback.isShown)
