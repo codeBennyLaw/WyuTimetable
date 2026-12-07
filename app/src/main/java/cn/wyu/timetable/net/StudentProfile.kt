@@ -16,7 +16,7 @@ internal data class StudentProfile(val studentNumber: String, val name: String,
             for (row in Jsoup.parse(html).select("tr")) {
                 val cells = row.children().filter { it.tagName() == "td" || it.tagName() == "th" }
                 for ((heading, data) in cells.zipWithNext()) {
-                    val label = labels[heading.text().trim().trimEnd('：', ':').trim()] ?: continue
+                    val label = labels[heading.text().filterNot { it.isWhitespace() || it in "：:*＊" }] ?: continue
                     val value = data.selectFirst("label")?.text() ?: data.text()
                     val clean = value.trim().let { if (label == "专业") it.trimEnd('-', ' ', ' ') else it }
                     if (clean.isNotBlank() && clean !in listOf("—", "-", "无", "暂无")) values.putIfAbsent(label, clean)
