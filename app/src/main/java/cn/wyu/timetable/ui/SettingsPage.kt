@@ -129,7 +129,8 @@ class SettingsPage(context: Context,
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val io = Executors.newSingleThreadExecutor()
+    private val authIo = Executors.newSingleThreadExecutor()
+    private val semesterIo = Executors.newSingleThreadExecutor()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
@@ -574,7 +575,8 @@ class SettingsPage(context: Context,
     internal fun dispose() {
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         main.removeCallbacksAndMessages(null)
-        io.shutdown()
+        authIo.shutdown()
+        semesterIo.shutdown()
         releaseIo.shutdownNow()
     }
 
@@ -981,7 +983,7 @@ class SettingsPage(context: Context,
         sessionCheckInProgress = true
         val engine = AppCore.session.engine
         val generation = ++loginGeneration
-        io.execute {
+        authIo.execute {
             val result = runCatching {
                 HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8), probeSession)
             }
@@ -1059,7 +1061,7 @@ class SettingsPage(context: Context,
         val generation = ++loginGeneration
         setLoginBusy(true)
         loginFeedback.show("登录中…", true)
-        io.execute {
+        authIo.execute {
             val outcome = runCatching { login(user, pass, captcha, state, remember) }.getOrElse { LoginOutcome.failure(it) }
             main.post {
                 if (isFinishingContext() || generation != loginGeneration) return@post
@@ -1121,7 +1123,7 @@ class SettingsPage(context: Context,
         if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
         semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
-        io.execute {
+        semesterIo.execute {
             val list = runCatching { AppCore.courses.semestersWithData() }.getOrNull()
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
