@@ -2,10 +2,16 @@ package cn.wyu.timetable.sync
 
 import android.util.Log
 import cn.wyu.timetable.AppCore
+import cn.wyu.timetable.auth.SessionManager
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ExamRepository
 import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.data.TimetableDb
+import cn.wyu.timetable.data.TimetableRepository
+import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.net.AcademicContent
+import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
@@ -13,64 +19,82 @@ import java.util.concurrent.TimeUnit
 
 /** 在后台对照教务与本地数据，汇总为一份待确认的变更。 */
 internal object StartupChangeScanner {
-    fun scan(today: String, owner: String, onResult: (StartupChanges, ScanStatus) -> Unit) {
-        Thread({
-            val empty = StartupChanges(null, null)
-            if (AppCore.syncEngine.isRunning) {
-                onResult(empty, ScanStatus.BUSY)
-                return@Thread
-            }
-            val before = AppCore.account.get()
-            if (before?.username != owner) {
-                onResult(empty, ScanStatus.SUCCESS)
-                return@Thread
-            }
-            val date = LocalDate.parse(today)
-            if (AppCore.syncEngine.syncInitialTimetables(owner, date)) {
-                onResult(empty, ScanStatus.BUSY)
-                return@Thread
-            }
-            val pending = AppCore.syncEngine.timetableImportPending(owner, date)
-            HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
-                val ready = runCatching { AppCore.session.ensureSession(silent = true) }.getOrDefault(false)
-                if (!ready) {
-                    onResult(empty, ScanStatus.FAILED)
-                    return@withRequestDeadline
-                }
-                // 普通检查成功时，仍允许下次回到前台继续未完成的学期导入。
-                var status = if (pending) ScanStatus.FAILED else ScanStatus.SUCCESS
-                fun failed() { if (status == ScanStatus.SUCCESS) status = ScanStatus.FAILED }
-                fun <T> checkSource(default: T, check: () -> T): T {
-                    if (AppCore.syncEngine.isRunning) {
-                        status = ScanStatus.BUSY
-                        return default
-                    }
-                    return runCatching { AppCore.db.requireOwner(owner); check() }
-                        .onFailure { failed(); Log.w("WyuTimetable", "Daily academic check failed", it) }
-                        .getOrDefault(default)
-                }
-                val schedule = checkSource<ScheduleChangeSnapshot?>(null) { checkScheduleChanges(today, owner) }
-                val records = checkSource(emptyList()) { AcademicDataSync.compare(today, ::failed) }
-                val newCodes = records.filter { it.kind == "GRADES" }.flatMap { gradeSemesters(it.body) }
-                val exams = checkSource(emptyList()) { checkExamChanges(today, owner, newCodes, ::failed) }
-                onResult(StartupChanges(schedule, exams.firstOrNull(), records, exams.drop(1)), status)
-            }
-        }, "daily-academic-compare").start()
+    private fun attemptKey(owner: String) = "dailyScanAttempted:$owner"
+
+    fun wasAttempted(db: TimetableDb, today: String, owner: String): Boolean {
+        val saved = db.preferenceCache.snapshot()
+        if (saved[attemptKey(owner)] == today) return true
+        // 覆盖安装时沿用旧版同一账号已经写入的当日检测进度。
+        return saved[scheduleCheckedKey(owner)] == today ||
+            saved[examCheckedKey(owner, WeekMath.defaultSemesterCode(LocalDate.parse(today)))] == today ||
+            listOf("GRADES", "FITNESS", "CREDITS").any { saved["academicChecked:$it:$owner"] == today }
     }
+
+    // 领取同步名额后才记录当天尝试，进程重启也能读到已提交的标记。
+    fun claimDay(db: TimetableDb, prefs: PrefsRepository, today: String, owner: String): Boolean =
+        db.withTransaction {
+            if (db.currentOwner() != owner || wasAttempted(db, today, owner)) return@withTransaction false
+            prefs.putString(attemptKey(owner), today)
+            true
+        }
+
+    fun scan(today: String, owner: String, db: TimetableDb, prefs: PrefsRepository, courses: TimetableRepository,
+        exams: ExamRepository, session: SessionManager, onProgress: (DailyScanPhase) -> Unit): DailyScanResult =
+        HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
+            onProgress(DailyScanPhase.SCHEDULE)
+            if (!session.ensureSession(silent = true)) {
+                return@withRequestDeadline DailyScanResult(StartupChanges(null, null), error = DailyScanError.SESSION_EXPIRED)
+            }
+            val engine = session.engineForOwner(owner)
+            val portal = AcademicApiClient(engine)
+            val records = AcademicReadClient(engine)
+            val failed = linkedSetOf<DailyScanPhase>()
+            fun <T> checkSource(phase: DailyScanPhase, default: T, check: () -> T): T {
+                db.requireOwner(owner)
+                return try {
+                    check()
+                } catch (error: HttpEngine.SessionExpired) {
+                    throw error
+                } catch (error: Exception) {
+                    failed += phase
+                    Log.w("WyuTimetable", "Daily academic check failed for ${phase.name}", error)
+                    default
+                }
+            }
+
+            fun checkRecord(kind: String, phase: DailyScanPhase) = checkSource(phase, null) {
+                AcademicDataSync.compare(kind, today, owner, db, prefs, records)
+            }
+            val schedule = checkSource(DailyScanPhase.SCHEDULE, null) {
+                checkScheduleChanges(today, owner, prefs) {
+                    ColdStartScheduleCheck.compare(LocalDate.parse(today), owner, courses, portal) { db.requireOwner(owner) }
+                }
+            }
+            onProgress(DailyScanPhase.EXAMS)
+            val grades = checkRecord("GRADES", DailyScanPhase.EXAMS)
+            val newCodes = grades?.let { gradeSemesters(it.body) }.orEmpty()
+            val examChanges = checkSource(DailyScanPhase.EXAMS, emptyList()) {
+                checkExamChanges(today, owner, newCodes, db, prefs, courses, exams, portal) { failed += DailyScanPhase.EXAMS }
+            }
+            onProgress(DailyScanPhase.FITNESS)
+            val fitness = checkRecord("FITNESS", DailyScanPhase.FITNESS)
+            onProgress(DailyScanPhase.CREDITS)
+            val credits = checkRecord("CREDITS", DailyScanPhase.CREDITS)
+            val changes = StartupChanges(schedule, examChanges.firstOrNull(), listOfNotNull(grades, fitness, credits), examChanges.drop(1))
+            DailyScanResult(changes, failed)
+        }
 
     private fun gradeSemesters(body: String): List<String> =
         runCatching { AcademicContent.grades(body).map { it.semester } }.getOrDefault(emptyList())
 
-    private fun checkExamChanges(today: String, owner: String, extraCodes: List<String>,
+    private fun checkExamChanges(today: String, owner: String, extraCodes: List<String>, db: TimetableDb,
+        prefs: PrefsRepository, courses: TimetableRepository, exams: ExamRepository, portal: AcademicApiClient,
         onFailure: () -> Unit): List<ExamChangeSnapshot> {
-        val grades = AcademicReadRepository(AppCore.db).get(owner, "GRADES")
+        val grades = AcademicReadRepository(db).get(owner, "GRADES")
             ?.let { gradeSemesters(it.body) }.orEmpty()
-        val codes = (extraCodes + grades + AppCore.exams.all().map { it.semester } + AppCore.courses.semesters().map { it.code } +
+        val codes = (extraCodes + grades + exams.all().map { it.semester } + courses.semesters().map { it.code } +
             WeekMath.defaultSemesterCode(LocalDate.parse(today))).filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-        val pending = codes.filter { AppCore.prefs.getString(examCheckedKey(owner, it)) != today }
-        if (pending.isEmpty()) return emptyList()
-        val client = cn.wyu.timetable.net.AcademicApiClient(AppCore.session.engineForOwner(owner))
-        return scanExams(pending, owner, today, AppCore.prefs, AppCore.exams::forSemester, client::fetchExams, onFailure = onFailure)
+        return scanExams(codes, owner, today, prefs, exams::forSemester, portal::fetchExams, db::currentOwner, onFailure)
     }
 
     internal fun scanExams(
@@ -91,7 +115,11 @@ internal object StartupChangeScanner {
                     prefs.putString(examCheckedKey(owner, semester), today)
                     null
                 } else ExamChangeSnapshot(semester, fingerprint, latest, changes, ExamChanges.fingerprint(saved), owner)
-            }.onFailure { onFailure(); Log.w("WyuTimetable", "Exam check failed for semester $semester", it) }.getOrNull()
+            }.onFailure {
+                if (it is HttpEngine.SessionExpired) throw it
+                onFailure()
+                Log.w("WyuTimetable", "Exam check failed for semester $semester", it)
+            }.getOrNull()
         }
     }
 
@@ -103,13 +131,14 @@ internal object StartupChangeScanner {
     internal fun ignoredScheduleKey(owner: String?, semester: String) =
         if (owner == null) "ignoredSchedule:$semester" else "ignoredSchedule:$owner:$semester"
 
-    private fun checkScheduleChanges(today: String, owner: String): ScheduleChangeSnapshot? {
+    private fun checkScheduleChanges(today: String, owner: String, prefs: PrefsRepository,
+        compare: () -> ScheduleChangeSnapshot?): ScheduleChangeSnapshot? {
         val key = scheduleCheckedKey(owner)
-        if (AppCore.prefs.getString(key) == today) return null
-        val snapshot = ColdStartScheduleCheck.compare(LocalDate.parse(today), owner)
+        if (prefs.getString(key) == today) return null
+        val snapshot = compare()
         if (snapshot == null || !snapshot.hasChanges ||
-            AppCore.prefs.getString(ignoredScheduleKey(owner, snapshot.semester)) == snapshot.fingerprint) {
-            AppCore.prefs.putString(key, today)
+            prefs.getString(ignoredScheduleKey(owner, snapshot.semester)) == snapshot.fingerprint) {
+            prefs.putString(key, today)
             return null
         }
         return snapshot

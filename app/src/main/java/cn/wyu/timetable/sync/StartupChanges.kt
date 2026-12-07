@@ -76,30 +76,22 @@ internal class StartupChangeBatch(includeAcademic: Boolean = false) {
     }
 }
 
-internal enum class ScanStatus { SUCCESS, FAILED, BUSY }
+internal enum class DailyScanPhase(val label: String) {
+    SCHEDULE("课表"), EXAMS("考试"), FITNESS("体测"), CREDITS("学分");
 
-/** 同一账号同一天只记成功的检查，失败和同步占用留给下次触发。 */
-internal class DailyStartupCheck {
-    private data class Day(val date: String, val owner: String)
-    private var completedDate: String? = null
-    private val completedOwners = mutableSetOf<String>()
-    private var running: Day? = null
+    val progressText: String get() = "${ordinal + 1}/${entries.size} 检测$label"
+}
 
-    fun begin(date: String, owner: String = ""): Boolean {
-        val day = Day(date, owner)
-        if (running != null || completedDate == date && owner in completedOwners) return false
-        running = day
-        return true
-    }
+internal enum class DailyScanError(val message: String) {
+    SESSION_EXPIRED("请重新登录"), CONNECTION_FAILED("教务连接失败"), FAILED("检测失败")
+}
 
-    fun complete(date: String, owner: String = "", status: ScanStatus = ScanStatus.SUCCESS) {
-        val day = Day(date, owner)
-        if (running != day) return
-        running = null
-        if (status == ScanStatus.SUCCESS) {
-            if (completedDate != date) completedOwners.clear()
-            completedDate = date
-            completedOwners += owner
-        }
+internal data class DailyScanResult(val changes: StartupChanges, val failed: Set<DailyScanPhase> = emptySet(),
+    val error: DailyScanError? = null) {
+    val warning: String? get() = error?.message ?: when (failed.size) {
+        0 -> null
+        1 -> "${failed.first().label}检测失败"
+        DailyScanPhase.entries.size -> "检测失败"
+        else -> "部分检测失败"
     }
 }

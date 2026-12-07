@@ -102,6 +102,30 @@ class SyncEngine internal constructor(
         }
     }
 
+    /** 占用统一同步入口，避免每日比较与手动刷新交叉修改教务快照。 */
+    internal fun scanDailyChanges(today: String, owner: String, onProgress: (DailyScanPhase) -> Unit,
+        onResult: (DailyScanResult) -> Unit): Boolean {
+        if (StartupChangeScanner.wasAttempted(db, today, owner)) return true
+        return enqueue(onError = { error ->
+            Log.w("WyuTimetable", "Daily academic check failed", error)
+            val failure = when (error) {
+                is HttpEngine.SessionExpired -> DailyScanError.SESSION_EXPIRED
+                is java.io.IOException, is HttpEngine.ConnectionUnavailable -> DailyScanError.CONNECTION_FAILED
+                else -> DailyScanError.FAILED
+            }
+            onResult(DailyScanResult(StartupChanges(null, null), error = failure))
+        }) {
+            if (!StartupChangeScanner.claimDay(db, prefs, today, owner)) {
+                finish()
+                return@enqueue
+            }
+            val result = StartupChangeScanner.scan(today, owner, db, prefs, courses, exams, session) { phase ->
+                main.post { onProgress(phase) }
+            }
+            finish { onResult(result) }
+        }
+    }
+
     /** 登录时按学期写入课表，再串行更新考试、成绩、体测和学分。 */
     internal fun syncLoginInformation(expectedOwner: String): Boolean = enqueue {
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
@@ -343,7 +367,9 @@ class SyncEngine internal constructor(
         }
     }
 
-    private fun enqueue(work: () -> Unit): Boolean {
+    private fun enqueue(onError: (Exception) -> Unit = { error ->
+        notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") }
+    }, work: () -> Unit): Boolean {
         if (!admission.acquire()) return false
         notifyRefreshStarted()
         try {
@@ -351,11 +377,11 @@ class SyncEngine internal constructor(
                 try {
                     work()
                 } catch (error: Exception) {
-                    finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
+                    finish { onError(error) }
                 }
             }
         } catch (error: Exception) {
-            finish { notifyListeners { it.onFailed(error.message ?: "无法启动同步") } }
+            finish { onError(error) }
         }
         return true
     }
