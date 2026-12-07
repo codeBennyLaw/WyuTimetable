@@ -120,9 +120,10 @@ class StatusBarImmersionTest {
                 main {
                     assertEquals(Color.TRANSPARENT, dialog.window!!.statusBarColor)
                     assertFalse(dialog.window!!.isStatusBarContrastEnforced)
+                    assertEquals(0f, dialog.window!!.attributes.dimAmount, 0f)
                 }
-                // 原有弹窗会把整个背景压暗 32%，透明状态栏也应透出相同的标记色。
-                assertMarkerInActualStatusBar(capture("statusbar-$mode-dialog-proof"), dialog.window!!.attributes.dimAmount)
+                // 弹窗自身的背景遮罩压暗 32%，透明状态栏也应透出相同的标记色。
+                assertMarkerInActualStatusBar(capture("statusbar-$mode-dialog-proof"), dimAmount = .32f)
             } finally {
                 main { dialog.dismiss() }
             }
