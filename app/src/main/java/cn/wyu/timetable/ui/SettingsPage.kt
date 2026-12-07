@@ -1167,7 +1167,7 @@ class SettingsPage internal constructor(context: Context,
                     }
                     is LoginOutcome.Failed -> {
                         clearCaptcha()
-                        if (useSaved && outcome.cause == null) {
+                        if (useSaved && outcome.cause == null && "验证码" !in outcome.message) {
                             rejectedSavedOwner = user
                             if (!showForm) username.setText(user)
                             updatePasswordHint()
