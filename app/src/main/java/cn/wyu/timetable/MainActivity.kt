@@ -774,7 +774,7 @@ class MainActivity : AppCompatActivity() {
     fun applyThemeInPlace(targetNight: Boolean = isNight(resources.configuration)) {
         if (!::scene.isInitialized) return
         if (themeAnimator?.isRunning == true) {
-            if (animatingToNight != targetNight) deferredThemeTarget = targetNight
+            deferredThemeTarget = targetNight.takeIf { it != animatingToNight }
             return
         }
         if (targetNight == displayedNight) {
