@@ -603,6 +603,7 @@ class SettingsPage internal constructor(context: Context,
 
     internal fun dispose() {
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
+        TransitionManager.endTransitions(column)
         main.removeCallbacksAndMessages(null)
         cachedProfile = null
         refreshedProfile = null
@@ -996,7 +997,7 @@ class SettingsPage internal constructor(context: Context,
         val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
         val showProfile = accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT
         if (state == LoginState.VALID && (loginForm.visibility == View.VISIBLE || studentProfile.visibility != View.VISIBLE)) {
-            animateSettingsContent(listOf(studentProfile))
+            animateSettingsContent(listOf(studentProfile, completeTimetablesTarget))
         }
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
         studentProfile.visibility = if (showProfile) View.VISIBLE else View.GONE
@@ -1285,6 +1286,10 @@ class SettingsPage internal constructor(context: Context,
             }
         }
         val retained = children.toSet()
+        if (list.isNotEmpty() && semesterBox.isShown && semesterBox.alpha == 1f) {
+            val newRows = children.filter { it.parent !== semesterBox }
+            if (newRows.isNotEmpty()) animateSettingsContent(newRows)
+        }
         for (i in semesterBox.childCount - 1 downTo 0) {
             if (semesterBox.getChildAt(i) !in retained) semesterBox.removeViewAt(i)
         }
