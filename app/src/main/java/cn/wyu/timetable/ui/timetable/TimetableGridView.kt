@@ -142,6 +142,9 @@ class TimetableGridView(context: Context) : View(context) {
             invalidate()
         }
     private var todayColumn = 0
+    private var previousTodayColumn = 0
+    private var todayProgress = 1f
+    private var todayAnimator: ValueAnimator? = null
     private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -350,8 +353,28 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     /** 设置今日列，0 表示不标记。 */
-    fun setTodayHighlight(day: Int) {
+    fun setTodayHighlight(day: Int, animate: Boolean = false) {
+        if (todayColumn == day) return
+        val old = todayColumn
+        finishTodayHighlight()
         todayColumn = day
+        if (animate && isShown && isLaidOut && ValueAnimator.areAnimatorsEnabled()) {
+            previousTodayColumn = old
+            todayProgress = 0f
+            todayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 200L
+                addUpdateListener { todayProgress = it.animatedFraction; invalidate() }
+                start()
+            }
+        }
+        invalidate()
+    }
+
+    internal fun finishTodayHighlight() {
+        todayAnimator?.cancel()
+        todayAnimator = null
+        previousTodayColumn = 0
+        todayProgress = 1f
         invalidate()
     }
 
@@ -580,6 +603,7 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        finishTodayHighlight()
         classHighlight.finish()
         finishDetailsTransition()
         finishCardTransition()
@@ -678,10 +702,16 @@ class TimetableGridView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (todayColumn in 1..7) {
-            val left = labelWidth + (todayColumn - 1) * dayWidth
+        val dayAlpha = highlightPaint.alpha
+        fun drawTodayColumn(day: Int, fraction: Float) {
+            if (day !in 1..7 || fraction <= 0f) return
+            val left = labelWidth + (day - 1) * dayWidth
+            highlightPaint.alpha = (dayAlpha * fraction).toInt()
             canvas.drawRect(left, 0f, left + dayWidth, height.toFloat(), highlightPaint)
         }
+        drawTodayColumn(previousTodayColumn, 1f - todayProgress)
+        drawTodayColumn(todayColumn, todayProgress)
+        highlightPaint.alpha = dayAlpha
         if (showWeekHeader || headerOnly) {
             val titleSize = headerPaint.textSize
             val dateSize = datePaint.textSize

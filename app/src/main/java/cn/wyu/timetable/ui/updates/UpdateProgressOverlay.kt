@@ -1,5 +1,6 @@
 package cn.wyu.timetable.ui.updates
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -8,6 +9,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -27,6 +32,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TouchGlow
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
@@ -42,7 +48,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         gravity = Gravity.CENTER_VERTICAL
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
-    private val label = TextView(context).apply {
+    private val label = DataValueText(context).apply {
         setAppTextSize(13f)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -83,6 +89,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     }
     private var active = false
     private var shown = false
+    private var renderedStage: UpdateDownloads.Stage? = null
     private var bottomInset = 0
     private var keyboardInset = 0
     private var obstructionLift = 0
@@ -279,6 +286,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     fun pause() {
         active = false
+        renderedStage = null
+        label.finish()
+        TransitionManager.endTransitions(row)
         UpdateDownloads.removeObserver(changed)
         dragged = true
         finishInteraction(reset = true)
@@ -354,6 +364,11 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     private fun render(state: UpdateDownloads.State) {
         val visible = state.stage != UpdateDownloads.Stage.IDLE
+        val before = renderedStage
+        renderedStage = state.stage
+        val motion = active && isShown && row.isLaidOut && ValueAnimator.areAnimatorsEnabled()
+        val changeStage = motion && shown && visible && before != null &&
+            before != UpdateDownloads.Stage.IDLE && before != state.stage
         if (visible && !shown) {
             shown = true
             animate().cancel()
@@ -374,15 +389,24 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                     if (!shown) { visibility = View.GONE; syncOverlayLayout(); finishInteraction(reset = true) }
                 }.start()
         }
-        label.text = when (state.stage) {
+        if (!visible) return
+        if (changeStage) {
+            TransitionManager.beginDelayedTransition(row, TransitionSet()
+                .addTransition(ChangeBounds())
+                .addTransition(Fade().addTarget(progress).addTarget(action))
+                .setDuration(180L))
+        }
+        val copy = when (state.stage) {
             UpdateDownloads.Stage.DOWNLOADING -> "更新下载 ${state.progress}%"
             UpdateDownloads.Stage.READY -> "更新已下载"
             UpdateDownloads.Stage.FAILED -> "更新下载失败"
             UpdateDownloads.Stage.COMPLETE -> "下载完成"
             else -> ""
         }
+        if (changeStage) label.show(copy, label.text) else if (label.text.toString() != copy) label.text = copy
         progress.visibility = if (state.stage == UpdateDownloads.Stage.DOWNLOADING) View.VISIBLE else View.GONE
-        progress.progress = state.progress
+        progress.setProgress(state.progress, motion && before == UpdateDownloads.Stage.DOWNLOADING &&
+            state.stage == before && state.progress >= progress.progress)
         action.visibility = if (state.stage == UpdateDownloads.Stage.READY || state.stage == UpdateDownloads.Stage.FAILED)
             View.VISIBLE else View.GONE
         action.text = if (state.stage == UpdateDownloads.Stage.FAILED) "重试" else "安装"
