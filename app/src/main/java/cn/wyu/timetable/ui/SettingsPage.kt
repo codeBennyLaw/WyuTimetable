@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
@@ -51,6 +52,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
@@ -415,22 +417,7 @@ class SettingsPage(context: Context,
                 showSyncFeedback("正在补齐课表", true)
             }
         }
-        logoutButton.setOnClickListener {
-            if (loginState != LoginState.VALID && loginState != LoginState.UNAVAILABLE) return@setOnClickListener
-            AppCore.session.logout()
-            loginGeneration++
-            savedPasswordOwner = null
-            pendingLoginSync = null
-            username.text.clear()
-            password.text.clear()
-            rememberPassword.isChecked = false
-            clearCaptcha()
-            renderLoginState(LoginState.SIGNED_OUT)
-            loginFeedback.show("已退出登录", false)
-            onAccountChanged?.invoke()
-            rebuildSemesters()
-            onDataChanged?.invoke()
-        }
+        logoutButton.setOnDialogClickListener { confirmLogout() }
         reminderEnabled.isChecked = AppCore.prefs.reminderEnabled
         reminderSlider.progress = AppCore.prefs.reminderMinutes - PrefsRepository.MIN_LEAD
         examReminderEnabled.isChecked = AppCore.prefs.examReminderEnabled
@@ -1020,6 +1007,34 @@ class SettingsPage(context: Context,
         sessionCheckInProgress = false
         setLoginAccount(row)
         renderLoginState(LoginState.EXPIRED)
+    }
+
+    private fun confirmLogout() {
+        if (loginState != LoginState.VALID && loginState != LoginState.UNAVAILABLE) return
+        val host = context as? Activity ?: return
+        val account = AppCore.account.get() ?: return
+        val owner = account.username
+        GlassDialog.show(host, "退出登录？",
+            message = "退出后将清除本机保存的教务密码。".takeIf { account.hasPassword },
+            positive = "确认", negative = null, positiveColor = R.color.countdown_next,
+            onPositive = { if (AppCore.account.get()?.username == owner) logout() })
+    }
+
+    private fun logout() {
+        AppCore.session.logout()
+        loginGeneration++
+        sessionCheckInProgress = false
+        savedPasswordOwner = null
+        pendingLoginSync = null
+        username.text.clear()
+        password.text.clear()
+        rememberPassword.isChecked = false
+        clearCaptcha()
+        renderLoginState(LoginState.SIGNED_OUT)
+        loginFeedback.show("已退出登录", false)
+        onAccountChanged?.invoke()
+        rebuildSemesters()
+        onDataChanged?.invoke()
     }
 
     private fun setLoginBusy(busy: Boolean) {

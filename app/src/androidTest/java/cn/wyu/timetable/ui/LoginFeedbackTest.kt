@@ -4,6 +4,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -31,6 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 /** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
@@ -168,10 +171,7 @@ class LoginFeedbackTest {
         val recheck = field(settings, "checkSessionButton") as Button
         main {
             assertFalse(remember.isChecked)
-            val sealed = checkNotNull(cn.wyu.timetable.auth.PasswordVault("login-panel-test").encrypt("fixture-password"))
-            AppCore.account.save("fixture", "测试用户", sealed.cipher, sealed.iv)
-            fixtureAccount = true
-            settings.rebuildSemesters()
+            seedLoginAccount()
             probe = { throw HttpEngine.ConnectionUnavailable() }
             settings.refreshLoginStatus()
         }
@@ -207,6 +207,61 @@ class LoginFeedbackTest {
             button.performClick()
         }
         await { lastLogin == (true to false) }
+    }
+
+    @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
+        val logout = field(settings, "logoutButton") as Button
+        main { seedLoginAccount(); settings.refreshLoginStatus() }
+        await { status.text == "登录有效" && logout.isShown }
+        fun open(): android.app.Dialog {
+            main { logout.performClick() }
+            lateinit var dialog: android.app.Dialog
+            await {
+                @Suppress("UNCHECKED_CAST")
+                val refs = field(GlassDialog, "openDialogs") as List<java.lang.ref.WeakReference<android.app.Dialog>>
+                val showing = refs.mapNotNull { it.get() }.lastOrNull { it.isShowing }
+                if (showing == null || showing.window?.decorView?.hasWindowFocus() != true) false
+                else { dialog = showing; true }
+            }
+            main {
+                assertEquals("fixture", AppCore.account.get()?.username)
+                val labels = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+                assertTrue(labels.containsAll(listOf("退出登录？", "退出后将清除本机保存的教务密码。", "确认")))
+                assertFalse("取消" in labels)
+            }
+            return dialog
+        }
+        val first = open()
+        val down = SystemClock.uptimeMillis()
+        val location = IntArray(2)
+        var outsideY = 0f
+        main {
+            val decor = first.window!!.decorView
+            decor.getLocationOnScreen(location)
+            outsideY = location[1] + decor.height / 4f
+        }
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                location[0] + 6f, outsideY, 0)
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+        }
+        await { !GlassDialog.hasOpenDialogs(activity) }
+        open()
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await { !GlassDialog.hasOpenDialogs(activity) }
+        val confirmation = open()
+        main {
+            descendants(confirmation.window!!.decorView).filterIsInstance<TextView>().single { it.text == "确认" }.performClick()
+        }
+        await { !GlassDialog.hasOpenDialogs(activity) && status.text == "未登录" && button.isShown }
+        main { assertNull(AppCore.account.get()) }
+    }
+
+    private fun seedLoginAccount() {
+        val sealed = checkNotNull(cn.wyu.timetable.auth.PasswordVault("login-panel-test").encrypt("fixture-password"))
+        AppCore.account.save("fixture", "测试用户", sealed.cipher, sealed.iv)
+        fixtureAccount = true
+        settings.rebuildSemesters()
     }
 
     @Test fun syncProgressCompletionAndErrorsNeverMoveTheSettingsCards() {
