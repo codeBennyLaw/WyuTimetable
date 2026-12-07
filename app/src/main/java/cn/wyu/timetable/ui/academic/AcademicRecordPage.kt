@@ -1,5 +1,6 @@
 package cn.wyu.timetable.ui.academic
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
@@ -14,7 +15,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
-import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordLoader
@@ -117,12 +117,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
     private val bodyScene = GlassSceneLayout(context)
     private val refreshFeedback by lazy { RefreshFeedback(context, bodyScene) }
-    private val status = label("", 13, R.color.on_surface_muted).apply {
+    private var statusTarget = ""
+    private val status = DataValueText(context).apply {
+        setAppTextSize(13f)
+        tag = R.color.on_surface_muted
+        setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
         setPadding(0, dp(8), 0, dp(8)); accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         gravity = Gravity.CENTER
         minimumHeight = dp(48)
         visibility = GONE
-        doAfterTextChanged { visibility = if (it.isNullOrBlank()) GONE else VISIBLE }
     }
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
@@ -446,7 +449,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
         }
-        val animateRows = tab == MoreTab.EXAMS && hostActive && isShown && (animateUpdate || clockChanged || (scopeChanged && restoreScroll))
+        val animateRows = hostActive && isShown &&
+            (animateUpdate || (tab == MoreTab.EXAMS && (clockChanged || (scopeChanged && restoreScroll))))
         val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
         if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
         if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
@@ -485,6 +489,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             heading + ordered
         } else filtered
         val changed = previousRows != projectedRows
+        val previousIds = if (animateRows && changed) previousRows.mapTo(hashSetOf(), ::stableId) else emptySet()
+        val nextIds = if (animateRows && changed) projectedRows.mapTo(hashSetOf(), ::stableId) else emptySet()
+        val removed = if (animateUpdate && !scopeChanged) rowMotion.captureRemoved(previousIds - nextIds) else emptyList()
         visibleRows = projectedRows
         endedStartPosition = if (completedRows.isEmpty()) Int.MAX_VALUE else visibleRows.size - completedRows.size - 1
         sort.describe("排序：${gradeSort.label}")
@@ -502,12 +509,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             else -> ""
         }
         if (!android.text.TextUtils.equals(summary.text, nextSummary)) {
-            val previous = summary.text.takeIf { tab in listOf(MoreTab.FITNESS, MoreTab.CREDITS) && animateUpdate }
-            summary.show(nextSummary, previous)
+            val previous = summary.text.takeIf { it.isNotEmpty() && hostActive && isShown &&
+                (animateUpdate || clockChanged) }
+            summary.show(nextSummary, previous, numbersOnly = tab == MoreTab.EXAMS)
         }
         if (changed || scopeChanged) {
             adapter.notifyDataSetChanged()
-            if (animateRows) rowMotion.play(previousPositions)
+            if (animateRows) rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
         } else if (clockChanged) rebindVisibleExamCards()
         if (tab == MoreTab.EXAMS) {
             nextExamBoundary = today.plusDays(1).atStartOfDay(examZone).toInstant().toEpochMilli()
@@ -572,7 +580,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun renderStatus() {
         val noRows = visibleRows.isEmpty()
         val showError = noRows && !loading && readError != null
-        status.text = when {
+        val next = when {
             !noRows -> ""
             loading -> "正在读取${tab.label}…"
             showError && readErrorNeedsLogin -> "请先登录教务系统 · 前往设置"
@@ -581,6 +589,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             !loaded -> ""
             tab == MoreTab.EXAMS -> "当前范围暂无考试记录"
             else -> "暂无${tab.label}记录"
+        }
+        if (next != statusTarget) {
+            val previous = statusTarget
+            statusTarget = next
+            status.animate().cancel()
+            val visibleUpdate = hostActive && isShown && status.isLaidOut && ValueAnimator.areAnimatorsEnabled()
+            if (next.isEmpty() && visibleUpdate) {
+                status.finish()
+                status.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                status.animate().alpha(0f).setDuration(150L).withEndAction {
+                    if (statusTarget.isEmpty()) { status.visibility = GONE; status.text = "" }
+                }.start()
+            } else {
+                status.alpha = 1f
+                status.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                status.visibility = if (next.isEmpty()) GONE else VISIBLE
+                status.show(next, previous.takeIf { visibleUpdate && it.isNotEmpty() })
+            }
         }
         status.setOnClickListener(when {
             showError && readErrorNeedsLogin -> OnClickListener { onLogin() }
