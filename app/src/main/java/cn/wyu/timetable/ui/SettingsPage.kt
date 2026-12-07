@@ -60,6 +60,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.Executors
 import cn.wyu.timetable.ui.dialog.DialogOrigin
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
@@ -165,13 +166,13 @@ class SettingsPage internal constructor(context: Context,
     private val loginFeedback by lazy { RefreshFeedback(context, column) }
     private val syncFeedback by lazy { RefreshFeedback(context, column) }
     private val updateFeedback by lazy { RefreshFeedback(context, column) }
-    private enum class LoginState(val label: String, val color: Int) {
+    private enum class LoginState(val label: String, val color: Int, val canLogout: Boolean = false) {
         SIGNED_OUT("未登录", R.color.on_surface_muted),
-        CHECKING("正在校验", R.color.accent),
+        CHECKING("正在校验", R.color.accent, canLogout = true),
         SIGNING_IN("登录中", R.color.countdown_holiday),
-        VALID("登录有效", R.color.countdown_live),
+        VALID("登录有效", R.color.countdown_live, canLogout = true),
         EXPIRED("登录失效", R.color.countdown_next),
-        UNAVAILABLE("暂无法校验", R.color.on_surface_muted)
+        UNAVAILABLE("暂无法校验", R.color.on_surface_muted, canLogout = true)
     }
     private data class ProfileSession(val username: String, val engine: HttpEngine)
     private var loginState = LoginState.SIGNED_OUT
@@ -990,29 +991,39 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private fun renderLoginState(state: LoginState) {
+        val previous = loginState
         loginState = state
         val canLogin = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
         val showForm = state == LoginState.SIGNED_OUT || (state == LoginState.EXPIRED &&
             (!canUseSavedPassword(accountUsername) || pendingCaptcha != null))
-        val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
         val showProfile = accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT
         if (state == LoginState.VALID && (loginForm.visibility == View.VISIBLE || studentProfile.visibility != View.VISIBLE)) {
-            animateSettingsContent(listOf(studentProfile, completeTimetablesTarget))
+            animateSettingsContent(listOf(studentProfile, completeTimetablesTarget, accountActionView(logoutButton)))
+        } else if (state == LoginState.EXPIRED && previous.canLogout) {
+            animateSettingsContent(listOf(accountActionView(loginButton), loginForm))
         }
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
         studentProfile.visibility = if (showProfile) View.VISIBLE else View.GONE
         if (showProfile) bindStudentProfile(cachedProfile)
-        accountActions.visibility = if (canLogin || canLogout) View.VISIBLE else View.GONE
-        loginButton.visibility = if (canLogin) View.VISIBLE else View.GONE
+        accountActions.visibility = if (canLogin || state.canLogout) View.VISIBLE else View.GONE
+        showAccountAction(loginButton, canLogin)
         loginButton.text = if (state == LoginState.EXPIRED) "重新登录" else "登录"
-        logoutButton.visibility = if (canLogout) View.VISIBLE else View.GONE
-        checkSessionButton.visibility = if (state == LoginState.UNAVAILABLE) View.VISIBLE else View.GONE
+        showAccountAction(logoutButton, state.canLogout)
+        showAccountAction(checkSessionButton, state == LoginState.UNAVAILABLE)
         if (state == LoginState.VALID) {
             password.text.clear()
             clearCaptcha()
             refreshStudentProfile()
         }
         colorLoginStatus()
+    }
+
+    private fun accountActionView(button: Button): View = (button.parent as? GlassActionFrame) ?: button
+
+    private fun showAccountAction(button: Button, shown: Boolean) {
+        val visibility = if (shown) View.VISIBLE else View.GONE
+        button.visibility = visibility
+        accountActionView(button).visibility = visibility
     }
 
     private fun bindStudentProfile(profile: StudentProfile?, failed: Boolean = false) {
@@ -1114,7 +1125,7 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private fun confirmLogout() {
-        if (loginState != LoginState.VALID && loginState != LoginState.UNAVAILABLE) return
+        if (!loginState.canLogout) return
         val host = context as? Activity ?: return
         val account = AppCore.account.get() ?: return
         val owner = account.username
