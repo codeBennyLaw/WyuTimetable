@@ -25,9 +25,9 @@ import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
-    message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE
+    message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
     message.contains("请先") && message.contains("登录") -> "请先登录"
-    message.contains("登录") -> "请重新登录"
+    message.contains("登录已失效") || message.contains("登录失效") -> "请重新登录"
     message.contains("账号已变化") -> "账号已变化"
     message.contains("刷新超时") -> "刷新超时"
     message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
@@ -37,10 +37,27 @@ internal fun shortFailureMessage(message: String, fallback: String): String = wh
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null,
-        val action: (() -> Unit)? = null, val cancelRefresh: RefreshCancellation? = null) {
-        val label: String get() = shortText ?: if (!busy && !success && text.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE))
-            cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE else text
-        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success && action == null && other.action == null && cancelRefresh === other.cancelRefresh
+        val action: (() -> Unit)? = null, val cancelRefresh: RefreshCancellation? = null,
+        val updateInPlace: Boolean = false, val afterHidden: (() -> Unit)? = null) {
+        val label: String get() {
+            val message = shortText ?: text
+            return when {
+                message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
+                message == "当前已是最新版本" -> "已是最新版"
+                message == "暂时无法检查更新" -> "检查更新失败"
+                message == "正在下载" -> "下载中"
+                message == "教务信息已更新" -> "更新完成"
+                message == "已退出登录" -> "已退出"
+                message == "已取消刷新" -> "刷新已取消"
+                message == "请填写学号密码" -> "缺少学号或密码"
+                !busy && !success -> shortFailureMessage(message, message)
+                busy -> message.removePrefix("正在").trimEnd('…', '.')
+                else -> message
+            }
+        }
+        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success &&
+            action == null && other.action == null && afterHidden == null && other.afterHidden == null &&
+            updateInPlace == other.updateInPlace && cancelRefresh === other.cancelRefresh
     }
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
@@ -188,8 +205,9 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null,
-        cancelRefresh: RefreshCancellation? = null, action: (() -> Unit)? = null) {
-        val notice = Message(message, busy, success, shortMessage, autoDismissMillis, action, cancelRefresh)
+        cancelRefresh: RefreshCancellation? = null, updateInPlace: Boolean = false, afterHidden: (() -> Unit)? = null,
+        action: (() -> Unit)? = null) {
+        val notice = Message(message, busy, success, shortMessage, autoDismissMillis, action, cancelRefresh, updateInPlace, afterHidden)
         val activity = context as? cn.wyu.timetable.MainActivity
         if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
     }

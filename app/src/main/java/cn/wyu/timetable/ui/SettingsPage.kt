@@ -501,7 +501,12 @@ class SettingsPage internal constructor(context: Context,
                 showSyncFeedback(stage, true, shortMessage = "正在同步教务")
             }
             override fun onDone(semester: String, message: String) {
-                showSyncFeedback(message, false, shortMessage = if (semester.isEmpty()) null else "同步完成")
+                val partial = message.startsWith("部分信息已更新")
+                showSyncFeedback(message, false, success = !partial, shortMessage = when {
+                    partial -> "部分同步失败"
+                    semester.isNotEmpty() -> "同步完成"
+                    else -> null
+                })
                 rebuildSemesters()
                 if (isShown && loginState == LoginState.EXPIRED) refreshLoginStatus()
             }
@@ -1138,7 +1143,7 @@ class SettingsPage internal constructor(context: Context,
         }
     }
 
-    private fun markLoginExpired(name: String) {
+    internal fun markLoginExpired(name: String) {
         if (loginInProgress) return
         val row = AppCore.account.get()?.takeIf { it.username == name } ?: return
         loginGeneration++
@@ -1213,7 +1218,11 @@ class SettingsPage internal constructor(context: Context,
                         if (row != null) setLoginAccount(row)
                         else { accountUsername = user; accountName = outcome.displayName }
                         renderLoginState(LoginState.VALID)
-                        loginFeedback.show(if (row?.hasPassword == false) "登录成功，密码未保存" else "登录成功", false)
+                        if (row?.hasPassword == false) {
+                            loginFeedback.show("登录成功，密码未保存", busy = false, success = false, shortMessage = "密码未保存")
+                        } else {
+                            loginFeedback.show("登录成功", busy = false)
+                        }
                         onAccountChanged?.invoke()
                         rebuildSemesters()
                         startLoginSync(user, origin)
@@ -1237,7 +1246,13 @@ class SettingsPage internal constructor(context: Context,
                             updatePasswordHint()
                         }
                         renderLoginState(loginState)
-                        loginFeedback.show(outcome.message, false, false)
+                        val shortMessage = when {
+                            "验证码" in outcome.message -> "请检查验证码"
+                            "已保存的密码不可用" in outcome.message -> "请手动输入密码"
+                            outcome.message.length <= 9 -> outcome.message
+                            else -> shortFailureMessage(outcome.message, "登录失败")
+                        }
+                        loginFeedback.show(outcome.message, busy = false, success = false, shortMessage = shortMessage)
                     }
                 }
             }

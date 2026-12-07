@@ -17,33 +17,31 @@ internal data class AcademicChangeSnapshot(val owner: String, val kind: String,
 /** 登录、每日比对与确认更新共用同一份完整分页及账号校验。 */
 internal object AcademicDataSync {
     private val kinds = listOf("GRADES", "FITNESS", "CREDITS")
-    private fun body(kind: String, owner: String, previous: AcademicReadRepository.Snapshot?): String = AcademicReadClient(AppCore.session.engineForOwner(owner)).let { client -> when (kind) {
+    private fun body(kind: String, client: AcademicReadClient, previous: AcademicReadRepository.Snapshot?): String = when (kind) {
         "GRADES" -> client.grades()
         "FITNESS" -> client.fitness(previous?.body)
         "CREDITS" -> client.credits()
         else -> error("未知教务信息类型")
-    } }
+    }
     private fun owner(): String? = AppCore.account.get()?.username
     private fun requireOwner(expected: String) { check(owner() == expected) { "账号已变化，请重新刷新" } }
 
-    fun compare(today: String, onFailure: () -> Unit): List<AcademicChangeSnapshot> {
-        val account = AppCore.account.get() ?: return emptyList()
-        val cache = AcademicReadRepository(AppCore.db)
-        return kinds.mapNotNull { kind ->
-            if (AppCore.prefs.getString("academicChecked:$kind:${account.username}") == today) return@mapNotNull null
-            runCatching {
-                requireOwner(account.username)
-                val previous = cache.get(account.username, kind)
-                val latest = body(kind, account.username, previous)
-                requireOwner(account.username)
-                val lines = AcademicReadChanges.between(kind, previous?.body, latest)
-                val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
-                if (lines.isEmpty() || AppCore.prefs.getString("ignoredAcademic:$kind:${account.username}") == fingerprint) {
-                    AppCore.prefs.putString("academicChecked:$kind:${account.username}", today)
-                    null
-                } else AcademicChangeSnapshot(account.username, kind, previous, latest, lines, fingerprint)
-            }.onFailure { onFailure() }.getOrNull()
+    fun compare(kind: String, today: String, owner: String, db: TimetableDb, prefs: PrefsRepository,
+        client: AcademicReadClient): AcademicChangeSnapshot? {
+        val checked = "academicChecked:$kind:$owner"
+        if (prefs.getString(checked) == today) return null
+        db.requireOwner(owner)
+        val cache = AcademicReadRepository(db)
+        val previous = cache.get(owner, kind)
+        val latest = body(kind, client, previous)
+        db.requireOwner(owner)
+        val lines = AcademicReadChanges.between(kind, previous?.body, latest)
+        val fingerprint = AcademicReadChanges.fingerprint(kind, latest)
+        if (lines.isEmpty() || prefs.getString("ignoredAcademic:$kind:$owner") == fingerprint) {
+            prefs.putString(checked, today)
+            return null
         }
+        return AcademicChangeSnapshot(owner, kind, previous, latest, lines, fingerprint)
     }
 
     fun requireCurrent(snapshots: List<AcademicChangeSnapshot>, db: TimetableDb = AppCore.db) {
@@ -74,7 +72,7 @@ internal object AcademicDataSync {
             runCatching {
                 requireOwner(expectedOwner)
                 val previous = if (kind == "FITNESS") cache.get(expectedOwner, kind) else null
-                val latest = body(kind, expectedOwner, previous)
+                val latest = body(kind, AcademicReadClient(AppCore.session.engineForOwner(expectedOwner)), previous)
                 val saved = cache.put(expectedOwner, kind, latest)
                 if (kind == "GRADES") gradesBody = latest
                 if (saved.changed) onChanged(AcademicDataChange(recordKinds = setOf(kind)))

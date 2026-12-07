@@ -11,6 +11,13 @@ internal class FeedbackQueue {
         val current = active
         if (current == null) { present(Entry(view, message)); return }
         val progress = pending.indexOfFirst { it.view === view && it.message.busy }
+        if (!leaving && !view.isHiding && current.view === view && current.message.busy &&
+            current.message.updateInPlace && message.updateInPlace) {
+            if (progress >= 0) pending.removeAt(progress)
+            active = Entry(view, message)
+            view.present(message)
+            return
+        }
         if (!leaving && !current.view.isHiding && current.message.sameDisplay(message)) {
             if (progress >= 0) pending.removeAt(progress)
             current.view.contentDescription = message.text
@@ -34,7 +41,7 @@ internal class FeedbackQueue {
         if (current.message.busy && pending.any { it.view === current.view }) {
             leaving = true
             current.view.dismissForReplacement()
-        } else if (current.message.cancelRefresh == null) {
+        } else if (current.message.cancelRefresh == null && !current.message.updateInPlace) {
             current.view.yieldToNext()
         }
     }
@@ -42,13 +49,25 @@ internal class FeedbackQueue {
     private fun present(entry: Entry) {
         active = entry
         entry.view.onHidden = {
+            val afterHidden = active?.message?.afterHidden
             entry.view.onHidden = null
             active = null; leaving = false
             val next = if (pending.isEmpty()) null else pending.removeAt(0)
             if (next != null) present(next)
+            afterHidden?.invoke()
         }
         entry.view.present(entry.message)
         advanceWhenReady()
+    }
+
+    fun discard(view: RefreshFeedback) {
+        pending.removeAll { it.view === view }
+        if (active?.view !== view) return
+        view.onHidden = null
+        view.hideImmediately()
+        active = null
+        leaving = false
+        if (pending.isNotEmpty()) present(pending.removeAt(0))
     }
 
     fun dismissProgress(view: RefreshFeedback, after: () -> Unit) {
