@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
@@ -29,6 +30,7 @@ import cn.wyu.timetable.sync.SemesterSyncFailure
 import cn.wyu.timetable.sync.SemesterSyncTarget
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,13 +89,13 @@ class LoginFeedbackTest {
         gates.forEach { it.countDown() }
         main {
             if (::activity.isInitialized) activity.finish()
+            layoutSemester?.let { AppCore.courses.deleteSemesters(listOf(it)) }
             if (fixtureAccount) {
                 AppCore.session.logout()
                 AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf("fixture"))
                 AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf("fixture"))
                 java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("login-panel-test") }
             }
-            layoutSemester?.let { AppCore.courses.deleteSemesters(listOf(it)) }
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         }
     }
@@ -169,6 +171,67 @@ class LoginFeedbackTest {
         capture("login-success")
         await { !AppCore.syncEngine.isRunning }
         await { feedback.visibility == View.GONE }
+    }
+
+    @Test fun loginProfileAndLateSemesterDataAppearThroughIntermediateFrames() {
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 29 && android.animation.ValueAnimator.areAnimatorsEnabled())
+        val identity = field(settings, "studentProfile") as StudentProfileView
+        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        val card = identity.parent as View
+        val identityFrames = mutableListOf<Float>()
+        val detailFrames = mutableListOf<Float>()
+        val semesterFrames = mutableListOf<Float>()
+        val cardHeights = mutableListOf<Int>()
+        var originalHeight = 0
+        val label = "登录后加载的学期"
+        val observer = ViewTreeObserver.OnPreDrawListener {
+            if (identity.isShown) identityFrames += identity.transitionAlpha
+            if (identity.details.isShown) detailFrames += identity.details.transitionAlpha
+            cardHeights += card.height
+            val first = semesterBox.getChildAt(0)
+            if (first != null && descendants(first).filterIsInstance<TextView>().any { it.text == label }) {
+                semesterFrames += first.transitionAlpha
+            }
+            true
+        }
+        val releaseProfile = CountDownLatch(1).also { gates += it }
+        val profileStarted = CountDownLatch(1)
+        profile = {
+            profileStarted.countDown()
+            check(releaseProfile.await(10, TimeUnit.SECONDS))
+            StudentProfile("fixture", "测试用户", "样例院系", "样例专业", "样例班级")
+        }
+        outcome = { LoginOutcome.Success("测试用户") }
+        fun List<Float>.hasFade() = any { it > 0.02f && it < 0.98f }
+        try {
+            main {
+                originalHeight = card.height
+                settings.viewTreeObserver.addOnPreDrawListener(observer)
+                fill()
+                button.performClick()
+            }
+            await { status.text == "登录有效" && identityFrames.hasFade() && identity.transitionAlpha == 1f }
+            main {
+                assertTrue("卡片高度经过中间帧", cardHeights.any {
+                    it in minOf(card.height, originalHeight) + 1 until maxOf(card.height, originalHeight)
+                })
+                seedLoginAccount()
+                settings.refreshLoginStatus()
+            }
+            assertTrue(profileStarted.await(3, TimeUnit.SECONDS))
+            main { assertFalse(identity.details.isShown) }
+            releaseProfile.countDown()
+            await { detailFrames.hasFade() && identity.details.transitionAlpha == 1f }
+            main {
+                val code = "reveal-${java.util.UUID.randomUUID()}"
+                layoutSemester = code
+                AppCore.courses.upsertSemester(SemesterInfo(code, label, true, 1, 0))
+                settings.rebuildSemesters()
+            }
+            await { semesterFrames.hasFade() && semesterFrames.last() == 1f }
+        } finally {
+            main { settings.viewTreeObserver.removeOnPreDrawListener(observer) }
+        }
     }
 
     @Test fun expiredAccountRelogsWithSavedPasswordAndOnlyRevealsTheFormOnCredentialFailure() {
@@ -252,6 +315,12 @@ class LoginFeedbackTest {
         main { seedLoginAccount(); settings.refreshLoginStatus() }
         await { status.text == "登录有效" && logout.isShown }
         assertTrue(profileStarted.await(3, TimeUnit.SECONDS))
+        val finishCheck = CountDownLatch(1).also { gates += it }
+        main {
+            probe = { check(finishCheck.await(15, TimeUnit.SECONDS)); false }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "正在校验" && logout.isShown && !button.isShown }
         fun open(): android.app.Dialog {
             main { logout.performClick() }
             lateinit var dialog: android.app.Dialog
@@ -294,10 +363,13 @@ class LoginFeedbackTest {
         }
         await { !GlassDialog.hasOpenDialogs(activity) && status.text == "未登录" && button.isShown }
         finishProfile.countDown()
+        finishCheck.countDown()
         (field(settings, "profileIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
+        (field(settings, "authIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
         instrumentation.waitForIdleSync()
         main {
             assertNull(AppCore.account.get())
+            assertEquals("未登录", status.text)
             assertEquals("fixture", AppCore.account.savedUsername())
             assertEquals("", (field(settings, "username") as EditText).text.toString())
             assertEquals("", (field(settings, "password") as EditText).text.toString())
