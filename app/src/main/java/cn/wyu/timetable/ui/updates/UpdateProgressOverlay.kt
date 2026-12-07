@@ -32,7 +32,6 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TouchGlow
-import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
@@ -48,7 +47,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         gravity = Gravity.CENTER_VERTICAL
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
-    private val label = DataValueText(context).apply {
+    private val label = TextView(context).apply {
         setAppTextSize(13f)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -304,7 +303,6 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     fun pause() {
         active = false
         renderedStage = null
-        label.finish()
         TransitionManager.endTransitions(row)
         UpdateDownloads.removeObserver(changed)
         dragged = true
@@ -419,7 +417,8 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             UpdateDownloads.Stage.FAILED -> "下载失败"
             else -> ""
         }
-        if (changeStage) label.show(copy, label.text) else if (label.text.toString() != copy) label.text = copy
+        // 图标与提示文本同帧交付，进度条和操作按钮继续过渡。
+        if (label.text.toString() != copy) label.text = copy
         val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
         val failed = state.stage == UpdateDownloads.Stage.FAILED
         if (before != state.stage) {
