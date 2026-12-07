@@ -62,7 +62,12 @@ class InitialContentRevealTest {
                     "agenda" -> AgendaPage(activity)
                     else -> SettingsPage(activity)
                 }
-                content = page.javaClass.getDeclaredField(if (kind == "agenda") "content" else "column")
+                val fieldName = when (kind) {
+                    "agenda" -> "content"
+                    "settings" -> "semesterBox"
+                    else -> "column"
+                }
+                content = page.javaClass.getDeclaredField(fieldName)
                     .apply { isAccessible = true }.get(page) as View
                 assertEquals("$kind 数据到达前不显示初始占位内容", 0f, content.alpha, 0f)
                 observer = ViewTreeObserver.OnPreDrawListener { frames += content.alpha; true }
@@ -79,6 +84,7 @@ class InitialContentRevealTest {
                 assertTrue("$kind 淡入保持单调：$frames", frames.zipWithNext().all { (a,b) -> b + .001f >= a })
                 content.viewTreeObserver.removeOnPreDrawListener(observer)
                 host.removeView(page)
+                (page as? SettingsPage)?.dispose()
                 host.addView(page, FrameLayout.LayoutParams(-1, -1))
                 assertEquals("$kind 已加载页面返回不重播", 1f, content.alpha, 0f)
                 host.removeView(page)
