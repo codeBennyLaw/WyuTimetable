@@ -112,7 +112,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
                 val target = dp((48 * resources.configuration.fontScale).toInt())
                 if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
             }
-            val previous = before?.fields?.firstOrNull { it.first == item?.first }?.second
+            val previous = before?.let { original -> original.fields.firstOrNull { it.first == item?.first }?.second.orEmpty() }
             view.show(item?.second.orEmpty(), previous, delay = if (timeChanged) 85L else 0L)
         }
         agendaDate = content.agendaDate

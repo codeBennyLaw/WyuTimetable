@@ -103,6 +103,7 @@ class TimetableGridView(context: Context) : View(context) {
     internal var hiddenMoveDates = emptySet<String>()
         private set
     private val leavingHits = mutableListOf<CardHit>()
+    private val enteringHits = mutableSetOf<CardHit>()
     private var destinationDays = emptySet<Int>()
     private val destinationPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val previousDetails = java.util.IdentityHashMap<CardHit, CardHit>()
@@ -437,8 +438,9 @@ class TimetableGridView(context: Context) : View(context) {
         // 本地选择后可能立即刷新相同投影。
         if (next == courses && colorScope == courseColorScope) return
         val previous = courses
-        val oldHits = if (animateUpdate && !animateConflict && isShown && isLaidOut &&
-            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()) cardHits.map { hit ->
+        val animateDetails = animateUpdate && !animateConflict && isShown && isLaidOut &&
+            colorScope == courseColorScope && ValueAnimator.areAnimatorsEnabled()
+        val oldHits = if (animateDetails) cardHits.map { hit ->
                 val from = previousDetails[hit] ?: return@map hit
                 hit.copy(rect = RectF(interpolateRect(from.rect, hit.rect, movingRect)),
                     switchRect = hit.switchRect?.let { RectF(interpolateRect(from.switchRect, it, movingSwitchRect)) })
@@ -454,7 +456,7 @@ class TimetableGridView(context: Context) : View(context) {
         )
         colorSlotsByScope[colorScope] = colorSlots
         rebuildCardHits()
-        if (oldHits.isNotEmpty()) beginDetailsTransition(oldHits, movedOutsideWeek)
+        if (animateDetails) beginDetailsTransition(oldHits, movedOutsideWeek)
         if (importantForAccessibility == IMPORTANT_FOR_ACCESSIBILITY_YES) accessibility.invalidateRoot()
         if (animateConflict && isShown && width > 0 && height > 0 && ValueAnimator.areAnimatorsEnabled()) {
             val oldGroups = previous.filter { it.conflictGroup.isNotEmpty() }.groupBy { it.conflictGroup }
@@ -513,6 +515,7 @@ class TimetableGridView(context: Context) : View(context) {
         running?.cancel()
         previousDetails.clear()
         leavingHits.clear()
+        enteringHits.clear()
         destinationDays = emptySet()
         detailsProgress = 1f
         hiddenMoveDates = emptySet()
@@ -522,11 +525,16 @@ class TimetableGridView(context: Context) : View(context) {
 
     private fun beginDetailsTransition(oldHits: List<CardHit>, movedOutsideWeek: Set<Long>) {
         val bySource = oldHits.filter { it.course.sourceId != 0L }.groupBy { it.course.sourceId }
+        val currentSources = cardHits.mapTo(hashSetOf()) { it.course.sourceId }
         val visible = Rect().takeIf(::getLocalVisibleRect)?.let(::RectF) ?: return
         val hiddenDates = linkedSetOf<String>()
         cardHits.forEach { hit ->
             val candidates = bySource[hit.course.sourceId].orEmpty()
-            val old = candidates.singleOrNull() ?: candidates.firstOrNull { it.rect == hit.rect } ?: return@forEach
+            val old = candidates.singleOrNull() ?: candidates.firstOrNull { it.rect == hit.rect }
+            if (old == null) {
+                if (hit.course.sourceId != 0L && candidates.isEmpty() && RectF.intersects(visible, hit.rect)) enteringHits += hit
+                return@forEach
+            }
             val fromVisible = RectF.intersects(visible, old.rect)
             val toVisible = RectF.intersects(visible, hit.rect)
             if (fromVisible && !toVisible) {
@@ -536,8 +544,11 @@ class TimetableGridView(context: Context) : View(context) {
                     old.course.location != hit.course.location)) previousDetails[hit] = old
         }
         hiddenMoveDates = hiddenDates
-        oldHits.filterTo(leavingHits) { it.course.sourceId in movedOutsideWeek && RectF.intersects(visible, it.rect) }
-        if (previousDetails.isEmpty() && leavingHits.isEmpty()) return
+        oldHits.filterTo(leavingHits) {
+            it !in leavingHits && (it.course.sourceId in movedOutsideWeek ||
+                (it.course.sourceId != 0L && it.course.sourceId !in currentSources)) && RectF.intersects(visible, it.rect)
+        }
+        if (previousDetails.isEmpty() && leavingHits.isEmpty() && enteringHits.isEmpty()) return
         startDetailsTransition()
     }
 
@@ -742,7 +753,7 @@ class TimetableGridView(context: Context) : View(context) {
         cardHits.forEach { hit ->
             val changing = ALL_CARDS_GROUP in fadingGroups || hit.course.conflictGroup in fadingGroups
             if (!changing) {
-                drawCard(canvas, hit)
+                drawCard(canvas, hit, opacity = if (hit in enteringHits) detailsProgress else 1f)
             } else if (cardProgress >= 0.5f) {
                 val incomingRotation = ((cardProgress - 0.5f) * 180f - 90f).coerceAtLeast(-89.5f)
                 drawCard(canvas, hit, rotationY = incomingRotation)
