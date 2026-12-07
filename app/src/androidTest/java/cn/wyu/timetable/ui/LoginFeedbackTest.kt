@@ -9,7 +9,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.ListView
@@ -54,7 +53,7 @@ class LoginFeedbackTest {
         StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
     }
     private var fixtureAccount = false
-    @Volatile private var lastLogin: Pair<Boolean, Boolean>? = null
+    @Volatile private var lastLogin: Pair<String, Boolean>? = null
     private val button get() = field(settings, "loginButton") as Button
     private val status get() = field(settings, "status") as TextView
     private val feedback get() = (field(settings, "loginFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
@@ -70,8 +69,8 @@ class LoginFeedbackTest {
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         main {
-            settings = SettingsPage(activity, login = { _, password, _, _, remember ->
-                lastLogin = password.isEmpty() to remember
+            settings = SettingsPage(activity, login = { owner, password, _, _ ->
+                lastLogin = owner to password.isEmpty()
                 requests.incrementAndGet()
                 outcome()
             }, probeSession = { probe() }, readStudentProfile = { profile() })
@@ -88,6 +87,7 @@ class LoginFeedbackTest {
             if (::activity.isInitialized) activity.finish()
             if (fixtureAccount) {
                 AppCore.session.logout()
+                AppCore.db.writableDatabase.delete("account", "username = ?", arrayOf("fixture"))
                 AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf("fixture"))
                 java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("login-panel-test") }
             }
@@ -113,23 +113,21 @@ class LoginFeedbackTest {
         await { (semesterBox.getChildAt(0) as? TextView)?.text == "请先登录再展示课表" }
     }
 
-    @Test fun progressAndFailureStayGlobalWhenLeavingSettings() {
+    @Test fun localLoginIndicatorAndGlobalFailureSurviveLeavingSettings() {
         val gate = CountDownLatch(1).also { gates += it }
         outcome = { check(gate.await(10, TimeUnit.SECONDS)); LoginOutcome.failure(HttpEngine.ConnectionUnavailable()) }
         var original = ""
         main { fill(); original = status.text.toString(); button.performClick(); button.performClick() }
         try {
-            await { feedback.isShown && requests.get() == 1 && !feedback.isLayoutRequested }
+            await { status.text == "登录中" && requests.get() == 1 && !status.isLayoutRequested && !button.isLayoutRequested }
             main {
-                assertEquals("登录中…", feedback.contentDescription)
-                assertEquals(original, status.text.toString())
                 assertFalse(button.isEnabled)
-                assertEquals(View.VISIBLE, (field(feedback, "progress") as ProgressBar).visibility)
-                assertBottomFeedback()
+                assertFalse(feedback.isShown)
+                assertStatusAndActionAligned()
             }
             capture("login-progress")
             main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
-            await { !settings.isShown && feedback.isShown }
+            await { !settings.isShown && status.text == "登录中" }
             gate.countDown()
             await { feedback.contentDescription == "无法连接教务系统" && button.isEnabled }
             main {
@@ -170,13 +168,11 @@ class LoginFeedbackTest {
         await { feedback.visibility == View.GONE }
     }
 
-    @Test fun accountStatusControlsActionsAndSavedPasswordDoesNotFillTheTextField() {
+    @Test fun expiredAccountRelogsWithSavedPasswordAndOnlyRevealsTheFormOnCredentialFailure() {
         val password = field(settings, "password") as EditText
-        val remember = field(settings, "rememberPassword") as CheckBox
         val logout = field(settings, "logoutButton") as Button
         val recheck = field(settings, "checkSessionButton") as Button
         main {
-            assertFalse(remember.isChecked)
             seedLoginAccount()
             probe = { throw HttpEngine.ConnectionUnavailable() }
             settings.refreshLoginStatus()
@@ -198,25 +194,24 @@ class LoginFeedbackTest {
             probe = { false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "登录失效" && button.isShown && !remember.isLayoutRequested && button.width > 0 }
+        await { status.text == "登录失效" && button.isShown && !button.isLayoutRequested && button.width > 0 }
         capture("login-panel-expired")
+        val release = CountDownLatch(1).also { gates += it }
+        outcome = { check(release.await(10, TimeUnit.SECONDS)); LoginOutcome.Failed("密码错误") }
         main {
             assertFalse(logout.isShown)
             assertTrue((field(settings, "studentProfile") as View).isShown)
             assertTrue(profileTexts().contains("样例学院"))
-            assertEquals("留空使用已保存的密码", password.hint)
+            assertEquals("重新登录", button.text)
+            assertFalse(password.isShown)
             assertEquals("", password.text.toString())
-            assertTrue(remember.isChecked)
-            val rememberBounds = Rect()
-            val loginBounds = Rect()
-            assertTrue(remember.getGlobalVisibleRect(rememberBounds))
-            assertTrue(button.getGlobalVisibleRect(loginBounds))
-            assertTrue(rememberBounds.right <= loginBounds.left)
-            assertEquals(rememberBounds.centerY().toFloat(), loginBounds.centerY().toFloat(), 1f)
-            remember.isChecked = false
+            assertStatusAndActionAligned()
             button.performClick()
         }
-        await { lastLogin == (true to false) }
+        await { lastLogin == ("fixture" to true) && status.text == "登录中" && !button.isEnabled }
+        release.countDown()
+        await { status.text == "登录失效" && password.isShown && button.isEnabled }
+        main { assertEquals("密码", password.hint) }
     }
 
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
@@ -244,7 +239,7 @@ class LoginFeedbackTest {
             main {
                 assertEquals("fixture", AppCore.account.get()?.username)
                 val labels = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
-                assertTrue(labels.containsAll(listOf("退出登录？", "退出后将清除本机保存的教务密码。", "确认")))
+                assertTrue(labels.containsAll(listOf("退出登录？", "确认")))
                 assertFalse("取消" in labels)
             }
             return dialog
@@ -277,9 +272,21 @@ class LoginFeedbackTest {
         instrumentation.waitForIdleSync()
         main {
             assertNull(AppCore.account.get())
+            assertEquals("fixture", AppCore.account.savedUsername())
+            assertEquals("", (field(settings, "username") as EditText).text.toString())
+            assertEquals("", (field(settings, "password") as EditText).text.toString())
             assertFalse((field(settings, "studentProfile") as View).isShown)
             assertFalse(profileTexts().contains("旧账号资料"))
         }
+    }
+
+    private fun assertStatusAndActionAligned() {
+        val statusBounds = Rect()
+        val actionBounds = Rect()
+        assertTrue(status.getGlobalVisibleRect(statusBounds))
+        assertTrue(button.getGlobalVisibleRect(actionBounds))
+        assertTrue(statusBounds.left < actionBounds.left)
+        assertEquals(statusBounds.centerY().toFloat(), actionBounds.centerY().toFloat(), 1f)
     }
 
     private fun profileTexts() = descendants(field(settings, "studentProfile") as View)
