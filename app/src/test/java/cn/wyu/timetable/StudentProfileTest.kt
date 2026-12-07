@@ -9,8 +9,8 @@ class StudentProfileTest {
     @Test fun readsTheFiveLabelValuesFromThePortalTable() {
         val html = """
             <table>
-                <tr><td>学号：</td><td><label>000123</label></td><td>姓名：</td><td><label>样例姓名</label></td></tr>
-                <tr><td>院系名称：</td><td><label>样例学院</label></td><td>专业：</td><td><label>软件工程（工业软件） - </label></td></tr>
+                <tr><td>学 号：</td><td><label>000123</label></td><td>姓名：</td><td><label>样例姓名</label></td></tr>
+                <tr><td>＊ 院系名称：</td><td><label>样例学院</label></td><td>专业：</td><td><label>软件工程（工业软件） - </label></td></tr>
                 <tr><td>班级：</td><td><label>240001</label></td><td>证件号码：</td><td><input value="fixture"></td></tr>
             </table>
         """.trimIndent()
