@@ -224,14 +224,25 @@ class FeedbackConcurrencyTest {
         }
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         await { !more.isShown }
-        main { assertTrue(feedback.isShown); feedback.show("课表已更新", false) }
-        val completedAt = SystemClock.uptimeMillis()
+        var completedAt = 0L
+        main {
+            assertTrue(feedback.isShown)
+            val finishProgress = checkNotNull(feedback.onHidden)
+            feedback.onHidden = {
+                finishProgress()
+                completedAt = SystemClock.uptimeMillis()
+            }
+            feedback.show("课表已更新", false, autoDismissMillis = 4_000L)
+        }
+        await { completedAt > 0 && feedback.contentDescription == "课表已更新" }
+        // 刻意在结果已停留一段时间后再切页，把切换后的重计时与原定退场区分开。
+        SystemClock.sleep(2_000L)
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.TIMETABLE) }
         await { page.isShown && page.alpha == 1f && feedback.contentDescription == "课表已更新" }
         main { assertTrue(feedback.isShown); assertEquals("课表已更新", feedback.contentDescription) }
-        capture("global-refresh-completed-after-switch")
+        await { feedback.isHiding }
+        assertTrue("切页后按结果开始展示时的计时退场", SystemClock.uptimeMillis() - completedAt < 5_500L)
         await { feedback.visibility == View.GONE }
-        assertTrue("切页不会重置结果自动收起的时间", SystemClock.uptimeMillis() - completedAt < 3000)
     }
 
     @Test fun replacementWaitsForThePreviousNoticeToLeaveAndKeepsTheDownload() {
