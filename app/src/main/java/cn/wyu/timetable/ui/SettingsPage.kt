@@ -182,7 +182,7 @@ class SettingsPage(context: Context,
         isSaveEnabled = false
     }
     private val rememberPassword = CheckBox(context).apply {
-        text = "在此设备加密保存密码"
+        text = "加密保存密码"
         minimumHeight = Glass.dp(context, 48)
     }
     private val captchaRow = LinearLayout(context).apply {
@@ -284,8 +284,11 @@ class SettingsPage(context: Context,
                 marginStart = Glass.dp(context, 8)
             })
             addField(captchaRow)
-            loginForm.addView(rememberPassword)
-            loginForm.addView(loginButton, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+            loginForm.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(rememberPassword, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(loginButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 8) })
+            })
             accountActions.addView(checkSessionButton)
             accountActions.addView(logoutButton)
             card.addView(accountActions)

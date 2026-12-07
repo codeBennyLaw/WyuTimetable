@@ -190,13 +190,19 @@ class LoginFeedbackTest {
             probe = { false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "登录已失效，请重新登录" && button.isShown }
+        await { status.text == "登录已失效，请重新登录" && button.isShown && !remember.isLayoutRequested && button.width > 0 }
         capture("login-panel-expired")
         main {
             assertFalse(logout.isShown)
             assertEquals("留空使用已保存的密码", password.hint)
             assertEquals("", password.text.toString())
             assertTrue(remember.isChecked)
+            val rememberBounds = Rect()
+            val loginBounds = Rect()
+            assertTrue(remember.getGlobalVisibleRect(rememberBounds))
+            assertTrue(button.getGlobalVisibleRect(loginBounds))
+            assertTrue(rememberBounds.right <= loginBounds.left)
+            assertEquals(rememberBounds.centerY().toFloat(), loginBounds.centerY().toFloat(), 1f)
             remember.isChecked = false
             button.performClick()
         }
