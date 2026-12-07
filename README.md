@@ -43,14 +43,14 @@
 
 ## SQLite 数据库
 
-应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **12**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
+应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **13**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
 
 | 表名 | 用途 | 主键或唯一约束 |
 | --- | --- | --- |
 | `courses` | 课程课次、教务原始数据与本地编辑状态 | 主键 `id`；教务课程按 `(owner, semester, identity_key)` 部分唯一索引去重 |
 | `week_dates` | 学期、周次、星期到日期的映射 | 联合主键 `(owner, semester, week, day)` |
 | `semesters` | 学期名称、课程数量和最近同步时间 | 联合主键 `(owner, code)` |
-| `account` | 当前账号与加密认证信息 | 主键 `id`，限定为 `1` |
+| `account` | 最近登录的账号、加密密码及账号是否启用 | 主键 `id`，限定为 `1` |
 | `http_cookies` | 当前账号的教务登录会话 Cookie | 主键 `id`；`(owner, domain, name, path)` 唯一 |
 | `app_prefs` | 主题、字号、动画速度和提醒等设置 | 主键 `key` |
 | `academic_read_cache` | 按账号和类别保存成绩、体测、创新学分及个人资料 JSON 缓存 | 联合主键 `(owner, kind)` |
@@ -60,7 +60,7 @@
 教务来源按账号读取。归属不明的旧记录保留在库中，刷新后可获取当前账号的课表和考试数据。手动课程和自建日程仍可跨账号使用。日期调换另存于 SharedPreferences，由 [`data/DaySwaps.kt`](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 管理。表间关联由数据仓库层维护，当前建表未声明外键。
 
 <details>
-<summary>展开完整表结构：76 个字段及 6 个显式索引</summary>
+<summary>展开完整表结构：77 个字段及 6 个显式索引</summary>
 
 以下 SQL 对应当前建表代码，包含字段类型、默认值、主键和唯一性约束。
 
@@ -119,7 +119,8 @@ CREATE TABLE account(
     display_name TEXT NOT NULL DEFAULT '',
     password_cipher BLOB,
     password_iv BLOB,
-    last_login_at INTEGER NOT NULL DEFAULT 0
+    last_login_at INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1))
 );
 
 CREATE TABLE http_cookies(

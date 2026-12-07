@@ -41,7 +41,7 @@ class AcademicOwnerIsolationTest {
                 assertTrue(weeks.load(semester, 2).current.any { it.name == "A课" })
                 assertTrue(agenda.read().any { it.title == "A考试" && it.seat == "A座位" })
 
-                account.clearAll()
+                account.clearSession()
                 account.save("B", "B", null, null)
                 assertNull(courses.find(aId))
                 assertTrue(exams.all().isEmpty())

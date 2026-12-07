@@ -48,9 +48,7 @@ internal object AcademicDataSync {
 
     fun requireCurrent(snapshots: List<AcademicChangeSnapshot>, db: TimetableDb = AppCore.db) {
         val cache = AcademicReadRepository(db)
-        val currentOwner = db.readableDatabase.rawQuery("SELECT username FROM account WHERE id = 1", null).use {
-            if (it.moveToFirst()) it.getString(0) else null
-        }
+        val currentOwner = db.currentOwner()
         snapshots.forEach { snapshot ->
             check(currentOwner == snapshot.owner) { "账号已变化，请重新刷新" }
             check(cache.get(snapshot.owner, snapshot.kind) == snapshot.previous) { "相关信息已在其他刷新中更新，请重新检查" }
