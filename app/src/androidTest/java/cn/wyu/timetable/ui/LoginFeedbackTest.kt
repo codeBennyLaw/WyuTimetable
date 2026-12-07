@@ -17,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
+import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.HttpEngine
@@ -123,6 +125,7 @@ class LoginFeedbackTest {
             main {
                 assertFalse(button.isEnabled)
                 assertFalse(feedback.isShown)
+                assertEquals(activity.getColor(R.color.countdown_holiday), status.currentTextColor)
                 assertStatusAndActionAligned()
             }
             capture("login-progress")
@@ -212,6 +215,29 @@ class LoginFeedbackTest {
         release.countDown()
         await { status.text == "登录失效" && password.isShown && button.isEnabled }
         main { assertEquals("密码", password.hint) }
+    }
+
+    @Test fun captchaRejectionDoesNotDiscardTheSavedPassword() {
+        val password = field(settings, "password") as EditText
+        val captcha = field(settings, "captchaInput") as EditText
+        main {
+            seedLoginAccount()
+            probe = { false }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "登录失效" && button.isShown }
+        outcome = { LoginOutcome.NeedCaptcha(byteArrayOf(), CaptchaState(cas = true)) }
+        main { button.performClick() }
+        await { captcha.isShown && button.isEnabled }
+        outcome = { LoginOutcome.Failed("验证码错误或不匹配") }
+        main { captcha.setText("0000"); button.performClick() }
+        await { feedback.contentDescription == "验证码错误或不匹配" && !captcha.isShown }
+        main {
+            assertFalse(password.isShown)
+            assertEquals("重新登录", button.text)
+            button.performClick()
+        }
+        await { requests.get() == 3 && lastLogin == ("fixture" to true) }
     }
 
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
