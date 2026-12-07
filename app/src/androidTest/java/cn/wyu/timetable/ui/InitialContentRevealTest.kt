@@ -13,11 +13,14 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.agenda.AgendaPage
 
@@ -84,10 +87,56 @@ class InitialContentRevealTest {
                 assertTrue("$kind 淡入保持单调：$frames", frames.zipWithNext().all { (a,b) -> b + .001f >= a })
                 content.viewTreeObserver.removeOnPreDrawListener(observer)
                 host.removeView(page)
-                (page as? SettingsPage)?.dispose()
                 host.addView(page, FrameLayout.LayoutParams(-1, -1))
                 assertEquals("$kind 已加载页面返回不重播", 1f, content.alpha, 0f)
                 host.removeView(page)
+                (page as? SettingsPage)?.dispose()
+            }
+        }
+    }
+
+    @Test fun settingsAndTheLocalSemesterListAppearWhileTheSessionCheckIsStillBlocked() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        lateinit var page: SettingsPage
+        lateinit var column: View
+        lateinit var status: TextView
+        lateinit var semesterBox: ViewGroup
+        var fixtureCreated = false
+        fun view(name: String): View = SettingsPage::class.java.getDeclaredField(name).apply { isAccessible = true }
+            .get(page) as View
+        try {
+            main {
+                assumeTrue("使用没有真实账号的独立模拟器", AppCore.account.get() == null)
+                AppCore.account.save("first-frame-fixture", "测试用户", null, null)
+                fixtureCreated = true
+                page = SettingsPage(activity, probeSession = {
+                    started.countDown()
+                    check(release.await(12, TimeUnit.SECONDS))
+                    true
+                })
+                host.addView(page, FrameLayout.LayoutParams(-1, -1))
+                column = view("column")
+                status = view("status") as TextView
+                semesterBox = view("semesterBox") as ViewGroup
+                page.refreshLoginStatus()
+                page.rebuildSemesters()
+            }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            await {
+                column.isShown && column.alpha == 1f && status.text == "正在检查登录状态…" &&
+                    semesterBox.alpha == 1f && (semesterBox.getChildAt(0) as? TextView)?.text == "暂无课表"
+            }
+            release.countDown()
+            await { status.text == "登录有效" }
+        } finally {
+            release.countDown()
+            main {
+                if (fixtureCreated) {
+                    (host.getChildAt(0) as? SettingsPage)?.dispose()
+                    host.removeAllViews()
+                    AppCore.session.logout()
+                }
             }
         }
     }
