@@ -20,6 +20,10 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
 import android.text.Layout
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
@@ -222,6 +226,12 @@ class SettingsPage internal constructor(context: Context,
     private val checkSessionButton = Button(context).apply { text = "重新检查"; visibility = View.GONE }
     private val logoutButton = Button(context).apply { text = "退出登录"; visibility = View.GONE }
     private val accountActions = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false)
+    private val accountFooter = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = Glass.dp(context, 44)
+        addView(status, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+        addView(accountActions, LinearLayout.LayoutParams(-2, -2))
+    }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val semesterReveal = InitialContentReveal(semesterBox)
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
@@ -313,12 +323,7 @@ class SettingsPage internal constructor(context: Context,
             accountActions.addView(loginButton)
             accountActions.addView(checkSessionButton)
             accountActions.addView(logoutButton)
-            card.addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = Glass.dp(context, 44)
-                addView(status, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
-                addView(accountActions, LinearLayout.LayoutParams(-2, -2))
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
+            card.addView(accountFooter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
         }
         collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
             content.addView(semesterBox)
@@ -971,7 +976,7 @@ class SettingsPage internal constructor(context: Context,
                 if (localIo.isShutdown || accountUsername != owner || refreshedProfile?.username == owner ||
                     AppCore.account.get()?.username != owner) return@post
                 cachedProfile = profile
-                studentProfile.bind(owner, accountName, profile)
+                bindStudentProfile(profile)
             }
         }
     }
@@ -989,9 +994,13 @@ class SettingsPage internal constructor(context: Context,
         val showForm = state == LoginState.SIGNED_OUT || (state == LoginState.EXPIRED &&
             (!canUseSavedPassword(accountUsername) || pendingCaptcha != null))
         val canLogout = state == LoginState.VALID || state == LoginState.UNAVAILABLE
+        val showProfile = accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT
+        if (state == LoginState.VALID && (loginForm.visibility == View.VISIBLE || studentProfile.visibility != View.VISIBLE)) {
+            animateSettingsContent(listOf(studentProfile))
+        }
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
-        studentProfile.visibility = if (accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT) View.VISIBLE else View.GONE
-        if (studentProfile.visibility == View.VISIBLE) studentProfile.bind(accountUsername, accountName, cachedProfile)
+        studentProfile.visibility = if (showProfile) View.VISIBLE else View.GONE
+        if (showProfile) bindStudentProfile(cachedProfile)
         accountActions.visibility = if (canLogin || canLogout) View.VISIBLE else View.GONE
         loginButton.visibility = if (canLogin) View.VISIBLE else View.GONE
         loginButton.text = if (state == LoginState.EXPIRED) "重新登录" else "登录"
@@ -1003,6 +1012,27 @@ class SettingsPage internal constructor(context: Context,
             refreshStudentProfile()
         }
         colorLoginStatus()
+    }
+
+    private fun bindStudentProfile(profile: StudentProfile?, failed: Boolean = false) {
+        if (profile != null && studentProfile.isShown && studentProfile.details.visibility != View.VISIBLE) {
+            animateSettingsContent(listOf(studentProfile.details))
+        }
+        studentProfile.bind(accountUsername, accountName, profile, failed)
+    }
+
+    private fun animateSettingsContent(appearing: List<View>) {
+        if (!isShown || alpha != 1f || !column.isLaidOut || !ValueAnimator.areAnimatorsEnabled()) return
+        val fade = Fade(Fade.IN).apply { appearing.forEach { addTarget(it) } }
+        val bounds = ChangeBounds().apply {
+            cards.forEach { addTarget(it) }
+            addTarget(accountFooter)
+        }
+        TransitionManager.beginDelayedTransition(column, TransitionSet()
+            .addTransition(bounds)
+            .addTransition(fade)
+            .setDuration(220L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)))
     }
 
     private fun colorLoginStatus() {
@@ -1041,8 +1071,7 @@ class SettingsPage internal constructor(context: Context,
                     refreshedProfile = session
                     cachedProfile = profile
                 }
-                studentProfile.bind(owner, accountName, cachedProfile,
-                    failed = loginState == LoginState.VALID && cachedProfile == null)
+                bindStudentProfile(cachedProfile, failed = loginState == LoginState.VALID && cachedProfile == null)
             }
         }
     }

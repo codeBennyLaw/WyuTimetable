@@ -16,7 +16,7 @@ internal class StudentProfileView(context: Context) : LinearLayout(context) {
     private val number = label(13f)
     private val detailLabels = listOf("院系", "专业", "班级").map { label(13f).apply { text = it } }
     private val detailValues = List(detailLabels.size) { label(14f) }
-    private val details = LinearLayout(context).apply { orientation = VERTICAL }
+    val details = LinearLayout(context).apply { orientation = VERTICAL }
     private val error = label(13f).apply { text = "暂时无法读取学籍资料"; visibility = GONE }
 
     init {
