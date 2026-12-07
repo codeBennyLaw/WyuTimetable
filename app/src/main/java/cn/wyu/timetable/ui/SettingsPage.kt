@@ -136,7 +136,7 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private val authIo = Executors.newSingleThreadExecutor()
-    private val semesterIo = Executors.newSingleThreadExecutor()
+    private val localIo = Executors.newSingleThreadExecutor()
     private val profileIo = Executors.newSingleThreadExecutor()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val releaseIo = Executors.newFixedThreadPool(2)
@@ -611,7 +611,7 @@ class SettingsPage internal constructor(context: Context,
         refreshedProfile = null
         loadingProfile = null
         authIo.shutdown()
-        semesterIo.shutdown()
+        localIo.shutdown()
         profileIo.shutdown()
         releaseIo.shutdownNow()
     }
@@ -976,10 +976,11 @@ class SettingsPage internal constructor(context: Context,
         refreshedProfile = null
         loadingProfile = null
         val owner = row.username
-        profileIo.execute {
+        localIo.execute {
             val profile = runCatching { profileCache.studentProfile(owner) }.getOrNull() ?: return@execute
             main.post {
-                if (profileIo.isShutdown || accountUsername != owner || AppCore.account.get()?.username != owner) return@post
+                if (localIo.isShutdown || accountUsername != owner || refreshedProfile?.username == owner ||
+                    AppCore.account.get()?.username != owner) return@post
                 cachedProfile = profile
                 studentProfile.bind(owner, accountName, profile)
             }
@@ -1206,7 +1207,7 @@ class SettingsPage internal constructor(context: Context,
         if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
         semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
-        semesterIo.execute {
+        localIo.execute {
             val list = runCatching { AppCore.courses.semestersWithData() }.getOrNull()
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
