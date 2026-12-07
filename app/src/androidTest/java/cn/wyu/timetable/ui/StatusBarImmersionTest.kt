@@ -74,7 +74,10 @@ class StatusBarImmersionTest {
         scenario.onActivity { activity = it }
         await { root.hasWindowFocus() && ViewCompat.getRootWindowInsets(root) != null && topInset() > 0 }
         show(BottomPillBar.Tab.SETTINGS)
-        await { settings.isLaidOut && (field(settings, "column") as View).isLaidOut }
+        await {
+            settings.isLaidOut && settings.alpha == 1f && (field(settings, "column") as View).isLaidOut &&
+                !(field(activity, "pageTransition") as PageTransitions).isTransitioning
+        }
         main {
             val slider = field(settings, "fontSizeSlider") as View
             ((slider.parent as View).parent as ViewGroup).getChildAt(0).performClick()
