@@ -88,10 +88,13 @@ internal enum class DailyScanError(val message: String) {
 
 internal data class DailyScanResult(val changes: StartupChanges, val failed: Set<DailyScanPhase> = emptySet(),
     val error: DailyScanError? = null) {
+    val partialFailure: Boolean
+        get() = failed.isNotEmpty() && (failed.size < DailyScanPhase.entries.size || changes.hasChanges)
+
     val warning: String? get() = error?.message ?: when (failed.size) {
         0 -> null
         1 -> "${failed.first().label}检测失败"
-        DailyScanPhase.entries.size -> "检测失败"
+        DailyScanPhase.entries.size -> if (partialFailure) "部分检测失败" else "检测失败"
         else -> "部分检测失败"
     }
 }

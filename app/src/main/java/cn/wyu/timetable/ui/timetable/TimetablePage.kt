@@ -308,7 +308,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             if (manualRefreshSemester != null) {
                 manualRefreshSemester = null
                 refreshFeedback.show(message, busy = false, success = false,
-                    shortMessage = cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "课表刷新失败"))
+                    shortMessage = cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "课表刷新失败"),
+                    warning = cn.wyu.timetable.ui.feedback.isRefreshWarning(message))
             }
         }
         override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
@@ -316,7 +317,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun refreshFromPortal() {
         if (AppCore.syncEngine.isRunning) return
-        if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
+        if (AppCore.account.get() == null) {
+            refreshFeedback.show("请先到设置登录教务系统", busy = false, warning = true)
+            return
+        }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
         val cancellation = cn.wyu.timetable.sync.RefreshCancellation()

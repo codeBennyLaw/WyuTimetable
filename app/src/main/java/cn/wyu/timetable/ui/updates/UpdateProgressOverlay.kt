@@ -32,6 +32,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TouchGlow
+import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
@@ -424,7 +425,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         if (before != state.stage) {
             spinner.visibility = if (downloading) View.VISIBLE else View.GONE
             statusMark.visibility = if (downloading) View.GONE else View.VISIBLE
-            statusMark.text = if (failed) "!" else "✓"
+            statusMark.text = if (failed) FeedbackMark.FAILURE.glyph else FeedbackMark.SUCCESS.glyph
             statusMark.setTextColor(if (failed) statusColors.third else statusColors.second)
         }
         progress.visibility = if (downloading) View.VISIBLE else View.GONE
@@ -486,7 +487,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             surface.background = fallback
         }
         label.setTextColor(color(R.color.on_surface))
-        statusColors = Triple(color(R.color.accent), color(R.color.countdown_live), color(R.color.countdown_next))
+        statusColors = Triple(color(R.color.accent), color(FeedbackMark.SUCCESS.color), color(FeedbackMark.FAILURE.color))
         spinner.indeterminateTintList = ColorStateList.valueOf(statusColors.first)
         statusMark.setTextColor(if (renderedStage == UpdateDownloads.Stage.FAILED) statusColors.third else statusColors.second)
         close.setTextColor(color(R.color.on_surface_muted))

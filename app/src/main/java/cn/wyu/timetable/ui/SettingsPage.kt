@@ -1199,7 +1199,7 @@ class SettingsPage internal constructor(context: Context,
             androidx.core.view.WindowInsetsCompat.Type.ime())
         val useSaved = pass.isEmpty() && canUseSavedPassword(user)
         if (user.isEmpty() || (pass.isEmpty() && !useSaved)) {
-            loginFeedback.show("请填写学号密码", false, false)
+            loginFeedback.show("请填写学号密码", busy = false, warning = true)
             return
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
@@ -1219,7 +1219,7 @@ class SettingsPage internal constructor(context: Context,
                         else { accountUsername = user; accountName = outcome.displayName }
                         renderLoginState(LoginState.VALID)
                         if (row?.hasPassword == false) {
-                            loginFeedback.show("登录成功，密码未保存", busy = false, success = false, shortMessage = "密码未保存")
+                            loginFeedback.show("登录成功，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
                         } else {
                             loginFeedback.show("登录成功", busy = false)
                         }
@@ -1236,7 +1236,7 @@ class SettingsPage internal constructor(context: Context,
                             outcome.image, 0, outcome.image.size))
                         captchaRow.visibility = View.VISIBLE
                         renderLoginState(loginState)
-                        loginFeedback.show("请输入验证码", false, false)
+                        loginFeedback.show("请输入验证码", busy = false, warning = true)
                     }
                     is LoginOutcome.Failed -> {
                         clearCaptcha()
@@ -1252,7 +1252,8 @@ class SettingsPage internal constructor(context: Context,
                             outcome.message.length <= 9 -> outcome.message
                             else -> shortFailureMessage(outcome.message, "登录失败")
                         }
-                        loginFeedback.show(outcome.message, busy = false, success = false, shortMessage = shortMessage)
+                        loginFeedback.show(outcome.message, busy = false, success = false, shortMessage = shortMessage,
+                            warning = "验证码" in outcome.message || "已保存的密码不可用" in outcome.message)
                     }
                 }
             }
@@ -1271,7 +1272,8 @@ class SettingsPage internal constructor(context: Context,
 
     private fun showSyncFeedback(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null) {
         if (!isFinishingContext() && (context as? cn.wyu.timetable.MainActivity)?.hasOwnedSyncFeedback != true)
-            syncFeedback.show(message, busy, success, shortMessage)
+            syncFeedback.show(message, busy, success, shortMessage,
+                warning = !busy && !success && cn.wyu.timetable.ui.feedback.isRefreshWarning(shortMessage ?: message))
     }
 
     private fun showSyncFailure(message: String) {
