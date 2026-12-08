@@ -107,7 +107,9 @@ class FeedbackConcurrencyTest {
 
         for ((failure, expectedMark) in listOf(
             ReleaseUpdates.CheckFailure.TIMEOUT to FeedbackMark.FAILURE,
-            ReleaseUpdates.CheckFailure.RATE_LIMIT to FeedbackMark.WARNING
+            ReleaseUpdates.CheckFailure.RATE_LIMIT to FeedbackMark.WARNING,
+            ReleaseUpdates.CheckFailure.INVALID_METADATA to FeedbackMark.FAILURE,
+            ReleaseUpdates.CheckFailure.MISSING_ASSET to FeedbackMark.WARNING
         )) {
             main { reason = failure; actions.checkRemoteUpdates(button) }
             await { button.isEnabled && feedback.isShown && feedback.contentDescription == failure.label }
