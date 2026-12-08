@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.CourseEditRejected
 import cn.wyu.timetable.data.CourseEditValues
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.TimetableParser
@@ -23,6 +24,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executors
@@ -99,7 +101,7 @@ object CourseEditDialog {
                                             detail?.let(GlassDialog::dismiss)
                                             onSaved()
                                         } else android.widget.Toast.makeText(activity,
-                                            result.exceptionOrNull()?.message ?: "删除失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                                            courseWriteFailure(result.exceptionOrNull(), "课程删除失败"), android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }
@@ -110,9 +112,12 @@ object CourseEditDialog {
     }
 
     private fun <T> withCourseWritePermit(work: () -> T): T {
-        val permit = checkNotNull(AppCore.syncEngine.acquireReadRefresh()) { "请等待课表刷新完成后再操作数据" }
+        val permit = AppCore.syncEngine.acquireReadRefresh() ?: throw CourseEditRejected("课表同步中")
         return permit.use { work() }
     }
+
+    private fun courseWriteFailure(error: Throwable?, fallback: String): String =
+        if (error is CourseEditRejected) error.message ?: fallback else localWriteFailure(error, fallback)
 
     private fun form(activity: Activity) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -220,7 +225,7 @@ object CourseEditDialog {
                                 if (result.isSuccess) {
                                     dialog?.let(GlassDialog::dismiss)
                                     onSaved()
-                                } else showError(result.exceptionOrNull()?.message ?: "保存失败，请重试")
+                                } else showError(courseWriteFailure(result.exceptionOrNull(), "课程保存失败"))
                             }
                         }
                     }

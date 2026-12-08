@@ -151,12 +151,12 @@ class AgendaEditDialogTest {
         selectTime(root, "结束时间", 9, 0)
         main {
             text(root, "保存")!!.performClick()
-            assertNotNull(text(root, "结束时间须晚于开始时间"))
+            assertNotNull(text(root, "结束须晚于开始"))
         }
         selectTime(root, "结束时间", 8, 59)
         main {
             text(root, "保存")!!.performClick()
-            assertNotNull(text(root, "结束时间须晚于开始时间"))
+            assertNotNull(text(root, "结束须晚于开始"))
             assertEquals(0, saves)
             assertFalse(AppCore.agendaTasks.all().any { it.title == prefix })
         }
