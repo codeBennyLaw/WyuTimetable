@@ -413,12 +413,15 @@ class LoginFeedbackTest {
             !box.isLayoutRequested && !card.isLayoutRequested && descendants(box).filterIsInstance<TextView>()
                 .any { it.text == "布局验收学期" && it.isLaidOut && it.width > 0 }
         }
+        // 先结束测试学期的入场，再测提示自身是否影响布局。
+        main { android.transition.TransitionManager.endTransitions(field(settings, "column") as ViewGroup) }
+        await { !box.isLayoutRequested && !card.isLayoutRequested }
         val before = Rect(); var cardHeight = 0; var scroll = 0
         main { box.getGlobalVisibleRect(before); cardHeight = card.height; scroll = settings.scrollY }
         val sync = (field(settings, "syncFeedback\$delegate") as Lazy<*>).value as RefreshFeedback
         val listener = AppCore.syncEngine.listener!!
         val events = listOf<Pair<String, () -> Unit>>(
-            "正在同步教务" to { listener.onProgress("正在刷新 1/20 · 测试学期：正在核对教师、教室与分周安排…") },
+            "同步教务" to { listener.onProgress("正在刷新 1/20 · 测试学期：正在核对教师、教室与分周安排…") },
             "教务连接失败" to { listener.onFailed("无法连接教务系统；已保留本地数据，请稍后重试") },
             "同步完成" to { listener.onDone(code, "课表、考试、成绩与体测已更新") },
             "部分同步失败" to { listener.onBatchDone(SemesterSyncSummary(2, listOf(code),
