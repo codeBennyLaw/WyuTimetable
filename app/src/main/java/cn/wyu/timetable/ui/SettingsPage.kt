@@ -752,7 +752,7 @@ class SettingsPage internal constructor(context: Context,
             setPadding(Glass.dp(context, 8), 0, Glass.dp(context, 8), 0)
             setOnClickListener {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,
-                    Uri.parse(ReleaseUpdates.REPOSITORY))) }.onFailure { toast("无法打开仓库链接") }
+                    Uri.parse(ReleaseUpdates.REPOSITORY))) }.onFailure { toast("无法打开仓库") }
             }
         }
         link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
@@ -847,7 +847,7 @@ class SettingsPage internal constructor(context: Context,
         examNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, ExamReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
         reminderExactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
-            if (exactAllowed) "" else "\n未开启准点提醒权限，系统可能延迟触发。"
+            if (exactAllowed) "" else "\n准点提醒未开启，通知可能延迟。"
         exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         notificationSettingsButton.visibility = if (LiveNotificationManager.notificationsBlocked(context))
             View.VISIBLE else View.GONE
@@ -873,14 +873,14 @@ class SettingsPage internal constructor(context: Context,
         }
         runCatching {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-        }.onFailure { toast("请在系统应用设置中打开五邑课表的通知") }
+        }.onFailure { toast("请开启应用通知") }
     }
 
     private fun openExactAlarmSettings() {
         if (android.os.Build.VERSION.SDK_INT < 31) return
         runCatching {
             context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
-        }.onFailure { toast("请在系统设置中开启准点提醒权限") }
+        }.onFailure { toast("请开启准点提醒") }
     }
 
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */

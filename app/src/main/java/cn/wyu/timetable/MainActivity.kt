@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         val resume = notificationPermissionGranted
         notificationPermissionGranted = null
         if (granted) resume?.invoke()
-        else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
+        else android.widget.Toast.makeText(this, "通知权限未开", android.widget.Toast.LENGTH_SHORT).show()
         settingsPage?.refreshLiveCapability()
     }
 
@@ -910,9 +910,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendNotificationTest(live: Boolean) {
-        val sent = LiveNotificationManager.postTest(this, live)
-        android.widget.Toast.makeText(this,
-            if (sent) "已发送测试通知，30 秒后自动关闭" else "通知未能发送，请检查系统通知设置",
+        val failure = LiveNotificationManager.postTestFailure(this, live)
+        android.widget.Toast.makeText(this, failure ?: "已发送测试通知",
             android.widget.Toast.LENGTH_SHORT).show()
         settingsPage?.postDelayed({ settingsPage?.refreshLiveCapability() }, 500L)
     }
