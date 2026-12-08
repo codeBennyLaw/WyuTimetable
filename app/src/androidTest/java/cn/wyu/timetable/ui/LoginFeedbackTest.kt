@@ -105,7 +105,7 @@ class LoginFeedbackTest {
         main { original = status.text.toString(); button.performClick() }
         await { feedback.isShown && !feedback.isLayoutRequested && feedback.height > 0 }
         main {
-            assertEquals("请填写学号密码", feedback.contentDescription)
+            assertEquals("请输入学号密码", feedback.contentDescription)
             assertEquals(original, status.text.toString())
             assertEquals(0, requests.get())
             assertBottomFeedback()
@@ -419,7 +419,7 @@ class LoginFeedbackTest {
         val listener = AppCore.syncEngine.listener!!
         val events = listOf<Pair<String, () -> Unit>>(
             "正在同步教务" to { listener.onProgress("正在刷新 1/20 · 测试学期：正在核对教师、教室与分周安排…") },
-            "无法连接教务系统" to { listener.onFailed("无法连接教务系统；已保留本地数据，请稍后重试") },
+            "教务连接失败" to { listener.onFailed("无法连接教务系统；已保留本地数据，请稍后重试") },
             "同步完成" to { listener.onDone(code, "课表、考试、成绩与体测已更新") },
             "部分同步失败" to { listener.onBatchDone(SemesterSyncSummary(2, listOf(code),
                 listOf(SemesterSyncFailure(SemesterSyncTarget("fixture", "另一学期"), "读取失败")), false)) },
