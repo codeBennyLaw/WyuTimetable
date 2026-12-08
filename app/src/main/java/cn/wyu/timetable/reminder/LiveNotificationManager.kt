@@ -101,22 +101,22 @@ object LiveNotificationManager {
     /** 查询自己发布的胶囊通知，区分已授权、已请求与系统实际提升。 */
     fun liveUpdateStatus(context: Context): String {
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return "通知总开关未开启，无法显示实时通知"
+        if (!manager.areNotificationsEnabled()) return "应用通知未开启"
         if (isChannelBlocked(manager, CHANNEL)) {
-            return "课程与考试胶囊提示的通知渠道已关闭，请到系统通知设置开启"
+            return "胶囊通知渠道已关闭"
         }
         val active = manager.activeNotifications.filter { it.packageName == context.packageName }
         val notifications = active.filter { LiveNotificationSession.owns(it.tag, it.id, it.notification) || it.id == TEST_LIVE_ID }
             .map { it.notification }
-        if (!supportsLiveUpdates()) return "本机未提供标准实时通知接口；当前显示 ${notifications.size} 条普通倒计时通知，厂商胶囊尚未接入"
-        if (!canPostPromotedNotifications(context)) return "Live Updates 未授权；当前显示 ${notifications.size} 条普通倒计时通知"
+        if (!supportsLiveUpdates()) return "系统未提供标准实时通知，当前有 ${notifications.size} 条普通倒计时"
+        if (!canPostPromotedNotifications(context)) return "实时通知未授权，当前有 ${notifications.size} 条普通倒计时"
         if (notifications.isEmpty()) return "已授权；目前没有正在显示的胶囊通知"
         val flag = runCatching { Notification::class.java.getField("FLAG_PROMOTED_ONGOING").getInt(null) }
             .getOrDefault(0)
         val promoted = notifications.count { flag != 0 && it.flags and flag != 0 }
         if (promoted > 0) return "正在显示 ${notifications.size} 条胶囊通知，$promoted 条已被系统提升；状态栏展示取决于设备"
         return if (notifications.all { LiveUpdatePlatform.isEligible(it) == false })
-            "${notifications.size} 条胶囊通知不符合系统提升条件；目前只显示普通通知"
+            "${notifications.size} 条通知未满足胶囊条件，已普通显示"
         else "已提交 ${notifications.size} 条胶囊通知，系统尚未提升；厂商岛展示由系统决定"
     }
 
@@ -396,10 +396,12 @@ object LiveNotificationManager {
         }.onFailure { android.util.Log.e("WyuLiveUpdate", "通知发布失败", it) }.getOrDefault(false)
 
     /** 仅调试版可发送测试通知，不读取课程和提醒偏好。 */
-    fun postTest(context: Context, live: Boolean): Boolean {
-        if (!BuildConfig.DEBUG) return false
+    fun postTest(context: Context, live: Boolean): Boolean = postTestFailure(context, live) == null
+
+    internal fun postTestFailure(context: Context, live: Boolean): String? {
+        if (!BuildConfig.DEBUG) return "正式版不支持测试"
         val manager = context.getSystemService(NotificationManager::class.java)
-        if (!manager.areNotificationsEnabled()) return false
+        if (!manager.areNotificationsEnabled()) return "通知权限未开"
         val channel = if (live) {
             ensureChannel(context)
             CHANNEL
@@ -436,11 +438,12 @@ object LiveNotificationManager {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .build()
         }
-        if (isChannelBlocked(manager, channel)) return false
+        if (isChannelBlocked(manager, channel)) return "通知渠道已关闭"
         val id = if (live) TEST_LIVE_ID else TEST_SYSTEM_ID
-        if (postNotification(context, id, notification)) return true
-        return live && postNotification(context, id, buildStandardNotification(context, title, text,
-            30_000, 0, target, 30_000L, openApp, channel = channel, countdownLabel = null))
+        val posted = postNotification(context, id, notification) ||
+            (live && postNotification(context, id, buildStandardNotification(context, title, text,
+                30_000, 0, target, 30_000L, openApp, channel = channel, countdownLabel = null)))
+        return if (posted) null else "测试通知发送失败"
     }
 
     @Synchronized fun cancel(context: Context) {
