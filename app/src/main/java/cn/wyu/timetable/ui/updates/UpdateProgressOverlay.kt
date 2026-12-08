@@ -32,6 +32,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.TouchGlow
+import cn.wyu.timetable.ui.feedback.FeedbackIndicator
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
@@ -53,16 +54,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val spinner = ProgressBar(context).apply { isIndeterminate = true }
-    private val statusMark = TextView(context).apply {
-        setAppTextSize(14f)
-        includeFontPadding = false
-        gravity = Gravity.CENTER
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
     private val statusSize = Glass.dp(context, 20)
     private val statusGap = Glass.dp(context, 8)
-    private var statusColors = Triple(0, 0, 0)
+    private val indicator = FeedbackIndicator(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
     private val action = TextView(context).apply {
         setAppTextSize(13f)
@@ -164,10 +158,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             orientation = LinearLayout.VERTICAL
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(FrameLayout(context).apply {
-                    addView(spinner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-                    addView(statusMark, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-                }, LinearLayout.LayoutParams(statusSize, statusSize).apply { marginEnd = statusGap })
+                addView(indicator, LinearLayout.LayoutParams(statusSize, statusSize).apply { marginEnd = statusGap })
                 addView(label, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             addView(progress, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Glass.dp(context, 3)).apply {
@@ -304,6 +295,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     fun pause() {
         active = false
         renderedStage = null
+        indicator.finishMotion()
         TransitionManager.endTransitions(row)
         UpdateDownloads.removeObserver(changed)
         dragged = true
@@ -402,7 +394,12 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             animate().cancel()
             animate().alpha(0f).translationY(Glass.dp(context, 8).toFloat()).setDuration(180L)
                 .withEndAction {
-                    if (!shown) { visibility = View.GONE; syncOverlayLayout(); finishInteraction(reset = true) }
+                    if (!shown) {
+                        visibility = View.GONE
+                        indicator.clear()
+                        syncOverlayLayout()
+                        finishInteraction(reset = true)
+                    }
                 }.start()
         }
         if (!visible) return
@@ -418,16 +415,13 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             UpdateDownloads.Stage.FAILED -> "下载失败"
             else -> ""
         }
-        // 图标与提示文本同帧交付，进度条和操作按钮继续过渡。
         if (label.text.toString() != copy) label.text = copy
         val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
-        val failed = state.stage == UpdateDownloads.Stage.FAILED
-        if (before != state.stage) {
-            spinner.visibility = if (downloading) View.VISIBLE else View.GONE
-            statusMark.visibility = if (downloading) View.GONE else View.VISIBLE
-            statusMark.text = if (failed) FeedbackMark.FAILURE.glyph else FeedbackMark.SUCCESS.glyph
-            statusMark.setTextColor(if (failed) statusColors.third else statusColors.second)
-        }
+        indicator.show(when {
+            downloading -> FeedbackMark.PROGRESS
+            state.stage == UpdateDownloads.Stage.FAILED -> FeedbackMark.FAILURE
+            else -> FeedbackMark.SUCCESS
+        }, animate = motion)
         progress.visibility = if (downloading) View.VISIBLE else View.GONE
         progress.setProgress(state.progress, motion && before == UpdateDownloads.Stage.DOWNLOADING &&
             state.stage == before && state.progress >= progress.progress)
@@ -487,9 +481,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             surface.background = fallback
         }
         label.setTextColor(color(R.color.on_surface))
-        statusColors = Triple(color(R.color.accent), color(FeedbackMark.SUCCESS.color), color(FeedbackMark.FAILURE.color))
-        spinner.indeterminateTintList = ColorStateList.valueOf(statusColors.first)
-        statusMark.setTextColor(if (renderedStage == UpdateDownloads.Stage.FAILED) statusColors.third else statusColors.second)
+        indicator.retheme(fraction, startNight, endNight)
         close.setTextColor(color(R.color.on_surface_muted))
         action.setTextColor(color(R.color.accent))
         (action.background as? GradientDrawable)?.setColor(color(R.color.button_fill))

@@ -11,7 +11,6 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ProgressBar
 import android.widget.ListView
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,6 +38,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 /** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
@@ -138,8 +138,8 @@ class LoginFeedbackTest {
             await { feedback.contentDescription == "无法连接教务系统" && button.isEnabled }
             main {
                 assertEquals(original, status.text.toString())
-                assertEquals(View.GONE, (field(feedback, "progress") as ProgressBar).visibility)
-                assertEquals("×", (field(feedback, "symbol") as TextView).text)
+                assertFalse(feedbackIndicatorOf(feedback).isSpinning)
+                assertEquals(FeedbackMark.FAILURE, feedbackIndicatorOf(feedback).mark)
                 assertEquals(1, requests.get())
                 assertBottomFeedback()
             }
@@ -154,7 +154,7 @@ class LoginFeedbackTest {
         outcome = { LoginOutcome.Failed("密码错误") }
         main { button.performClick() }
         await { requests.get() == 2 && feedback.contentDescription == "密码错误" && button.isEnabled }
-        main { assertFalse(status.text.contains("密码错误")); assertEquals(View.GONE, (field(feedback, "progress") as View).visibility) }
+        main { assertFalse(status.text.contains("密码错误")); assertFalse(feedbackIndicatorOf(feedback).isSpinning) }
     }
 
     @Test fun successUsesShortFeedbackAndKeepsOnlyAccountStateInTheCard() {
@@ -167,7 +167,7 @@ class LoginFeedbackTest {
             assertFalse(button.isShown)
             assertTrue((field(settings, "logoutButton") as Button).isShown)
             assertEquals("", (field(settings, "password") as EditText).text.toString())
-            assertEquals(View.GONE, (field(feedback, "progress") as View).visibility)
+            assertFalse(feedbackIndicatorOf(feedback).isSpinning)
             assertBottomFeedback()
         }
         capture("login-success")
@@ -294,7 +294,7 @@ class LoginFeedbackTest {
         outcome = { LoginOutcome.NeedCaptcha(byteArrayOf(), CaptchaState(cas = true)) }
         main { button.performClick() }
         await { captcha.isShown && button.isEnabled && feedback.contentDescription == "请输入验证码" }
-        main { assertEquals("!", (field(feedback, "symbol") as TextView).text) }
+        main { assertEquals(FeedbackMark.WARNING, feedbackIndicatorOf(feedback).mark) }
         outcome = { LoginOutcome.Failed("验证码错误或不匹配") }
         main { captcha.setText("0000"); button.performClick() }
         await { feedback.contentDescription == "验证码错误或不匹配" && !captcha.isShown }

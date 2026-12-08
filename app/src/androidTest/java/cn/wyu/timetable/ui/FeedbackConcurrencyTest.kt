@@ -23,6 +23,7 @@ import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
+import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
@@ -79,13 +80,13 @@ class FeedbackConcurrencyTest {
             queued.remove().run()
         }
         await { button.isEnabled && feedback.contentDescription == "当前已是最新版本" }
-        main { assertFalse((field(feedback, "progress") as View).isShown) }
+        main { assertFalse(feedbackIndicatorOf(feedback).isSpinning) }
         await { !feedback.isShown }
         main {
             result = ReleaseUpdates.Check.Available(update)
             actions.checkRemoteUpdates(button)
         }
-        await { feedback.contentDescription == "正在检查更新" && (field(feedback, "progress") as View).isShown }
+        await { feedback.contentDescription == "正在检查更新" && feedbackIndicatorOf(feedback).isSpinning }
         main { queued.remove().run() }
         await { button.isEnabled && GlassDialog.hasOpenDialogs(activity) && !feedback.isShown }
         main {
@@ -118,6 +119,7 @@ class FeedbackConcurrencyTest {
         val scene = field(activity, "scene") as ViewGroup
         val daily = RefreshFeedback(activity, scene)
         val next = RefreshFeedback(activity, scene)
+        val indicator = feedbackIndicatorOf(daily)
         val phases = cn.wyu.timetable.sync.DailyScanPhase.entries
         var reviewReady = false
         main { daily.show(phases.first().progressText, busy = true, updateInPlace = true) }
@@ -132,7 +134,8 @@ class FeedbackConcurrencyTest {
                 daily.show(phase.progressText, busy = true, updateInPlace = true)
                 assertTrue(daily.isShown)
                 assertFalse(daily.isHiding)
-                assertTrue((field(daily, "progress") as View).isShown)
+                assertTrue(indicator.isSpinning)
+                assertFalse(indicator.isMorphing)
                 assertEquals(phase.progressText, (field(daily, "label") as TextView).text)
                 assertFalse(next.isShown)
             }
@@ -142,12 +145,25 @@ class FeedbackConcurrencyTest {
                 updateInPlace = true, warning = true, afterHidden = { reviewReady = true })
             assertTrue(daily.isShown)
             assertFalse(daily.isHiding)
-            assertFalse((field(daily, "progress") as View).isShown)
-            val symbol = field(daily, "symbol") as TextView
-            assertEquals("!", symbol.text)
-            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), symbol.currentTextColor)
+            assertEquals(FeedbackMark.WARNING, indicator.mark)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), indicator.statusColor)
+            assertEquals("学分检测失败", (field(daily, "label") as TextView).text)
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue(indicator.isMorphing)
+                val animation = field(indicator, "motion") as android.animation.ValueAnimator
+                val before = drawIndicatorPixels(indicator)
+                animation.currentPlayTime = animation.duration / 3
+                val middle = drawIndicatorPixels(indicator)
+                animation.end()
+                val after = drawIndicatorPixels(indicator)
+                assertFalse("中间帧的轮廓与圆弧不同", before.contentEquals(middle))
+                assertFalse("中间帧的轮廓与感叹号不同", middle.contentEquals(after))
+                assertEquals(1f, indicator.scaleX, 0f)
+                assertEquals(1f, indicator.alpha, 0f)
+            }
             assertFalse(reviewReady)
         }
+        await { !indicator.isSpinning && !indicator.isMorphing }
         await { reviewReady && !daily.isShown && next.isShown }
     }
 
@@ -230,6 +246,9 @@ class FeedbackConcurrencyTest {
             val finishProgress = checkNotNull(feedback.onHidden)
             feedback.onHidden = {
                 finishProgress()
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue(feedbackIndicatorOf(feedback).isMorphing)
+                }
                 completedAt = SystemClock.uptimeMillis()
             }
             feedback.show("课表已更新", false, autoDismissMillis = 4_000L)
@@ -298,9 +317,9 @@ class FeedbackConcurrencyTest {
         }
         await { feedback.contentDescription == cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE && feedback.alpha == 1f }
         main {
-            val symbol = field(feedback, "symbol") as TextView
-            assertEquals("×", symbol.text)
-            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), symbol.currentTextColor)
+            val indicator = feedbackIndicatorOf(feedback)
+            assertEquals(FeedbackMark.FAILURE, indicator.mark)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), indicator.statusColor)
             val duplicate = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
             duplicate.show(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE, false, false)
             assertEquals("重复的同文提示不入场", View.GONE, duplicate.visibility)
@@ -422,7 +441,7 @@ class FeedbackConcurrencyTest {
         main { UpdateDownloads.cancel(activity) }
         await { download.visibility == View.GONE && feedback.overlayOffset == 0f }
         main {
-            assertTrue(feedback.isShown); assertTrue((field(feedback, "progress") as View).isShown)
+            assertTrue(feedback.isShown); assertTrue(feedbackIndicatorOf(feedback).isSpinning)
             assertEquals("正在更新体测", feedback.contentDescription)
             feedback.show("体测已更新", false)
         }
@@ -537,16 +556,27 @@ class FeedbackConcurrencyTest {
         val method = page.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType).apply { isAccessible = true }
         main { method.invoke(page, true, false) }
+        val indicator = feedbackIndicatorOf(download)
+        main { publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 75)) }
+        await { download.isShown && download.alpha == 1f && indicator.isSpinning && !download.isLayoutRequested }
         for (stage in listOf(UpdateDownloads.Stage.READY, UpdateDownloads.Stage.FAILED)) {
-            main { publish(UpdateDownloads.State(stage, update, 100, autoInstall = false)) }
-            await { download.isShown && download.alpha == 1f && !download.isLayoutRequested }
+            val mark = if (stage == UpdateDownloads.Stage.READY) FeedbackMark.SUCCESS else FeedbackMark.FAILURE
+            val copy = if (stage == UpdateDownloads.Stage.READY) "下载完成" else "下载失败"
+            main {
+                publish(UpdateDownloads.State(stage, update, 100, autoInstall = false))
+                assertEquals(mark, indicator.mark)
+                assertEquals(copy, (field(download, "label") as TextView).text.toString())
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue(indicator.isMorphing)
+                }
+            }
+            await { download.isShown && download.alpha == 1f && !indicator.isMorphing && !download.isLayoutRequested }
             main {
                 val label = field(download, "label") as TextView
-                val status = field(download, "statusMark") as TextView
-                assertTrue(status.isShown)
-                assertFalse((field(download, "spinner") as View).isShown)
-                assertEquals(if (stage == UpdateDownloads.Stage.READY) "✓" else "×", status.text)
-                assertEquals(if (stage == UpdateDownloads.Stage.READY) "下载完成" else "下载失败", label.text.toString())
+                assertTrue(indicator.isShown)
+                assertFalse(indicator.isSpinning)
+                assertEquals(mark, indicator.mark)
+                assertEquals(copy, label.text.toString())
                 val action = field(download, "action") as View
                 val close = field(download, "close") as View
                 assertTrue("安装／重试和关闭保持完整触摸尺寸", action.width >= dp(48) && close.width >= dp(48))
@@ -556,6 +586,18 @@ class FeedbackConcurrencyTest {
                 }
             }
             capture("download-${stage.name.lowercase()}")
+        }
+        main {
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20))
+                val animation = field(indicator, "motion") as android.animation.ValueAnimator
+                animation.currentPlayTime = animation.duration / 2
+                val midway = drawIndicatorPixels(indicator)
+                publish(UpdateDownloads.State(UpdateDownloads.Stage.READY, update, 100, autoInstall = false))
+                assertEquals(FeedbackMark.SUCCESS, indicator.mark)
+                assertTrue(indicator.isMorphing)
+                assertTrue("新状态从正在显示的笔画继续变形", midway.contentEquals(drawIndicatorPixels(indicator)))
+            }
         }
     }
 
@@ -585,6 +627,14 @@ class FeedbackConcurrencyTest {
     }
 
     private fun lowMargin() = (field(activity, "bottomInset") as Int) + dp(82)
+
+    private fun drawIndicatorPixels(view: View): BooleanArray {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        return BooleanArray(view.width * view.height) { index ->
+            android.graphics.Color.alpha(bitmap.getPixel(index % view.width, index / view.width)) >= 128
+        }.also { bitmap.recycle() }
+    }
 
     private fun separated(upper: View, lower: View): Boolean = upper.isShown && lower.isShown && upper.width > 0 && lower.height > 0 &&
         !upper.isLayoutRequested && !lower.isLayoutRequested && bounds(upper).bottom <= bounds(lower).top - dp(11)

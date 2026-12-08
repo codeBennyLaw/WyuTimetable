@@ -795,7 +795,7 @@ class MoreNavigationTest {
                         count = dataAdapter(page).count; top = list(page).getChildAt(0).top
                         descendants(page).single { it.contentDescription == "刷新${tab.label}" }.performClick()
                     }
-                    await { feedback.isShown && (field(feedback, "progress") as View).isShown && !feedback.isLayoutRequested }
+                    await { feedback.isShown && feedbackIndicatorOf(feedback).isSpinning && !feedback.isLayoutRequested }
                     main {
                         assertEquals("正在更新${tab.label}", feedback.contentDescription)
                         assertEquals(View.GONE, (field(page, "status") as View).visibility)
@@ -812,7 +812,7 @@ class MoreNavigationTest {
                     await { !more.isShown }
                     main { assertTrue("切换主标签后继续显示正在刷新的任务", feedback.isShown) }
                 } finally { gate.countDown() }
-                await { field(page, "loading") == false && !(field(feedback, "progress") as View).isShown }
+                await { field(page, "loading") == false && !feedbackIndicatorOf(feedback).isSpinning }
                 main {
                     assertTrue("后台刷新结果也显示在当前标签页", feedback.isShown)
                     assertEquals(count, dataAdapter(page).count); assertEquals(View.GONE, (field(page, "status") as View).visibility)
