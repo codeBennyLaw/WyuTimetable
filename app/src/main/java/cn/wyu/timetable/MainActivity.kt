@@ -29,7 +29,7 @@ import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.AcademicDataChange
 import cn.wyu.timetable.sync.StartupChanges
-import cn.wyu.timetable.sync.DailyScanError
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.sync.DailyScanResult
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         val resume = notificationPermissionGranted
         notificationPermissionGranted = null
         if (granted) resume?.invoke()
-        else android.widget.Toast.makeText(this, "未开启通知权限", android.widget.Toast.LENGTH_SHORT).show()
+        else android.widget.Toast.makeText(this, "通知权限未开", android.widget.Toast.LENGTH_SHORT).show()
         settingsPage?.refreshLiveCapability()
     }
 
@@ -360,12 +360,12 @@ class MainActivity : AppCompatActivity() {
             scanWaitingForSync = active != null
             return
         }
-        if (result.error == DailyScanError.SESSION_EXPIRED) settingsPage?.markLoginExpired(owner)
+        if (result.error == PortalIssue.EXPIRED) settingsPage?.markLoginExpired(owner)
         val warning = result.warning
         val changes = result.changes
         val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
         dailyFeedback().show(message, busy = false, success = warning == null, updateInPlace = true,
-            warning = result.error == DailyScanError.SESSION_EXPIRED || result.partialFailure,
+            warning = result.isWarning,
             afterHidden = if (changes.hasChanges) {
                 { if (AppCore.account.get()?.username == owner) presentStartupChanges(changes, checkedDate) }
             } else null)
@@ -910,9 +910,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendNotificationTest(live: Boolean) {
-        val sent = LiveNotificationManager.postTest(this, live)
-        android.widget.Toast.makeText(this,
-            if (sent) "已发送测试通知，30 秒后自动关闭" else "通知未能发送，请检查系统通知设置",
+        val failure = LiveNotificationManager.postTestFailure(this, live)
+        android.widget.Toast.makeText(this, failure ?: "已发送测试通知",
             android.widget.Toast.LENGTH_SHORT).show()
         settingsPage?.postDelayed({ settingsPage?.refreshLiveCapability() }, 500L)
     }

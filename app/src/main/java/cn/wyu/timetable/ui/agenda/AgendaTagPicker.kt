@@ -18,6 +18,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.util.concurrent.Executor
 
 /** 标签库独立于待确认的选择，保护保存的引用和打开弹窗时的表单标签。 */
@@ -76,7 +77,7 @@ internal object AgendaTagPicker {
                 activity.runOnUiThread {
                     if (activity.isFinishing || activity.isDestroyed || picker?.isShowing != true) return@runOnUiThread
                     result.onSuccess { (library, references) -> tags = library; usage = references; loaded = true; render() }
-                        .onFailure { Toast.makeText(activity, "标签读取失败，请重试", Toast.LENGTH_SHORT).show() }
+                        .onFailure { Toast.makeText(activity, "标签读取失败", Toast.LENGTH_SHORT).show() }
                 }
             }
         }
@@ -91,9 +92,9 @@ internal object AgendaTagPicker {
             if (!loaded || busy || deleting?.isShowing == true) return
             if (!AgendaTags.canDelete(tag, usage, pendingTags, formTags)) {
                 val reason = when {
-                    usage.getOrDefault(tag, 0) > 0 -> "有 ${usage.getValue(tag)} 项日程正在使用「$tag」，请先从这些日程中移除。"
-                    tag in formTags -> "当前日程正在使用「$tag」，请先移除并保存日程，再删除标签。"
-                    else -> "「$tag」已在本次选择中，请先取消选择，再删除标签。"
+                    usage.getOrDefault(tag, 0) > 0 -> "有 ${usage.getValue(tag)} 项日程在用，请先移除。"
+                    tag in formTags -> "当前日程在用，请先移除并保存。"
+                    else -> "请先取消选择「$tag」。"
                 }
                 deleting = GlassDialog.show(activity, "删除标签？", message = reason,
                     positive = "知道了", negative = null)
@@ -118,7 +119,13 @@ internal object AgendaTagPicker {
                                 busy = false
                                 if (picker?.isShowing == true) {
                                     if (result.getOrDefault(false)) { tags = tags.filterNot { it == tag }; render() }
-                                    else { Toast.makeText(activity, "标签仍被使用或删除失败", Toast.LENGTH_SHORT).show(); reload() }
+                                    else {
+                                        val failure = result.exceptionOrNull()
+                                        val message = if (failure == null) "标签仍在使用"
+                                            else localWriteFailure(failure, "标签删除失败")
+                                        Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+                                        reload()
+                                    }
                                 }
                             }
                         }
@@ -195,7 +202,7 @@ internal object AgendaTagPicker {
                 dismissOnOutside = false, dismissOnPositive = false, onPositive = {
                     val tag = input.text.toString().trim()
                     if (tag.isBlank() || '|' in tag) {
-                        error.text = if (tag.isBlank()) "请输入标签名称" else "标签名称不能包含 |"
+                        error.text = if (tag.isBlank()) "请输入标签名" else "标签不能含 |"
                         error.visibility = View.VISIBLE
                     } else if (AgendaTags.unavailableReason(tag, pendingTags) != null) {
                         error.text = AgendaTags.unavailableReason(tag, pendingTags)
@@ -214,7 +221,10 @@ internal object AgendaTagPicker {
                                     adding?.let(GlassDialog::dismiss); adding = null
                                     search.setText("")
                                     reload()
-                                }.onFailure { error.text = "标签保存失败，请重试"; error.visibility = View.VISIBLE }
+                                }.onFailure {
+                                    error.text = localWriteFailure(it, "标签保存失败")
+                                    error.visibility = View.VISIBLE
+                                }
                             }
                         }
                     }

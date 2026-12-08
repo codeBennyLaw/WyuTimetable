@@ -1,6 +1,7 @@
 package cn.wyu.timetable
 
 import cn.wyu.timetable.update.ReleaseNotesRepository
+import cn.wyu.timetable.update.ReleaseUpdates
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -114,7 +115,7 @@ class ReleaseNotesRepositoryTest {
         }
         val first = repository.load(1)
         assertNull(first.notes.single().publishedAt)
-        assertEquals(first.copy(offline = true), repository.load(1))
+        assertEquals(first.copy(offline = true, failure = ReleaseUpdates.CheckFailure.INVALID_METADATA), repository.load(1))
         assertSame(first, repository.load(1))
         assertEquals(listOf(null, "first", "first"), etags)
         assertTrue(runCatching { repository.load(0) }.isFailure)
@@ -129,6 +130,7 @@ class ReleaseNotesRepositoryTest {
         }
         val offline = repository.load(1)
         assertTrue(offline.offline)
+        assertEquals(ReleaseUpdates.CheckFailure.TIMEOUT, offline.failure)
         assertEquals("随包发布说明", offline.notes.single().notes)
         assertNull(offline.nextPage)
         val online = repository.load(1)
@@ -152,7 +154,7 @@ class ReleaseNotesRepositoryTest {
                 else -> ReleaseNotesRepository.Response(body(1, notes = "修改后的说明"), "edited")
             }
         }
-        assertEquals(first.copy(nextPage = null, offline = true), reopened.load(1))
+        assertEquals(first.copy(nextPage = null, offline = true, failure = ReleaseUpdates.CheckFailure.OTHER), reopened.load(1))
         assertEquals(first, reopened.load(1))
         assertEquals("修改后的说明", reopened.load(1).notes.single().notes)
         assertEquals(listOf("first", "first", "first"), etags)

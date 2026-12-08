@@ -182,7 +182,7 @@ class ReleaseNotesDialogTest {
         pending.removeAt(0).run()
         await { refresh(directory).isEnabled }
         main {
-            assertNotNull(text(root(), "暂时无法获取更新日志"))
+            assertNotNull(text(root(), "日志读取失败"))
             refresh(directory).performClick()
             assertFalse(refresh(directory).isEnabled)
             refresh(directory).performClick()
@@ -550,14 +550,15 @@ class ReleaseNotesDialogTest {
         lateinit var directory: Dialog
         main {
             directory = ReleaseNotesDialog.show(activity,
-                ReleaseUpdates.NotesPage((1L..44L).map(::note), null, offline = true), Executor { pending += it }) { page ->
+                ReleaseUpdates.NotesPage((1L..44L).map(::note), null, offline = true,
+                    failure = ReleaseUpdates.CheckFailure.TIMEOUT), Executor { pending += it }) { page ->
                 requested += page
                 ReleaseUpdates.NotesPage(listOf(note(2), note(1, "刷新后的说明")), null)
             }
         }
         await { refresh(directory).isShown && refresh(directory).width > 0 }
         main {
-            assertNotNull(text(root(), "暂未刷新 · 显示已有日志"))
+            assertNotNull(text(root(), "日志读取超时 · 旧日志"))
             assertNotNull(described(directory, "查看 v2.1.0 更新日志"))
             val action = refresh(directory)
             val panel = descendants(root()).filterIsInstance<DialogFrostedColumn>().single()

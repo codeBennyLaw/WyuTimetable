@@ -42,7 +42,11 @@ class UpdateDownloadService : Service() {
         task = requestedTask
         val selected = runCatching {
             UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
-        }.getOrNull() ?: run { stopSelf(); return START_NOT_STICKY }
+        }.getOrNull() ?: run {
+            UpdateDownloads.state.update?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.DETAILS) }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         update = selected
         lastNotificationAt = 0L
         // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
@@ -59,7 +63,7 @@ class UpdateDownloadService : Service() {
                 startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else startForeground(NOTIFICATION_ID, notification(0))
         } catch (_: Exception) {
-            UpdateDownloads.failed(selected)
+            UpdateDownloads.failed(selected, ReleaseUpdates.DownloadFailure.START)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -97,8 +101,9 @@ class UpdateDownloadService : Service() {
                     stopForeground(if (posted) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
                 }.onFailure {
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    UpdateDownloads.failed(selected)
-                    runCatching { notifications.notify(NOTIFICATION_ID, notification(0, failed = true)) }
+                    val failure = ReleaseUpdates.downloadFailure(it)
+                    UpdateDownloads.failed(selected, failure)
+                    runCatching { notifications.notify(NOTIFICATION_ID, notification(0, failure = failure)) }
                 }
                 stopSelf()
             }
@@ -120,27 +125,27 @@ class UpdateDownloadService : Service() {
         }
     }
 
-    private fun notification(percent: Int, finished: Boolean = false, failed: Boolean = false,
+    private fun notification(percent: Int, finished: Boolean = false, failure: ReleaseUpdates.DownloadFailure? = null,
         installable: Boolean = false): Notification =
-        UpdateDownloadNotification.create(this, if (failed) CHANNEL else progressChannel,
-            update?.version.orEmpty(), percent, finished, failed, installable)
+        UpdateDownloadNotification.create(this, if (failure != null) CHANNEL else progressChannel,
+            update?.version.orEmpty(), percent, finished, failure != null, installable, failure)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        interruptDownload()
+        interruptDownload(ReleaseUpdates.DownloadFailure.TIMEOUT)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun interruptDownload() {
+    private fun interruptDownload(reason: ReleaseUpdates.DownloadFailure) {
         if (running) {
             running = false
-            if (UpdateDownloads.isCurrentTask(task)) update?.let(UpdateDownloads::failed)
+            if (UpdateDownloads.isCurrentTask(task)) update?.let { UpdateDownloads.failed(it, reason) }
         }
         io.shutdownNow()
     }
 
     override fun onDestroy() {
-        interruptDownload()
+        interruptDownload(ReleaseUpdates.DownloadFailure.INTERRUPTED)
         super.onDestroy()
     }
 

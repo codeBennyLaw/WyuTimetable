@@ -95,6 +95,35 @@ class FeedbackConcurrencyTest {
         }
     }
 
+    @Test fun updateCheckUsesShortFailureAndWarningFeedbackAndReenablesTheButton() {
+        main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
+        val settings = field(activity, "settingsPage") as SettingsPage
+        val button = field(settings, "checkUpdatesButton") as TextView
+        val feedback = RefreshFeedback(activity, field(settings, "column") as ViewGroup)
+        var reason = ReleaseUpdates.CheckFailure.TIMEOUT
+        val actions = SettingsUpdateActions(settings, java.util.concurrent.Executor { it.run() }, { feedback },
+            readReleaseNotes = { error("本用例不读取版本日志") },
+            checkRelease = { ReleaseUpdates.Check.Failed(reason) })
+
+        for ((failure, expectedMark) in listOf(
+            ReleaseUpdates.CheckFailure.TIMEOUT to FeedbackMark.FAILURE,
+            ReleaseUpdates.CheckFailure.RATE_LIMIT to FeedbackMark.WARNING,
+            ReleaseUpdates.CheckFailure.INVALID_METADATA to FeedbackMark.FAILURE,
+            ReleaseUpdates.CheckFailure.MISSING_ASSET to FeedbackMark.WARNING
+        )) {
+            main { reason = failure; actions.checkRemoteUpdates(button) }
+            await { button.isEnabled && feedback.isShown && feedback.contentDescription == failure.label }
+            main {
+                assertEquals("检查更新", button.text.toString())
+                assertEquals(failure.label, (field(feedback, "label") as TextView).text.toString())
+                assertEquals(expectedMark, feedbackIndicatorOf(feedback).mark)
+                assertFalse(GlassDialog.hasOpenDialogs(activity))
+                (field(feedback, "hide") as Runnable).run()
+            }
+            await { !feedback.isShown }
+        }
+    }
+
     @Test fun refreshCompletionDoesNotHideOrRestartTheConcurrentDownload() {
         main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20)) }
         await { separated(feedback, download) && download.alpha == 1f && download.translationY == 0f }
@@ -598,6 +627,10 @@ class FeedbackConcurrencyTest {
                 assertTrue(indicator.isMorphing)
                 assertTrue("新状态从正在显示的笔画继续变形", midway.contentEquals(drawIndicatorPixels(indicator)))
             }
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.FAILED, update,
+                failure = ReleaseUpdates.DownloadFailure.SPACE))
+            assertEquals("存储空间不足", (field(download, "label") as TextView).text.toString())
+            assertEquals(FeedbackMark.WARNING, indicator.mark)
         }
     }
 
