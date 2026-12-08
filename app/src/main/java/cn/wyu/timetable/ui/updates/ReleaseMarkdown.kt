@@ -52,7 +52,7 @@ internal object ReleaseMarkdown {
                     builder.linkResolver { view, destination ->
                         val link = resolve(destination) ?: return@linkResolver
                         runCatching { view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
-                            .onFailure { Toast.makeText(view.context, "暂时无法打开链接", Toast.LENGTH_SHORT).show() }
+                            .onFailure { Toast.makeText(view.context, "链接无法打开", Toast.LENGTH_SHORT).show() }
                     }
                     builder.imageDestinationProcessor(object : ImageDestinationProcessor() {
                         override fun process(destination: String): String {

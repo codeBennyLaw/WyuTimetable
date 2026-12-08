@@ -64,7 +64,7 @@ internal object StartupChangesDialog {
                     if (onUpdate()) GlassDialog.dismiss(dialog)
                     else {
                         updating = false
-                        Toast.makeText(activity, "同步任务正在进行，请稍后更新", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "同步进行中", Toast.LENGTH_SHORT).show()
                     }
                 }
             },

@@ -57,7 +57,7 @@ class UpdateFlowTest {
         clickCheck()
         main { assertNotNull(text(dialog()!!.window!!.decorView, "模拟有更新")) }
         clickDialog("模拟无更新")
-        await { text(activity.window.decorView, "当前已是最新版本")?.isShown == true }
+        await { text(activity.window.decorView, "已是最新版")?.isShown == true }
         main {
             assertNull("最新版本只显示短提示，不增加模态弹窗", dialog())
             assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage)
@@ -116,7 +116,7 @@ class UpdateFlowTest {
 
     private fun assertDownloadingFeedback(update: ReleaseUpdates.Update, trigger: () -> Unit) {
         trigger()
-        await(5_000L) { text(activity.window.decorView, "正在下载")?.isShown == true }
+        await(5_000L) { text(activity.window.decorView, "下载中")?.isShown == true }
         main {
             assertNull("下载中只显示短提示，不增加模态弹窗", dialog())
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)

@@ -13,6 +13,7 @@ import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -43,12 +44,16 @@ internal object StartupChangeScanner {
         HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
             onProgress(DailyScanPhase.SCHEDULE)
             if (!session.ensureSession(silent = true)) {
-                return@withRequestDeadline DailyScanResult(StartupChanges(null, null), error = DailyScanError.SESSION_EXPIRED)
+                return@withRequestDeadline DailyScanResult(StartupChanges(null, null), error = PortalIssue.EXPIRED)
             }
             val engine = session.engineForOwner(owner)
             val portal = AcademicApiClient(engine)
             val records = AcademicReadClient(engine)
-            val failed = linkedSetOf<DailyScanPhase>()
+            val failed = linkedMapOf<DailyScanPhase, PortalIssue?>()
+            fun recordFailure(phase: DailyScanPhase, error: Throwable) {
+                val issue = PortalIssue.from(error)
+                if (phase !in failed || failed[phase] == null) failed[phase] = issue
+            }
             fun <T> checkSource(phase: DailyScanPhase, default: T, check: () -> T): T {
                 db.requireOwner(owner)
                 return try {
@@ -56,7 +61,7 @@ internal object StartupChangeScanner {
                 } catch (error: HttpEngine.SessionExpired) {
                     throw error
                 } catch (error: Exception) {
-                    failed += phase
+                    recordFailure(phase, error)
                     Log.w("WyuTimetable", "Daily academic check failed for ${phase.name}", error)
                     default
                 }
@@ -74,7 +79,7 @@ internal object StartupChangeScanner {
             val grades = checkRecord("GRADES", DailyScanPhase.EXAMS)
             val newCodes = grades?.let { gradeSemesters(it.body) }.orEmpty()
             val examChanges = checkSource(DailyScanPhase.EXAMS, emptyList()) {
-                checkExamChanges(today, owner, newCodes, db, prefs, courses, exams, portal) { failed += DailyScanPhase.EXAMS }
+                checkExamChanges(today, owner, newCodes, db, prefs, courses, exams, portal) { recordFailure(DailyScanPhase.EXAMS, it) }
             }
             onProgress(DailyScanPhase.FITNESS)
             val fitness = checkRecord("FITNESS", DailyScanPhase.FITNESS)
@@ -89,7 +94,7 @@ internal object StartupChangeScanner {
 
     private fun checkExamChanges(today: String, owner: String, extraCodes: List<String>, db: TimetableDb,
         prefs: PrefsRepository, courses: TimetableRepository, exams: ExamRepository, portal: AcademicApiClient,
-        onFailure: () -> Unit): List<ExamChangeSnapshot> {
+        onFailure: (Throwable) -> Unit): List<ExamChangeSnapshot> {
         val grades = AcademicReadRepository(db).get(owner, "GRADES")
             ?.let { gradeSemesters(it.body) }.orEmpty()
         val codes = (extraCodes + grades + exams.all().map { it.semester } + courses.semesters().map { it.code } +
@@ -101,7 +106,7 @@ internal object StartupChangeScanner {
         semesters: List<String>, owner: String, today: String, prefs: PrefsRepository,
         local: (String) -> List<Exam>, remote: (String) -> List<Exam>,
         currentOwner: () -> String? = { AppCore.account.get()?.username },
-        onFailure: () -> Unit = {}
+        onFailure: (Throwable) -> Unit = {}
     ): List<ExamChangeSnapshot> = semesters.mapNotNull { semester ->
         if (currentOwner() != owner || prefs.getString(examCheckedKey(owner, semester)) == today) null
         else {
@@ -117,7 +122,7 @@ internal object StartupChangeScanner {
                 } else ExamChangeSnapshot(semester, fingerprint, latest, changes, ExamChanges.fingerprint(saved), owner)
             }.onFailure {
                 if (it is HttpEngine.SessionExpired) throw it
-                onFailure()
+                onFailure(it)
                 Log.w("WyuTimetable", "Exam check failed for semester $semester", it)
             }.getOrNull()
         }

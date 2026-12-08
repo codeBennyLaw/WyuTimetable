@@ -20,7 +20,7 @@ internal object AgendaTags {
 
     fun unavailableReason(tag: String, selected: List<String>): String? {
         if (tag in selected) return null // 已保存的旧组合仍可逐项取消，不悄悄丢失标签。
-        return selected.firstOrNull { exclusive(tag, it) }?.let { "不能与「$it」同时选择" }
+        return selected.firstOrNull { exclusive(tag, it) }?.let { "先取消「$it」" }
     }
 
     /** 与禁选使用同一规则；旧数据保持可见、可取消，但不能直接确认冲突组合。 */
@@ -29,7 +29,7 @@ internal object AgendaTags {
         for (index in builtIns.indices) for (other in index + 1 until builtIns.size) {
             val first = builtIns[index]
             val second = builtIns[other]
-            if (exclusive(first, second)) return "「$first」与「$second」不能同时选择，请取消其中一个"
+            if (exclusive(first, second)) return "「$first」与「$second」不能同选"
         }
         return null
     }

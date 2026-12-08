@@ -55,11 +55,12 @@ internal class SettingsUpdateActions(
         }
         try {
             io.execute {
-                val result = runCatching { checkRelease(activity.applicationContext) }.getOrDefault(ReleaseUpdates.Check.Failed)
+                val result = runCatching { checkRelease(activity.applicationContext) }
+                    .getOrElse { ReleaseUpdates.Check.Failed(ReleaseUpdates.checkFailure(it)) }
                 host.post { finish(result) }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
-            finish(ReleaseUpdates.Check.Failed)
+            finish(ReleaseUpdates.Check.Failed(ReleaseUpdates.CheckFailure.OTHER))
         }
     }
 
@@ -106,7 +107,8 @@ internal class SettingsUpdateActions(
                 UpdateDownloads.start(host.context, result.update)
             }
             ReleaseUpdates.Check.Current -> feedback().show("当前已是最新版本", false)
-            ReleaseUpdates.Check.Failed -> feedback().show("暂时无法检查更新，请稍后重试", false, false, "暂时无法检查更新")
+            is ReleaseUpdates.Check.Failed -> feedback().show(result.reason.label, busy = false, success = false,
+                warning = result.reason.isWarning)
         }
     }
 }

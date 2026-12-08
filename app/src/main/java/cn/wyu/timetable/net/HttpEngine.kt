@@ -41,9 +41,14 @@ data class HttpResponse(
 class HttpEngine(private val jar: CookieJar,
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
     class SessionExpired(message: String) : Exception(message)
-    class WafBlocked(message: String) : Exception(message)
+    class WafBlocked internal constructor(message: String, internal val issue: PortalIssue) : Exception(message) {
+        constructor(message: String) : this(message, PortalIssue.ACCESS)
+    }
     class UntrustedUrl(message: String) : Exception(message)
-    class ConnectionUnavailable(cause: Throwable? = null) : Exception(CONNECTION_MESSAGE, cause)
+    class ConnectionUnavailable internal constructor(internal val issue: PortalIssue, cause: Throwable? = null) :
+        Exception(CONNECTION_MESSAGE, cause) {
+        constructor(cause: Throwable? = null) : this(PortalIssue.connection(cause), cause)
+    }
     internal class RequestBudgetExpired : Exception("刷新超时")
     class UnexpectedResponse : Exception("教务系统响应异常，请稍后重试")
 
@@ -73,16 +78,15 @@ class HttpEngine(private val jar: CookieJar,
             return TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1L, limit.toLong()).toInt()
         }
 
-        fun failureMessage(error: Throwable): String = when (error) {
-            is IOException, is ConnectionUnavailable -> CONNECTION_MESSAGE
-            is WafBlocked, is SessionExpired, is UnexpectedResponse -> error.message.orEmpty()
-            else -> "教务系统响应异常，请稍后重试"
-        }
+        fun failureMessage(error: Throwable): String =
+            PortalIssue.from(error)?.let { if (it == PortalIssue.CONNECTION) CONNECTION_MESSAGE else it.label }
+                ?: "教务系统响应异常，请稍后重试"
     }
 
     private val lock = Any()
     private var lastRequestAt = 0L
     @Volatile private var retired = false
+    @Volatile private var cooldownIssue = PortalIssue.ACCESS
 
     internal fun retire() { retired = true; jar.clear() }
 
@@ -106,7 +110,7 @@ class HttpEngine(private val jar: CookieJar,
         val refresh = cn.wyu.timetable.sync.RefreshCancellation.current()
         refresh?.checkActive()
         requireActive()
-        if (coolingDown()) throw WafBlocked("教务系统暂时拒绝请求，请约 5 分钟后再试")
+        if (coolingDown()) throw WafBlocked("教务系统暂时拒绝请求，请约 5 分钟后再试", cooldownIssue)
         val parsed = runCatching { URI(url) }.getOrNull()
             ?: throw UntrustedUrl("不受信任的请求地址")
         if (parsed.scheme != "https" || parsed.host !in allowedHosts) throw UntrustedUrl("不受信任的请求地址")
@@ -166,12 +170,15 @@ class HttpEngine(private val jar: CookieJar,
             val body = bytes.toString(Charsets.UTF_8)
             if (maintenanceTitle.containsMatchIn(body) ||
                 (body.trimStart().startsWith("<") && maintenanceMessages.any { body.contains(it) }))
-                throw ConnectionUnavailable()
-            if (isWaf(status, body)) {
+                throw ConnectionUnavailable(PortalIssue.MAINTENANCE)
+            if (status == 429 || isWaf(status, body)) {
+                val issue = if (status == 429) PortalIssue.BUSY else PortalIssue.ACCESS
+                cooldownIssue = issue
                 cooldownUntil = System.currentTimeMillis() + cooldownMillis
-                throw WafBlocked("教务系统防火墙拦截了请求，已暂停 5 分钟")
+                throw WafBlocked("教务系统防火墙拦截了请求，已暂停 5 分钟", issue)
             }
-            if (status in 500..599 || status == 408) throw ConnectionUnavailable()
+            if (status in 500..599 || status == 408)
+                throw ConnectionUnavailable(if (status == 408 || status == 504) PortalIssue.TIMEOUT else PortalIssue.SERVICE)
             if (status == 401) throw SessionExpired("登录会话已失效，请重新登录")
             return HttpResponse(status, body, bytes, headers, url)
         } catch (error: IOException) {

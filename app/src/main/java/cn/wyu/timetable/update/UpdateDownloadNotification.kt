@@ -10,7 +10,8 @@ import cn.wyu.timetable.reminder.LiveUpdatePlatform
 /** 下载和等待安装共用一个实时通知，失败时结束实时状态。 */
 internal object UpdateDownloadNotification {
     fun create(context: Context, channel: String, version: String, percent: Int,
-        finished: Boolean = false, failed: Boolean = false, installable: Boolean = false): Notification {
+        finished: Boolean = false, failed: Boolean = false, installable: Boolean = false,
+        failure: ReleaseUpdates.DownloadFailure? = null): Notification {
         val downloading = !finished && !failed
         val ready = finished && !failed && installable
         val keepLive = downloading || (finished && !failed && LiveUpdatePlatform.isSupported())
@@ -22,7 +23,7 @@ internal object UpdateDownloadNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(if (downloading) android.R.drawable.stat_sys_download else android.R.drawable.stat_sys_download_done)
-            .setContentTitle(if (failed) "更新下载失败" else if (finished) "更新已下载" else "正在下载更新")
+            .setContentTitle(if (failed) failure?.label ?: "更新下载失败" else if (finished) "更新已下载" else "正在下载更新")
             .setContentText(when {
                 failed -> "点击返回应用重试"
                 ready -> "点击安装更新"

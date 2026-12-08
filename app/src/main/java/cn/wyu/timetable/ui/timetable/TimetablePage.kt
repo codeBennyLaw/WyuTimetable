@@ -51,6 +51,7 @@ import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -754,8 +755,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 listOf("更换调换日期", "取消调换")) { choice ->
                 if (choice == 0) showSwapPicker(date)
                 else refreshExecutor.execute {
-                    AppCore.daySwapEditor.cancel(date)
-                    post { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
+                    val result = runCatching { AppCore.daySwapEditor.cancel(date) }
+                    post {
+                        result.onSuccess {
+                            refresh(recenter = false, animateUpdate = true)
+                            onDataChanged?.invoke(false)
+                        }.onFailure {
+                            Toast.makeText(context, localWriteFailure(it, "取消调换失败"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             })
         }
@@ -769,13 +777,15 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 val selectedSemester = semester
                 val selectedWeek = viewedWeek
                 refreshExecutor.execute {
-                    val error = when (AppCore.daySwapEditor.swap(selectedSemester, selectedWeek, source, target)) {
-                        Rejection.SAME_DATE -> "请选择不同的日期"
-                        Rejection.OUTSIDE_SEMESTER -> "目标日期不在当前学期的课表范围内"
-                        Rejection.ALREADY_PAIRED -> "该日期已有调换，请先取消原有调换"
-                        Rejection.NO_COURSES -> "这两天都没有课，无法调换"
-                        null -> null
-                    }
+                    val error = runCatching {
+                        when (AppCore.daySwapEditor.swap(selectedSemester, selectedWeek, source, target)) {
+                            Rejection.SAME_DATE -> "请选择不同日期"
+                            Rejection.OUTSIDE_SEMESTER -> "日期超出学期"
+                            Rejection.ALREADY_PAIRED -> "请先取消原调换"
+                            Rejection.NO_COURSES -> "两天均无课"
+                            null -> null
+                        }
+                    }.getOrElse { localWriteFailure(it, "日期调换失败") }
                     post {
                         if (error != null) Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
                         else { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
@@ -1213,12 +1223,16 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun chooseSemester() {
         val origin = DialogOrigin.current
         refreshExecutor.execute {
-            val list = repo.semestersWithData()
+            val list = runCatching { repo.semestersWithData() }.getOrNull()
+            val warning = when {
+                list == null -> "学期读取失败"
+                list.isNotEmpty() -> null
+                AppCore.account.get() == null -> "请先登录"
+                else -> "课表尚未同步"
+            }
             post {
-                if (list.isEmpty()) {
-                    Toast.makeText(
-                        context, "还没有已同步的学期，请到设置页登录后同步", Toast.LENGTH_SHORT
-                    ).show()
+                if (list.isNullOrEmpty()) {
+                    Toast.makeText(context, warning, Toast.LENGTH_SHORT).show()
                     return@post
                 }
                 showDialog(

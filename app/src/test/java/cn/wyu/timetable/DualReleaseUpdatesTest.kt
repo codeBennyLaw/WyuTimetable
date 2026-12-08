@@ -2,11 +2,15 @@ package cn.wyu.timetable
 
 import cn.wyu.timetable.update.ReleaseUpdates as Updates
 import cn.wyu.timetable.update.ReleaseUpdates.Check
+import cn.wyu.timetable.update.ReleaseUpdates.CheckFailure
 import cn.wyu.timetable.update.ReleaseUpdates.Source
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 
 class DualReleaseUpdatesTest {
     private val digest = "a".repeat(64)
@@ -27,8 +31,9 @@ class DualReleaseUpdatesTest {
     }
 
     @Test fun eachPreferredSourceCanFallBackAndOldMirrorDoesNotHideAnUpdate() {
+        val timeout = Check.Failed(CheckFailure.TIMEOUT)
         for (preferred in Source.entries) {
-            for (first in listOf(Check.Failed, Check.Current)) {
+            for (first in listOf(timeout, Check.Current)) {
                 val visited = mutableListOf<Source>()
                 val backup = preferred.fallback
                 val available = Check.Available(release(backup, digest))
@@ -44,10 +49,35 @@ class DualReleaseUpdatesTest {
                 available
             })
         }
-        assertEquals(Check.Failed, Updates.checkSources(Source.GITEE) { Check.Failed })
-        assertEquals(Check.Current, Updates.checkSources(Source.GITEE) {
-            if (it == Source.GITEE) Check.Current else Check.Failed
+        val unavailable = Check.Failed(CheckFailure.UNAVAILABLE)
+        assertEquals(timeout, Updates.checkSources(Source.GITEE) {
+            if (it == Source.GITEE) timeout else unavailable
         })
+        assertEquals(Check.Current, Updates.checkSources(Source.GITEE) {
+            if (it == Source.GITEE) Check.Current else timeout
+        })
+        assertEquals(Check.Current, Updates.checkSources(Source.GITEE) {
+            if (it == Source.GITEE) timeout else Check.Current
+        })
+    }
+
+    @Test fun checkFailuresDistinguishTransportAccessAndRateLimits() {
+        assertEquals(CheckFailure.TIMEOUT, Updates.checkFailure(SocketTimeoutException()))
+        assertEquals(CheckFailure.CONNECTION, Updates.checkFailure(UnknownHostException()))
+        assertEquals(CheckFailure.SECURE_CONNECTION, Updates.checkFailure(SSLHandshakeException("fixture")))
+        assertEquals(CheckFailure.INVALID_METADATA, Updates.checkFailure(org.json.JSONException("fixture")))
+        assertEquals(CheckFailure.ACCESS, Updates.httpFailure(401, null, null))
+        assertEquals(CheckFailure.ACCESS, Updates.httpFailure(403, "12", null))
+        assertEquals(CheckFailure.RATE_LIMIT, Updates.httpFailure(403, "0", null))
+        assertEquals(CheckFailure.RATE_LIMIT, Updates.httpFailure(403, null, "20"))
+        assertEquals(CheckFailure.RATE_LIMIT, Updates.httpFailure(429, null, null))
+        assertEquals(CheckFailure.UNAVAILABLE, Updates.httpFailure(404, null, null))
+        assertEquals(CheckFailure.SERVER, Updates.httpFailure(503, null, null))
+        assertEquals(CheckFailure.TIMEOUT, Updates.httpFailure(504, null, null))
+        assertTrue(CheckFailure.entries.all { it.label.length <= 6 })
+        assertEquals(Updates.DownloadFailure.TIMEOUT, Updates.downloadFailure(SocketTimeoutException()))
+        assertEquals(Updates.DownloadFailure.INTERRUPTED, Updates.downloadFailure(InterruptedException()))
+        assertEquals(Updates.DownloadFailure.CONNECTION, Updates.downloadFailure(UnknownHostException()))
     }
 
     @Test fun onlyTheTwoRepositoryApiPathsReceiveTheirOwnToken() {
@@ -67,9 +97,61 @@ class DualReleaseUpdatesTest {
         assertEquals("", update.digest)
         val incomplete = JSONObject("""{"id":16,"tag_name":"v4.1.7",
             "assets":[{"name":"WyuTimetable-release-v-4-1-7.apk"}]}""")
-        assertEquals(Check.Failed, Updates.parseLatest(incomplete, Source.GITEE, "4.1.6"))
-        assertEquals(Check.Failed, Updates.parseLatest(incomplete, Source.GITHUB, "4.1.6"))
+        val invalid = Check.Failed(CheckFailure.INVALID_METADATA, "4.1.7")
+        assertEquals(invalid, Updates.parseLatest(incomplete, Source.GITEE, "4.1.6"))
+        assertEquals(invalid, Updates.parseLatest(incomplete, Source.GITHUB, "4.1.6"))
         assertEquals(Check.Current, Updates.parseLatest(incomplete, Source.GITEE, "4.1.7"))
+    }
+
+    @Test fun validNewReleaseWithNoMatchingApkHasItsOwnWarning() {
+        val metadata = JSONObject("""{"id":16,"tag_name":"v4.1.7","assets":[]}""")
+        val missing = Check.Failed(CheckFailure.MISSING_ASSET, "4.1.7")
+        assertEquals(missing, Updates.parseLatest(metadata, Source.GITHUB, "4.1.6"))
+        assertEquals(Check.Current, Updates.parseLatest(metadata, Source.GITEE, "4.1.7"))
+        for (withoutApk in Source.entries) {
+            assertEquals(missing, Updates.checkSources(Source.GITEE) {
+                if (it == withoutApk) missing else Check.Current
+            })
+        }
+    }
+
+    @Test fun aNewerReleaseWithAnAttachmentErrorIsNotReportedAsCurrent() {
+        val metadata = JSONObject("""{"id":16,"tag_name":"v4.1.7"}""")
+        val timedOut = Updates.parseLatest(metadata, Source.GITEE, "4.1.6") {
+            assertEquals(16L, it)
+            throw SocketTimeoutException()
+        }
+        assertEquals(Check.Failed(CheckFailure.TIMEOUT, "4.1.7"), timedOut)
+        val available = Check.Available(release(Source.GITHUB, digest))
+        for (preferred in Source.entries) {
+            assertEquals(timedOut, Updates.checkSources(preferred) {
+                if (it == Source.GITEE) timedOut else Check.Current
+            })
+            assertEquals(available, Updates.checkSources(preferred) {
+                if (it == Source.GITEE) timedOut else available
+            })
+        }
+        val invalid = Updates.parseLatest(metadata, Source.GITHUB, "4.1.5")
+        assertEquals(Check.Failed(CheckFailure.INVALID_METADATA, "4.1.7"), invalid)
+        assertEquals(invalid, Updates.checkSources(Source.GITEE) {
+            if (it == Source.GITEE) Check.Failed(CheckFailure.MISSING_ASSET, "4.1.6") else invalid
+        })
+    }
+
+    @Test fun invalidVersionsAndNonPublicReleasesDoNotRequestAttachments() {
+        val cases = listOf(
+            """{"id":16,"tag_name":"v2147483648.1.0"}""",
+            """{"id":16,"tag_name":"v4.1.8","draft":true}""",
+            """{"id":16,"tag_name":"v4.1.8","prerelease":true}"""
+        )
+        for (body in cases) {
+            assertEquals(Check.Failed(CheckFailure.INVALID_METADATA),
+                Updates.parseLatest(JSONObject(body), Source.GITEE, "4.1.7") { throw AssertionError("不应查询附件") })
+        }
+        val result = Updates.checkSources(Source.GITEE) {
+            Check.Failed(if (it == Source.GITEE) CheckFailure.NOT_CONFIGURED else CheckFailure.ACCESS)
+        }
+        assertEquals(Check.Failed(CheckFailure.ACCESS), result)
     }
 
     @Test fun fallbackMatchesTheSelectedVersionAndPreservesKnownDigest() {

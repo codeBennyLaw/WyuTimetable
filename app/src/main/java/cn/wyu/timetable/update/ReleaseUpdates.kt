@@ -7,14 +7,18 @@ import android.telephony.TelephonyManager
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLException
 
 /** 两个私有发行版来源分别鉴权，重定向仅允许 HTTPS 且不携带认证。 */
 object ReleaseUpdates {
@@ -27,7 +31,8 @@ object ReleaseUpdates {
         ReleaseNotesRepository(File(context.filesDir, "github-release-notes.json"), bundledNotes = {
             context.assets.open("github-release-notes.json").bufferedReader().use { it.readText() }
         }) { page, etag ->
-            check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
+            if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank())
+                throw RequestFailure(CheckFailure.NOT_CONFIGURED, CheckFailure.NOT_CONFIGURED.label)
             val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
                 "application/vnd.github+json", etag, connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
             try {
@@ -54,11 +59,84 @@ object ReleaseUpdates {
     sealed interface Check {
         data class Available(val update: Update) : Check
         data object Current : Check
-        data object Failed : Check
+        data class Failed(val reason: CheckFailure, val newerVersion: String? = null) : Check
+    }
+
+    enum class CheckFailure(val label: String, val isWarning: Boolean = false) {
+        TIMEOUT("检查超时"),
+        CONNECTION("连接失败"),
+        SECURE_CONNECTION("安全连接失败"),
+        ACCESS("访问受限"),
+        RATE_LIMIT("请求过频", isWarning = true),
+        UNAVAILABLE("更新源不可用"),
+        SERVER("更新服务异常"),
+        INVALID_METADATA("更新信息异常"),
+        MISSING_ASSET("安装包缺失", isWarning = true),
+        NOT_CONFIGURED("更新未配置", isWarning = true),
+        OTHER("检查失败")
+    }
+
+    private class RequestFailure(val reason: CheckFailure, message: String) : IOException(message)
+
+    enum class DownloadFailure(val label: String, val isWarning: Boolean = false) {
+        START("下载启动失败"),
+        DETAILS("更新信息异常"),
+        TIMEOUT("下载超时"),
+        INTERRUPTED("下载中断"),
+        CONNECTION("连接失败"),
+        SECURE_CONNECTION("安全连接失败"),
+        ACCESS("访问受限"),
+        RATE_LIMIT("请求过频", true),
+        MISSING("安装包不可用"),
+        SERVER("下载服务异常"),
+        SPACE("存储空间不足", true),
+        WRITE("安装包未保存"),
+        CORRUPTED("校验失败"),
+        INVALID_APK("安装包无效"),
+        PACKAGE("包名不匹配"),
+        VERSION("版本不匹配"),
+        SIGNATURE("安装签名不符"),
+        OTHER("下载失败")
+    }
+
+    private class ArtifactFailure(val reason: DownloadFailure) : IllegalArgumentException(reason.label)
+
+    internal fun downloadFailure(error: Throwable): DownloadFailure = when (error) {
+        is ArtifactFailure -> error.reason
+        is InterruptedException -> DownloadFailure.INTERRUPTED
+        else -> when (checkFailure(error)) {
+            CheckFailure.TIMEOUT -> DownloadFailure.TIMEOUT
+            CheckFailure.CONNECTION -> DownloadFailure.CONNECTION
+            CheckFailure.SECURE_CONNECTION -> DownloadFailure.SECURE_CONNECTION
+            CheckFailure.ACCESS -> DownloadFailure.ACCESS
+            CheckFailure.RATE_LIMIT -> DownloadFailure.RATE_LIMIT
+            CheckFailure.UNAVAILABLE -> DownloadFailure.MISSING
+            CheckFailure.SERVER -> DownloadFailure.SERVER
+            else -> DownloadFailure.OTHER
+        }
+    }
+
+    internal fun httpFailure(status: Int, remaining: String?, retryAfter: String?): CheckFailure = when {
+        status == 429 || status == 403 && (remaining == "0" || !retryAfter.isNullOrBlank()) -> CheckFailure.RATE_LIMIT
+        status == 401 || status == 403 -> CheckFailure.ACCESS
+        status == 404 || status == 410 -> CheckFailure.UNAVAILABLE
+        status == 408 || status == 504 -> CheckFailure.TIMEOUT
+        status in 500..599 -> CheckFailure.SERVER
+        else -> CheckFailure.OTHER
+    }
+
+    internal fun checkFailure(error: Throwable): CheckFailure = when (error) {
+        is RequestFailure -> error.reason
+        is SocketTimeoutException -> CheckFailure.TIMEOUT
+        is SSLException -> CheckFailure.SECURE_CONNECTION
+        is JSONException -> CheckFailure.INVALID_METADATA
+        is IOException -> CheckFailure.CONNECTION
+        else -> CheckFailure.OTHER
     }
 
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
-    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false)
+    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false,
+        val failure: CheckFailure? = null)
 
     internal fun credentialSource(address: String): Source? = when {
         address.startsWith("$API/") -> Source.GITHUB
@@ -96,11 +174,19 @@ object ReleaseUpdates {
         val first = check(preferred)
         if (first is Check.Available) return first
         val second = check(preferred.fallback)
-        return if (second == Check.Failed) first else second
+        if (second is Check.Available) return second
+        val firstVersion = (first as? Check.Failed)?.newerVersion
+        val secondVersion = (second as? Check.Failed)?.newerVersion
+        // 附件出错时保留已经确认的版本，避免被较旧镜像的结果盖住。
+        if (secondVersion != null && (firstVersion == null || isNewer(secondVersion, firstVersion))) return second
+        if (firstVersion != null) return first
+        if (first is Check.Current || second is Check.Current) return Check.Current
+        return if (first == Check.Failed(CheckFailure.NOT_CONFIGURED)) second else first
     }
 
     /** 304 只复用同一来源的上次响应。备用源也可发现尚未同步到首选源的版本。 */
     private fun checkLatest(source: Source): Check {
+        if (sourceToken(source).isBlank()) return Check.Failed(CheckFailure.NOT_CONFIGURED)
         return try {
             val cached = latest[source]
             val connection = releaseRequest(source, "latest", cached?.etag)
@@ -115,28 +201,41 @@ object ReleaseUpdates {
                     responseEtag = connection.getHeaderField("ETag")
                 }
             } finally { connection.disconnect() }
-            if (responseEtag != null) latest[source] = Latest(responseEtag, result) else latest.remove(source)
+            // Gitee 的附件列表独立于发行版详情，不能凭详情的 ETag 复用附件。
+            if (responseEtag != null && (result is Check.Current || result is Check.Available && source == Source.GITHUB)) {
+                latest[source] = Latest(responseEtag, result)
+            } else latest.remove(source)
             result
-        } catch (_: Exception) { Check.Failed }
+        } catch (error: Exception) { Check.Failed(checkFailure(error)) }
     }
 
-    internal fun parseLatest(release: JSONObject, source: Source, installedVersion: String): Check {
+    internal fun parseLatest(release: JSONObject, source: Source, installedVersion: String,
+        readAttachments: ((Long) -> JSONArray)? = null): Check {
         val tag = release.optString("tag_name")
         val version = tag.removePrefix("v")
         if (release.optBoolean("draft") || release.optBoolean("prerelease") ||
-            !version.matches(Regex("[0-9]+(\\.[0-9]+){0,3}"))) return Check.Failed
+            versionParts(version) == null) return Check.Failed(CheckFailure.INVALID_METADATA)
         if (!isNewer(version, installedVersion)) return Check.Current
-        val assets = release.optJSONArray("assets") ?: return Check.Failed
+        val releaseId = release.optLong("id")
+        val invalid = Check.Failed(CheckFailure.INVALID_METADATA, version)
+        val assets = if (source == Source.GITEE && readAttachments != null) {
+            if (releaseId <= 0) return invalid
+            try {
+                readAttachments(releaseId)
+            } catch (error: Exception) {
+                return Check.Failed(checkFailure(error), version)
+            }
+        } else release.optJSONArray("assets") ?: return invalid
         val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
         val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
-            ?: return Check.Failed
+            ?: return Check.Failed(CheckFailure.MISSING_ASSET, version)
         val digest = if (asset.isNull("digest")) "" else asset.optString("digest").removePrefix("sha256:")
         val size = asset.optLong("size")
         val assetId = asset.optLong("id")
         val hasDigest = digest.matches(Regex("[0-9a-fA-F]{64}"))
-        val releaseId = release.optLong("id")
         if (size !in 1..MAX_APK_SIZE || assetId <= 0 || (digest.isNotEmpty() && !hasDigest) ||
-            (source == Source.GITHUB && !hasDigest) || (source == Source.GITEE && releaseId <= 0)) return Check.Failed
+            (source == Source.GITHUB && !hasDigest) || (source == Source.GITEE && releaseId <= 0))
+            return invalid
         val publishedAt = runCatching {
             Instant.parse(release.optString("published_at").ifBlank { release.optString("created_at") })
         }.getOrNull()
@@ -147,17 +246,18 @@ object ReleaseUpdates {
     private fun readRelease(connection: HttpURLConnection, source: Source): Check {
         val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         val release = JSONObject(body)
-        if (source == Source.GITEE && !release.optBoolean("prerelease") &&
-            isNewer(release.optString("tag_name").removePrefix("v"), BuildConfig.VERSION_NAME)) {
+        return parseLatest(release, source, BuildConfig.VERSION_NAME) { releaseId ->
             // 发行版详情只列附件名称与网页链接。下载接口所需的附件 ID 和字节数来自附件列表。
-            val releaseId = release.optLong("id")
-            if (releaseId <= 0) return Check.Failed
             val attachments = releaseRequest(Source.GITEE, "$releaseId/attach_files")
             try {
-                release.put("assets", JSONArray(attachments.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }))
+                JSONArray(attachments.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             } finally { attachments.disconnect() }
         }
-        return parseLatest(release, source, BuildConfig.VERSION_NAME)
+    }
+
+    private fun sourceToken(source: Source): String = when (source) {
+        Source.GITHUB -> BuildConfig.GITHUB_RELEASE_TOKEN
+        Source.GITEE -> BuildConfig.GITEE_RELEASE_TOKEN
     }
 
     private fun releaseRequest(source: Source, path: String, etag: String? = null): HttpURLConnection {
@@ -172,15 +272,16 @@ object ReleaseUpdates {
     private fun releaseApkName(version: String) =
         "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
+    private fun versionParts(value: String): List<Int>? {
+        val parts = value.split('.')
+        if (parts.size > 4 || parts.any { it.isEmpty() || it.any { digit -> digit !in '0'..'9' } }) return null
+        return parts.map { it.toIntOrNull() ?: return null }
+    }
+
     /** 只有明确拿到比本机高的版本，才认为有更新。 */
     internal fun isNewer(remote: String, local: String): Boolean {
-        fun parse(value: String): List<Int>? {
-            val parts = value.split('.')
-            if (parts.size > 4 || parts.any { it.isEmpty() || !it.all(Char::isDigit) }) return null
-            return parts.map { it.toIntOrNull() ?: return null }
-        }
-        val a = parse(remote) ?: return false
-        val b = parse(local) ?: return false
+        val a = versionParts(remote) ?: return false
+        val b = versionParts(local) ?: return false
         return (0 until maxOf(a.size, b.size)).firstNotNullOfOrNull { index ->
             val delta = a.getOrElse(index) { 0 }.compareTo(b.getOrElse(index) { 0 })
             if (delta == 0) null else delta > 0
@@ -221,11 +322,13 @@ object ReleaseUpdates {
 
     private fun downloadFrom(context: Context, update: Update, onProgress: (Int) -> Unit): File {
         val expectedSize = update.size
-        require(expectedSize in 1..MAX_APK_SIZE) { "文件大小不符" }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        if (expectedSize !in 1..MAX_APK_SIZE) throw ArtifactFailure(DownloadFailure.DETAILS)
+        val dir = File(context.cacheDir, "updates")
+        if (!dir.isDirectory && !dir.mkdirs()) throw ArtifactFailure(DownloadFailure.WRITE)
+        if (dir.usableSpace < expectedSize) throw ArtifactFailure(DownloadFailure.SPACE)
         val target = File(dir, releaseApkName(update.version))
         // 取消后立即重试时，旧连接可能仍在退出，临时文件必须互相隔离。
-        val part = File.createTempFile("app-release-", ".part.apk", dir)
+        val part = saveArtifact { File.createTempFile("app-release-", ".part.apk", dir) }
         try {
             val address = when (update.source) {
                 Source.GITHUB -> "$API/releases/assets/${update.assetId}"
@@ -234,7 +337,7 @@ object ReleaseUpdates {
             val response = request(address, "application/octet-stream")
             try {
                 response.inputStream.use { input ->
-                    part.outputStream().buffered().use { output ->
+                    saveArtifact { part.outputStream().buffered() }.use { output ->
                         val digest = MessageDigest.getInstance("SHA-256")
                         val buffer = ByteArray(64 * 1024)
                         var received = 0L
@@ -242,14 +345,16 @@ object ReleaseUpdates {
                             val count = input.read(buffer)
                             if (count < 0) break
                             received += count
-                            if (received > expectedSize) error("文件大小不符")
+                            if (received > expectedSize) throw ArtifactFailure(DownloadFailure.CORRUPTED)
                             digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
+                            saveArtifact { output.write(buffer, 0, count) }
                             onProgress((received * 100 / expectedSize).toInt().coerceAtMost(99))
                         }
                         val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                         if (received != expectedSize ||
-                            (update.digest.isNotEmpty() && actual != update.digest)) error("下载校验失败")
+                            (update.digest.isNotEmpty() && actual != update.digest))
+                            throw ArtifactFailure(DownloadFailure.CORRUPTED)
+                        saveArtifact { output.flush() }
                     }
                 }
             } finally {
@@ -258,7 +363,7 @@ object ReleaseUpdates {
             verifyApk(context, part, update.version)
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             target.delete()
-            if (!part.renameTo(target)) error("保存安装包失败")
+            if (!part.renameTo(target)) throw ArtifactFailure(DownloadFailure.WRITE)
             return target
         } catch (e: Exception) {
             part.delete()
@@ -266,19 +371,25 @@ object ReleaseUpdates {
         }
     }
 
+    private inline fun <T> saveArtifact(write: () -> T): T = try {
+        write()
+    } catch (_: IOException) {
+        throw ArtifactFailure(DownloadFailure.WRITE)
+    }
+
     @Suppress("DEPRECATION")
     internal fun verifyApk(context: Context, file: File, version: String) {
         val modern = Build.VERSION.SDK_INT >= 28
         val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val pm = context.packageManager
-        val archive = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags)) { "无法识别安装包" }
+        val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw ArtifactFailure(DownloadFailure.INVALID_APK)
         val installed = pm.getPackageInfo(context.packageName, flags)
         val code = if (modern) archive.longVersionCode else archive.versionCode.toLong()
-        require(archive.packageName == context.packageName && archive.versionName == version &&
-            code > BuildConfig.VERSION_CODE) { "安装包版本或包名不符" }
+        if (archive.packageName != context.packageName) throw ArtifactFailure(DownloadFailure.PACKAGE)
+        if (archive.versionName != version || code <= BuildConfig.VERSION_CODE) throw ArtifactFailure(DownloadFailure.VERSION)
         val candidate = if (modern) archive.signingInfo?.apkContentsSigners else archive.signatures
         val current = if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures
-        require(!candidate.isNullOrEmpty() && candidate.toSet() == current?.toSet()) { "安装包签名不符" }
+        if (candidate.isNullOrEmpty() || candidate.toSet() != current?.toSet()) throw ArtifactFailure(DownloadFailure.SIGNATURE)
     }
 
     private fun request(address: String, accept: String, etag: String? = null,
@@ -298,12 +409,8 @@ object ReleaseUpdates {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                val token = when (credentialSource(address)) {
-                    Source.GITHUB -> BuildConfig.GITHUB_RELEASE_TOKEN
-                    Source.GITEE -> BuildConfig.GITEE_RELEASE_TOKEN
-                    null -> ""
-                }
-                if (token.isNotBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+                val token = credentialSource(address)?.let(::sourceToken)
+                if (!token.isNullOrBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
             }
             val status = try {
@@ -319,8 +426,10 @@ object ReleaseUpdates {
             } else if (status in 200..299 || (status == HttpURLConnection.HTTP_NOT_MODIFIED && etag != null)) {
                 return connection
             } else {
+                val reason = httpFailure(status, connection.getHeaderField("X-RateLimit-Remaining"),
+                    connection.getHeaderField("Retry-After"))
                 connection.disconnect()
-                error("${url.host} HTTP $status")
+                throw RequestFailure(reason, "${url.host} HTTP $status")
             }
         }
         error("下载跳转次数过多")

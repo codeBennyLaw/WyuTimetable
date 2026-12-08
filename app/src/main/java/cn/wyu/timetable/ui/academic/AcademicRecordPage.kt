@@ -39,6 +39,7 @@ import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.feedback.isRefreshWarning
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.Instant
 import java.time.LocalDate
@@ -588,8 +589,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val next = when {
             !noRows -> ""
             loading -> "正在读取${tab.label}…"
-            showError && readErrorNeedsLogin -> "请先登录教务系统 · 前往设置"
-            showError -> "读取${tab.label}失败 · 点击重试"
+            showError && readErrorNeedsLogin -> "${shortFailureMessage(readError.orEmpty(), "请先登录")} · 前往设置"
+            showError -> "${recordFailureLabel(readError.orEmpty())} · 重试"
             networkDeferred -> "等待读取${tab.label}…"
             !loaded -> ""
             tab == MoreTab.EXAMS -> "当前范围暂无考试记录"
@@ -750,19 +751,19 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 post {
                     if (request == token && isAttachedToWindow) {
                         retryReadOnResume = true
-                        readError = error.message ?: "读取失败"
+                        readError = PortalIssue.message(error) ?: "读取失败"
                         readErrorNeedsLogin = error is cn.wyu.timetable.net.HttpEngine.SessionExpired
                         loading = false; updateRefreshAvailability(); renderStatus()
-                        if (manualRefreshPending) finishManualRefresh(error.message ?: "刷新失败", false)
+                        if (manualRefreshPending) finishManualRefresh(readError, false)
                     }
                 }
             } finally { permit?.close() }
         } } catch (error: java.util.concurrent.RejectedExecutionException) {
             manualPermit?.close()
-            readError = "无法启动刷新"
+            readError = "刷新启动失败"
             readErrorNeedsLogin = false
             loading = false; updateRefreshAvailability(); renderStatus()
-            if (manualRefreshPending) finishManualRefresh("无法启动刷新", false)
+            if (manualRefreshPending) finishManualRefresh(readError, false)
         }
     }
 
@@ -820,7 +821,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         manualRefreshPending = false; manualRefreshError = null
         refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
             warning = error != null && isRefreshWarning(error),
-            shortMessage = error?.let { if (it.startsWith("部分更新失败")) "部分更新失败" else shortFailureMessage(it, "刷新失败") })
+            shortMessage = error?.let(::recordFailureLabel))
+    }
+
+    private fun recordFailureLabel(error: String): String = when (error) {
+        "考试读取失败", "成绩读取失败", "刷新启动失败" -> error
+        "考试和成绩读取失败" -> "考务读取失败"
+        else -> shortFailureMessage(error, "${tab.label}读取失败")
     }
 
     private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {

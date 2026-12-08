@@ -581,7 +581,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             }
         } catch (error: Throwable) {
             Log.e("WyuTimetable", "Agenda editor failed to open", error)
-            android.widget.Toast.makeText(context, "新增日程暂时无法打开，请重试", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(context, "无法打开日程", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

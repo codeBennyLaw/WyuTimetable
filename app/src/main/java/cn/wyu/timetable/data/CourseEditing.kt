@@ -9,13 +9,15 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
+internal class CourseEditRejected(message: String) : IllegalStateException(message)
+
 data class CourseEditValues(val name: String, val teacher: String, val location: String,
     val date: LocalDate, val start: Int, val end: Int, val assessment: String) {
     fun validationError(): String? = when {
         name.isBlank() -> "请输入课程名称"
-        start !in 1..10 -> "开始节次须为 1～10"
-        end !in 1..10 -> "结束节次须为 1～10"
-        end < start -> "结束节次不能早于开始节次"
+        start !in 1..10 -> "开始节次应为 1～10"
+        end !in 1..10 -> "结束节次应为 1～10"
+        end < start -> "结束节次过早"
         else -> null
     }
 }

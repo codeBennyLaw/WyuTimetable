@@ -324,12 +324,12 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun editCourse(id: Long, values: CourseEditValues, defaultWeek: Int): StoredCourse = db.withTransaction {
         require(values.validationError() == null) { values.validationError().orEmpty() }
         val original = find(id)?.takeIf { it.userState != StoredCourse.STATE_DELETED }
-            ?: error("这节课已不存在，请刷新课表")
+            ?: throw CourseEditRejected("课程已移除")
         val rows = allRows(original.semester)
         // 日历操作的是显示日期；与日期对调功能互为逆映射，避免被再次调回。
         val storedDate = daySwaps.load().partner(values.date.toString())?.let(LocalDate::parse) ?: values.date
         val week = CourseEditing.teachingWeek(storedDate, datesByWeek(original.semester), rows, original, defaultWeek)
-            ?: error("日期超出本学期教学周范围")
+            ?: throw CourseEditRejected("日期超出学期")
         val storedValues = values.copy(date = storedDate)
         var selected = original
         rows.filter { it.userState != StoredCourse.STATE_DELETED && CourseEditing.sameCourse(original, it) }.forEach { row ->
@@ -344,7 +344,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         require(values.validationError() == null) { values.validationError().orEmpty() }
         val date = daySwaps.load().partner(values.date.toString())?.let(LocalDate::parse) ?: values.date
         val week = CourseEditing.teachingWeek(date, datesByWeek(semester), allRows(semester), null, defaultWeek)
-            ?: error("日期超出本学期教学周范围")
+            ?: throw CourseEditRejected("日期超出学期")
         val base = StoredCourse(semester = semester, week = week, dayOfWeek = date.dayOfWeek.value,
             periodStart = values.start, periodEnd = values.end, periods = (values.start..values.end).toSet(),
             name = "", origin = StoredCourse.ORIGIN_MANUAL)
@@ -353,7 +353,7 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     }
 
     fun deleteCourse(id: Long) = db.withTransaction {
-        val course = find(id) ?: error("这节课已不存在，请刷新课表")
+        val course = find(id) ?: throw CourseEditRejected("课程已移除")
         if (course.origin == StoredCourse.ORIGIN_MANUAL) deleteById(id)
         else update(course.copy(userState = StoredCourse.STATE_DELETED))
     }
