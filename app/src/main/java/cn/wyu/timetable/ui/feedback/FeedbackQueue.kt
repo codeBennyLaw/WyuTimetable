@@ -46,17 +46,20 @@ internal class FeedbackQueue {
         }
     }
 
-    private fun present(entry: Entry) {
+    private fun present(entry: Entry, fromProgress: Boolean = false) {
         active = entry
         entry.view.onHidden = {
-            val afterHidden = active?.message?.afterHidden
+            val completed = active
             entry.view.onHidden = null
             active = null; leaving = false
             val next = if (pending.isEmpty()) null else pending.removeAt(0)
-            if (next != null) present(next)
-            afterHidden?.invoke()
+            if (next != null) {
+                val fromProgress = completed != null && completed.view === next.view && completed.message.busy && !next.message.busy
+                present(next, fromProgress)
+            }
+            completed?.message?.afterHidden?.invoke()
         }
-        entry.view.present(entry.message)
+        entry.view.present(entry.message, fromProgress)
         advanceWhenReady()
     }
 

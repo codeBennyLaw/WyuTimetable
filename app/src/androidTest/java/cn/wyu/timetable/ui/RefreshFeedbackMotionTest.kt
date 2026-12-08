@@ -20,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 /** 在独立模拟器注入触摸并检查真实窗口像素，不访问教务或修改业务记录。 */
@@ -207,9 +208,15 @@ class RefreshFeedbackMotionTest {
             main {
                 (field(feedback, "hide") as Runnable).run()
                 assertEquals(View.GONE, feedback.visibility)
-                feedback.show("正在更新课表", true)
+                feedback.show("正在更新课表", true, updateInPlace = true)
                 assertEquals(1f, feedback.alpha, 0f)
                 assertTrue(appearanceSettled())
+                val indicator = feedbackIndicatorOf(feedback)
+                assertTrue(indicator.isSpinning)
+                feedback.show("课表已更新", false, updateInPlace = true)
+                assertFalse(indicator.isSpinning)
+                assertEquals(FeedbackMark.SUCCESS, indicator.mark)
+                assertFalse(indicator.isMorphing)
                 (field(feedback, "hide") as Runnable).run()
                 assertEquals(View.GONE, feedback.visibility)
             }

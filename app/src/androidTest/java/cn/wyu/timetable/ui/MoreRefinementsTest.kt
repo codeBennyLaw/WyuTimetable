@@ -155,11 +155,11 @@ class MoreRefinementsTest {
         main { assertFalse(GlassDialog.hasOpenDialogs(activity)) }
         capture("next-timetable-refresh-light")
         main { feedback.show("正在更新课表", true) }
-        await { (field(feedback, "progress") as View).isShown && !feedback.isLayoutRequested }
+        await { feedbackIndicatorOf(feedback).isSpinning && !feedback.isLayoutRequested }
         instrumentation.waitForIdleSync(); SystemClock.sleep(70)
         capture("next-refresh-progress-light")
         main { feedback.show("课表已更新", false) }
-        await { (field(feedback, "symbol") as View).isShown && !feedback.isLayoutRequested }
+        await { feedbackIndicatorOf(feedback).mark != null && !feedbackIndicatorOf(feedback).isSpinning && !feedback.isLayoutRequested }
         instrumentation.waitForIdleSync(); SystemClock.sleep(70)
         capture("next-refresh-completed-light")
         await { !feedback.isShown }
