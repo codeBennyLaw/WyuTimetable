@@ -35,6 +35,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object ReleaseNotesDialog {
     private const val MIN_LOADING_MILLIS = 750L
 
+    private fun failureLabel(reason: ReleaseUpdates.CheckFailure): String = when (reason) {
+        ReleaseUpdates.CheckFailure.TIMEOUT -> "日志读取超时"
+        ReleaseUpdates.CheckFailure.INVALID_METADATA -> "日志格式异常"
+        ReleaseUpdates.CheckFailure.UNAVAILABLE -> "日志不可用"
+        ReleaseUpdates.CheckFailure.OTHER -> "日志读取失败"
+        else -> reason.label
+    }
+
     fun show(activity: Activity, first: ReleaseUpdates.NotesPage, io: Executor,
         origin: DialogOrigin? = DialogOrigin.current,
         loadPage: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }): Dialog =
@@ -148,7 +156,7 @@ internal object ReleaseNotesDialog {
             }
             nextPage = page.nextPage
             status.text = when {
-                page.offline -> "暂未刷新 · 显示已有日志"
+                page.offline -> page.failure?.let { "${failureLabel(it)} · 旧日志" } ?: "离线日志"
                 nextPage != null -> "正在加载全部版本…（已加载 ${seen.size} 个）"
                 seen.isEmpty() -> "暂无更新日志"
                 else -> "共 ${seen.size} 个版本 · 点选查看更新说明"
@@ -156,8 +164,9 @@ internal object ReleaseNotesDialog {
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
         }
 
-        fun showLoadFailure() {
-            status.text = if (seen.isEmpty()) "暂时无法获取更新日志" else "加载失败，已加载的版本仍可查看"
+        fun showLoadFailure(error: Throwable) {
+            val label = failureLabel(ReleaseUpdates.checkFailure(error))
+            status.text = if (seen.isEmpty()) label else "$label · 已有日志"
             status.setTextColor(activity.getColor(R.color.countdown_next))
         }
 
@@ -181,7 +190,7 @@ internal object ReleaseNotesDialog {
                         }
                         append(it)
                         if (!it.offline) loadRemaining()
-                    }.onFailure { showLoadFailure() }
+                    }.onFailure(::showLoadFailure)
                     refresh.setBusy(busy)
                 }
             }
@@ -209,7 +218,7 @@ internal object ReleaseNotesDialog {
                     val delivery = Runnable {
                         pendingFirst = null
                         if (!alive() || !GlassDialog.canInteract(content)) return@Runnable
-                        result.onSuccess(::append).onFailure { showLoadFailure() }
+                        result.onSuccess(::append).onFailure(::showLoadFailure)
                         var swapped = false
                         fun swap() {
                             if (swapped) return

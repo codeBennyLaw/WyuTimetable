@@ -131,7 +131,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         installUiOpen = false
         if (UpdateDownloads.state.stage == UpdateDownloads.Stage.READY) {
             if (activity.packageManager.canRequestPackageInstalls()) beginInstallation()
-            else UpdateDownloads.deferInstallation()
+            else installationFailed("请允许安装")
         }
     }
     private val installer = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -412,14 +412,15 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         val copy = when (state.stage) {
             UpdateDownloads.Stage.DOWNLOADING -> "下载 ${state.progress}%"
             UpdateDownloads.Stage.READY, UpdateDownloads.Stage.COMPLETE -> "下载完成"
-            UpdateDownloads.Stage.FAILED -> "下载失败"
+            UpdateDownloads.Stage.FAILED -> state.failure?.label ?: "下载失败"
             else -> ""
         }
         if (label.text.toString() != copy) label.text = copy
         val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
         indicator.show(when {
             downloading -> FeedbackMark.PROGRESS
-            state.stage == UpdateDownloads.Stage.FAILED -> FeedbackMark.FAILURE
+            state.stage == UpdateDownloads.Stage.FAILED ->
+                if (state.failure?.isWarning == true) FeedbackMark.WARNING else FeedbackMark.FAILURE
             else -> FeedbackMark.SUCCESS
         }, animate = motion)
         progress.visibility = if (downloading) View.VISIBLE else View.GONE
@@ -440,7 +441,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         val file = state.file ?: return
         if (!file.isFile) {
             UpdateDownloads.dismiss(context)
-            Toast.makeText(context, "安装包已失效，请重新下载", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "安装包已丢失", Toast.LENGTH_SHORT).show()
             return
         }
         installUiOpen = true
@@ -449,7 +450,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             runCatching {
                 permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:${context.packageName}")))
-            }.onFailure { installationFailed("请在系统设置中允许安装应用") }
+            }.onFailure { installationFailed("请允许安装") }
         } else {
             UpdateDownloads.installationStarted()
             runCatching {
@@ -459,7 +460,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     .putExtra(Intent.EXTRA_RETURN_RESULT, true)
                 installer.launch(intent)
-            }.onFailure { installationFailed("无法打开安装界面，请稍后重试") }
+            }.onFailure { installationFailed("安装界面异常") }
         }
     }
 

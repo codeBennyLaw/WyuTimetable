@@ -75,6 +75,9 @@ class DualReleaseUpdatesTest {
         assertEquals(CheckFailure.SERVER, Updates.httpFailure(503, null, null))
         assertEquals(CheckFailure.TIMEOUT, Updates.httpFailure(504, null, null))
         assertTrue(CheckFailure.entries.all { it.label.length <= 6 })
+        assertEquals(Updates.DownloadFailure.TIMEOUT, Updates.downloadFailure(SocketTimeoutException()))
+        assertEquals(Updates.DownloadFailure.INTERRUPTED, Updates.downloadFailure(InterruptedException()))
+        assertEquals(Updates.DownloadFailure.CONNECTION, Updates.downloadFailure(UnknownHostException()))
     }
 
     @Test fun onlyTheTwoRepositoryApiPathsReceiveTheirOwnToken() {

@@ -20,7 +20,8 @@ object UpdateDownloads {
         val progress: Int = 0,
         val file: File? = null,
         val autoInstall: Boolean = false,
-        val permissionRequested: Boolean = false
+        val permissionRequested: Boolean = false,
+        val failure: ReleaseUpdates.DownloadFailure? = null
     )
 
     var state = State()
@@ -53,7 +54,7 @@ object UpdateDownloads {
         runCatching {
             ContextCompat.startForegroundService(context, Intent(context, UpdateDownloadService::class.java)
                 .putExtra("update", encode(update).toString()).putExtra("task", task))
-        }.onFailure { failed(update) }
+        }.onFailure { failed(update, ReleaseUpdates.DownloadFailure.START) }
     }
 
     internal fun progress(update: ReleaseUpdates.Update, percent: Int) {
@@ -75,9 +76,9 @@ object UpdateDownloads {
         handler.postDelayed({ if (state === completed) dismiss(context) }, 2_000L)
     }
 
-    internal fun failed(update: ReleaseUpdates.Update) {
+    internal fun failed(update: ReleaseUpdates.Update, reason: ReleaseUpdates.DownloadFailure) {
         if (state.stage != Stage.DOWNLOADING || state.update != update) return
-        publish(State(Stage.FAILED, update))
+        publish(State(Stage.FAILED, update, failure = reason))
     }
 
     internal fun requestInstallation() {

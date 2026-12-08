@@ -38,7 +38,8 @@ internal class ReleaseNotesRepository(
             if (page != 1 || error is InterruptedException || Thread.currentThread().isInterrupted) throw error
             val fallback = previous?.page?.takeIf { it.notes.isNotEmpty() }
                 ?: runCatching { bundledNotes()?.let { parse(JSONArray(it), 1) } }.getOrNull()
-            return fallback?.takeIf { it.notes.isNotEmpty() }?.copy(nextPage = null, offline = true) ?: throw error
+            return fallback?.takeIf { it.notes.isNotEmpty() }?.copy(
+                nextPage = null, offline = true, failure = ReleaseUpdates.checkFailure(error)) ?: throw error
         }
     }
 

@@ -625,6 +625,10 @@ class FeedbackConcurrencyTest {
                 assertTrue(indicator.isMorphing)
                 assertTrue("新状态从正在显示的笔画继续变形", midway.contentEquals(drawIndicatorPixels(indicator)))
             }
+            publish(UpdateDownloads.State(UpdateDownloads.Stage.FAILED, update,
+                failure = ReleaseUpdates.DownloadFailure.SPACE))
+            assertEquals("存储空间不足", (field(download, "label") as TextView).text.toString())
+            assertEquals(FeedbackMark.WARNING, indicator.mark)
         }
     }
 
