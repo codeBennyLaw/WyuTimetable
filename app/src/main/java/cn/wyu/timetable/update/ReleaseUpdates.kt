@@ -31,7 +31,8 @@ object ReleaseUpdates {
         ReleaseNotesRepository(File(context.filesDir, "github-release-notes.json"), bundledNotes = {
             context.assets.open("github-release-notes.json").bufferedReader().use { it.readText() }
         }) { page, etag ->
-            check(BuildConfig.GITHUB_RELEASE_TOKEN.isNotBlank()) { "未配置仓库访问凭据" }
+            if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank())
+                throw RequestFailure(CheckFailure.NOT_CONFIGURED, CheckFailure.NOT_CONFIGURED.label)
             val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
                 "application/vnd.github+json", etag, connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
             try {
@@ -77,6 +78,44 @@ object ReleaseUpdates {
 
     private class RequestFailure(val reason: CheckFailure, message: String) : IOException(message)
 
+    enum class DownloadFailure(val label: String, val isWarning: Boolean = false) {
+        START("下载启动失败"),
+        DETAILS("更新信息异常"),
+        TIMEOUT("下载超时"),
+        INTERRUPTED("下载中断"),
+        CONNECTION("连接失败"),
+        SECURE_CONNECTION("安全连接失败"),
+        ACCESS("访问受限"),
+        RATE_LIMIT("请求过频", true),
+        MISSING("安装包不可用"),
+        SERVER("下载服务异常"),
+        SPACE("存储空间不足", true),
+        WRITE("安装包未保存"),
+        CORRUPTED("校验失败"),
+        INVALID_APK("安装包无效"),
+        PACKAGE("包名不匹配"),
+        VERSION("版本不匹配"),
+        SIGNATURE("安装签名不符"),
+        OTHER("下载失败")
+    }
+
+    private class ArtifactFailure(val reason: DownloadFailure) : IllegalArgumentException(reason.label)
+
+    internal fun downloadFailure(error: Throwable): DownloadFailure = when (error) {
+        is ArtifactFailure -> error.reason
+        is InterruptedException -> DownloadFailure.INTERRUPTED
+        else -> when (checkFailure(error)) {
+            CheckFailure.TIMEOUT -> DownloadFailure.TIMEOUT
+            CheckFailure.CONNECTION -> DownloadFailure.CONNECTION
+            CheckFailure.SECURE_CONNECTION -> DownloadFailure.SECURE_CONNECTION
+            CheckFailure.ACCESS -> DownloadFailure.ACCESS
+            CheckFailure.RATE_LIMIT -> DownloadFailure.RATE_LIMIT
+            CheckFailure.UNAVAILABLE -> DownloadFailure.MISSING
+            CheckFailure.SERVER -> DownloadFailure.SERVER
+            else -> DownloadFailure.OTHER
+        }
+    }
+
     internal fun httpFailure(status: Int, remaining: String?, retryAfter: String?): CheckFailure = when {
         status == 429 || status == 403 && (remaining == "0" || !retryAfter.isNullOrBlank()) -> CheckFailure.RATE_LIMIT
         status == 401 || status == 403 -> CheckFailure.ACCESS
@@ -96,7 +135,8 @@ object ReleaseUpdates {
     }
 
     data class ReleaseNote(val version: String, val notes: String, val id: Long = 0, val publishedAt: Instant? = null)
-    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false)
+    data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false,
+        val failure: CheckFailure? = null)
 
     internal fun credentialSource(address: String): Source? = when {
         address.startsWith("$API/") -> Source.GITHUB
@@ -271,11 +311,13 @@ object ReleaseUpdates {
 
     private fun downloadFrom(context: Context, update: Update, onProgress: (Int) -> Unit): File {
         val expectedSize = update.size
-        require(expectedSize in 1..MAX_APK_SIZE) { "文件大小不符" }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        if (expectedSize !in 1..MAX_APK_SIZE) throw ArtifactFailure(DownloadFailure.DETAILS)
+        val dir = File(context.cacheDir, "updates")
+        if (!dir.isDirectory && !dir.mkdirs()) throw ArtifactFailure(DownloadFailure.WRITE)
+        if (dir.usableSpace < expectedSize) throw ArtifactFailure(DownloadFailure.SPACE)
         val target = File(dir, releaseApkName(update.version))
         // 取消后立即重试时，旧连接可能仍在退出，临时文件必须互相隔离。
-        val part = File.createTempFile("app-release-", ".part.apk", dir)
+        val part = saveArtifact { File.createTempFile("app-release-", ".part.apk", dir) }
         try {
             val address = when (update.source) {
                 Source.GITHUB -> "$API/releases/assets/${update.assetId}"
@@ -284,7 +326,7 @@ object ReleaseUpdates {
             val response = request(address, "application/octet-stream")
             try {
                 response.inputStream.use { input ->
-                    part.outputStream().buffered().use { output ->
+                    saveArtifact { part.outputStream().buffered() }.use { output ->
                         val digest = MessageDigest.getInstance("SHA-256")
                         val buffer = ByteArray(64 * 1024)
                         var received = 0L
@@ -292,14 +334,16 @@ object ReleaseUpdates {
                             val count = input.read(buffer)
                             if (count < 0) break
                             received += count
-                            if (received > expectedSize) error("文件大小不符")
+                            if (received > expectedSize) throw ArtifactFailure(DownloadFailure.CORRUPTED)
                             digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
+                            saveArtifact { output.write(buffer, 0, count) }
                             onProgress((received * 100 / expectedSize).toInt().coerceAtMost(99))
                         }
                         val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
                         if (received != expectedSize ||
-                            (update.digest.isNotEmpty() && actual != update.digest)) error("下载校验失败")
+                            (update.digest.isNotEmpty() && actual != update.digest))
+                            throw ArtifactFailure(DownloadFailure.CORRUPTED)
+                        saveArtifact { output.flush() }
                     }
                 }
             } finally {
@@ -308,7 +352,7 @@ object ReleaseUpdates {
             verifyApk(context, part, update.version)
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             target.delete()
-            if (!part.renameTo(target)) error("保存安装包失败")
+            if (!part.renameTo(target)) throw ArtifactFailure(DownloadFailure.WRITE)
             return target
         } catch (e: Exception) {
             part.delete()
@@ -316,19 +360,25 @@ object ReleaseUpdates {
         }
     }
 
+    private inline fun <T> saveArtifact(write: () -> T): T = try {
+        write()
+    } catch (_: IOException) {
+        throw ArtifactFailure(DownloadFailure.WRITE)
+    }
+
     @Suppress("DEPRECATION")
     internal fun verifyApk(context: Context, file: File, version: String) {
         val modern = Build.VERSION.SDK_INT >= 28
         val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val pm = context.packageManager
-        val archive = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags)) { "无法识别安装包" }
+        val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw ArtifactFailure(DownloadFailure.INVALID_APK)
         val installed = pm.getPackageInfo(context.packageName, flags)
         val code = if (modern) archive.longVersionCode else archive.versionCode.toLong()
-        require(archive.packageName == context.packageName && archive.versionName == version &&
-            code > BuildConfig.VERSION_CODE) { "安装包版本或包名不符" }
+        if (archive.packageName != context.packageName) throw ArtifactFailure(DownloadFailure.PACKAGE)
+        if (archive.versionName != version || code <= BuildConfig.VERSION_CODE) throw ArtifactFailure(DownloadFailure.VERSION)
         val candidate = if (modern) archive.signingInfo?.apkContentsSigners else archive.signatures
         val current = if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures
-        require(!candidate.isNullOrEmpty() && candidate.toSet() == current?.toSet()) { "安装包签名不符" }
+        if (candidate.isNullOrEmpty() || candidate.toSet() != current?.toSet()) throw ArtifactFailure(DownloadFailure.SIGNATURE)
     }
 
     private fun request(address: String, accept: String, etag: String? = null,
