@@ -44,7 +44,7 @@ class HttpEngine(private val jar: CookieJar,
     class WafBlocked(message: String) : Exception(message)
     class UntrustedUrl(message: String) : Exception(message)
     class ConnectionUnavailable(cause: Throwable? = null) : Exception(CONNECTION_MESSAGE, cause)
-    internal class RequestBudgetExpired : Exception("课表导入将在后续继续")
+    internal class RequestBudgetExpired : Exception("刷新超时")
     class UnexpectedResponse : Exception("教务系统响应异常，请稍后重试")
 
     companion object {
@@ -55,6 +55,23 @@ class HttpEngine(private val jar: CookieJar,
         private val maintenanceTitle = Regex(
             "<title[^>]*>[^<]*(?:维护|maintenance|服务暂停|service unavailable)[^<]*</title>", RegexOption.IGNORE_CASE)
         private val maintenanceMessages = listOf("系统维护中", "系统正在维护", "系统升级维护", "暂停对外访问", "系统暂停服务")
+        private val requestDeadline = ThreadLocal<Long>()
+
+        // 续期会使用新的 HttpEngine，同一次同步中的连接仍共享时限。
+        internal fun <T> withRequestDeadline(deadline: Long, work: () -> T): T {
+            val previous = requestDeadline.get()
+            requestDeadline.set(if (previous == null) deadline else minOf(previous, deadline))
+            try { return work() } finally {
+                if (previous == null) requestDeadline.remove() else requestDeadline.set(previous)
+            }
+        }
+
+        internal fun remainingMillis(limit: Int): Int {
+            val deadline = requestDeadline.get() ?: return limit
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0L) throw RequestBudgetExpired()
+            return TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1L, limit.toLong()).toInt()
+        }
 
         fun failureMessage(error: Throwable): String = when (error) {
             is IOException, is ConnectionUnavailable -> CONNECTION_MESSAGE
@@ -63,7 +80,6 @@ class HttpEngine(private val jar: CookieJar,
         }
     }
 
-    private val requestDeadline = ThreadLocal<Long>()
     private val lock = Any()
     private var lastRequestAt = 0L
     @Volatile private var retired = false
@@ -79,21 +95,6 @@ class HttpEngine(private val jar: CookieJar,
         private set
 
     fun coolingDown(): Boolean = System.currentTimeMillis() < cooldownUntil
-
-    internal fun <T> withRequestDeadline(deadline: Long, work: () -> T): T {
-        val previous = requestDeadline.get()
-        requestDeadline.set(if (previous == null) deadline else minOf(previous, deadline))
-        try { return work() } finally {
-            if (previous == null) requestDeadline.remove() else requestDeadline.set(previous)
-        }
-    }
-
-    private fun remainingMillis(limit: Int): Int {
-        val deadline = requestDeadline.get() ?: return limit
-        val remaining = deadline - System.nanoTime()
-        if (remaining <= 0L) throw RequestBudgetExpired()
-        return TimeUnit.NANOSECONDS.toMillis(remaining).coerceIn(1L, limit.toLong()).toInt()
-    }
 
     fun request(
         method: String,
@@ -144,10 +145,11 @@ class HttpEngine(private val jar: CookieJar,
             val headers = active.headerFields.filterKeys { it != null }
             val stream = if (status in 200..299) active.inputStream else active.errorStream
             val bytes = stream?.use { input ->
-                if (requestDeadline.get() == null) input.readBytes()
+                if (refresh == null && requestDeadline.get() == null) input.readBytes()
                 else ByteArrayOutputStream().use { output ->
                     val buffer = ByteArray(8192)
                     while (true) {
+                        refresh?.checkActive()
                         remainingMillis(30_000)
                         val count = input.read(buffer)
                         if (count < 0) break
@@ -157,6 +159,7 @@ class HttpEngine(private val jar: CookieJar,
                 }
             } ?: ByteArray(0)
             refresh?.checkActive()
+            remainingMillis(30_000)
             requireActive()
             headers.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }
                 .forEach { jar.absorb(URL(url), it.value) }

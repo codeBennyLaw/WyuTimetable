@@ -11,13 +11,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.data.AcademicReadRepository
+import cn.wyu.timetable.net.StudentProfile
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.agenda.AgendaPage
 
@@ -62,7 +67,12 @@ class InitialContentRevealTest {
                     "agenda" -> AgendaPage(activity)
                     else -> SettingsPage(activity)
                 }
-                content = page.javaClass.getDeclaredField(if (kind == "agenda") "content" else "column")
+                val fieldName = when (kind) {
+                    "agenda" -> "content"
+                    "settings" -> "semesterBox"
+                    else -> "column"
+                }
+                content = page.javaClass.getDeclaredField(fieldName)
                     .apply { isAccessible = true }.get(page) as View
                 assertEquals("$kind 数据到达前不显示初始占位内容", 0f, content.alpha, 0f)
                 observer = ViewTreeObserver.OnPreDrawListener { frames += content.alpha; true }
@@ -82,8 +92,68 @@ class InitialContentRevealTest {
                 host.addView(page, FrameLayout.LayoutParams(-1, -1))
                 assertEquals("$kind 已加载页面返回不重播", 1f, content.alpha, 0f)
                 host.removeView(page)
+                (page as? SettingsPage)?.dispose()
             }
         }
+    }
+
+    @Test fun settingsAndTheLocalSemesterListAppearWhileTheSessionCheckIsStillBlocked() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val owner = "first-frame-fixture"
+        val profile = StudentProfile(owner, "测试用户", "缓存院系", "缓存专业", "缓存班级")
+        lateinit var page: SettingsPage
+        lateinit var column: View
+        lateinit var status: TextView
+        lateinit var semesterBox: ViewGroup
+        var fixtureCreated = false
+        fun view(name: String): View = SettingsPage::class.java.getDeclaredField(name).apply { isAccessible = true }
+            .get(page) as View
+        try {
+            main {
+                assumeTrue("使用没有真实账号的独立模拟器", AppCore.account.get() == null)
+                AppCore.account.save(owner, profile.name, null, null)
+                AcademicReadRepository(AppCore.db).putStudentProfile(owner, profile)
+                fixtureCreated = true
+                page = SettingsPage(activity, probeSession = {
+                    started.countDown()
+                    check(release.await(12, TimeUnit.SECONDS))
+                    true
+                }, readStudentProfile = { profile })
+                host.addView(page, FrameLayout.LayoutParams(-1, -1))
+                column = view("column")
+                status = view("status") as TextView
+                semesterBox = view("semesterBox") as ViewGroup
+                page.refreshLoginStatus()
+                page.rebuildSemesters()
+            }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            await {
+                column.isShown && column.alpha == 1f && status.text == "正在校验" &&
+                    status.compoundDrawablesRelative[0] != null &&
+                    view("studentProfile").isShown && textLabels(view("studentProfile"))
+                        .containsAll(listOf(profile.name, "学号 $owner", profile.department, profile.major, profile.className)) &&
+                    semesterBox.alpha == 1f && (semesterBox.getChildAt(0) as? TextView)?.text == "暂无课表"
+            }
+            release.countDown()
+            await { status.text == "登录有效" }
+        } finally {
+            release.countDown()
+            main {
+                if (fixtureCreated) {
+                    (host.getChildAt(0) as? SettingsPage)?.dispose()
+                    host.removeAllViews()
+                    AppCore.session.logout()
+                    AppCore.db.writableDatabase.delete("academic_read_cache", "owner = ?", arrayOf(owner))
+                }
+            }
+        }
+    }
+
+    private fun textLabels(view: View): List<String> = when (view) {
+        is TextView -> listOf(view.text.toString())
+        is ViewGroup -> (0 until view.childCount).flatMap { textLabels(view.getChildAt(it)) }
+        else -> emptyList()
     }
 
     @Test fun repeatedDataCallbacksDoNotRestartTheReveal() {

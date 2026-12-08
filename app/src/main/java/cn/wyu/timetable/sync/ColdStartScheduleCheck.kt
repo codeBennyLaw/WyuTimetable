@@ -27,10 +27,10 @@ object ColdStartScheduleCheck {
         requireOwner()
         val semester = SemesterDiscovery.candidateCodes(today).first()
         val saved = courses.apiRows(semester)
-        if (saved.isEmpty()) return null
-        val baselineMonday = courses.weekDates(semester, 1)[1]
         val bulk = client.fetchSemesterBulk(semester)
+        if (saved.isEmpty() && bulk.isEmpty()) return null
         require(bulk.isNotEmpty() && bulk.all { it.weeks.isNotEmpty() }) { "课表为空或不完整" }
+        val baselineMonday = courses.weekDates(semester, 1)[1]
         val calendar = requireNotNull(WeekMath.portalCalendar(client.fetchWeekDates(semester, 1,
             "https://jxgl.wyu.edu.cn/new/student/xsgrkb/week.page?xnxqdm=$semester&zc=1"))) { "学期日期不完整" }
         val ignored = saved.filter { it.userState != StoredCourse.STATE_UNTOUCHED }

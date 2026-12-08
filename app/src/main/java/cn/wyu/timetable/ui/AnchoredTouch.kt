@@ -190,7 +190,7 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
     private val rect = RectF()
     private val gradientMatrix = Matrix()
     private var gradient: RadialGradient? = null
-    private var radius = 0f
+    private var gradientRadius = 0f
     private var x = 0f
     private var y = 0f
     private var strength = 0f
@@ -241,10 +241,10 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
         // 扩大可见光带，手指遮住中心后，周围仍能看见逐渐衰减的亮度。
         // 半径不随长按钮的宽度增长，避免铺成整块增亮。
         val nextRadius = (min(view.width, view.height) * 2.2f).coerceIn(96f * density, 144f * density)
-        if (radius != nextRadius || gradient == null) {
-            radius = nextRadius
+        if (gradientRadius != nextRadius || gradient == null) {
+            gradientRadius = nextRadius
             gradient = RadialGradient(
-                0f, 0f, radius, intArrayOf(0x50FFFFFF, 0x43FFFFFF, 0x28FFFFFF, 0x0FFFFFFF, 0x00FFFFFF),
+                0f, 0f, gradientRadius, intArrayOf(0x50FFFFFF, 0x43FFFFFF, 0x28FFFFFF, 0x0FFFFFFF, 0x00FFFFFF),
                 floatArrayOf(0f, 0.16f, 0.40f, 0.72f, 1f), Shader.TileMode.CLAMP
             )
             paint.shader = gradient
@@ -254,11 +254,11 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
         paint.alpha = (strength * drawableAlpha).toInt()
         rect.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
         clip.rewind()
-        val radius = corner ?: min(rect.width(), rect.height()) / 2f
-        clip.addRoundRect(rect, radius, radius, Path.Direction.CW)
+        val cornerRadius = corner ?: min(rect.width(), rect.height()) / 2f
+        clip.addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
         val save = canvas.save()
         canvas.clipPath(clip)
-        canvas.drawCircle(x, y, radius, paint)
+        canvas.drawCircle(x, y, gradientRadius, paint)
         canvas.restoreToCount(save)
     }
 

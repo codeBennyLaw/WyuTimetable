@@ -26,7 +26,7 @@ class AcademicReadRepositoryTest {
             cache.put("owner-b", "GRADES", "new")
             assertEquals("new", cache.get("owner-b", "GRADES")!!.body)
             val account = AccountRepository(db)
-            account.clearAll()
+            account.clearSession()
             assertNull(account.get())
             assertTrue(runCatching { cache.put("owner-b", "GRADES", "late after logout") }.isFailure)
             account.save("owner-a", "测试账号", null, null)

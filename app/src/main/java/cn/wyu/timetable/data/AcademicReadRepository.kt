@@ -1,11 +1,25 @@
 package cn.wyu.timetable.data
 
 import android.content.ContentValues
+import cn.wyu.timetable.net.StudentProfile
+import org.json.JSONObject
 
 /** 按账号隔离可重建的阅读缓存，不修改课表、考试、日期调换和本地编辑。 */
 internal class AcademicReadRepository(private val db: TimetableDb) {
     data class Snapshot(val body: String, val updatedAt: Long)
     data class Saved(val updatedAt: Long, val changed: Boolean)
+
+    fun studentProfile(owner: String): StudentProfile? = get(owner, PROFILE_KIND)?.let { snapshot ->
+        val fields = JSONObject(snapshot.body)
+        StudentProfile(owner, fields.optString("name"), fields.optString("department"),
+            fields.optString("major"), fields.optString("className"))
+    }
+
+    fun putStudentProfile(owner: String, profile: StudentProfile) {
+        val fields = JSONObject().put("name", profile.name).put("department", profile.department)
+            .put("major", profile.major).put("className", profile.className)
+        put(owner, PROFILE_KIND, fields.toString())
+    }
 
     fun get(owner: String, kind: String): Snapshot? = db.readableDatabase.query("academic_read_cache",
         arrayOf("body", "updated_at"), "owner = ? AND kind = ?", arrayOf(owner, kind), null, null, null).use {
@@ -29,5 +43,9 @@ internal class AcademicReadRepository(private val db: TimetableDb) {
             writable.insertOrThrow(table, null, values)
         }
         Saved(updatedAt, changed = true)
+    }
+
+    private companion object {
+        const val PROFILE_KIND = "STUDENT_PROFILE"
     }
 }

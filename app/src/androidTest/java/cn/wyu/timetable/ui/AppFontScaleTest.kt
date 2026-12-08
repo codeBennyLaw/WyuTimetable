@@ -3,6 +3,8 @@ package cn.wyu.timetable.ui
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.RectF
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -21,6 +23,7 @@ import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.Course
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import cn.wyu.timetable.TimetableApplication
 import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.ui.timetable.TimetableGridView
@@ -436,6 +439,73 @@ class AppFontScaleTest {
         slider = field(settings, "animationSpeedSlider") as GlassSeekBar
         input = field(slider, "input") as SeekBar
         main { assertEquals(7, input.progress); assertNotNull(text(settings, "动画速度：450ms")) }
+    }
+
+    @Test fun rapidThemeReversalSettlesOnTheLastSelectedMode() {
+        val settings = openPersonalization()
+        fun select(night: Boolean) {
+            text(settings, if (night) "深色" else "浅色")!!.performClick()
+        }
+        for (night in listOf(true, false)) {
+            main { select(!night) }
+            waitUntil { field(activity, "themeAnimator") == null }
+            main {
+                select(night)
+                assertTrue((field(activity, "themeAnimator") as ValueAnimator).isRunning)
+                select(!night)
+                select(night)
+            }
+            assertSettingsThemeSettled(settings, night)
+        }
+    }
+
+    @Test fun configurationChangesRespectAnExplicitTheme() {
+        val settings = openPersonalization()
+        for (night in listOf(true, false)) {
+            main { text(settings, if (night) "深色" else "浅色")!!.performClick() }
+            assertSettingsThemeSettled(settings, night)
+            main {
+                val opposite = if (night) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
+                activity.onConfigurationChanged(Configuration(activity.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or opposite
+                })
+            }
+            assertSettingsThemeSettled(settings, night)
+        }
+    }
+
+    @Test fun followSystemUpdatesExistingSettingsWhenSystemNightModeChanges() {
+        val original = shell("cmd uimode night").substringAfter("Night mode: ").trim()
+        val settings = openPersonalization()
+        try {
+            main { text(settings, "跟随系统")!!.performClick() }
+            for (night in listOf(true, false)) {
+                val value = if (night) "yes" else "no"
+                shell("cmd uimode night $value")
+                waitUntil {
+                    field(activity, "themeAnimator") == null && field(activity, "displayedNight") == night
+                }
+                assertSettingsThemeSettled(settings, night, "跟随系统")
+            }
+        } finally {
+            shell("cmd uimode night $original")
+        }
+    }
+
+    private fun assertSettingsThemeSettled(settings: SettingsPage, night: Boolean,
+        label: String = if (night) "深色" else "浅色") {
+        waitUntil { field(activity, "themeAnimator") == null }
+        main {
+            assertSame(settings, field(activity, "settingsPage"))
+            assertTrue(text(settings, label)!!.isSelected)
+            val palette = ThemePalette(activity)
+            val root = field(activity, "rootView") as View
+            val card = text(settings, "个性化")!!.parent.parent as View
+            assertEquals("背景应与当前勾选的主题一致", palette.color(R.color.app_bg, 1f, night, night),
+                (root.background as ColorDrawable).color)
+            assertEquals("已展开的卡片应与当前主题一致", palette.color(R.color.surface, 1f, night, night),
+                (card.background as GradientDrawable).color?.defaultColor)
+        }
     }
 
     @Test fun personalizationLayoutRemainsReadableInBothThemesAndLargeAppText() {

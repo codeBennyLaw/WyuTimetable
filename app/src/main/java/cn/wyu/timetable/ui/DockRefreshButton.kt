@@ -2,26 +2,35 @@ package cn.wyu.timetable.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.ImageView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.dialog.DialogButtonScene
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import com.qmdeve.liquidglass.GlassSource
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
 internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,
-    dialogAction: Boolean = false, private val refreshControl: Boolean = false, action: () -> Unit) : DockActionHost(context) {
+    dialogAction: Boolean = false, private val refreshControl: Boolean = false, compact: Boolean = false,
+    action: () -> Unit) : DockActionHost(context), GlassSource {
     private val button = Glass.dockButton(context)
     private val icon = ImageView(context).apply {
         setImageResource(iconResource); scaleType = ImageView.ScaleType.CENTER_INSIDE
-        val inset = Glass.dp(context, 17); setPadding(inset, inset, inset, inset)
+        val inset = Glass.dp(context, if (compact) 13 else 17); setPadding(inset, inset, inset, inset)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context))
     }
     private val pull = GlassMaterial.AnchoredPull(button, maxStretch = .06f, pressSwell = .085f,
         damping = .58f, maxDragDp = 6f)
     private val palette = ThemePalette(context)
+    private var dialogScene: DialogScene? = null
 
     init {
         clipChildren = false; clipToPadding = false
@@ -33,8 +42,8 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
             }
         }
         if (dialogAction) button.setOnDialogClickListener(click) else button.setOnClickListener(click)
-        AnchoredTouch.install(button, cornerDp = 30, pull = pull, onMotion = { speed ->
-            (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+        AnchoredTouch.install(button, cornerDp = if (compact) 24 else 30, pull = pull, onMotion = { speed ->
+            (button as? LiquidGlassView)?.let {
                 GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed)
             }
         })
@@ -52,6 +61,28 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         else super.dispatchTouchEvent(event)
 
     fun bind(source: ViewGroup) = Glass.bind(button, source)
+
+    fun bindDialogSurface(surface: DialogFrostedColumn) {
+        dialogScene = DialogScene(surface)
+        Glass.bind(button, this)
+    }
+
+    fun setSamplingEnabled(enabled: Boolean) {
+        (button as? LiquidGlassView)?.setSamplingEnabled(enabled)
+    }
+
+    override fun drawGlassSource(canvas: Canvas) {
+        val scene = dialogScene ?: return
+        canvas.drawColor(context.getColor(R.color.dialog_surface) or Color.BLACK)
+        DialogButtonScene.drawBelow(canvas, scene.surface, this, scene.transform, scene.step)
+    }
+
+    override fun getGlassSourceRevision(): Long = dialogScene?.surface?.samplingRevision ?: -1L
+
+    private class DialogScene(val surface: DialogFrostedColumn) {
+        val transform = Matrix()
+        val step = Matrix()
+    }
     fun describe(value: String) { button.contentDescription = value }
     fun setBusy(busy: Boolean) {
         if (button.isEnabled == !busy) return
@@ -72,7 +103,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
         val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
         icon.imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context, night))
-        (button as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
+        (button as? LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, fraction, from, to), fraction, from, to)
         }
     }

@@ -795,7 +795,7 @@ class MoreNavigationTest {
                         count = dataAdapter(page).count; top = list(page).getChildAt(0).top
                         descendants(page).single { it.contentDescription == "刷新${tab.label}" }.performClick()
                     }
-                    await { feedback.isShown && (field(feedback, "progress") as View).isShown && !feedback.isLayoutRequested }
+                    await { feedback.isShown && feedbackIndicatorOf(feedback).isSpinning && !feedback.isLayoutRequested }
                     main {
                         assertEquals("正在更新${tab.label}", feedback.contentDescription)
                         assertEquals(View.GONE, (field(page, "status") as View).visibility)
@@ -812,7 +812,7 @@ class MoreNavigationTest {
                     await { !more.isShown }
                     main { assertTrue("切换主标签后继续显示正在刷新的任务", feedback.isShown) }
                 } finally { gate.countDown() }
-                await { field(page, "loading") == false && !(field(feedback, "progress") as View).isShown }
+                await { field(page, "loading") == false && !feedbackIndicatorOf(feedback).isSpinning }
                 main {
                     assertTrue("后台刷新结果也显示在当前标签页", feedback.isShown)
                     assertEquals(count, dataAdapter(page).count); assertEquals(View.GONE, (field(page, "status") as View).visibility)
@@ -1398,6 +1398,14 @@ class MoreNavigationTest {
                 assertNotNull(field(merged, "exam")); assertNotNull(field(merged, "grade"))
                 assertEquals(listOf("补考", "重修"), field(merged, "tags"))
                 assertEquals("重修未传播到其他课程", 1, actual.count { (field(it, "tags") as List<*>).contains("重修") })
+                val visibleRows = field(page, "visibleRows") as List<*>
+                fun details(title: String): List<String> {
+                    val position = visibleRows.indexOf(actual.single { field(it, "title") == title })
+                    return texts(dataAdapter(page).getView(position, null, list(page)))
+                }
+                assertTrue(details("操作系统").windowed(6).contains(listOf("座位", "08 号座", "绩点", "3.6", "学分", "3")))
+                assertTrue(details("高等数学（下）").windowed(4).contains(listOf("绩点", "0", "学分", "4")))
+                assertTrue(details("软件测试技术").windowed(4).contains(listOf("绩点", "—", "学分", "2")))
             }
             for (night in listOf(false, true)) {
                 main { AppCore.prefs.themeMode = if (night) "dark" else "light"; activity.applyThemeInPlace(night); list(page).setSelectionFromTop(0, list(page).paddingTop) }
