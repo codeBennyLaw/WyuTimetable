@@ -3,6 +3,7 @@ package cn.wyu.timetable
 import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.PortalIssue
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -22,14 +23,16 @@ class PortalConnectionTest {
     private val url = "https://jxgl.wyu.edu.cn/fixture"
 
     @Test fun transportFailuresReportConnectionInsteadOfExpiredLogin() {
-        for (cause in listOf(UnknownHostException("fixture"), ConnectException("fixture"),
-            SocketTimeoutException("fixture"), SSLException("fixture"))) {
+        for ((cause, issue) in listOf(UnknownHostException("fixture") to PortalIssue.CONNECTION,
+            ConnectException("fixture") to PortalIssue.CONNECTION, SocketTimeoutException("fixture") to PortalIssue.TIMEOUT,
+            SSLException("fixture") to PortalIssue.SECURE_CONNECTION)) {
             val engine = HttpEngine(CookieJar()) { throw cause }
             val error = runCatching { engine.request("GET", url) }.exceptionOrNull()
             assertTrue(error is HttpEngine.ConnectionUnavailable)
             assertSame(cause, error!!.cause)
             assertEquals("无法连接教务系统", error.message)
             assertFalse(error is HttpEngine.SessionExpired)
+            assertEquals(issue, PortalIssue.from(error))
         }
     }
 
@@ -52,7 +55,9 @@ class PortalConnectionTest {
         for (status in listOf(408, 500, 502, 503, 504)) {
             val connection = FakeConnection(status, "Service Unavailable")
             val engine = HttpEngine(CookieJar()) { connection }
-            assertTrue(runCatching { engine.request("GET", url) }.exceptionOrNull() is HttpEngine.ConnectionUnavailable)
+            val error = runCatching { engine.request("GET", url) }.exceptionOrNull()!!
+            assertTrue(error is HttpEngine.ConnectionUnavailable)
+            assertEquals(if (status == 408 || status == 504) PortalIssue.TIMEOUT else PortalIssue.SERVICE, PortalIssue.from(error))
             assertFalse(engine.coolingDown())
         }
     }
@@ -61,7 +66,9 @@ class PortalConnectionTest {
         for (html in listOf("<html><title>系统维护</title></html>",
             "<html><title>Maintenance</title></html>", "<html><body>系统维护中，请稍后访问</body></html>")) {
             val engine = HttpEngine(CookieJar()) { FakeConnection(200, html) }
-            assertTrue(runCatching { engine.request("GET", url) }.exceptionOrNull() is HttpEngine.ConnectionUnavailable)
+            val error = runCatching { engine.request("GET", url) }.exceptionOrNull()!!
+            assertTrue(error is HttpEngine.ConnectionUnavailable)
+            assertEquals(PortalIssue.MAINTENANCE, PortalIssue.from(error))
             assertFalse(engine.coolingDown())
         }
     }
@@ -75,7 +82,11 @@ class PortalConnectionTest {
     @Test fun explicitFirewallPagesStillKeepTheirOwnMessageAndCooldown() {
         for ((status, body) in listOf(403 to "Forbidden", 429 to "", 503 to "请求被拦截")) {
             val engine = HttpEngine(CookieJar()) { FakeConnection(status, body) }
-            assertTrue(runCatching { engine.request("GET", url) }.exceptionOrNull() is HttpEngine.WafBlocked)
+            val first = runCatching { engine.request("GET", url) }.exceptionOrNull()!!
+            val retry = runCatching { engine.request("GET", url) }.exceptionOrNull()!!
+            assertTrue(first is HttpEngine.WafBlocked)
+            assertEquals(if (status == 429) PortalIssue.BUSY else PortalIssue.ACCESS, PortalIssue.from(first))
+            assertEquals(PortalIssue.from(first), PortalIssue.from(retry))
             assertTrue(engine.coolingDown())
         }
     }

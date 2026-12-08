@@ -29,7 +29,7 @@ import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.AcademicDataChange
 import cn.wyu.timetable.sync.StartupChanges
-import cn.wyu.timetable.sync.DailyScanError
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.sync.DailyScanResult
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
@@ -360,12 +360,12 @@ class MainActivity : AppCompatActivity() {
             scanWaitingForSync = active != null
             return
         }
-        if (result.error == DailyScanError.SESSION_EXPIRED) settingsPage?.markLoginExpired(owner)
+        if (result.error == PortalIssue.EXPIRED) settingsPage?.markLoginExpired(owner)
         val warning = result.warning
         val changes = result.changes
         val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
         dailyFeedback().show(message, busy = false, success = warning == null, updateInPlace = true,
-            warning = result.error == DailyScanError.SESSION_EXPIRED || result.partialFailure,
+            warning = result.isWarning,
             afterHidden = if (changes.hasChanges) {
                 { if (AppCore.account.get()?.username == owner) presentStartupChanges(changes, checkedDate) }
             } else null)

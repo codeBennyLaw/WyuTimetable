@@ -150,7 +150,7 @@ class LoginFeedbackTest {
     @Test fun unexpectedRequestFailureEndsTheSpinnerAndAllowsRetry() {
         outcome = { throw java.net.SocketTimeoutException("fixture") }
         main { fill(); button.performClick() }
-        await { feedback.contentDescription == "无法连接教务系统" && button.isEnabled }
+        await { feedback.contentDescription == "教务请求超时" && button.isEnabled }
         outcome = { LoginOutcome.Failed("密码错误") }
         main { button.performClick() }
         await { requests.get() == 2 && feedback.contentDescription == "密码错误" && button.isEnabled }
@@ -245,7 +245,7 @@ class LoginFeedbackTest {
             probe = { throw HttpEngine.ConnectionUnavailable() }
             settings.refreshLoginStatus()
         }
-        await { status.text == "暂无法校验" && recheck.isShown }
+        await { status.text == "教务连接失败" && recheck.isShown }
         main {
             assertFalse(password.isShown)
             probe = { true }

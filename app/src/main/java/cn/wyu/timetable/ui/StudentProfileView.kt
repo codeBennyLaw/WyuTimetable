@@ -17,7 +17,7 @@ internal class StudentProfileView(context: Context) : LinearLayout(context) {
     private val detailLabels = listOf("院系", "专业", "班级").map { label(13f).apply { text = it } }
     private val detailValues = List(detailLabels.size) { label(14f) }
     val details = LinearLayout(context).apply { orientation = VERTICAL }
-    private val error = label(13f).apply { text = "暂时无法读取学籍资料"; visibility = GONE }
+    private val error = label(13f).apply { visibility = GONE }
 
     init {
         orientation = VERTICAL
@@ -35,11 +35,12 @@ internal class StudentProfileView(context: Context) : LinearLayout(context) {
         retheme(context::getColor)
     }
 
-    fun bind(studentNumber: String, displayName: String, profile: StudentProfile? = null, failed: Boolean = false) {
+    fun bind(studentNumber: String, displayName: String, profile: StudentProfile? = null, failure: String? = null) {
         name.text = profile?.name.orEmpty().ifBlank { displayName.ifBlank { "姓名未提供" } }
         number.text = "学号 ${profile?.studentNumber.orEmpty().ifBlank { studentNumber }}"
         details.visibility = if (profile == null) GONE else VISIBLE
-        error.visibility = if (failed) VISIBLE else GONE
+        error.text = failure.orEmpty()
+        error.visibility = if (failure == null) GONE else VISIBLE
         val values = listOf(profile?.department, profile?.major, profile?.className)
         detailValues.forEachIndexed { index, view -> view.text = values[index].orEmpty().ifBlank { "—" } }
     }

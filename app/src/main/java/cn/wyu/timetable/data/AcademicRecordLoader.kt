@@ -8,6 +8,7 @@ import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.net.WeekMath
 import org.json.JSONObject
 import java.time.LocalDate
@@ -78,12 +79,20 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         }
         val options = (mapped.map { it.semester } + courseSemesters).filter(String::isNotBlank).distinct().sortedDescending()
         val failures = refreshed?.failures.orEmpty()
-        val errors = listOfNotNull(examRefresh.exceptionOrNull()?.let { "考试：${it.message}" },
-            failures.takeIf { it.isNotEmpty() }?.let { "${it.size} 个学期的考试更新失败：${it.values.first().message}" },
-            refreshedGrades.exceptionOrNull()?.let { "成绩：${it.message}；已保留本地记录" })
+        val causes = failures.values + listOfNotNull(examRefresh.exceptionOrNull(), refreshedGrades.exceptionOrNull())
         val partial = force && ((refreshed?.refreshed ?: 0) > 0 || gradeSnapshot != null)
-        val error = if (errors.isNotEmpty()) errors.joinToString("\n", prefix = if (partial) "部分更新失败\n" else "")
-            else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
+        val error = if (causes.isNotEmpty()) {
+            val issue = causes.map(PortalIssue::from).distinct().singleOrNull()
+            when {
+                partial && !refreshedGrades.isFailure -> PortalIssue.EXAMS_PENDING.label
+                partial && examRefresh.isSuccess && failures.isEmpty() -> PortalIssue.GRADES_PENDING.label
+                partial -> PortalIssue.PARTIAL_REFRESH.label
+                issue != null -> issue.label
+                refreshedGrades.isFailure && examRefresh.isSuccess && failures.isEmpty() -> "成绩读取失败"
+                !refreshedGrades.isFailure -> "考试读取失败"
+                else -> "考试和成绩读取失败"
+            }
+        } else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
         return Snapshot(mapped, options, gradesUpdated, error,
             fromNetwork = force && owner != null,
             needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
@@ -118,7 +127,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         cancellation?.checkActive()
         val error = result.exceptionOrNull()
         return Snapshot(result.getOrElse { previous.orEmpty() }, updated = updated,
-            error = error?.let { (it.message ?: "读取失败") + if (previous != null) "；显示上次结果" else "" },
+            error = error?.let { PortalIssue.message(it) ?: "读取失败" },
             fromNetwork = true, needsLogin = error is HttpEngine.SessionExpired,
             retryOnResume = previous == null && error != null)
     }

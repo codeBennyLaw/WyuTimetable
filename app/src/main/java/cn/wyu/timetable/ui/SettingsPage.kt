@@ -52,6 +52,7 @@ import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.net.StudentProfile
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.SyncEngine
@@ -999,9 +1000,12 @@ class SettingsPage internal constructor(context: Context,
         captchaImage.setImageDrawable(null)
     }
 
-    private fun renderLoginState(state: LoginState) {
+    private var loginCheckIssue: PortalIssue? = null
+
+    private fun renderLoginState(state: LoginState, issue: PortalIssue? = null) {
         val previous = loginState
         loginState = state
+        loginCheckIssue = issue
         val canLogin = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
         val showForm = state == LoginState.SIGNED_OUT || (state == LoginState.EXPIRED &&
             (!canUseSavedPassword(accountUsername) || pendingCaptcha != null))
@@ -1035,11 +1039,11 @@ class SettingsPage internal constructor(context: Context,
         accountActionView(button).visibility = visibility
     }
 
-    private fun bindStudentProfile(profile: StudentProfile?, failed: Boolean = false) {
+    private fun bindStudentProfile(profile: StudentProfile?, failure: String? = null) {
         if (profile != null && studentProfile.isShown && studentProfile.details.visibility != View.VISIBLE) {
             animateSettingsContent(listOf(studentProfile.details))
         }
-        studentProfile.bind(accountUsername, accountName, profile, failed)
+        studentProfile.bind(accountUsername, accountName, profile, failure)
     }
 
     private fun animateSettingsContent(appearing: List<View>) {
@@ -1059,10 +1063,11 @@ class SettingsPage internal constructor(context: Context,
     private fun colorLoginStatus(animate: Boolean = true) {
         val indicator = if (loginInProgress) LoginState.SIGNING_IN else loginState
         val color = semesterColor(indicator.color)
-        val changed = status.text.toString() != indicator.label
+        val label = if (indicator == LoginState.UNAVAILABLE) loginCheckIssue?.label ?: "校验失败" else indicator.label
+        val changed = status.text.toString() != label
         if (changed) {
             val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() && ValueAnimator.areAnimatorsEnabled() }
-            status.show(indicator.label, previous)
+            status.show(label, previous)
             statusAnimator?.cancel()
             statusAnimator = previous?.let {
                 ValueAnimator.ofArgb(status.currentTextColor, color).apply {
@@ -1091,11 +1096,12 @@ class SettingsPage internal constructor(context: Context,
         if (refreshedProfile == session || loadingProfile == session || AppCore.account.get()?.username != owner) return
         loadingProfile = session
         profileIo.execute {
-            val profile = runCatching {
+            val result = runCatching {
                 HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
                     readStudentProfile(session.engine).takeIf { it.studentNumber.isBlank() || it.studentNumber == owner }
                 }
-            }.getOrNull()
+            }
+            val profile = result.getOrNull()
             if (profile != null && AppCore.session.engine === session.engine) {
                 runCatching { profileCache.putStudentProfile(owner, profile) }
             }
@@ -1111,7 +1117,11 @@ class SettingsPage internal constructor(context: Context,
                     refreshedProfile = session
                     cachedProfile = profile
                 }
-                bindStudentProfile(cachedProfile, failed = loginState == LoginState.VALID && cachedProfile == null)
+                val failure = if (loginState == LoginState.VALID && cachedProfile == null) {
+                    result.exceptionOrNull()?.let(PortalIssue::from)?.label
+                        ?: if (result.isSuccess) "学籍账号不符" else "学籍读取失败"
+                } else null
+                bindStudentProfile(cachedProfile, failure)
             }
         }
     }
@@ -1136,9 +1146,9 @@ class SettingsPage internal constructor(context: Context,
                     else refreshLoginStatus()
                     return@post
                 }
-                renderLoginState(result.fold(
-                    onSuccess = { if (it) LoginState.VALID else LoginState.EXPIRED },
-                    onFailure = { LoginState.UNAVAILABLE }))
+                result.fold(
+                    onSuccess = { renderLoginState(if (it) LoginState.VALID else LoginState.EXPIRED) },
+                    onFailure = { renderLoginState(LoginState.UNAVAILABLE, PortalIssue.from(it)) })
             }
         }
     }
@@ -1199,7 +1209,12 @@ class SettingsPage internal constructor(context: Context,
             androidx.core.view.WindowInsetsCompat.Type.ime())
         val useSaved = pass.isEmpty() && canUseSavedPassword(user)
         if (user.isEmpty() || (pass.isEmpty() && !useSaved)) {
-            loginFeedback.show("请填写学号密码", busy = false, warning = true)
+            val missing = when {
+                user.isEmpty() && pass.isEmpty() -> "请输入学号密码"
+                user.isEmpty() -> "请输入学号"
+                else -> "请输入密码"
+            }
+            loginFeedback.show(missing, busy = false, warning = true)
             return
         }
         val captcha = captchaInput.text.toString().trim().takeIf { captchaRow.visibility == View.VISIBLE }
@@ -1246,18 +1261,30 @@ class SettingsPage internal constructor(context: Context,
                             updatePasswordHint()
                         }
                         renderLoginState(loginState)
-                        val shortMessage = when {
-                            "验证码" in outcome.message -> "请检查验证码"
-                            "已保存的密码不可用" in outcome.message -> "请手动输入密码"
-                            outcome.message.length <= 9 -> outcome.message
-                            else -> shortFailureMessage(outcome.message, "登录失败")
-                        }
-                        loginFeedback.show(outcome.message, busy = false, success = false, shortMessage = shortMessage,
-                            warning = "验证码" in outcome.message || "已保存的密码不可用" in outcome.message)
+                        showLoginFailure(outcome)
                     }
                 }
             }
         }
+    }
+
+    private fun showLoginFailure(outcome: LoginOutcome.Failed) {
+        val message = outcome.message
+        val issue = outcome.cause?.let(PortalIssue::from) ?: PortalIssue.fromMessage(message)
+        val (label, warning) = when {
+            "验证码必须" in message -> "验证码需四位" to true
+            "验证码" in message -> "验证码有误" to true
+            "已保存的密码不可用" in message -> "请重输密码" to true
+            "临时冻结" in message -> "账号已冻结" to true
+            "账号已锁定" in message -> "账号已锁定" to true
+            "密码" in message && ("错误" in message || "不正确" in message) -> "密码错误" to false
+            "登录会话未建立" in message -> "会话建立失败" to false
+            "登录请求已失效" in message -> "登录请求失效" to true
+            "登录页" in message -> "登录页异常" to false
+            issue != null -> issue.label to issue.isWarning
+            else -> "登录失败" to false
+        }
+        loginFeedback.show(message, busy = false, success = false, shortMessage = label, warning = warning)
     }
 
     private fun startLoginSync(user: String, origin: DialogOrigin?) {
