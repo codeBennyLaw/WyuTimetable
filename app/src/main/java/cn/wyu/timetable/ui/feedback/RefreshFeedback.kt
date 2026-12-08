@@ -45,7 +45,6 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             return when {
                 message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
                 message == "当前已是最新版本" -> "已是最新版"
-                message == "暂时无法检查更新" -> "检查更新失败"
                 message == "正在下载" -> "下载中"
                 message == "教务信息已更新" -> "更新完成"
                 message == "已退出登录" -> "已退出"
