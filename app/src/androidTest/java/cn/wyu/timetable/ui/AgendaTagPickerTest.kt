@@ -90,7 +90,7 @@ class AgendaTagPickerTest {
             assertNotNull(option(draft, checked = false))
             assertNull(described(root(), "从标签库删除标签 $draft"))
             option(draft, checked = false)!!.performLongClick()
-            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("当前日程正在使用") })
+            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("当前日程在用") })
             click("知道了")
         }
         await { dialogs().size == 2 }
@@ -112,7 +112,7 @@ class AgendaTagPickerTest {
             option(tag, checked = true)!!.performClick()
             assertNull(described(root(), "从标签库删除标签 $tag"))
             option(tag, checked = false)!!.performLongClick()
-            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("有 1 项日程正在使用") })
+            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("有 1 项日程在用") })
             click("知道了")
         }
         await { dialogs().size == 2 }
@@ -371,7 +371,7 @@ class AgendaTagPickerTest {
             descendants(root()).filterIsInstance<EditText>().single { it.hint == "标签名称" }.setText("缓考")
             click("添加")
             assertEquals(3, dialogs().size)
-            assertNotNull(text(root(), "不能与「日程」同时选择"))
+            assertNotNull(text(root(), "先取消「日程」"))
             click("取消")
         }
         await { dialogs().size == 2 }
@@ -382,7 +382,7 @@ class AgendaTagPickerTest {
             descendants(root()).filterIsInstance<EditText>().single { it.hint == "标签名称" }.setText("调课")
             click("添加")
             assertEquals(3, dialogs().size)
-            assertNotNull(text(root(), "不能与「考试」同时选择"))
+            assertNotNull(text(root(), "先取消「考试」"))
             click("取消")
         }
         await { dialogs().size == 2 }

@@ -186,7 +186,7 @@ class CourseEditDialogTest {
             input(editor, "开始节次").setText("5")
             input(editor, "结束节次").setText("4")
             text(editor, "保存")!!.performClick()
-            assertNotNull(text(editor, "结束节次不能早于开始节次"))
+            assertNotNull(text(editor, "结束节次过早"))
             assertEquals(original, AppCore.courses.find(original.id))
             input(editor, "结束节次").setText("6")
             input(editor, "考核方式").setText("考查")

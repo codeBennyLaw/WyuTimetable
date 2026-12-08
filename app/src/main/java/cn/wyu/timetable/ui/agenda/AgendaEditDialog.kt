@@ -26,6 +26,7 @@ import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -188,7 +189,10 @@ object AgendaEditDialog {
                 activity.runOnUiThread {
                     saving = false
                     if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved(result.getOrThrow()) }
-                    else Toast.makeText(activity, "日程保存失败，请重试", Toast.LENGTH_SHORT).show()
+                    else {
+                        val fallback = if (deleteId == null) "日程保存失败" else "日程删除失败"
+                        Toast.makeText(activity, localWriteFailure(result.exceptionOrNull(), fallback), Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
