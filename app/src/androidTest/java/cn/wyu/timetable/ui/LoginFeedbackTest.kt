@@ -139,6 +139,7 @@ class LoginFeedbackTest {
             main {
                 assertEquals(original, status.text.toString())
                 assertEquals(View.GONE, (field(feedback, "progress") as ProgressBar).visibility)
+                assertEquals("×", (field(feedback, "symbol") as TextView).text)
                 assertEquals(1, requests.get())
                 assertBottomFeedback()
             }
@@ -292,7 +293,8 @@ class LoginFeedbackTest {
         await { status.text == "登录失效" && button.isShown }
         outcome = { LoginOutcome.NeedCaptcha(byteArrayOf(), CaptchaState(cas = true)) }
         main { button.performClick() }
-        await { captcha.isShown && button.isEnabled }
+        await { captcha.isShown && button.isEnabled && feedback.contentDescription == "请输入验证码" }
+        main { assertEquals("!", (field(feedback, "symbol") as TextView).text) }
         outcome = { LoginOutcome.Failed("验证码错误或不匹配") }
         main { captcha.setText("0000"); button.performClick() }
         await { feedback.contentDescription == "验证码错误或不匹配" && !captcha.isShown }

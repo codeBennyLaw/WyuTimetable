@@ -27,16 +27,25 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 internal fun shortFailureMessage(message: String, fallback: String): String = when {
     message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
     message.contains("请先") && message.contains("登录") -> "请先登录"
-    message.contains("登录已失效") || message.contains("登录失效") -> "请重新登录"
+    message.contains("重新登录") || message.contains("登录已失效") || message.contains("登录失效") -> "请重新登录"
     message.contains("账号已变化") -> "账号已变化"
     message.contains("刷新超时") -> "刷新超时"
     message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
     else -> fallback
 }
 
+internal fun isRefreshWarning(message: String) = message.startsWith("部分") ||
+    shortFailureMessage(message, "") in listOf("请先登录", "请重新登录", "账号已变化")
+
+internal enum class FeedbackMark(val glyph: String, val color: Int) {
+    SUCCESS("✓", R.color.countdown_live),
+    WARNING("!", R.color.countdown_next),
+    FAILURE("×", R.color.countdown_next)
+}
+
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
-    internal data class Message(val text: String, val busy: Boolean, val success: Boolean, val shortText: String?, val autoDismissMillis: Long? = null,
+    internal data class Message(val text: String, val busy: Boolean, val mark: FeedbackMark, val shortText: String?, val autoDismissMillis: Long? = null,
         val action: (() -> Unit)? = null, val cancelRefresh: RefreshCancellation? = null,
         val updateInPlace: Boolean = false, val afterHidden: (() -> Unit)? = null) {
         val label: String get() {
@@ -50,12 +59,12 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
                 message == "已退出登录" -> "已退出"
                 message == "已取消刷新" -> "刷新已取消"
                 message == "请填写学号密码" -> "缺少学号或密码"
-                !busy && !success -> shortFailureMessage(message, message)
+                !busy && mark != FeedbackMark.SUCCESS -> shortFailureMessage(message, message)
                 busy -> message.removePrefix("正在").trimEnd('…', '.')
                 else -> message
             }
         }
-        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && success == other.success &&
+        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && mark == other.mark &&
             action == null && other.action == null && afterHidden == null && other.afterHidden == null &&
             updateInPlace == other.updateInPlace && cancelRefresh === other.cancelRefresh
     }
@@ -206,14 +215,18 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal fun bindContent(source: ViewGroup) = Glass.bind(material, source)
     fun show(message: String, busy: Boolean, success: Boolean = true, shortMessage: String? = null, autoDismissMillis: Long? = null,
         cancelRefresh: RefreshCancellation? = null, updateInPlace: Boolean = false, afterHidden: (() -> Unit)? = null,
-        action: (() -> Unit)? = null) {
-        val notice = Message(message, busy, success, shortMessage, autoDismissMillis, action, cancelRefresh, updateInPlace, afterHidden)
+        warning: Boolean = false, action: (() -> Unit)? = null) {
+        val mark = when {
+            warning -> FeedbackMark.WARNING
+            success -> FeedbackMark.SUCCESS
+            else -> FeedbackMark.FAILURE
+        }
+        val notice = Message(message, busy, mark, shortMessage, autoDismissMillis, action, cancelRefresh, updateInPlace, afterHidden)
         val activity = context as? cn.wyu.timetable.MainActivity
         if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
     }
     internal fun present(notice: Message) {
         val busy = notice.busy
-        val success = notice.success
         visibility = VISIBLE
         appearanceMotion.show()
         syncOverlayLayout()
@@ -234,10 +247,10 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         }
         contentDescription = if (action.visibility == VISIBLE) null else notice.text
         progress.visibility = if (busy) VISIBLE else GONE; symbol.visibility = if (busy) GONE else VISIBLE
-        symbol.text = if (success) "✓" else "!"
-        tone = if (busy) R.color.accent else if (success) R.color.countdown_live else R.color.countdown_next
+        symbol.text = notice.mark.glyph
+        tone = if (busy) R.color.accent else notice.mark.color
         retheme(theme.first, theme.second, theme.third)
-        dismissDelay = notice.autoDismissMillis ?: if (busy) 0L else if (success) 1800L else 4200L
+        dismissDelay = notice.autoDismissMillis ?: if (busy) 0L else if (notice.mark == FeedbackMark.SUCCESS) 1800L else 4200L
         scheduleHide()
     }
     private fun confirmCancellation(refresh: RefreshCancellation) {

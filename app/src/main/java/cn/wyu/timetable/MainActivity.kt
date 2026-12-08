@@ -172,7 +172,8 @@ class MainActivity : AppCompatActivity() {
             academicFeedback = it
         }
         feedback.show(message, busy, success, shortMessage = if (!busy && !success)
-            cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "更新失败") else null)
+            cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "更新失败") else null,
+            warning = !busy && !success && cn.wyu.timetable.ui.feedback.isRefreshWarning(message))
     }
 
     /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
@@ -364,6 +365,7 @@ class MainActivity : AppCompatActivity() {
         val changes = result.changes
         val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
         dailyFeedback().show(message, busy = false, success = warning == null, updateInPlace = true,
+            warning = result.error == DailyScanError.SESSION_EXPIRED || result.partialFailure,
             afterHidden = if (changes.hasChanges) {
                 { if (AppCore.account.get()?.username == owner) presentStartupChanges(changes, checkedDate) }
             } else null)

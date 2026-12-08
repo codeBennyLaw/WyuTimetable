@@ -115,6 +115,7 @@ class DailyStartupCheckTest {
                     assertTrue(idle.await(15, TimeUnit.SECONDS))
                     assertEquals(DailyScanPhase.entries, phases)
                     assertEquals("体测检测失败", result.get().warning)
+                    assertTrue(result.get().partialFailure)
                     assertFalse(result.get().changes.hasChanges)
                     assertEquals(1, requests.count { it.endsWith("getCalendarWeekDatas") })
                     assertTrue(requests.any { it.contains("/xscxxf/") && it.endsWith("/datas") })

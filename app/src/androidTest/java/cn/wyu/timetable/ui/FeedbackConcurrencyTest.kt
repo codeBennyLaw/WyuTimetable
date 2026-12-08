@@ -139,7 +139,7 @@ class FeedbackConcurrencyTest {
         }
         main {
             daily.show("学分检测失败", busy = false, success = false, autoDismissMillis = 600,
-                updateInPlace = true, afterHidden = { reviewReady = true })
+                updateInPlace = true, warning = true, afterHidden = { reviewReady = true })
             assertTrue(daily.isShown)
             assertFalse(daily.isHiding)
             assertFalse((field(daily, "progress") as View).isShown)
@@ -298,6 +298,9 @@ class FeedbackConcurrencyTest {
         }
         await { feedback.contentDescription == cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE && feedback.alpha == 1f }
         main {
+            val symbol = field(feedback, "symbol") as TextView
+            assertEquals("×", symbol.text)
+            assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), symbol.currentTextColor)
             val duplicate = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
             duplicate.show(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE, false, false)
             assertEquals("重复的同文提示不入场", View.GONE, duplicate.visibility)
@@ -542,7 +545,7 @@ class FeedbackConcurrencyTest {
                 val status = field(download, "statusMark") as TextView
                 assertTrue(status.isShown)
                 assertFalse((field(download, "spinner") as View).isShown)
-                assertEquals(if (stage == UpdateDownloads.Stage.READY) "✓" else "!", status.text)
+                assertEquals(if (stage == UpdateDownloads.Stage.READY) "✓" else "×", status.text)
                 assertEquals(if (stage == UpdateDownloads.Stage.READY) "下载完成" else "下载失败", label.text.toString())
                 val action = field(download, "action") as View
                 val close = field(download, "close") as View

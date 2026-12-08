@@ -37,6 +37,7 @@ import cn.wyu.timetable.ui.MoreTab
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.SurfaceOpacity
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.feedback.isRefreshWarning
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.Instant
@@ -818,6 +819,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun finishManualRefresh(error: String?, changed: Boolean) {
         manualRefreshPending = false; manualRefreshError = null
         refreshFeedback.show(error ?: if (changed) "${tab.label}已更新" else "${tab.label}已是最新", false, error == null,
+            warning = error != null && isRefreshWarning(error),
             shortMessage = error?.let { if (it.startsWith("部分更新失败")) "部分更新失败" else shortFailureMessage(it, "刷新失败") })
     }
 
