@@ -10,6 +10,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
+import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.sync.RefreshCancellation
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.BottomPillBar
@@ -22,18 +23,11 @@ import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-internal fun shortFailureMessage(message: String, fallback: String): String = when {
-    message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
-    message.contains("请先") && message.contains("登录") -> "请先登录"
-    message.contains("重新登录") || message.contains("登录已失效") || message.contains("登录失效") -> "请重新登录"
-    message.contains("账号已变化") -> "账号已变化"
-    message.contains("刷新超时") -> "刷新超时"
-    message.contains("防火墙") || message.contains("拒绝请求") -> "访问受限"
-    else -> fallback
-}
+internal fun shortFailureMessage(message: String, fallback: String): String =
+    PortalIssue.fromMessage(message)?.label ?: fallback
 
 internal fun isRefreshWarning(message: String) = message.startsWith("部分") ||
-    shortFailureMessage(message, "") in listOf("请先登录", "请重新登录", "账号已变化")
+    PortalIssue.fromMessage(message)?.isWarning == true
 
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
@@ -43,13 +37,11 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         val label: String get() {
             val message = shortText ?: text
             return when {
-                message.contains(cn.wyu.timetable.net.HttpEngine.CONNECTION_MESSAGE) -> "教务连接失败"
                 message == "当前已是最新版本" -> "已是最新版"
                 message == "正在下载" -> "下载中"
                 message == "教务信息已更新" -> "更新完成"
                 message == "已退出登录" -> "已退出"
                 message == "已取消刷新" -> "刷新已取消"
-                message == "请填写学号密码" -> "缺少学号或密码"
                 !busy && mark != FeedbackMark.SUCCESS -> shortFailureMessage(message, message)
                 busy -> message.removePrefix("正在").trimEnd('…', '.')
                 else -> message

@@ -18,6 +18,7 @@ import java.time.ZoneId
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.net.HttpEngine
+import cn.wyu.timetable.net.PortalIssue
 
 internal data class AcademicDataChange(
     val timetableSemesters: Set<String> = emptySet(),
@@ -108,12 +109,7 @@ class SyncEngine internal constructor(
         if (StartupChangeScanner.wasAttempted(db, today, owner)) return true
         return enqueue(onError = { error ->
             Log.w("WyuTimetable", "Daily academic check failed", error)
-            val failure = when (error) {
-                is HttpEngine.SessionExpired -> DailyScanError.SESSION_EXPIRED
-                is java.io.IOException, is HttpEngine.ConnectionUnavailable -> DailyScanError.CONNECTION_FAILED
-                else -> DailyScanError.FAILED
-            }
-            onResult(DailyScanResult(StartupChanges(null, null), error = failure))
+            onResult(DailyScanResult(StartupChanges(null, null), error = PortalIssue.from(error) ?: PortalIssue.DETECTION_FAILED))
         }) {
             if (!StartupChangeScanner.claimDay(db, prefs, today, owner)) {
                 finish()
@@ -171,7 +167,7 @@ class SyncEngine internal constructor(
                 Log.w("WyuTimetable", "Timetable import failed", error)
                 finish {
                     if (manual && db.currentOwner() == owner) {
-                        notifyListeners { it.onFailed(error.message ?: "课表同步失败，请重试") }
+                        notifyListeners { it.onFailed(PortalIssue.message(error) ?: "课表同步失败") }
                     }
                 }
             }
@@ -325,7 +321,7 @@ class SyncEngine internal constructor(
             val username = db.currentOwner().takeIf(String::isNotBlank).orEmpty()
             finish { notifyListeners { it.onReLoginNeeded(username) } }
         } catch (error: Exception) {
-            finish { notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") } }
+            finish { notifyListeners { it.onFailed(PortalIssue.message(error) ?: "同步失败") } }
         }
     }
 
@@ -368,7 +364,7 @@ class SyncEngine internal constructor(
     }
 
     private fun enqueue(onError: (Exception) -> Unit = { error ->
-        notifyListeners { it.onFailed(error.message ?: "同步失败，已保留本地数据") }
+        notifyListeners { it.onFailed(PortalIssue.message(error) ?: "同步失败") }
     }, work: () -> Unit): Boolean {
         if (!admission.acquire()) return false
         notifyRefreshStarted()

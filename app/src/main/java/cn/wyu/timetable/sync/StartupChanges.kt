@@ -1,5 +1,7 @@
 package cn.wyu.timetable.sync
 
+import cn.wyu.timetable.net.PortalIssue
+
 import cn.wyu.timetable.data.Exam
 
 /** 保留本轮考试对照的完整快照，确认前不落库。 */
@@ -82,19 +84,26 @@ internal enum class DailyScanPhase(val label: String) {
     val progressText: String get() = "${ordinal + 1}/${entries.size} 检测$label"
 }
 
-internal enum class DailyScanError(val message: String) {
-    SESSION_EXPIRED("请重新登录"), CONNECTION_FAILED("教务连接失败"), FAILED("检测失败")
-}
-
-internal data class DailyScanResult(val changes: StartupChanges, val failed: Set<DailyScanPhase> = emptySet(),
-    val error: DailyScanError? = null) {
+internal data class DailyScanResult(val changes: StartupChanges, val failed: Map<DailyScanPhase, PortalIssue?> = emptyMap(),
+    val error: PortalIssue? = null) {
     val partialFailure: Boolean
         get() = failed.isNotEmpty() && (failed.size < DailyScanPhase.entries.size || changes.hasChanges)
 
-    val warning: String? get() = error?.message ?: when (failed.size) {
-        0 -> null
-        1 -> "${failed.first().label}检测失败"
-        DailyScanPhase.entries.size -> if (partialFailure) "部分检测失败" else "检测失败"
-        else -> "部分检测失败"
+    private val commonIssue: PortalIssue? get() = failed.values.distinct().singleOrNull()
+    val isWarning: Boolean get() = partialFailure || error?.isWarning == true || commonIssue?.isWarning == true
+
+    val warning: String? get() {
+        error?.let { return it.label }
+        if (failed.isEmpty()) return null
+        if (failed.size == 1) {
+            val (phase, issue) = failed.entries.single()
+            return when (issue) {
+                PortalIssue.TIMEOUT, PortalIssue.REFRESH_TIMEOUT -> "${phase.label}检测超时"
+                PortalIssue.RESPONSE -> "${phase.label}响应异常"
+                null -> "${phase.label}检测失败"
+                else -> issue.label
+            }
+        }
+        return commonIssue?.label ?: if (partialFailure) "部分检测失败" else "检测失败"
     }
 }
