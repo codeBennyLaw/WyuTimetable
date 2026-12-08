@@ -27,8 +27,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 12
-        internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1), '')"
+        const val DATABASE_VERSION = 13
+        internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1 AND active = 1), '')"
     }
 
     internal fun currentOwner(): String = readableDatabase.rawQuery("SELECT $CURRENT_OWNER", null).use {
@@ -83,7 +83,8 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 display_name TEXT NOT NULL DEFAULT '',
                 password_cipher BLOB,
                 password_iv BLOB,
-                last_login_at INTEGER NOT NULL DEFAULT 0
+                last_login_at INTEGER NOT NULL DEFAULT 0,
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1))
             )
         """.trimIndent())
         createCookies(db)
@@ -129,6 +130,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 10) migrateAcademicOwners(db)
         if (oldVersion < 11) migrateCookieOwners(db)
         if (oldVersion < 12) createExamReadIndexes(db)
+        if (oldVersion < 13) db.execSQL("ALTER TABLE account ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1))")
     }
 
     private fun createExamReadIndexes(db: SQLiteDatabase) {

@@ -361,10 +361,10 @@ class WeekPager(context: Context) : ViewGroup(context) {
     internal fun updateClassHighlight(now: ZonedDateTime, animate: Boolean) =
         pages.forEach { it.updateClassHighlight(now, animate) }
 
-    fun setTodayHighlight(centerWeek: Int, currentWeek: Int?, day: Int) {
+    fun setTodayHighlight(centerWeek: Int, currentWeek: Int?, day: Int, animate: Boolean = false) {
         pages.forEachIndexed { index, page ->
             val pageWeek = centerWeek + index - 1
-            page.setTodayHighlight(if (pageWeek == currentWeek) day else 0)
+            page.setTodayHighlight(if (pageWeek == currentWeek) day else 0, animate && index == 1)
         }
     }
 

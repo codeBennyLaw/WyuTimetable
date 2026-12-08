@@ -342,7 +342,7 @@ class UpdateFlowTest {
         pointer(down, MotionEvent.ACTION_DOWN, x, y)
         pointer(down, MotionEvent.ACTION_UP, x, y)
         await { UpdateDownloads.state.stage == UpdateDownloads.Stage.IDLE }
-        Thread.sleep(350L)
+        await { overlay.visibility == View.GONE }
         main {
             assertEquals(View.GONE, overlay.visibility)
             assertEquals(0f, surface.translationY, 0f)

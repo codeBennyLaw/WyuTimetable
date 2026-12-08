@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AppScrollView
+import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.Widgets
@@ -155,7 +156,8 @@ object GlassDialog {
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
         fixedHeight: Boolean = false,
-        origin: DialogOrigin? = DialogOrigin.current
+        origin: DialogOrigin? = DialogOrigin.current,
+        footerAction: View? = null
     ): Dialog {
         val context = activity
         origin?.prepare()
@@ -301,6 +303,14 @@ object GlassDialog {
         neutral?.let { action(it, false, onNeutral, neutralColor, closeOnClick = dismissOnNeutral) }
         negative?.let { action(it, false, onNegative) }
         positive?.let { action(it, true, onPositive, colorOverride = positiveColor, closeOnClick = dismissOnPositive) }
+        if (footerAction != null) {
+            buttons.addView(FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+                addView(footerAction)
+            })
+            (footerAction as? DockRefreshButton)?.bindDialogSurface(column)
+        }
         (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = actionSource) }
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
@@ -339,6 +349,7 @@ object GlassDialog {
             for (index in 0 until group.childCount) {
                 when (val child = group.getChildAt(index)) {
                     is GlassActionFrame -> child.setSamplingEnabled(enabled)
+                    is DockRefreshButton -> child.setSamplingEnabled(enabled)
                     is ViewGroup -> sampleActions(child, enabled)
                 }
             }

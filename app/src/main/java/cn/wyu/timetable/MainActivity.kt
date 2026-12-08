@@ -29,8 +29,8 @@ import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.sync.StartupChangeScanner
 import cn.wyu.timetable.sync.AcademicDataChange
 import cn.wyu.timetable.sync.StartupChanges
-import cn.wyu.timetable.sync.DailyStartupCheck
-import cn.wyu.timetable.sync.ScanStatus
+import cn.wyu.timetable.sync.DailyScanError
+import cn.wyu.timetable.sync.DailyScanResult
 import cn.wyu.timetable.ui.StartupChangesDialog
 import cn.wyu.timetable.ui.BottomPillBar
 import cn.wyu.timetable.ui.MoreTab
@@ -64,12 +64,8 @@ class MainActivity : AppCompatActivity() {
     override fun getResources(): Resources {
         val original = super.getResources()
         val percent = AppFontScale.percent
-        val night = when (AppCore.prefs.themeMode) {
-            PrefsRepository.THEME_DARK -> Configuration.UI_MODE_NIGHT_YES
-            PrefsRepository.THEME_LIGHT -> Configuration.UI_MODE_NIGHT_NO
-            else -> if ((Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-        }
+        val night = if (resolveNight(AppCore.prefs.themeMode)) Configuration.UI_MODE_NIGHT_YES
+            else Configuration.UI_MODE_NIGHT_NO
         fontResources?.takeIf {
             fontResourcePercent == percent && fontResourceNight == night &&
                 fontResourceSource == original.configuration && it.configuration.fontScale == percent / 100f &&
@@ -149,6 +145,7 @@ class MainActivity : AppCompatActivity() {
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
+    private var dailyScanFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.feedback.RefreshFeedback>()
     private val feedbackQueue = cn.wyu.timetable.ui.feedback.FeedbackQueue()
     private val downloadingFeedback by lazy { cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene) }
@@ -175,7 +172,8 @@ class MainActivity : AppCompatActivity() {
             academicFeedback = it
         }
         feedback.show(message, busy, success, shortMessage = if (!busy && !success)
-            cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "更新失败") else null)
+            cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "更新失败") else null,
+            warning = !busy && !success && cn.wyu.timetable.ui.feedback.isRefreshWarning(message))
     }
 
     /** 刷新任务继续由来源页管理，提示始终挂在窗口根层，不参与任何标签页转场。 */
@@ -207,9 +205,7 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptActive = false
     private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
-    private val dailyStartupCheck = DailyStartupCheck()
     private var scanWaitingForSync = false
-    private var pendingStartupReview: Pair<String, String>? = null
 
     private var reLoginCallback: ((String) -> Unit)? = null
     private var dataChangeCallback: ((AcademicDataChange) -> Unit)? = null
@@ -220,7 +216,7 @@ class MainActivity : AppCompatActivity() {
         AgendaPage.discardPrewarm()
         TimetablePage.discardPrewarm()
         startupPrompts.clear()
-        pendingStartupReview = null
+        dailyScanFeedback?.let(feedbackQueue::discard)
         GlassDialog.dismissAll(this)
         timetablePage?.let { pageTransition?.remove(it); it.dispose() }
         morePage?.let { pageTransition?.remove(it); it.agenda.dispose() }
@@ -342,32 +338,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkStartupChangesInBackground() {
+        if (isFinishing || isDestroyed) return
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val owner = AppCore.account.get()?.username ?: return
-        if (pendingStartupReview == (today to owner) || !dailyStartupCheck.begin(today, owner)) return
-        scanWaitingForSync = false
-        StartupChangeScanner.scan(today, owner) { changes, status -> finishStartupChanges(changes, today, owner, status) }
+        scanWaitingForSync = !AppCore.syncEngine.scanDailyChanges(today, owner, onProgress = { phase ->
+            if (!isFinishing && !isDestroyed && AppCore.account.get()?.username == owner) {
+                dailyFeedback().show(phase.progressText, busy = true, updateInPlace = true)
+            }
+        }, onResult = { result -> finishStartupChanges(result, today, owner) })
     }
 
-    private fun finishStartupChanges(changes: StartupChanges, checkedDate: String, owner: String, status: ScanStatus) {
-        runOnUiThread {
-            dailyStartupCheck.complete(checkedDate, owner, status)
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
-            val active = AppCore.account.get()?.username
-            val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-            if (active != owner || checkedDate != today) {
-                if (resumed && active != null) checkStartupChangesInBackground()
-                return@runOnUiThread
-            }
-            scanWaitingForSync = status == ScanStatus.BUSY
-            if (changes.hasChanges) {
-                pendingStartupReview = today to owner
-                presentStartupChanges(changes, checkedDate)
-            } else if (scanWaitingForSync && resumed && !AppCore.syncEngine.isRunning) {
-                checkStartupChangesInBackground()
-            }
+    private fun dailyFeedback() = dailyScanFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene)
+        .also { dailyScanFeedback = it }
+
+    private fun finishStartupChanges(result: DailyScanResult, checkedDate: String, owner: String) {
+        if (isFinishing || isDestroyed) return
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val active = AppCore.account.get()?.username
+        if (active != owner || checkedDate != today) {
+            dailyScanFeedback?.let(feedbackQueue::discard)
+            scanWaitingForSync = active != null
+            return
         }
+        if (result.error == DailyScanError.SESSION_EXPIRED) settingsPage?.markLoginExpired(owner)
+        val warning = result.warning
+        val changes = result.changes
+        val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
+        dailyFeedback().show(message, busy = false, success = warning == null, updateInPlace = true,
+            warning = result.error == DailyScanError.SESSION_EXPIRED || result.partialFailure,
+            afterHidden = if (changes.hasChanges) {
+                { if (AppCore.account.get()?.username == owner) presentStartupChanges(changes, checkedDate) }
+            } else null)
     }
 
     private fun presentStartupChanges(changes: StartupChanges, today: String) {
@@ -378,14 +379,12 @@ class MainActivity : AppCompatActivity() {
                 StartupChangesDialog.show(this, changes, onUpdate = {
                     val accepted = AppCore.syncEngine.syncStartupChanges(changes, today)
                     if (accepted) {
-                        pendingStartupReview = null
                         updatingStartupInformation = true
                         showAcademicFeedback("正在更新教务信息", true)
                     }
                     accepted
                 }, onIgnore = {
                     StartupChangeScanner.ignore(changes, today)
-                    pendingStartupReview = null
                 })
             }
         }
@@ -398,6 +397,7 @@ class MainActivity : AppCompatActivity() {
         if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
+        if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
@@ -707,6 +707,7 @@ class MainActivity : AppCompatActivity() {
                     settingsPage = it
                 }
                 page.alignWithDock(bottomInset)
+                if (wasCreated || from != target) page.refreshLoginStatus()
                 if (wasCreated) page.rebuildSemesters()
                 page
             }
@@ -755,12 +756,14 @@ class MainActivity : AppCompatActivity() {
     private fun isNight(configuration: Configuration): Boolean =
         (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
+    private fun resolveNight(mode: String): Boolean = when (mode) {
+        PrefsRepository.THEME_DARK -> true
+        PrefsRepository.THEME_LIGHT -> false
+        else -> isNight(Resources.getSystem().configuration)
+    }
+
     private fun requestTheme(mode: String) {
-        val target = when (mode) {
-            PrefsRepository.THEME_DARK -> true
-            PrefsRepository.THEME_LIGHT -> false
-            else -> isNight(Resources.getSystem().configuration)
-        }
+        val target = resolveNight(mode)
         // 资源更新后直接重绘已有页面。
         TimetableApplication.applyTheme(mode)
         configureSystemBars(target)
@@ -772,7 +775,7 @@ class MainActivity : AppCompatActivity() {
     fun applyThemeInPlace(targetNight: Boolean = isNight(resources.configuration)) {
         if (!::scene.isInitialized) return
         if (themeAnimator?.isRunning == true) {
-            if (animatingToNight != targetNight) deferredThemeTarget = targetNight
+            deferredThemeTarget = targetNight.takeIf { it != animatingToNight }
             return
         }
         if (targetNight == displayedNight) {
@@ -842,7 +845,7 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(AppFontScale.configuration(newConfig))
         lockPortrait()
-        applyThemeInPlace(isNight(newConfig))
+        applyThemeInPlace(resolveNight(AppCore.prefs.themeMode))
         widgetRefresh.request()
     }
 

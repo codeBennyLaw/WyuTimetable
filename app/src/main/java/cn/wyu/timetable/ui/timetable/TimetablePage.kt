@@ -1,5 +1,6 @@
 package cn.wyu.timetable.ui.timetable
 
+import cn.wyu.timetable.ui.academic.DataValueText
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -191,12 +192,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val weekLine = TextView(context).apply {
+    private var highlightDate: LocalDate? = null
+    private val weekLine = DataValueText(context).apply {
         setAppTextSize(21f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         setTypeface(typeface, android.graphics.Typeface.BOLD)
     }
-    private val dateLine = object : TextView(context) {
+    private val dateLine = object : DataValueText(context) {
         private val dateSamples = (0..9).map { "%04d/%02d/%02d".format(it * 1111, it * 11, it * 11) }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             // 四位年份、两位月日的列宽随实际字号计算，短日期也不挤动后面的统计。
@@ -305,7 +307,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         override fun onFailed(message: String) {
             if (manualRefreshSemester != null) {
                 manualRefreshSemester = null
-                refreshFeedback.show(message, false, false)
+                refreshFeedback.show(message, busy = false, success = false,
+                    shortMessage = cn.wyu.timetable.ui.feedback.shortFailureMessage(message, "课表刷新失败"),
+                    warning = cn.wyu.timetable.ui.feedback.isRefreshWarning(message))
             }
         }
         override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
@@ -313,7 +317,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     private fun refreshFromPortal() {
         if (AppCore.syncEngine.isRunning) return
-        if (AppCore.account.get() == null) { refreshFeedback.show("请先到设置登录教务系统", false, false); return }
+        if (AppCore.account.get() == null) {
+            refreshFeedback.show("请先到设置登录教务系统", busy = false, warning = true)
+            return
+        }
         val code = semester.ifBlank { prefs.selectedSemester.ifBlank { defaultSemesterCode() } }
         manualRefreshSemester = code
         val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
@@ -715,6 +722,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun onHostPause() {
+        highlightDate = null
+        weekLine.finish()
+        dateLine.finish()
         hostActive = false
         finishContentTransition()
         finishLessonCount()
@@ -828,11 +838,14 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         pager.neighboursReady()
         val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         val isCurrentWeek = viewedWeek == snapshot.currentWeek
-        applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value)
+        val dayChanged = highlightDate?.let { it != today } == true && hostActive && isShown && kind == null
+        highlightDate = today
+        applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value, dayChanged)
         setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
-        updateWeekLine(today, isCurrentWeek)
+        updateWeekLine(today, isCurrentWeek, dayChanged)
         val shown = snapshot.firstDate
-        dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+        dateLine.show(shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) }.orEmpty(),
+            dateLine.text.takeIf { dayChanged && it.isNotEmpty() })
         updateLessonCount()
         displayedSemester = semester
         displayedWeek = snapshot.week
@@ -1025,12 +1038,13 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private fun weekdayName(day: Int): String =
         listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")[day.coerceIn(1, 7) - 1]
 
-    private fun updateWeekLine(today: LocalDate, isCurrentWeek: Boolean) {
-        weekLine.text = buildSpannedString {
+    private fun updateWeekLine(today: LocalDate, isCurrentWeek: Boolean, animate: Boolean = false) {
+        val value = buildSpannedString {
             append("第 $viewedWeek 周 ")
             if (isCurrentWeek) append(weekdayName(today.dayOfWeek.value))
             else scale(0.65f) { append("（非本周）") }
         }
+        weekLine.show(value, weekLine.text.takeIf { animate })
     }
 
     private fun returnToCurrentWeek() {
@@ -1178,10 +1192,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         previousLessonCount.visibility = GONE
     }
 
-    private fun applyTodayHighlight(currentWeek: Int?, day: Int) {
-        pager.setTodayHighlight(viewedWeek, currentWeek, day)
+    private fun applyTodayHighlight(currentWeek: Int?, day: Int, animate: Boolean = false) {
+        pager.setTodayHighlight(viewedWeek, currentWeek, day, animate)
         weekdayHeaders.forEachIndexed { index, header ->
-            header.setTodayHighlight(if (viewedWeek + index - 1 == currentWeek) day else 0)
+            header.setTodayHighlight(if (viewedWeek + index - 1 == currentWeek) day else 0, animate && index == 1)
         }
     }
 
