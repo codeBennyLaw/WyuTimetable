@@ -378,9 +378,19 @@ class LoginFeedbackTest {
             assertNull(field(sessionStatus, "pending"))
             assertEquals(2, attempts.get())
         }
+    }
+
+    @Test fun verifiedAcademicSessionRestoresTheValidIndicatorWithoutAnotherProbe() {
+        val attempts = AtomicInteger()
+        main {
+            seedLoginAccount()
+            probe = { attempts.incrementAndGet(); false }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "登录失效" && button.isShown }
         sessionStatus.onVerified("fixture", AppCore.session.engine)
         await { status.text == "登录有效" && !button.isShown }
-        main { assertEquals(2, attempts.get()) }
+        main { assertEquals(1, attempts.get()) }
     }
 
     @Test fun wakingOnSettingsKeepsTheValidIndicatorDuringTheProbe() {
