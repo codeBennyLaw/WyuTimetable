@@ -68,6 +68,15 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
         notifyListeners()
     }
 
+    /** 教务操作已确认会话可用时，直接用该结果恢复指示灯。 */
+    fun onVerified(username: String, engine: HttpEngine) {
+        main.post {
+            if (AppCore.session.engine === engine && stateFor(username).status != Status.VALID) {
+                record(username, valid = true)
+            }
+        }
+    }
+
     fun clear() {
         pending = null
         owner = null

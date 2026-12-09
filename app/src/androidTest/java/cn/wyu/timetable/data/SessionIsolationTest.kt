@@ -90,6 +90,7 @@ class SessionIsolationTest {
         val sealed = checkNotNull(vault.encrypt("renewal-fixture"))
         account.save("fixture", "旧名称", sealed.cipher, sealed.iv)
         val engines = AtomicInteger()
+        val verifications = mutableListOf<Pair<String, HttpEngine>>()
         val manager = SessionManager(account, vault, engineFor = { jar ->
             val transport = engines.incrementAndGet()
             HttpEngine(jar) { url -> when {
@@ -100,11 +101,12 @@ class SessionIsolationTest {
                     mapOf("Set-Cookie" to listOf("session=renewed; Path=/")))
                 else -> Response(url, 200)
             } }
-        })
+        }, onSessionVerified = { username, engine -> verifications += username to engine })
         val before = manager.engine
         manager.onReLoginNeeded = { fail("静默续期不弹出登录") }
         assertTrue(manager.ensureSession(silent = true))
         assertNotSame(before, manager.engine)
+        assertEquals(listOf("fixture" to manager.engine), verifications)
         assertEquals("fixture", account.get()?.username)
         assertEquals("renewed", account.loadCookies().single().value)
         assertArrayEquals(sealed.cipher, account.get()?.passwordCipher)
