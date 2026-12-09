@@ -160,7 +160,7 @@ object UpdateDownloads {
         val directory = File(context.cacheDir, "updates").canonicalFile
         val file = File(directory, json.getString("file")).canonicalFile
         require(file.parentFile == directory && file.isFile)
-        ReleaseUpdates.verifyApk(context, file, update.version)
+        UpdateApk.verify(context, file, update.version)
         State(Stage.READY, update, 100, file, autoInstall = true)
     }.getOrNull()
 
