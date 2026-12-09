@@ -393,6 +393,32 @@ class LoginFeedbackTest {
         main { assertEquals(1, attempts.get()) }
     }
 
+    @Test fun reloginAfterTodaysCompleteScanDoesNotStartAnotherAcademicSync() {
+        val marker = "dailyScanCompleted:fixture"
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val starts = AtomicInteger()
+        val listener = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+            override fun onRunningChanged(running: Boolean) { if (running) starts.incrementAndGet() }
+        }
+        main {
+            seedLoginAccount()
+            saved[marker] = AppCore.prefs.getString(marker)
+            AppCore.prefs.putString(marker, today)
+            probe = { false }
+            settings.refreshLoginStatus()
+            AppCore.syncEngine.addObserver(listener)
+        }
+        try {
+            await { status.text == "登录失效" && button.isShown }
+            outcome = { LoginOutcome.Success("测试用户") }
+            main { button.performClick() }
+            await { status.text == "登录有效" && feedback.contentDescription == "登录成功" }
+            assertEquals(0, starts.get())
+        } finally {
+            AppCore.syncEngine.removeObserver(listener)
+        }
+    }
+
     @Test fun wakingOnSettingsKeepsTheValidIndicatorDuringTheProbe() {
         val power = activity.getSystemService(android.os.PowerManager::class.java)
         val started = CountDownLatch(1)
