@@ -533,8 +533,8 @@ class SettingsPage internal constructor(context: Context,
                 if (running) return
                 syncDialogOrigin = null
                 val (user, origin) = pendingLoginSync ?: return
-                pendingLoginSync = null
                 if (AppCore.account.get()?.username == user) startLoginSync(user, origin)
+                else pendingLoginSync = null
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
                 when {
@@ -1290,6 +1290,12 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private fun startLoginSync(user: String, origin: DialogOrigin?) {
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        if (AppCore.syncEngine.hasCompletedDailyScan(today, user)) {
+            if (pendingLoginSync != null) syncFeedback.dismissProgress {}
+            pendingLoginSync = null
+            return
+        }
         if (startSync(origin) { AppCore.syncEngine.syncLoginInformation(user) }) {
             pendingLoginSync = null
             showSyncFeedback("正在同步教务", true)
