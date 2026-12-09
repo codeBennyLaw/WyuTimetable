@@ -378,6 +378,9 @@ class LoginFeedbackTest {
             assertNull(field(sessionStatus, "pending"))
             assertEquals(2, attempts.get())
         }
+        sessionStatus.onVerified("fixture", AppCore.session.engine)
+        await { status.text == "登录有效" && !button.isShown }
+        main { assertEquals(2, attempts.get()) }
     }
 
     @Test fun wakingOnSettingsKeepsTheValidIndicatorDuringTheProbe() {

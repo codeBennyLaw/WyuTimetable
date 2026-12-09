@@ -180,6 +180,7 @@ class PortalRefreshEntryTest {
                 val portal = AtomicReference("{}")
                 val probeGate = AtomicReference<BlockedRequest?>()
                 val taskGate = AtomicReference<BlockedRequest?>()
+                val verifiedSession = AtomicReference<Pair<String, HttpEngine>>()
                 val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
                     .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
                 val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
@@ -197,7 +198,7 @@ class PortalRefreshEntryTest {
                         else -> ""
                     }
                     Response(url, body)
-                } })
+                } }, onSessionVerified = { username, engine -> verifiedSession.set(username to engine) })
                 val backgroundRefreshes = AtomicInteger()
                 val engine = SyncEngine(db, courses, exams, prefs, session,
                     refreshBackground = { backgroundRefreshes.incrementAndGet() })
@@ -306,7 +307,9 @@ class PortalRefreshEntryTest {
                         assertEquals(lastChecked, courses.semesterLastSync(semester))
                     } finally { stalledProbe.disconnected.countDown() }
                     publish("取消后重试教室")
+                    verifiedSession.set(null)
                     run(true) { engine.syncManualSemester(semester, "样例", cn.wyu.timetable.sync.RefreshCancellation()) }
+                    assertEquals("fixture" to session.engine, verifiedSession.get())
                     assertLocal("取消后重试教室")
 
                     publish("每日确认教室")

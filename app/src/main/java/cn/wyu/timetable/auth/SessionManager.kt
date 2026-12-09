@@ -8,7 +8,8 @@ import cn.wyu.timetable.net.HttpEngine
 class SessionManager internal constructor(
     private val account: AccountRepository,
     private val vault: PasswordVault = PasswordVault(),
-    private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) }
+    private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) },
+    private val onSessionVerified: (String, HttpEngine) -> Unit = { _, _ -> }
 ) {
     private data class Transport(val jar: CookieJar, val engine: HttpEngine, val owner: String = "")
     private data class Attempt(val number: Long, val username: String, val transport: Transport)
@@ -111,7 +112,11 @@ class SessionManager internal constructor(
         val (before, row, beforeSequence) = synchronized(lock) {
             Triple(current, account.get() ?: return false, sequence)
         }
-        if (SessionProbe.check(before.engine) != null) return synchronized(lock) { current === before }
+        if (SessionProbe.check(before.engine) != null) {
+            val valid = synchronized(lock) { current === before }
+            if (valid) onSessionVerified(row.username, before.engine)
+            return valid
+        }
         val saved = row.sealedPassword() ?: return false
         val password = vault.decrypt(saved)
         fun requestLogin() = synchronized(lock) {
@@ -126,6 +131,8 @@ class SessionManager internal constructor(
             synchronized(lock) {
                 if (!silent && sequence == attempt.number) onReLoginNeeded?.invoke(row.username)
             }
+        }.also { valid ->
+            if (valid) onSessionVerified(row.username, attempt.transport.engine)
         }
     }
 
