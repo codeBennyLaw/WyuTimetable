@@ -20,24 +20,10 @@ import java.util.concurrent.TimeUnit
 
 /** 在后台对照教务与本地数据，汇总为一份待确认的变更。 */
 internal object StartupChangeScanner {
-    private fun attemptKey(owner: String) = "dailyScanAttempted:$owner"
+    private fun completedKey(owner: String) = "dailyScanCompleted:$owner"
 
-    fun wasAttempted(db: TimetableDb, today: String, owner: String): Boolean {
-        val saved = db.preferenceCache.snapshot()
-        if (saved[attemptKey(owner)] == today) return true
-        // 覆盖安装时沿用旧版同一账号已经写入的当日检测进度。
-        return saved[scheduleCheckedKey(owner)] == today ||
-            saved[examCheckedKey(owner, WeekMath.defaultSemesterCode(LocalDate.parse(today)))] == today ||
-            listOf("GRADES", "FITNESS", "CREDITS").any { saved["academicChecked:$it:$owner"] == today }
-    }
-
-    // 领取同步名额后才记录当天尝试，进程重启也能读到已提交的标记。
-    fun claimDay(db: TimetableDb, prefs: PrefsRepository, today: String, owner: String): Boolean =
-        db.withTransaction {
-            if (db.currentOwner() != owner || wasAttempted(db, today, owner)) return@withTransaction false
-            prefs.putString(attemptKey(owner), today)
-            true
-        }
+    fun hasCompleted(prefs: PrefsRepository, today: String, owner: String): Boolean =
+        prefs.getString(completedKey(owner)) == today
 
     fun scan(today: String, owner: String, db: TimetableDb, prefs: PrefsRepository, courses: TimetableRepository,
         exams: ExamRepository, session: SessionManager, onProgress: (DailyScanPhase) -> Unit): DailyScanResult =
@@ -86,6 +72,11 @@ internal object StartupChangeScanner {
             onProgress(DailyScanPhase.CREDITS)
             val credits = checkRecord("CREDITS", DailyScanPhase.CREDITS)
             val changes = StartupChanges(schedule, examChanges.firstOrNull(), listOfNotNull(grades, fitness, credits), examChanges.drop(1))
+            if (failed.isEmpty()) db.withTransaction {
+                db.requireOwner(owner)
+                if (session.engine !== engine) throw HttpEngine.SessionExpired("登录会话已变化")
+                prefs.putString(completedKey(owner), today)
+            }
             DailyScanResult(changes, failed)
         }
 
