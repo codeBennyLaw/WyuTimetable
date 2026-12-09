@@ -46,6 +46,7 @@ import cn.wyu.timetable.ExamReminderReceiver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.LoginStatusMonitor
 import cn.wyu.timetable.data.AccountRow
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.PrefsRepository
@@ -73,7 +74,7 @@ import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 class SettingsPage internal constructor(context: Context,
     private val login: (String, String, String?, CaptchaState?) -> LoginOutcome = AppCore.session::login,
     restoredState: android.os.Bundle? = null,
-    private val probeSession: () -> Boolean = { AppCore.session.probe() },
+    private val sessionStatus: LoginStatusMonitor = AppCore.loginStatus,
     private val readStudentProfile: (HttpEngine) -> StudentProfile = { AcademicReadClient(it).studentProfile() },
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
@@ -187,7 +188,7 @@ class SettingsPage internal constructor(context: Context,
     private var savedPasswordOwner = AppCore.account.savedUsername()
     private var rejectedSavedOwner: String? = null
     private var loginInProgress = false
-    private var sessionCheckInProgress = false
+    private val sessionStatusListener = ::showSessionStatus
     private val loginForm = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val statusLight = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
@@ -509,7 +510,6 @@ class SettingsPage internal constructor(context: Context,
                     else -> null
                 })
                 rebuildSemesters()
-                if (isShown && loginState == LoginState.EXPIRED) refreshLoginStatus()
             }
             override fun onFailed(message: String) {
                 showSyncFailure(message)
@@ -538,11 +538,7 @@ class SettingsPage internal constructor(context: Context,
             }
         }
         AppCore.syncEngine.listener = syncListener
-        val account = AppCore.account.get()
-        if (account != null) {
-            setLoginAccount(account)
-            renderLoginState(LoginState.CHECKING)
-        } else renderLoginState(LoginState.SIGNED_OUT)
+        showSessionStatus()
         Widgets.glassButtons(column)
     }
 
@@ -599,6 +595,7 @@ class SettingsPage internal constructor(context: Context,
     }
 
     override fun onDetachedFromWindow() {
+        sessionStatus.listeners.remove(sessionStatusListener)
         statusAnimator?.cancel()
         statusAnimator = null
         fontPreviewAnimator?.cancel()
@@ -610,9 +607,12 @@ class SettingsPage internal constructor(context: Context,
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         AppCore.syncEngine.listener = syncListener
+        sessionStatus.listeners.add(sessionStatusListener)
+        showSessionStatus()
     }
 
     internal fun dispose() {
+        sessionStatus.listeners.remove(sessionStatusListener)
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         TransitionManager.endTransitions(column)
         main.removeCallbacksAndMessages(null)
@@ -1127,39 +1127,34 @@ class SettingsPage internal constructor(context: Context,
     }
 
     internal fun refreshLoginStatus() {
-        if (sessionCheckInProgress || loginInProgress) return
-        val row = AppCore.account.get() ?: return
-        setLoginAccount(row)
-        renderLoginState(LoginState.CHECKING)
-        sessionCheckInProgress = true
-        val engine = AppCore.session.engine
-        val generation = ++loginGeneration
-        authIo.execute {
-            val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8), probeSession)
-            }
-            main.post {
-                if (generation != loginGeneration || isFinishingContext()) return@post
-                sessionCheckInProgress = false
-                if (AppCore.session.engine !== engine) {
-                    if (AppCore.account.get() == null) renderLoginState(LoginState.SIGNED_OUT)
-                    else refreshLoginStatus()
-                    return@post
-                }
-                result.fold(
-                    onSuccess = { renderLoginState(if (it) LoginState.VALID else LoginState.EXPIRED) },
-                    onFailure = { renderLoginState(LoginState.UNAVAILABLE, PortalIssue.from(it)) })
-            }
+        if (loginInProgress) return
+        showSessionStatus()
+        sessionStatus.refresh()
+    }
+
+    private fun showSessionStatus() {
+        if (loginInProgress) return
+        val row = AppCore.account.get()
+        if (row == null) {
+            if (loginState != LoginState.SIGNED_OUT || status.text.isBlank()) renderLoginState(LoginState.SIGNED_OUT)
+            return
         }
+        val ownerChanged = row.username != accountUsername
+        setLoginAccount(row)
+        val result = sessionStatus.stateFor(row.username)
+        val state = when (result.status) {
+            LoginStatusMonitor.Status.CHECKING -> LoginState.CHECKING
+            LoginStatusMonitor.Status.VALID -> LoginState.VALID
+            LoginStatusMonitor.Status.EXPIRED -> LoginState.EXPIRED
+            LoginStatusMonitor.Status.UNAVAILABLE -> LoginState.UNAVAILABLE
+        }
+        if (ownerChanged || state != loginState || result.issue != loginCheckIssue) renderLoginState(state, result.issue)
+        else if (state == LoginState.VALID) refreshStudentProfile()
     }
 
     internal fun markLoginExpired(name: String) {
         if (loginInProgress) return
-        val row = AppCore.account.get()?.takeIf { it.username == name } ?: return
-        loginGeneration++
-        sessionCheckInProgress = false
-        setLoginAccount(row)
-        renderLoginState(LoginState.EXPIRED)
+        sessionStatus.record(name, valid = false)
     }
 
     private fun confirmLogout() {
@@ -1174,7 +1169,7 @@ class SettingsPage internal constructor(context: Context,
     private fun logout() {
         AppCore.session.logout()
         loginGeneration++
-        sessionCheckInProgress = false
+        sessionStatus.clear()
         rejectedSavedOwner = null
         accountUsername = ""
         accountName = ""
@@ -1230,9 +1225,13 @@ class SettingsPage internal constructor(context: Context,
                     is LoginOutcome.Success -> {
                         rejectedSavedOwner = null
                         val row = AppCore.account.get()
-                        if (row != null) setLoginAccount(row)
-                        else { accountUsername = user; accountName = outcome.displayName }
-                        renderLoginState(LoginState.VALID)
+                        if (row != null) {
+                            sessionStatus.record(row.username, valid = true)
+                        } else {
+                            accountUsername = user
+                            accountName = outcome.displayName
+                            renderLoginState(LoginState.VALID)
+                        }
                         if (row?.hasPassword == false) {
                             loginFeedback.show("登录成功，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
                         } else {
