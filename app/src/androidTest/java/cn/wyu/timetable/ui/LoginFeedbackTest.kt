@@ -20,6 +20,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.LoginStatusMonitor
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.StudentProfile
@@ -53,6 +54,7 @@ class LoginFeedbackTest {
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
     private var probe: () -> Boolean = { true }
+    private val sessionStatus = LoginStatusMonitor { probe() }
     private var profile: () -> StudentProfile = {
         StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
     }
@@ -77,7 +79,7 @@ class LoginFeedbackTest {
                 lastLogin = owner to password.isEmpty()
                 requests.incrementAndGet()
                 outcome()
-            }, probeSession = { probe() }, readStudentProfile = { profile() })
+            }, sessionStatus = sessionStatus, readStudentProfile = { profile() })
             activity.javaClass.getDeclaredField("settingsPage").apply { isAccessible = true }.set(activity, settings)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
             settings.rebuildSemesters()
@@ -306,6 +308,54 @@ class LoginFeedbackTest {
         await { requests.get() == 3 && lastLogin == ("fixture" to true) }
     }
 
+    @Test fun returningToSettingsKeepsTheLastResultUntilTheProbeConfirmsExpiry() {
+        val select = (field(activity, "pill") as BottomPillBar).onTab!!
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1).also { gates += it }
+        val attempts = AtomicInteger()
+        main { seedLoginAccount(); settings.refreshLoginStatus() }
+        await { status.text == "登录有效" }
+        main {
+            probe = {
+                attempts.incrementAndGet()
+                throw HttpEngine.ConnectionUnavailable()
+            }
+            select(BottomPillBar.Tab.TIMETABLE)
+            select(BottomPillBar.Tab.SETTINGS)
+        }
+        await { attempts.get() == 1 && field(sessionStatus, "pending") == null }
+        main {
+            assertEquals("登录有效", status.text.toString())
+            probe = {
+                attempts.incrementAndGet()
+                started.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                false
+            }
+            assertTrue(activity.moveTaskToBack(true))
+        }
+        await { !activity.hasWindowFocus() }
+        instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        main {
+            assertEquals("登录有效", status.text.toString())
+            assertTrue((field(settings, "logoutButton") as Button).isShown)
+            assertFalse(button.isShown)
+        }
+        finish.countDown()
+        await { status.text == "登录失效" && button.isShown }
+        main {
+            select(BottomPillBar.Tab.TIMETABLE)
+            select(BottomPillBar.Tab.SETTINGS)
+            settings.refreshLoginStatus()
+            assertEquals("登录失效", status.text.toString())
+            assertEquals("重新登录", button.text.toString())
+            assertNull(field(sessionStatus, "pending"))
+            assertEquals(2, attempts.get())
+        }
+    }
+
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
         val logout = field(settings, "logoutButton") as Button
         val profileStarted = CountDownLatch(1)
@@ -323,7 +373,7 @@ class LoginFeedbackTest {
             probe = { check(finishCheck.await(15, TimeUnit.SECONDS)); false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "正在校验" && logout.isShown && !button.isShown }
+        await { status.text == "登录有效" && logout.isShown && !button.isShown && field(sessionStatus, "pending") != null }
         fun open(): android.app.Dialog {
             main { logout.performClick() }
             lateinit var dialog: android.app.Dialog

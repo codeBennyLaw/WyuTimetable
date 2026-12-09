@@ -115,7 +115,7 @@ class InitialContentRevealTest {
                 AppCore.account.save(owner, profile.name, null, null)
                 AcademicReadRepository(AppCore.db).putStudentProfile(owner, profile)
                 fixtureCreated = true
-                page = SettingsPage(activity, probeSession = {
+                page = SettingsPage(activity, sessionStatus = cn.wyu.timetable.auth.LoginStatusMonitor {
                     started.countDown()
                     check(release.await(12, TimeUnit.SECONDS))
                     true

@@ -360,7 +360,9 @@ class MainActivity : AppCompatActivity() {
             scanWaitingForSync = active != null
             return
         }
-        if (result.error == PortalIssue.EXPIRED) settingsPage?.markLoginExpired(owner)
+        if (result.error == PortalIssue.EXPIRED) {
+            settingsPage?.markLoginExpired(owner) ?: AppCore.loginStatus.record(owner, valid = false)
+        }
         val warning = result.warning
         val changes = result.changes
         val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
@@ -398,6 +400,7 @@ class MainActivity : AppCompatActivity() {
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
+        else if (!resumedOnce) AppCore.loginStatus.refresh(initialOnly = true)
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
@@ -546,6 +549,7 @@ class MainActivity : AppCompatActivity() {
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {
                 runCatching {
+                    AppCore.loginStatus.record(name, valid = false)
                     show(BottomPillBar.Tab.SETTINGS)
                     settingsPage?.prefill(name)
                 }
