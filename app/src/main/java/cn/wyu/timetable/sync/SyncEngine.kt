@@ -106,12 +106,12 @@ class SyncEngine internal constructor(
     /** 占用统一同步入口，避免每日比较与手动刷新交叉修改教务快照。 */
     internal fun scanDailyChanges(today: String, owner: String, onProgress: (DailyScanPhase) -> Unit,
         onResult: (DailyScanResult) -> Unit): Boolean {
-        if (StartupChangeScanner.wasAttempted(db, today, owner)) return true
+        if (hasCompletedDailyScan(today, owner)) return true
         return enqueue(onError = { error ->
             Log.w("WyuTimetable", "Daily academic check failed", error)
             onResult(DailyScanResult(StartupChanges(null, null), error = PortalIssue.from(error) ?: PortalIssue.DETECTION_FAILED))
         }) {
-            if (!StartupChangeScanner.claimDay(db, prefs, today, owner)) {
+            if (db.currentOwner() != owner || hasCompletedDailyScan(today, owner)) {
                 finish()
                 return@enqueue
             }
@@ -121,6 +121,9 @@ class SyncEngine internal constructor(
             finish { onResult(result) }
         }
     }
+
+    internal fun hasCompletedDailyScan(today: String, owner: String) =
+        StartupChangeScanner.hasCompleted(prefs, today, owner)
 
     /** 登录时按学期写入课表，再串行更新考试、成绩、体测和学分。 */
     internal fun syncLoginInformation(expectedOwner: String): Boolean = enqueue {
