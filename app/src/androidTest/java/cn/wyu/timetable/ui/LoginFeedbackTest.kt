@@ -356,6 +356,36 @@ class LoginFeedbackTest {
         }
     }
 
+    @Test fun wakingOnSettingsKeepsTheValidIndicatorDuringTheProbe() {
+        val power = activity.getSystemService(android.os.PowerManager::class.java)
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1).also { gates += it }
+        fun shell(command: String) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+                .use { it.readBytes() }
+        }
+        main { seedLoginAccount(); settings.refreshLoginStatus() }
+        await { status.text == "登录有效" }
+        main {
+            probe = {
+                started.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                true
+            }
+        }
+        try {
+            shell("input keyevent KEYCODE_SLEEP")
+            await { !power.isInteractive && !activity.hasWindowFocus() }
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+        }
+        assertTrue(started.await(8, TimeUnit.SECONDS))
+        main { assertEquals("登录有效", status.text.toString()) }
+        finish.countDown()
+        await { status.text == "登录有效" && field(sessionStatus, "pending") == null }
+    }
+
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
         val logout = field(settings, "logoutButton") as Button
         val profileStarted = CountDownLatch(1)
