@@ -29,7 +29,7 @@ internal open class DataValueText(context: Context) : TextView(context) {
     internal val isTransitioning: Boolean get() = progress < 1f
 
     fun show(value: CharSequence, old: CharSequence?, delay: Long = 0, oldColor: Int = currentTextColor,
-        numbersOnly: Boolean = false) {
+        numbersOnly: Boolean = false, duration: Long = 170L, onFrame: ((Float) -> Unit)? = null) {
         if (old != null && TextUtils.equals(text, value) && (isTransitioning || TextUtils.equals(old, value))) return
         val previousLayout = layout
         val carry = if (numbersOnly || outgoing.isEmpty() || !TextUtils.equals(text, old) || previousLayout == null) emptyList()
@@ -39,13 +39,20 @@ internal open class DataValueText(context: Context) : TextView(context) {
         finish()
         if (!TextUtils.equals(text, value)) text = value
         if (old == null || TextUtils.equals(value, old) || !isAttachedToWindow ||
-            !ValueAnimator.areAnimatorsEnabled()) return
+            !ValueAnimator.areAnimatorsEnabled()) {
+            onFrame?.invoke(1f)
+            return
+        }
         progress = 0f
         val request = revision
         doOnPreDraw {
             if (revision != request) return@doOnPreDraw
             val target = layout
-            if (!isShown || target == null || target.width <= 0) { finish(); return@doOnPreDraw }
+            if (!isShown || target == null || target.width <= 0) {
+                finish()
+                onFrame?.invoke(1f)
+                return@doOnPreDraw
+            }
             val numeric = if (numbersOnly) numericLayers(old, value) else null
             if (numeric != null) {
                 unchanged = makeLayout(numeric.second, target)
@@ -54,9 +61,10 @@ internal open class DataValueText(context: Context) : TextView(context) {
             outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(numeric?.first ?: old, target, oldColor), 1f)) }
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 startDelay = delay
-                duration = 170L
+                this.duration = duration
                 addUpdateListener {
                     progress = it.animatedFraction
+                    onFrame?.invoke(progress)
                     invalidate()
                 }
                 addListener(object : AnimatorListenerAdapter() {

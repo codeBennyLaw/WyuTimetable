@@ -38,6 +38,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
@@ -338,13 +339,36 @@ class LoginFeedbackTest {
         instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         assertTrue(started.await(5, TimeUnit.SECONDS))
+        val animatedColors = mutableSetOf<Int>()
+        val light = field(settings, "statusLightView") as android.widget.ImageView
+        val drawable = light.drawable as android.graphics.drawable.GradientDrawable
+        val initialColor = drawable.colors!![1]
+        val sample = ViewTreeObserver.OnPreDrawListener {
+            if ((status as DataValueText).isTransitioning && status.text == "登录失效") {
+                assertEquals(1f, light.alpha, 0f)
+                animatedColors += drawable.colors!![1]
+            }
+            true
+        }
         main {
             assertEquals("登录有效", status.text.toString())
             assertTrue((field(settings, "logoutButton") as Button).isShown)
             assertFalse(button.isShown)
+            settings.viewTreeObserver.addOnPreDrawListener(sample)
         }
-        finish.countDown()
-        await { status.text == "登录失效" && button.isShown }
+        try {
+            finish.countDown()
+            await { status.text == "登录失效" && button.isShown && !(status as DataValueText).isTransitioning }
+            main {
+                val finalColor = drawable.colors!![1]
+                assertEquals(status.currentTextColor, finalColor)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue(animatedColors.any { it != initialColor && it != finalColor })
+                }
+            }
+        } finally {
+            main { settings.viewTreeObserver.removeOnPreDrawListener(sample) }
+        }
         main {
             select(BottomPillBar.Tab.TIMETABLE)
             select(BottomPillBar.Tab.SETTINGS)

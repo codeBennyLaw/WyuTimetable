@@ -195,14 +195,16 @@ class SettingsPage internal constructor(context: Context,
         gradientType = GradientDrawable.RADIAL_GRADIENT
         val size = Glass.dp(context, 16)
         gradientRadius = size / 2f
-        setBounds(0, 0, size, size)
     }
-    private var statusAnimator: ValueAnimator? = null
+    private var displayedStatusLightColor = Color.TRANSPARENT
+    private val statusLightView = ImageView(context).apply {
+        setImageDrawable(statusLight)
+        scaleType = ImageView.ScaleType.FIT_XY
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val status = DataValueText(context).apply {
         setAppTextSize(13f)
         gravity = Gravity.CENTER_VERTICAL
-        compoundDrawablePadding = Glass.dp(context, 4)
-        setCompoundDrawablesRelative(statusLight, null, null, null)
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val studentProfile = StudentProfileView(context)
@@ -234,7 +236,14 @@ class SettingsPage internal constructor(context: Context,
     private val accountFooter = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = Glass.dp(context, 44)
-        addView(status, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+        val indicator = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(statusLightView, LinearLayout.LayoutParams(Glass.dp(context, 16), Glass.dp(context, 16)).apply {
+                marginEnd = Glass.dp(context, 4)
+            })
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addView(indicator, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
         addView(accountActions, LinearLayout.LayoutParams(-2, -2))
     }
     private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -596,8 +605,7 @@ class SettingsPage internal constructor(context: Context,
 
     override fun onDetachedFromWindow() {
         sessionStatus.listeners.remove(sessionStatusListener)
-        statusAnimator?.cancel()
-        statusAnimator = null
+        applyStatusLightColor(status.currentTextColor)
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
@@ -1064,28 +1072,23 @@ class SettingsPage internal constructor(context: Context,
         val indicator = if (loginInProgress) LoginState.SIGNING_IN else loginState
         val color = semesterColor(indicator.color)
         val label = if (indicator == LoginState.UNAVAILABLE) loginCheckIssue?.label ?: "校验失败" else indicator.label
-        val changed = status.text.toString() != label
-        if (changed) {
-            val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() && ValueAnimator.areAnimatorsEnabled() }
-            status.show(label, previous)
-            statusAnimator?.cancel()
-            statusAnimator = previous?.let {
-                ValueAnimator.ofArgb(status.currentTextColor, color).apply {
-                    duration = 170L
-                    addUpdateListener { frame -> applyStatusColor(frame.animatedValue as Int) }
-                    start()
-                }
+        if (status.text.toString() != label) {
+            val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() }
+            val from = displayedStatusLightColor
+            status.show(label, previous, duration = 240L) { progress ->
+                applyStatusLightColor(ColorUtils.blendARGB(from, color, progress))
             }
-        } else if (!animate) {
-            statusAnimator?.cancel()
-            statusAnimator = null
+        } else if (!animate || !status.isTransitioning) {
+            if (!animate && status.isTransitioning) status.finish()
+            applyStatusLightColor(color)
         }
-        if (statusAnimator?.isRunning != true) applyStatusColor(color)
+        status.setTextColor(color)
         studentProfile.retheme(::semesterColor)
     }
 
-    private fun applyStatusColor(color: Int) {
-        status.setTextColor(color)
+    private fun applyStatusLightColor(color: Int) {
+        if (displayedStatusLightColor == color) return
+        displayedStatusLightColor = color
         statusLight.colors = intArrayOf(ColorUtils.blendARGB(color, Color.WHITE, .3f), color,
             ColorUtils.setAlphaComponent(color, 0))
     }
