@@ -448,7 +448,7 @@ class LoginFeedbackTest {
         finishProfile.countDown()
         finishCheck.countDown()
         (field(settings, "profileIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
-        (field(settings, "authIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
+        (field(sessionStatus, "io") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
         instrumentation.waitForIdleSync()
         main {
             assertNull(AppCore.account.get())
