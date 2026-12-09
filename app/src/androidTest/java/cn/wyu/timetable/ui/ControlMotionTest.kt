@@ -28,6 +28,7 @@ import java.time.ZoneId
 import cn.wyu.timetable.ui.agenda.AgendaEditDialog
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.settings.SemesterTimetableList
 
 /** 从实际窗口输入验证按钮和数值控件的平面反馈与点击语义。 */
 @RunWith(AndroidJUnit4::class)
@@ -248,10 +249,12 @@ class ControlMotionTest {
         }
         Thread.sleep(600L)
         main {
-            SettingsPage::class.java.getDeclaredMethod("renderSemesters", List::class.java)
-                .apply { isAccessible = true }.invoke(settings, listOf(
-                    cn.wyu.timetable.data.SemesterInfo("motion-test", "手势测试学期", true, 1, 0)))
-            button = text(field(settings, "semesterBox") as View, "课表")!!
+            val semesterBox = field(settings, "semesterBox") as SemesterTimetableList
+            semesterBox.render(
+                listOf(cn.wyu.timetable.data.SemesterInfo("motion-test", "手势测试学期", true, 1, 0)),
+                signedIn = true
+            )
+            button = text(semesterBox, "课表")!!
             button.setBackgroundColor(Color.MAGENTA)
             val rect = android.graphics.Rect(0, 0, button.width, button.height)
             button.requestRectangleOnScreen(rect, true)
