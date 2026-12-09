@@ -50,7 +50,6 @@ import cn.wyu.timetable.auth.LoginStatusMonitor
 import cn.wyu.timetable.data.AccountRow
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.PrefsRepository
-import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
@@ -68,6 +67,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.settings.SemesterTimetableList
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
@@ -246,7 +246,18 @@ class SettingsPage internal constructor(context: Context,
         addView(indicator, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
         addView(accountActions, LinearLayout.LayoutParams(-2, -2))
     }
-    private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val semesterBox = SemesterTimetableList(
+        context = context,
+        color = ::settingsColor,
+        onRowsAppearing = ::animateSettingsContent,
+        onOpenSemester = { code ->
+            AppCore.prefs.selectedSemester = code
+            onSwitchToTimetable?.invoke()
+        },
+        rethemeNewRow = { row ->
+            themeFrame?.let { (fraction, start, end) -> Widgets.retheme(row, themePalette, fraction, start, end) }
+        }
+    )
     private val semesterReveal = InitialContentReveal(semesterBox)
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
     private val completeTimetablesTarget = FrameLayout(context).apply {
@@ -257,10 +268,6 @@ class SettingsPage internal constructor(context: Context,
             view.touchDelegate = TouchDelegate(Rect(0, 0, right - left, bottom - top), completeTimetablesButton)
         }
     }
-    private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
-        val summary: TextView, var info: SemesterInfo? = null)
-    private val semesterRows = mutableMapOf<String, SemesterRow>()
-    private val emptySemesters = TextView(context).apply { setAppTextSize(13f) }
     private var semesterOwner: String? = null
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
@@ -720,12 +727,7 @@ class SettingsPage internal constructor(context: Context,
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
-        emptySemesters.setTextColor(color(R.color.on_surface_muted))
-        semesterRows.values.forEach { row ->
-            row.divider.setBackgroundColor(color(R.color.grid_line))
-            row.title.setTextColor(color(R.color.on_surface))
-            row.summary.setTextColor(color(R.color.on_surface_muted))
-        }
+        semesterBox.retheme()
     }
 
     private fun footerAction(label: String, action: (View) -> Unit) = TextView(context).apply {
@@ -1070,7 +1072,7 @@ class SettingsPage internal constructor(context: Context,
 
     private fun colorLoginStatus(animate: Boolean = true) {
         val indicator = if (loginInProgress) LoginState.SIGNING_IN else loginState
-        val color = semesterColor(indicator.color)
+        val color = settingsColor(indicator.color)
         val label = if (indicator == LoginState.UNAVAILABLE) loginCheckIssue?.label ?: "校验失败" else indicator.label
         if (status.text.toString() != label) {
             val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() }
@@ -1083,7 +1085,7 @@ class SettingsPage internal constructor(context: Context,
             applyStatusLightColor(color)
         }
         status.setTextColor(color)
-        studentProfile.retheme(::semesterColor)
+        studentProfile.retheme(::settingsColor)
     }
 
     private fun applyStatusLightColor(color: Int) {
@@ -1321,7 +1323,7 @@ class SettingsPage internal constructor(context: Context,
         val owner = AppCore.db.currentOwner()
         completeTimetablesTarget.visibility = if (owner.isBlank()) View.GONE else View.VISIBLE
         updateTimetableImportButton(AppCore.syncEngine.isRunning)
-        if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
+        if (semesterOwner != null && semesterOwner != owner) semesterBox.render(emptyList(), owner.isNotBlank())
         semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
         localIo.execute {
@@ -1329,7 +1331,7 @@ class SettingsPage internal constructor(context: Context,
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
                 if (owner != AppCore.db.currentOwner()) { rebuildSemesters(); return@post }
-                if (list != null || semesterBox.childCount == 0) renderSemesters(list.orEmpty(), owner.isNotBlank())
+                if (list != null || semesterBox.childCount == 0) semesterBox.render(list.orEmpty(), owner.isNotBlank())
                 restoreScrollAnchor()
                 semesterReveal.reveal()
             }
@@ -1345,79 +1347,7 @@ class SettingsPage internal constructor(context: Context,
         it.isFinishing || it.isDestroyed
     } ?: false
 
-    private fun renderSemesters(list: List<SemesterInfo>, signedIn: Boolean) {
-        semesterRows.keys.retainAll(list.mapTo(mutableSetOf()) { it.code })
-        val children: List<View> = if (list.isEmpty()) {
-            val message = if (signedIn) "暂无课表" else "请先登录再展示课表"
-            if (emptySemesters.text != message) emptySemesters.text = message
-            emptySemesters.setTextColor(semesterColor(R.color.on_surface_muted))
-            listOf(emptySemesters)
-        } else buildList {
-            list.forEachIndexed { index, info ->
-                val entry = semesterRows.getOrPut(info.code) { createSemesterRow(info.code) }
-                if (entry.info != info) {
-                    val label = info.label.ifBlank { info.code }
-                    entry.title.text = label
-                    entry.action.contentDescription = "课表：$label"
-                    entry.summary.text = buildString {
-                        if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
-                        if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
-                    }
-                    entry.info = info
-                }
-                val top = Glass.dp(context, if (index == 0) 0 else 10)
-                if (entry.row.paddingTop != top) entry.row.setPadding(0, top, 0, entry.row.paddingBottom)
-                if (index > 0) add(entry.divider)
-                add(entry.row)
-            }
-        }
-        val retained = children.toSet()
-        if (list.isNotEmpty() && semesterBox.isShown && semesterBox.alpha == 1f) {
-            val newRows = children.filter { it.parent !== semesterBox }
-            if (newRows.isNotEmpty()) animateSettingsContent(newRows)
-        }
-        for (i in semesterBox.childCount - 1 downTo 0) {
-            if (semesterBox.getChildAt(i) !in retained) semesterBox.removeViewAt(i)
-        }
-        children.forEachIndexed { index, child ->
-            if (semesterBox.getChildAt(index) !== child) {
-                if (child.parent === semesterBox) semesterBox.removeView(child)
-                semesterBox.addView(child, index)
-            }
-        }
-    }
-
-    private fun createSemesterRow(code: String): SemesterRow {
-        val title = TextView(context).apply { setAppTextSize(15f); setTextColor(semesterColor(R.color.on_surface)) }
-        val action = Button(context).apply {
-            text = "课表"
-            setOnClickListener {
-                AppCore.prefs.selectedSemester = code
-                onSwitchToTimetable?.invoke()
-            }
-        }
-        val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(semesterColor(R.color.on_surface_muted)) }
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, Glass.dp(context, 10))
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(action, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
-            }, LinearLayout.LayoutParams(-1, -2))
-            addView(summary)
-        }
-        Widgets.applyTo(row)
-        Widgets.glassButtons(row)
-        themeFrame?.let { (fraction, start, end) -> Widgets.retheme(row, themePalette, fraction, start, end) }
-        val divider = View(context).apply {
-            setBackgroundColor(semesterColor(R.color.grid_line))
-            layoutParams = LinearLayout.LayoutParams(-1, 1)
-        }
-        return SemesterRow(row, divider, title, action, summary)
-    }
-
-    private fun semesterColor(id: Int): Int = themeFrame?.let { (fraction, start, end) ->
+    private fun settingsColor(id: Int): Int = themeFrame?.let { (fraction, start, end) ->
         themePalette.color(id, fraction, start, end)
     } ?: ContextCompat.getColor(context, id)
 
