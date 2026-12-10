@@ -48,8 +48,9 @@ class DailyStartupCheckTest {
             TimetableDb(context, database).use { db ->
                 val prefs = PrefsRepository(db)
                 val account = AccountRepository(db)
+                val session = SessionManager(account)
                 val engine = SyncEngine(db, TimetableRepository(db, DaySwapStore(context, database)), ExamRepository(db),
-                    prefs, SessionManager(account))
+                    prefs, session)
                 try {
                     val idle = CountDownLatch(1)
                     engine.addObserver(object : SyncEngine.Listener {
@@ -57,7 +58,7 @@ class DailyStartupCheckTest {
                     })
                     account.save("fixture-a", "", null, null)
                     checkNotNull(engine.acquireReadRefresh()).use {
-                        assertFalse(engine.scanDailyChanges(today, "fixture-a", {}, ::unexpectedResult))
+                        assertFalse(engine.scanDailyChanges(today, "fixture-a", session.engine, { true }, {}, ::unexpectedResult))
                         assertFalse(engine.hasCompletedDailyScan(today, "fixture-a"))
                     }
                     assertTrue(idle.await(5, TimeUnit.SECONDS))
@@ -80,11 +81,16 @@ class DailyStartupCheckTest {
                 val account = AccountRepository(db)
                 account.save("fixture-a", "", null, null)
                 val requests = mutableListOf<String>()
-                val expired = AtomicBoolean(true)
+                val verified = AtomicBoolean(false)
+                val expireDuringSchedule = AtomicBoolean(false)
+                val expireAtGrades = AtomicBoolean(false)
                 val fitnessBody = AtomicReference("{}")
                 val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
                     requests += url.path
-                    if (url.path.endsWith("welcome.page") && expired.get()) {
+                    if (url.path.endsWith("getCalendarWeekDatas") && expireDuringSchedule.get()) {
+                        verified.set(false)
+                    }
+                    if (url.path.endsWith("/xskccj/main.page") && expireAtGrades.get()) {
                         return@HttpEngine DailyPortalResponse(url, "", 401)
                     }
                     DailyPortalResponse(url, when {
@@ -105,17 +111,35 @@ class DailyStartupCheckTest {
                     engine.addObserver(object : SyncEngine.Listener {
                         override fun onRunningChanged(running: Boolean) { if (!running) idle.get().countDown() }
                     })
-                    fun scan(expectedPhases: List<DailyScanPhase> = DailyScanPhase.entries) {
+                    fun scan(expectedPhases: List<DailyScanPhase>? = DailyScanPhase.entries) {
                         phases.clear()
                         idle.set(CountDownLatch(1))
-                        assertTrue(engine.scanDailyChanges(today, "fixture-a", { phases += it }, result::set))
+                        assertTrue(engine.scanDailyChanges(today, "fixture-a", session.engine, verified::get,
+                            { phases += it }, result::set))
                         assertTrue(idle.get().await(15, TimeUnit.SECONDS))
-                        assertEquals(expectedPhases, phases)
+                        if (expectedPhases != null) assertEquals(expectedPhases, phases)
                     }
-                    scan(listOf(DailyScanPhase.SCHEDULE))
-                    assertEquals(PortalIssue.EXPIRED, result.get().error)
+                    assertTrue(engine.scanDailyChanges(today, "fixture-a", session.engine, verified::get,
+                        { error("未校验会话不应上报进度") }, ::unexpectedResult))
+                    assertFalse(engine.isRunning)
+                    assertTrue(requests.isEmpty())
+                    verified.set(true)
+                    expireDuringSchedule.set(true)
+                    scan(expectedPhases = null)
+                    assertNull(result.get())
+                    assertTrue(phases.all { it == DailyScanPhase.SCHEDULE })
+                    assertFalse(requests.any { it.contains("/xstccj") })
                     assertFalse(engine.hasCompletedDailyScan(today, "fixture-a"))
-                    expired.set(false)
+                    verified.set(true)
+                    expireDuringSchedule.set(false)
+                    requests.clear()
+                    expireAtGrades.set(true)
+                    scan(listOf(DailyScanPhase.SCHEDULE, DailyScanPhase.EXAMS))
+                    assertEquals(PortalIssue.EXPIRED, result.get().error)
+                    assertFalse(requests.any { it.contains("/xstccj") || it.contains("/xscxxf") })
+                    assertFalse(engine.hasCompletedDailyScan(today, "fixture-a"))
+                    expireAtGrades.set(false)
+                    requests.clear()
                     scan()
                     assertEquals("体测检测失败", result.get().warning)
                     assertTrue(result.get().partialFailure)
@@ -131,7 +155,7 @@ class DailyStartupCheckTest {
                     val count = requests.size
                     account.clearSession()
                     account.save("fixture-a", "", null, null)
-                    assertTrue(engine.scanDailyChanges(today, "fixture-a", {}, ::unexpectedResult))
+                    assertTrue(engine.scanDailyChanges(today, "fixture-a", session.engine, verified::get, {}, ::unexpectedResult))
                     assertFalse(engine.isRunning)
                     assertEquals(count, requests.size)
                 } finally {
@@ -149,7 +173,7 @@ class DailyStartupCheckTest {
         }
     }
 
-    private fun unexpectedResult(result: DailyScanResult): Unit = error("意外执行扫描 $result")
+    private fun unexpectedResult(result: DailyScanResult?): Unit = error("意外执行扫描 $result")
 
     private class DailyPortalResponse(url: URL, private val body: String, private val status: Int = 200) : HttpURLConnection(url) {
         override fun connect() = Unit

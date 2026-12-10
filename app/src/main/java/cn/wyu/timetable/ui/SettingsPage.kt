@@ -1115,6 +1115,7 @@ class SettingsPage internal constructor(context: Context,
                     if (loginState == LoginState.VALID) refreshLoginStatus()
                     return@post
                 }
+                if (result.exceptionOrNull() is HttpEngine.SessionExpired) sessionStatus.onExpired(owner, session.engine)
                 if (profile != null) {
                     refreshedProfile = session
                     cachedProfile = profile

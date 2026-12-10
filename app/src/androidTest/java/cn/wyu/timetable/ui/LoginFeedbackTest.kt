@@ -391,6 +391,11 @@ class LoginFeedbackTest {
         await { status.text == "登录失效" && button.isShown }
         sessionStatus.onVerified("fixture", AppCore.session.engine)
         await { status.text == "登录有效" && !button.isShown }
+        sessionStatus.onExpired("fixture", HttpEngine(cn.wyu.timetable.net.CookieJar()))
+        instrumentation.waitForIdleSync()
+        main { assertEquals("登录有效", status.text.toString()) }
+        sessionStatus.onExpired("fixture", AppCore.session.engine)
+        await { status.text == "登录失效" && button.isShown }
         main { assertEquals(1, attempts.get()) }
     }
 
@@ -417,6 +422,26 @@ class LoginFeedbackTest {
             assertEquals(0, starts.get())
         } finally {
             AppCore.syncEngine.removeObserver(listener)
+        }
+    }
+
+    @Test fun expiredSessionDoesNotStartDailyScanOrShowProgress() {
+        val marker = "dailyScanCompleted:fixture"
+        val monitor = AppCore.loginStatus
+        try {
+            main {
+                seedLoginAccount()
+                saved[marker] = AppCore.prefs.getString(marker)
+                AppCore.prefs.putString(marker, "")
+                monitor.record("fixture", valid = false)
+                activity.javaClass.getDeclaredMethod("requestDailyScan").apply { isAccessible = true }.invoke(activity)
+                assertFalse(AppCore.syncEngine.isRunning)
+                assertNull(field(activity, "dailyScanFeedback"))
+            }
+            instrumentation.waitForIdleSync()
+            main { assertNull(field(activity, "dailyScanFeedback")) }
+        } finally {
+            main { monitor.clear() }
         }
     }
 

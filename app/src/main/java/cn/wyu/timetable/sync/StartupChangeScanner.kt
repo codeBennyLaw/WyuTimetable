@@ -2,7 +2,6 @@ package cn.wyu.timetable.sync
 
 import android.util.Log
 import cn.wyu.timetable.AppCore
-import cn.wyu.timetable.auth.SessionManager
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.ExamRepository
@@ -26,13 +25,9 @@ internal object StartupChangeScanner {
         prefs.getString(completedKey(owner)) == today
 
     fun scan(today: String, owner: String, db: TimetableDb, prefs: PrefsRepository, courses: TimetableRepository,
-        exams: ExamRepository, session: SessionManager, onProgress: (DailyScanPhase) -> Unit): DailyScanResult =
+        exams: ExamRepository, engine: HttpEngine, checkSession: () -> Unit,
+        onProgress: (DailyScanPhase) -> Unit): DailyScanResult =
         HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(120)) {
-            onProgress(DailyScanPhase.SCHEDULE)
-            if (!session.ensureSession(silent = true)) {
-                return@withRequestDeadline DailyScanResult(StartupChanges(null, null), error = PortalIssue.EXPIRED)
-            }
-            val engine = session.engineForOwner(owner)
             val portal = AcademicApiClient(engine)
             val records = AcademicReadClient(engine)
             val failed = linkedMapOf<DailyScanPhase, PortalIssue?>()
@@ -41,6 +36,7 @@ internal object StartupChangeScanner {
                 if (phase !in failed || failed[phase] == null) failed[phase] = issue
             }
             fun <T> checkSource(phase: DailyScanPhase, default: T, check: () -> T): T {
+                checkSession()
                 db.requireOwner(owner)
                 return try {
                     check()
@@ -56,25 +52,30 @@ internal object StartupChangeScanner {
             fun checkRecord(kind: String, phase: DailyScanPhase) = checkSource(phase, null) {
                 AcademicDataSync.compare(kind, today, owner, db, prefs, records)
             }
+            fun begin(phase: DailyScanPhase) {
+                checkSession()
+                onProgress(phase)
+            }
+            begin(DailyScanPhase.SCHEDULE)
             val schedule = checkSource(DailyScanPhase.SCHEDULE, null) {
                 checkScheduleChanges(today, owner, prefs) {
                     ColdStartScheduleCheck.compare(LocalDate.parse(today), owner, courses, portal) { db.requireOwner(owner) }
                 }
             }
-            onProgress(DailyScanPhase.EXAMS)
+            begin(DailyScanPhase.EXAMS)
             val grades = checkRecord("GRADES", DailyScanPhase.EXAMS)
             val newCodes = grades?.let { gradeSemesters(it.body) }.orEmpty()
             val examChanges = checkSource(DailyScanPhase.EXAMS, emptyList()) {
                 checkExamChanges(today, owner, newCodes, db, prefs, courses, exams, portal) { recordFailure(DailyScanPhase.EXAMS, it) }
             }
-            onProgress(DailyScanPhase.FITNESS)
+            begin(DailyScanPhase.FITNESS)
             val fitness = checkRecord("FITNESS", DailyScanPhase.FITNESS)
-            onProgress(DailyScanPhase.CREDITS)
+            begin(DailyScanPhase.CREDITS)
             val credits = checkRecord("CREDITS", DailyScanPhase.CREDITS)
             val changes = StartupChanges(schedule, examChanges.firstOrNull(), listOfNotNull(grades, fitness, credits), examChanges.drop(1))
             if (failed.isEmpty()) db.withTransaction {
                 db.requireOwner(owner)
-                if (session.engine !== engine) throw HttpEngine.SessionExpired("登录会话已变化")
+                checkSession()
                 prefs.putString(completedKey(owner), today)
             }
             DailyScanResult(changes, failed)

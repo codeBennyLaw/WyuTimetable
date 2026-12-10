@@ -19,10 +19,18 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
     private var lastResult: State? = null
     private var sequence = 0L
     private var pending: Long? = null
+    @Volatile private var verifiedEngine: HttpEngine? = null
     val listeners = mutableSetOf<() -> Unit>()
 
     fun stateFor(username: String): State =
         lastResult?.takeIf { owner == username } ?: State(Status.CHECKING)
+
+    /** 页面仍可显示上次结果，自动检测要等本次校验结束。 */
+    fun verifiedSession(username: String): HttpEngine? =
+        verifiedEngine?.takeIf { owner == username && pending == null && isVerified(it) }
+
+    fun isVerified(engine: HttpEngine): Boolean =
+        verifiedEngine === engine && AppCore.session.engine === engine
 
     fun refresh(initialOnly: Boolean = false) {
         val username = AppCore.account.get()?.username ?: return
@@ -50,10 +58,11 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
                 result.fold(
                     onSuccess = { record(username, it) },
                     onFailure = {
+                        verifiedEngine = null
                         if (previous?.status != Status.VALID) {
                             lastResult = State(Status.UNAVAILABLE, PortalIssue.from(it))
-                            notifyListeners()
                         }
+                        notifyListeners()
                     }
                 )
             }
@@ -65,14 +74,23 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
         pending = null
         owner = username
         lastResult = State(if (valid) Status.VALID else Status.EXPIRED)
+        verifiedEngine = if (valid) AppCore.session.engine else null
         notifyListeners()
     }
 
     /** 教务操作已确认会话可用时，直接用该结果恢复指示灯。 */
     fun onVerified(username: String, engine: HttpEngine) {
         main.post {
-            if (AppCore.session.engine === engine && stateFor(username).status != Status.VALID) {
+            if (AppCore.session.engine === engine && (verifiedEngine !== engine || pending != null)) {
                 record(username, valid = true)
+            }
+        }
+    }
+
+    fun onExpired(username: String, engine: HttpEngine) {
+        main.post {
+            if (AppCore.session.engine === engine && stateFor(username).status != Status.EXPIRED) {
+                record(username, valid = false)
             }
         }
     }
@@ -81,6 +99,7 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
         pending = null
         owner = null
         lastResult = null
+        verifiedEngine = null
     }
 
     private fun notifyListeners() = listeners.toList().forEach { it() }

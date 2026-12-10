@@ -9,7 +9,8 @@ class SessionManager internal constructor(
     private val account: AccountRepository,
     private val vault: PasswordVault = PasswordVault(),
     private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) },
-    private val onSessionVerified: (String, HttpEngine) -> Unit = { _, _ -> }
+    private val onSessionVerified: (String, HttpEngine) -> Unit = { _, _ -> },
+    private val onSessionExpired: (String, HttpEngine) -> Unit = { _, _ -> }
 ) {
     private data class Transport(val jar: CookieJar, val engine: HttpEngine, val owner: String = "")
     private data class Attempt(val number: Long, val username: String, val transport: Transport)
@@ -117,20 +118,24 @@ class SessionManager internal constructor(
             if (valid) onSessionVerified(row.username, before.engine)
             return valid
         }
-        val saved = row.sealedPassword() ?: return false
-        val password = vault.decrypt(saved)
-        fun requestLogin() = synchronized(lock) {
-            if (!silent && sequence == beforeSequence) onReLoginNeeded?.invoke(row.username)
+        fun reportExpired(expectedSequence: Long, requestLogin: Boolean) = synchronized(lock) {
+            if (current === before && sequence == expectedSequence) {
+                onSessionExpired(row.username, before.engine)
+                if (requestLogin && !silent) onReLoginNeeded?.invoke(row.username)
+            }
         }
-        if (password == null) { requestLogin(); return false }
+        val saved = row.sealedPassword()
+        val password = saved?.let(vault::decrypt)
+        if (saved == null || password == null) {
+            reportExpired(beforeSequence, requestLogin = saved != null)
+            return false
+        }
         val attempt = synchronized(lock) {
             if (current !== before || sequence != beforeSequence || running != null || challenge != null) return false
             Attempt(++sequence, row.username, transport()).also { running = it }
         }
         return authenticate(attempt, password, null, null, keepChallenge = false) { saved }.sessionReady {
-            synchronized(lock) {
-                if (!silent && sequence == attempt.number) onReLoginNeeded?.invoke(row.username)
-            }
+            reportExpired(attempt.number, requestLogin = true)
         }.also { valid ->
             if (valid) onSessionVerified(row.username, attempt.transport.engine)
         }
