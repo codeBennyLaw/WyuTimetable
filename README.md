@@ -21,6 +21,8 @@
 
 ### 功能代码索引
 
+按功能查询具体实现方法和现场演示步骤，见 [答辩手册](docs/答辩.md)。
+
 | 功能 | 从这里开始 | 核心实现 |
 | --- | --- | --- |
 | 登录、验证码与会话续期 | [SettingsPage.startLogin](app/src/main/java/cn/wyu/timetable/ui/SettingsPage.kt) | [SessionManager](app/src/main/java/cn/wyu/timetable/auth/SessionManager.kt) 管理登录与续期，[HttpEngine](app/src/main/java/cn/wyu/timetable/net/HttpEngine.kt) 发起请求并处理会话响应。 |
