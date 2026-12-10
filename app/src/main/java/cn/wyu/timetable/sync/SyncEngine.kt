@@ -104,21 +104,29 @@ class SyncEngine internal constructor(
     }
 
     /** 占用统一同步入口，避免每日比较与手动刷新交叉修改教务快照。 */
-    internal fun scanDailyChanges(today: String, owner: String, onProgress: (DailyScanPhase) -> Unit,
-        onResult: (DailyScanResult) -> Unit): Boolean {
+    internal fun scanDailyChanges(today: String, owner: String, engine: HttpEngine,
+        isVerified: () -> Boolean, onProgress: (DailyScanPhase) -> Unit,
+        onResult: (DailyScanResult?) -> Unit): Boolean {
         if (hasCompletedDailyScan(today, owner)) return true
+        fun isCurrent() = session.engine === engine && isVerified()
+        if (!isCurrent()) return true
         return enqueue(onError = { error ->
-            Log.w("WyuTimetable", "Daily academic check failed", error)
-            onResult(DailyScanResult(StartupChanges(null, null), error = PortalIssue.from(error) ?: PortalIssue.DETECTION_FAILED))
+            if (error is java.util.concurrent.CancellationException || !isCurrent() || db.currentOwner() != owner) onResult(null)
+            else {
+                Log.w("WyuTimetable", "Daily academic check failed", error)
+                onResult(DailyScanResult(StartupChanges(null, null), error = PortalIssue.from(error) ?: PortalIssue.DETECTION_FAILED))
+            }
         }) {
-            if (db.currentOwner() != owner || hasCompletedDailyScan(today, owner)) {
-                finish()
+            if (!isCurrent() || db.currentOwner() != owner || hasCompletedDailyScan(today, owner)) {
+                finish { onResult(null) }
                 return@enqueue
             }
-            val result = StartupChangeScanner.scan(today, owner, db, prefs, courses, exams, session) { phase ->
-                main.post { onProgress(phase) }
+            val result = StartupChangeScanner.scan(today, owner, db, prefs, courses, exams, engine, checkSession = {
+                if (!isCurrent()) throw java.util.concurrent.CancellationException()
+            }) { phase ->
+                main.post { if (isCurrent()) onProgress(phase) }
             }
-            finish { onResult(result) }
+            finish { onResult(result.takeIf { isCurrent() }) }
         }
     }
 

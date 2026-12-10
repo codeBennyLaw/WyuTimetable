@@ -36,9 +36,9 @@ object AppCore {
     internal val agendaEvents by lazy { AgendaEventReader(courses, exams, agendaTasks) }
     val account: AccountRepository by lazy { AccountRepository(db) }
     val session: cn.wyu.timetable.auth.SessionManager by lazy {
-        cn.wyu.timetable.auth.SessionManager(account, onSessionVerified = { username, engine ->
-            loginStatus.onVerified(username, engine)
-        })
+        cn.wyu.timetable.auth.SessionManager(account,
+            onSessionVerified = { username, engine -> loginStatus.onVerified(username, engine) },
+            onSessionExpired = { username, engine -> loginStatus.onExpired(username, engine) })
     }
     internal val loginStatus by lazy { cn.wyu.timetable.auth.LoginStatusMonitor() }
     val engine: HttpEngine get() = session.engine
