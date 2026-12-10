@@ -1,4 +1,4 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.settings
 
 import android.content.Context
 import android.graphics.Typeface
@@ -9,6 +9,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.net.StudentProfile
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.setAppTextSize
 
 /** 姓名和学号作为身份摘要，较长的院系和专业使用可换行的全宽行。 */
 internal class StudentProfileView(context: Context) : LinearLayout(context) {

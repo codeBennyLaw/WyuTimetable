@@ -68,6 +68,8 @@ import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
 import cn.wyu.timetable.ui.settings.SemesterTimetableList
+import cn.wyu.timetable.ui.settings.SettingsCards
+import cn.wyu.timetable.ui.settings.StudentProfileView
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
@@ -703,14 +705,9 @@ class SettingsPage internal constructor(context: Context,
         rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
-        cards.forEach { card ->
-            val drawable = (card.background as? GradientDrawable) ?: GradientDrawable().also {
-                card.background = it
-            }
-            drawable.cornerRadius = Glass.dp(context, 28).toFloat()
-            drawable.setColor(color(R.color.surface))
-            drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
-        }
+        val cardSurface = color(R.color.surface)
+        val cardBorder = color(R.color.grid_line)
+        cards.forEach { SettingsCards.retheme(it, cardSurface, cardBorder) }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
         themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))

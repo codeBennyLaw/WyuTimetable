@@ -42,6 +42,7 @@ import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.settings.StudentProfileView
 
 /** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
 @RunWith(AndroidJUnit4::class)
