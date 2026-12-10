@@ -112,6 +112,23 @@ class SessionIsolationTest {
         assertArrayEquals(sealed.cipher, account.get()?.passwordCipher)
     }
 
+    @Test fun silentSessionCheckReportsExpiryButKeepsConnectionErrorsSeparate() = withAccount { account, vault ->
+        account.save("fixture", "样例", null, null)
+        var offline = true
+        val expired = mutableListOf<Pair<String, HttpEngine>>()
+        val manager = SessionManager(account, vault, engineFor = { jar ->
+            HttpEngine(jar) { url ->
+                if (offline) throw java.net.UnknownHostException("fixture")
+                Response(url, 401)
+            }
+        }, onSessionExpired = { owner, engine -> expired += owner to engine })
+        assertTrue(runCatching { manager.ensureSession(silent = true) }.isFailure)
+        assertTrue(expired.isEmpty())
+        offline = false
+        assertFalse(manager.ensureSession(silent = true))
+        assertEquals(listOf("fixture" to manager.engine), expired)
+    }
+
     @Test fun successfulLoginSavesAnEncryptedSecretThatOnlyItsOwnerCanReuseAfterLogout() = withAccount { account, vault ->
         val manager = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
             if (url.host == "authserver.wyu.edu.cn") Response(url, 302, headers =
