@@ -565,6 +565,33 @@ class ReleaseNotesDialogTest {
         }
     }
 
+    @Test fun refreshReusesUnchangedRowsAndOpensEditedReleaseBody() {
+        val first = (1L..40L).map(::note)
+        val updated = first.dropLast(1).toMutableList().apply { this[1] = note(2, "修改后的正文") }
+        val pending = mutableListOf<Runnable>()
+        lateinit var directory: Dialog
+        lateinit var previous: List<View>
+        main {
+            directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(first, null),
+                Executor { pending += it }) { ReleaseUpdates.NotesPage(updated, null) }
+        }
+        await { resting(root()) && refresh(directory).isEnabled }
+        main {
+            previous = first.map { described(directory, "查看 ${it.version} 更新日志")!! }
+            refresh(directory).performClick()
+        }
+        pending.single().run()
+        await { text(root(), "共 39 个版本 · 点选查看更新说明") != null }
+        main {
+            updated.forEachIndexed { index, release ->
+                if (index != 1) assertSame(previous[index], described(directory, "查看 ${release.version} 更新日志"))
+            }
+            assertNull(described(directory, "查看 v2.40.0 更新日志"))
+            described(directory, "查看 v2.2.0 更新日志")!!.performClick()
+        }
+        await { dialogs().size == 2 && text(root(), "修改后的正文") != null }
+    }
+
     @Test fun failedPageCanBeRefreshedAndClosingWhileLoadingCannotReopenTheDirectory() {
         val pending = mutableListOf<Runnable>()
         val requested = mutableListOf<Int>()
