@@ -13,7 +13,8 @@ internal class MoreTabDock(context: Context) : FrameLayout(context) {
     var onTab: ((MoreTab) -> Unit)? = null
     private val surface = BottomPillBar(context, BottomPillBar.Appearance(
         labels = MoreTab.entries.map { it.label }, tabWidthDp = 60, dockHeightDp = 36,
-        capsuleHeightDp = 40, elevationDp = 8, textSp = 14, fitWidth = true, accessibilityPrefix = "更多"
+        capsuleHeightDp = 40, elevationDp = 8, textSp = 14, fitWidth = true, accessibilityPrefix = "更多",
+        horizontalReleaseDamping = .47f, horizontalReleaseMomentum = 1f
     ))
     private val bead = surface.capsule
     // 与底栏相同：液滴采样底座所在的独立图层，文字不进入液滴采样，避免递归与重复高亮。

@@ -31,7 +31,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         val elevationDp: Int = DOCK_ELEVATION_DP,
         val textSp: Int = 15,
         val fitWidth: Boolean = false,
-        val accessibilityPrefix: String? = null
+        val accessibilityPrefix: String? = null,
+        val horizontalReleaseDamping: Float = .68f,
+        val horizontalReleaseMomentum: Float = .45f
     )
 
     internal var onIndex: ((Int) -> Unit)? = null
@@ -287,7 +289,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             // 程序切换和手势松手使用接近的回弹节奏。
             val positionSpring = SpringForce(capsuleX).apply {
                 stiffness = 255f
-                dampingRatio = 0.47f
+                dampingRatio = appearance.horizontalReleaseDamping
             }
             spring = positionSpring
             addUpdateListener { _, position, velocity ->
@@ -304,8 +306,8 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     }
 
     private fun releaseDragFeel(eventTime: Long, cancelled: Boolean) {
-        dockPull.release(eventTime, cancelled)
-        capsulePull.release(eventTime, cancelled)
+        dockPull.release(eventTime, cancelled, horizontalMomentum = appearance.horizontalReleaseMomentum)
+        capsulePull.release(eventTime, cancelled, horizontalMomentum = appearance.horizontalReleaseMomentum)
         opticalMotion.release()
     }
 
@@ -464,8 +466,14 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
             if (springX == null) startSpring()
             springX?.let { animation ->
-                animation.spring?.apply { stiffness = 285f; dampingRatio = 0.48f }
-                if (!animation.isRunning) animation.setStartVelocity(velocity.coerceIn(-tabSpan * 5f, tabSpan * 5f))
+                animation.spring?.apply {
+                    stiffness = 285f
+                    dampingRatio = maxOf(.48f, appearance.horizontalReleaseDamping)
+                }
+                if (!animation.isRunning) {
+                    val momentum = velocity.coerceIn(-tabSpan * 5f, tabSpan * 5f) * appearance.horizontalReleaseMomentum
+                    animation.setStartVelocity(momentum)
+                }
             }
         }
         selectIndex(index)
