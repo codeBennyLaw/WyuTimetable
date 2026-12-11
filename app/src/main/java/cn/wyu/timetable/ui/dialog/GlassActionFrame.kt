@@ -47,7 +47,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         // 采样仅绘制当前底色，不回采按钮、文字或玻璃自身，避免递归与残影。
         Glass.bind(material, this)
         AnchoredTouch.rebind(button, GlassMaterial.AnchoredPull(this,
-            maxStretch = .026f, pressSwell = .038f, damping = .52f, maxDragDp = 3.8f,
+            maxStretch = .026f, pressSwell = .038f, damping = .52f,
             reflectionView = material))
         val night = Glass.isNight(context)
         retheme(1f, night, night)
