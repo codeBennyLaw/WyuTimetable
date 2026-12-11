@@ -232,7 +232,7 @@ class DirectionalDragTest {
         main { assertResting(surface); pull.reset() }
     }
 
-    @Test fun roundDockControlStretchesSimilarlyForEqualHorizontalAndVerticalDrags() {
+    @Test fun roundDockControlBalancesAxisStretchAndExpandsBothAxesWhenDraggedDiagonally() {
         main { show(BottomPillBar.Tab.AGENDA, today) }
         Thread.sleep(750L)
         lateinit var button: View
@@ -259,6 +259,22 @@ class DirectionalDragTest {
         val vertical = dragAspect(0f, -distance)
         assertTrue("横竖拖动都应有明显的定向形变", minOf(horizontal, vertical) > 1.15f)
         assertEquals("手指走过相同距离时拉伸幅度接近", horizontal, vertical, .055f)
+
+        down(button)
+        Thread.sleep(200L)
+        var pressScale = 0f
+        main { pressScale = button.scaleX }
+        move(-distance, -distance)
+        Thread.sleep(200L)
+        main {
+            assertTrue("对角拖动时横向轮廓也会伸展", button.scaleX > pressScale * 1.05f)
+            assertTrue("对角拖动时纵向轮廓也会伸展", button.scaleY > pressScale * 1.05f)
+            assertEquals("四十五度拖动时两轴均衡伸展", button.scaleX, button.scaleY, .025f)
+            assertFlat(button)
+        }
+        end(MotionEvent.ACTION_CANCEL, -distance, -distance)
+        Thread.sleep(850L)
+        main { assertResting(button) }
     }
 
     @Test fun opticalResponseDecaysAfterReleaseAndResetsWhenDetached() {
