@@ -586,6 +586,37 @@ class UpdateFlowTest {
         }
     }
 
+    @Test fun dockDropletCompressesAsItOvershootsTheNewTab() {
+        val compressed = java.util.concurrent.CountDownLatch(1)
+        lateinit var dock: BottomPillBar
+        var target = 0f
+        main {
+            dock = field(activity, "pill") as BottomPillBar
+            dock.selectIndex(1, animate = false)
+            target = field(dock, "capsuleX") as Float
+            dock.selectIndex(0, animate = false)
+            val observer = dock.viewTreeObserver
+            val listener = object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if ((field(dock, "capsuleX") as Float) > target &&
+                        dock.capsule.scaleX / dock.capsule.scaleY < .98f) {
+                        compressed.countDown()
+                        observer.removeOnPreDrawListener(this)
+                    }
+                    return true
+                }
+            }
+            observer.addOnPreDrawListener(listener)
+            dock.selectIndex(1)
+        }
+        assertTrue("液滴越过标签落点后短暂压缩", compressed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(580L)
+        main {
+            assertEquals(target, field(dock, "capsuleX") as Float, 1f)
+            assertEquals(1f, dock.capsule.scaleX / dock.capsule.scaleY, .002f)
+        }
+    }
+
     @Test fun repeatedGlassParameterChangesSampleOnceAndHiddenSurfaceDoesNotSample() {
         main {
             val scene = FrameLayout(activity)

@@ -226,32 +226,69 @@ class ControlMotionTest {
     }
 
     @Test fun regrabbingKeepsTheCurrentPoseAndReleaseCrossesTheRestingPosition() {
-        val crossedRestingPosition = java.util.concurrent.CountDownLatch(1)
+        val compressedAfterCrossing = java.util.concurrent.CountDownLatch(1)
         lateinit var pull: GlassMaterial.AnchoredPull
-        var offset = 0f
+        var pose = GlassMaterial.PullFrame()
         var released = false
         main {
             val view = Button(activity)
             attach(view)
             pull = GlassMaterial.dockPull(view) { frame ->
-                offset = frame.offsetX
-                if (released && offset < -dp(.20f)) crossedRestingPosition.countDown()
+                pose = frame
+                if (released && frame.offsetX < -dp(.20f) && frame.scaleX / frame.scaleY < .98f) {
+                    compressedAfterCrossing.countDown()
+                }
             }
             val start = SystemClock.uptimeMillis()
             pull.press(start)
             pull.pull(dp(60f), 0f, start + 16)
-            val beforeRegrab = offset
-            assertTrue(beforeRegrab > dp(2f))
+            val beforeRegrab = pose
+            assertTrue(beforeRegrab.offsetX > dp(2f))
+            assertTrue("受力轴在拉动时伸长", beforeRegrab.scaleX / beforeRegrab.scaleY > 1.04f)
             pull.release(start + 120)
             pull.press(start + 120)
             pull.pull(0f, 0f, start + 120)
-            assertEquals(beforeRegrab, offset, .001f)
+            assertEquals(beforeRegrab, pose)
             released = true
             pull.release(start + 120)
         }
-        assertTrue("回弹有一次可见的越过静止点", crossedRestingPosition.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("越过静止点后沿原受力轴压缩",
+            compressedAfterCrossing.await(2, java.util.concurrent.TimeUnit.SECONDS))
         Thread.sleep(580L)
-        main { assertEquals(0f, offset, dp(.10f)) }
+        main {
+            assertEquals(0f, pose.offsetX, dp(.10f))
+            assertEquals(1f, pose.scaleX / pose.scaleY, .002f)
+        }
+    }
+
+    @Test fun quickReleaseCarriesMomentumButPausedOrCancelledGesturesDoNot() {
+        val outward = java.util.concurrent.CountDownLatch(1)
+        val maxAdvance = FloatArray(3)
+        main {
+            for (index in maxAdvance.indices) {
+                val view = Button(activity)
+                val start = SystemClock.uptimeMillis()
+                var releasedFrom: Float? = null
+                var offset = 0f
+                val pull = GlassMaterial.dockPull(view) { frame ->
+                    offset = frame.offsetX
+                    releasedFrom?.let {
+                        maxAdvance[index] = maxOf(maxAdvance[index], offset - it)
+                        if (index == 0 && maxAdvance[index] > dp(.18f)) outward.countDown()
+                    }
+                }
+                pull.press(start)
+                pull.pull(dp(26f), 0f, start + 16)
+                releasedFrom = offset
+                pull.release(start + if (index == 1) 140 else 16, cancelled = index == 2)
+            }
+        }
+        assertTrue("快甩松手后先沿原方向延续运动", outward.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(580L)
+        main {
+            assertEquals("停住再松手时直接回位", 0f, maxAdvance[1], dp(.06f))
+            assertEquals("取消手势时直接回位", 0f, maxAdvance[2], dp(.06f))
+        }
     }
 
     @Test fun agendaTimeButtonCanBeHeldAndDraggedBeyondItsLayoutInEveryDirection() {
