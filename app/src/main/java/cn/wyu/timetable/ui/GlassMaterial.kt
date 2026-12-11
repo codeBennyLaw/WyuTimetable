@@ -16,8 +16,9 @@ import androidx.dynamicanimation.animation.SpringForce
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.tanh
+import kotlin.math.pow
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 /** 统一管理玻璃材质和设备性能档位。 */
 object GlassMaterial {
@@ -335,12 +336,13 @@ object GlassMaterial {
             pull(dxPx, dyPx, eventTime, windowProgress = 0f)
         }
 
-        private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float) {
+        private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float,
+                         shapeProgress: Float = windowProgress) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
             val engagement = if (windowDrag) {
-                // 短拖仍灵敏，给后续跨窗口的移动留出一部分形变和位移。
+                // 短拖仍灵敏，给后续跨窗口的移动留出一部分位移。
                 .78f * tanh(distance / (resistanceLength * .62f)) + .22f * windowProgress
             } else tanh(distance / resistanceLength)
             val resistance = if (distance > 0f) engagement / distance else 0f
@@ -351,7 +353,7 @@ object GlassMaterial {
             val displacement = hypot(nextX, nextY)
             val pickupDisplacement = hypot(pickupX, pickupY)
             // 位移接近上限后，跨窗口的拖动继续增加轮廓拉伸。
-            val longDragProgress = ((windowProgress - .10f) / .90f).coerceAtLeast(0f)
+            val longDragProgress = ((shapeProgress - .10f) / .90f).coerceAtLeast(0f)
             // 再次抓取时只接续当时实际可见的形变，避免回弹末尾把长拖强度带进新的短拖。
             val pickupWeight = (pickupDisplacement / displacement.coerceAtLeast(.001f)).coerceAtMost(1f)
             longDragStretch = pickupStretch * remaining * pickupWeight + longDragProgress * .20f
@@ -391,11 +393,17 @@ object GlassMaterial {
                            eventTime: Long = SystemClock.uptimeMillis()) {
             val engagement = tanh(hypot(dxPx, dyPx) / resistanceLength)
             val anchorPull = (grabX - width / 2f) * 0.18f * engagement
-            val windowProgress = if (windowDrag) {
-                val window = view.rootView
-                maxOf(abs(dxPx) / window.width, abs(dyPx) / window.height).coerceAtMost(1f)
-            } else 0f
-            pull(dxPx * 0.62f + anchorPull, dyPx, eventTime, windowProgress)
+            val offsetX = dxPx * 0.62f + anchorPull
+            if (!windowDrag) {
+                pull(offsetX, dyPx, eventTime)
+                return
+            }
+            val window = view.rootView
+            val horizontal = (abs(dxPx) / window.width).coerceAtMost(1f)
+            val vertical = (abs(dyPx) / window.height).coerceAtMost(1f)
+            // 竖长窗口用相近的实际距离起拉，靠近上下边缘时仍有形变空间。
+            val verticalShape = 1f - (1f - vertical).pow(maxOf(1f, window.height.toFloat() / window.width))
+            pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical), maxOf(horizontal, verticalShape))
         }
 
         /** 位移弹簧同帧驱动液滴轮廓。 */
