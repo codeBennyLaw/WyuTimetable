@@ -102,8 +102,8 @@ class ControlMotionTest {
                     assertEquals(2, changes)
                 }
             } finally {
+                page.dispose()
                 AppCore.syncEngine.listener = previousListener
-                listOf("io", "releaseIo").forEach { (field(page, it) as java.util.concurrent.ExecutorService).shutdownNow() }
             }
         }
     }

@@ -562,8 +562,10 @@ class UpdateFlowTest {
             val restX = field(dock, "capsuleX") as Float
             val x = restX + dock.capsule.width / 2f
             val y = dock.height / 2f
+            val screen = IntArray(2).also(dock::getLocationOnScreen)
             fun gesture(action: Int, delay: Long, atX: Float) {
-                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX, y, 0)
+                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX + screen[0], y + screen[1], 0)
+                event.offsetLocation(-screen[0].toFloat(), -screen[1].toFloat())
                 dock.dispatchTouchEvent(event)
                 event.recycle()
             }
@@ -586,11 +588,19 @@ class UpdateFlowTest {
 
     @Test fun repeatedGlassParameterChangesSampleOnceAndHiddenSurfaceDoesNotSample() {
         main {
+            val scene = FrameLayout(activity)
             val source = FrameLayout(activity)
             val holder = FrameLayout(activity)
-            (activity.window.decorView as ViewGroup).addView(holder)
+            val decor = activity.window.decorView as ViewGroup
+            val size = cn.wyu.timetable.ui.Glass.dp(context, 72)
+            decor.addView(scene, FrameLayout.LayoutParams(size, size))
+            scene.addView(source, FrameLayout.LayoutParams(-1, -1))
+            scene.addView(holder, FrameLayout.LayoutParams(-1, -1))
             val renderer = com.qmdeve.liquidglass.LiquidGlass(activity, com.qmdeve.liquidglass.Config())
-            holder.addView(renderer)
+            holder.addView(renderer, FrameLayout.LayoutParams(-1, -1))
+            val spec = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+            scene.measure(spec, spec)
+            scene.layout(0, 0, size, size)
             renderer.init(source)
             var captures = 0
             val impl = renderer.javaClass.getDeclaredField("impl").apply { isAccessible = true }
@@ -600,14 +610,17 @@ class UpdateFlowTest {
                 override fun draw(canvas: android.graphics.Canvas) = Unit
                 override fun onPreDraw() { captures++ }
             })
-            repeat(30) { renderer.updateParameters() }
-            assertEquals(0, captures)
-            source.viewTreeObserver.dispatchOnPreDraw()
-            assertEquals(1, captures)
-            holder.visibility = View.GONE
-            source.viewTreeObserver.dispatchOnPreDraw()
-            assertEquals(1, captures)
-            (holder.parent as ViewGroup).removeView(holder)
+            try {
+                repeat(30) { renderer.updateParameters() }
+                assertEquals(0, captures)
+                source.viewTreeObserver.dispatchOnPreDraw()
+                assertEquals(1, captures)
+                holder.visibility = View.GONE
+                source.viewTreeObserver.dispatchOnPreDraw()
+                assertEquals(1, captures)
+            } finally {
+                decor.removeView(scene)
+            }
         }
     }
 
