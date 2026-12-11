@@ -111,14 +111,14 @@ class MainBackNavigationTest {
             val parent = open(activity, "父层")
             val child = open(activity, "子层")
             back()
-            await { !child.isShowing }
+            await { !child.isShowing && parent.window!!.decorView.hasWindowFocus() }
             main {
                 assertTrue(parent.isShowing)
                 assertTrue(resumed(activity))
                 assertEquals(tab, selected(activity))
             }
             back()
-            await { !parent.isShowing && !GlassDialog.hasOpenDialogs(activity) }
+            await { !parent.isShowing && !GlassDialog.hasOpenDialogs(activity) && activity.hasWindowFocus() }
             main {
                 assertTrue(resumed(activity))
                 assertEquals(tab, selected(activity))
@@ -301,7 +301,8 @@ class MainBackNavigationTest {
         lateinit var dialog: Dialog
         main { dialog = GlassDialog.show(activity, title, message = "返回行为检查", negative = null) }
         await {
-            descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>()
+            val decor = dialog.window!!.decorView
+            decor.hasWindowFocus() && descendants(decor).filterIsInstance<DialogFrostedColumn>()
                 .singleOrNull()?.parent?.let { settled(it as View) } == true
         }
         return dialog
