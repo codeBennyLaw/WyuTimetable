@@ -74,6 +74,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     private var lastRawX = 0f
     private var lastRawY = 0f
     private var lastEventAt = 0L
+    private var dragVelocityX = 0f
     private var grabOffset = 0f
     private var downTouchX = 0f
     private var downDockScale = 1f
@@ -248,7 +249,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             setColor(ContextCompat.getColor(context, R.color.glass_indicator))
         }
         // 添加局部边缘高光。
-        capsule.foreground = LensReflection(resources.displayMetrics.density)
+        capsule.foreground = LensReflection(resources.displayMetrics.density, GlassMaterial.controlNightFraction(context))
     }
 
     /** 根据底栏位置同步液滴。 */
@@ -296,9 +297,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         }
     }
 
-    private fun releaseDragFeel() {
-        dockPull.release()
-        capsulePull.release()
+    private fun releaseDragFeel(eventTime: Long, cancelled: Boolean) {
+        dockPull.release(eventTime, cancelled)
+        capsulePull.release(eventTime, cancelled)
         opticalMotion.release()
     }
 
@@ -445,12 +446,18 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         val edge = raw.coerceIn(min, max)
         val limit = Glass.dp(context, 10).toFloat()
         val rubber = kotlin.math.tanh((raw - edge) / (limit * 3f)) * limit
-        springX?.animateToFinalPosition(edge + rubber)
+        capsuleX = edge + rubber
+        syncCapsule()
     }
 
-    private fun settleTo(index: Int) {
-        springX?.spring?.stiffness = 170f
-        springX?.spring?.dampingRatio = 0.34f
+    private fun settleTo(index: Int, velocity: Float = 0f) {
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            if (springX == null) startSpring()
+            springX?.let { animation ->
+                animation.spring?.apply { stiffness = 285f; dampingRatio = 0.48f }
+                if (!animation.isRunning) animation.setStartVelocity(velocity.coerceIn(-tabSpan * 5f, tabSpan * 5f))
+            }
+        }
         selectIndex(index)
     }
 
@@ -470,13 +477,14 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                 lastRawY = event.rawY
                 lastEventAt = event.eventTime
                 lastMotionAt = 0L
+                dragVelocityX = 0f
                 val location = IntArray(2)
                 getLocationOnScreen(location)
                 // 记录按下时的坐标系，微移和回弹不会反过来影响标签命中。
                 downDockScale = scaleX
                 val touchX = (event.rawX - location[0]) / downDockScale
                 downTouchX = touchX
-        // 点击液滴时保留抓取偏移，其他位置让液滴中心跟随手指。
+                // 点击液滴时保留抓取偏移，其他位置让液滴中心跟随手指。
                 val beadLeft = capsuleX
                 val beadRight = beadLeft + capsule.width
                 val insideBead = touchX in beadLeft..beadRight
@@ -484,26 +492,35 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                     touchX - (capsuleX + capsule.width / 2f)
                 } else 0f
                 springX?.cancel()
-                startSpring()
-                if (!insideBead) {
-                    springX?.spring?.stiffness = 420f
+                springX = null
+                if (!insideBead && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    startSpring()
+                    springX?.spring?.stiffness = 600f
                     springX?.spring?.dampingRatio = 0.68f
                     springX?.animateToFinalPosition(touchTargetX(touchX))
                 }
-                springX?.spring?.stiffness = 420f
-                springX?.spring?.dampingRatio = 0.62f
                 parent?.requestDisallowInterceptTouchEvent(true)
-                dockPull.press()
-                capsulePull.press()
+                dockPull.press(event.eventTime)
+                capsulePull.press(event.eventTime)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pressing) return true
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (kotlin.math.hypot(dx, dy) > touchSlop) dragged = true
+                if (!dragged && kotlin.math.hypot(dx, dy) > touchSlop) {
+                    dragged = true
+                    springX?.cancel()
+                    springX = null
+                }
+                val elapsed = event.eventTime - lastEventAt
                 // 导航位置与整体微移分别计算，使用屏幕坐标避免跟手反馈循环。
                 if (dragged) {
+                    val previousX = capsuleX
                     followFinger(dx / downDockScale)
+                    if (elapsed > 0L) {
+                        dragVelocityX = .35f * dragVelocityX + .65f * (capsuleX - previousX) * 1000f / elapsed.coerceAtLeast(8L)
+                        capsulePull.setTravelVelocity(dragVelocityX)
+                    }
                     val index = ((downTouchX + dx / downDockScale) / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
                     if (index != hapticTab) {
                         hapticTab = index
@@ -511,9 +528,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                     }
                 }
                 // 从左、右端上拉时，整体稍向抓取侧靠近，保持两端平齐。
-                dockPull.pullFromAnchor(dx, dy, downTouchX, width)
-                capsulePull.pull(dx * 0.48f, dy * 1.12f)
-                val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
+                dockPull.pullFromAnchor(dx, dy, downTouchX, width, event.eventTime)
+                capsulePull.pull(dx * 0.48f, dy * 1.12f, event.eventTime)
+                val dt = elapsed.coerceAtLeast(1L)
                 val speedDp = kotlin.math.hypot(event.rawX - lastRawX, event.rawY - lastRawY) *
                     1000f / dt / resources.displayMetrics.density
                 if (event.eventTime - lastMotionAt >= 48L) {
@@ -527,7 +544,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             MotionEvent.ACTION_POINTER_DOWN -> {
                 dragged = true
                 pressing = false
-                releaseDragFeel()
+                releaseDragFeel(event.eventTime, cancelled = true)
                 settleTo(selectedIndex)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -538,9 +555,6 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                 val horizontalDrag = released && dragged && kotlin.math.abs(dx) > touchSlop &&
                     kotlin.math.abs(dx) > kotlin.math.abs(dy)
                 val touchX = downTouchX + dx / downDockScale
-                val touchTarget = (touchX - grabOffset - capsule.width / 2f)
-                    .coerceIn(capsuleTargetFor(0), capsuleTargetFor(appearance.labels.lastIndex))
-                if (tap || horizontalDrag) springX?.animateToFinalPosition(touchTarget)
                 val destination = when {
                     tap -> (touchX / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
                     horizontalDrag -> ((touchX) / tabSpan)
@@ -549,11 +563,12 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                 }
                 pressing = false
                 parent?.requestDisallowInterceptTouchEvent(false)
-                releaseDragFeel()
+                releaseDragFeel(event.eventTime, cancelled = !released)
                 if (tap) performClick()
                 if (released) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
                 val changed = destination != selectedIndex
-                settleTo(destination)
+                val momentum = if (horizontalDrag) 1f - ((event.eventTime - lastEventAt) / 80f).coerceIn(0f, 1f) else 0f
+                settleTo(destination, dragVelocityX * momentum)
                 if (changed) emitSelection(destination)
             }
         }

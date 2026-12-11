@@ -41,7 +41,7 @@ internal class DockReturnButtonMotion(private val holder: View, private val pull
             .withEndAction {
                 holder.animate().scaleX(1f).scaleY(1f).setDuration(110L)
                     .setInterpolator(AccelerateDecelerateInterpolator())
-                    .withEndAction(pull::release).start()
+                    .withEndAction { pull.release() }.start()
             }.start()
     }
 
