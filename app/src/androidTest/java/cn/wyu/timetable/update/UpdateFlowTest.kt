@@ -298,8 +298,8 @@ class UpdateFlowTest {
         Thread.sleep(320L)
         main {
             assertTrue(body.translationX < 0f)
-            assertTrue(body.translationY < -2f * density)
-            assertTrue(kotlin.math.hypot(body.translationX, body.translationY) <= 5.5f * density)
+            assertTrue("长拖时浮窗整体随手移出原位", body.translationY < -8f * density)
+            assertTrue(kotlin.math.hypot(body.translationX, body.translationY) <= 12f * density)
             assertSame("文字与玻璃作为同一整体运动", body, row.parent)
             assertSame(body, surface.parent)
             assertEquals(0f, surface.translationX, 0f); assertEquals(0f, row.translationX, 0f)
@@ -377,8 +377,9 @@ class UpdateFlowTest {
             val sample = FloatArray(2)
             main {
                 // 在浮窗原来的布局范围外取样，原先外层裁切会使这里只剩页面背景。
-                sample[0] = if (dx < 0f) -density else if (dx > 0f) row.width + density else row.width / 2f
-                sample[1] = if (dy < 0f) -density else if (dy > 0f) row.height + density else row.height / 2f
+                val outside = 6f * density
+                sample[0] = if (dx < 0f) -outside else if (dx > 0f) row.width + outside else row.width / 2f
+                sample[1] = if (dy < 0f) -outside else if (dy > 0f) row.height + outside else row.height / 2f
             }
             val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
             val color = screenshot.getPixel((at[0] + row.left + sample[0]).toInt(),

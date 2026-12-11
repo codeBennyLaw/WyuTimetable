@@ -65,8 +65,7 @@ class DirectionalDragTest {
         main {
             val row = field(dock, "row") as View
             assertTrue("左侧上拉应让整个底栏略向左移动", dock.translationX < -dp(0.1f))
-            assertTrue(dock.translationY < -dp(2f))
-            assertTrue(dock.translationY >= -dp(5.5f))
+            assertTrue(dock.translationY in -dp(12f)..-dp(9f))
             assertEquals(dock.translationX, row.translationX, 0.01f)
             assertEquals(dock.translationY, row.translationY, 0.01f)
             assertEquals(dock.scaleX, row.scaleX, 0.001f)
@@ -146,27 +145,20 @@ class DirectionalDragTest {
         checkButtonDragAndCancel(button)
     }
 
-    @Test fun directionalStretchConservesAreaAndReversesWithoutResettingMomentum() {
+    @Test fun directionalStretchConservesAreaAndFollowsDirectionChangesInTheSameFrame() {
         lateinit var surface: View
         lateinit var pull: GlassMaterial.AnchoredPull
         main {
             surface = View(activity).apply { layout(0, 0, dp(80f).toInt(), dp(60f).toInt()) }
             pull = GlassMaterial.AnchoredPull(surface, maxStretch = .12f, pressSwell = 0f)
+            pull.press()
             pull.pull(dp(120f), 0f)
-        }
-        Thread.sleep(450)
-        var before = 0f
-        main {
             assertTrue("受力方向拉长", surface.scaleX > 1.06f)
             assertTrue("横向相应收缩", surface.scaleY < .95f)
             assertEquals("拖拽形变不能把整个液滴越拉越大", 1f, surface.scaleX * surface.scaleY, .001f)
-            before = surface.translationX
+            val before = surface.translationX
             pull.pull(-dp(120f), 0f)
-            assertEquals("反向拖动保留当前位置，不跳回原点", before, surface.translationX, .001f)
-        }
-        Thread.sleep(450)
-        main {
-            assertTrue(surface.translationX < -dp(2f))
+            assertEquals("反向拖动在同一帧到达新的受力位置", -before, surface.translationX, .001f)
             assertEquals(1f, surface.scaleX * surface.scaleY, .001f)
             pull.release()
         }
@@ -213,9 +205,8 @@ class DirectionalDragTest {
         move(-54f, -72f)
         Thread.sleep(350L)
         main {
-            assertTrue(button.translationX < -dp(1f))
-            assertTrue(button.translationY < -dp(2f))
-            assertTrue(kotlin.math.hypot(button.translationX, button.translationY) <= dp(6.6f))
+            assertTrue(button.translationX in -dp(6f)..-dp(1f))
+            assertTrue(button.translationY in -dp(14f)..-dp(9f))
             assertFlat(button)
             assertClearGlass(button)
         }

@@ -235,22 +235,25 @@ class ControlMotionTest {
             attach(view)
             pull = GlassMaterial.dockPull(view) { frame ->
                 pose = frame
-                if (released && frame.offsetX < -dp(.20f) && frame.scaleX / frame.scaleY < .98f) {
+                if (released && frame.offsetX < -dp(1.5f) && frame.scaleX / frame.scaleY < .98f) {
                     compressedAfterCrossing.countDown()
                 }
             }
             val start = SystemClock.uptimeMillis()
             pull.press(start)
-            pull.pull(dp(60f), 0f, start + 16)
+            pull.pull(dp(18f), 0f, start + 16)
+            val shortPull = pose.offsetX
+            pull.pull(dp(135f), 0f, start + 116)
             val beforeRegrab = pose
-            assertTrue(beforeRegrab.offsetX > dp(2f))
+            assertTrue("短拖立即跟手", shortPull > dp(2f))
+            assertTrue("长拖能继续拉远", beforeRegrab.offsetX > dp(9f))
             assertTrue("受力轴在拉动时伸长", beforeRegrab.scaleX / beforeRegrab.scaleY > 1.04f)
-            pull.release(start + 120)
-            pull.press(start + 120)
-            pull.pull(0f, 0f, start + 120)
+            pull.release(start + 220)
+            pull.press(start + 220)
+            pull.pull(0f, 0f, start + 220)
             assertEquals(beforeRegrab, pose)
             released = true
-            pull.release(start + 120)
+            pull.release(start + 220)
         }
         assertTrue("越过静止点后沿原受力轴压缩",
             compressedAfterCrossing.await(2, java.util.concurrent.TimeUnit.SECONDS))
@@ -274,7 +277,7 @@ class ControlMotionTest {
                     offset = frame.offsetX
                     releasedFrom?.let {
                         maxAdvance[index] = maxOf(maxAdvance[index], offset - it)
-                        if (index == 0 && maxAdvance[index] > dp(.18f)) outward.countDown()
+                        if (index == 0 && maxAdvance[index] > dp(.60f)) outward.countDown()
                     }
                 }
                 pull.press(start)
@@ -409,7 +412,7 @@ class ControlMotionTest {
             assertEquals("width=${input.width}, start=$startX,$startY, delta=$targetDx, position=${IntArray(2).also(input::getLocationOnScreen).toList()}", 75, slider.progress)
             assertTrue(bead.scaleY > 1.04f)
             assertFlat(bead)
-            assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(2.75f))
+            assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(4f))
             assertClearOptics(bead)
             slider.setGlassColors(activity.getColor(cn.wyu.timetable.R.color.accent),
                 activity.getColor(cn.wyu.timetable.R.color.grid_line))
