@@ -251,6 +251,76 @@ class CourseCardTransitionTest {
         main { course = courses().first { it.dayOfWeek == 1 } }
         val trace = open(course)
         await { resting(trace.panel) }
+        val previewed = edgeBack(commit = false) {
+            trace.panel.surfaceBounds().width() < trace.panel.width * .99f
+        }
+        assertTrue("系统手势进行中即预览缩小", previewed)
+        await { resting(trace.panel) }
+        main { assertTrue("取消系统返回仍保留详情", trace.dialog.isShowing) }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackPreviewsWeekPickerBeforeCancelOrCommit() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        main {
+            val weekLine = field(page, "weekLine") as View
+            generateSequence(weekLine) { it.parent as? View }.first { it.isClickable }.performClick()
+        }
+        await { dialogs().size == 1 }
+        val picker = dialogPanel(0, "选择周次")
+        val weekBefore = field(page, "viewedWeek")
+        assertTrue("取消之前即可看到选周弹窗的预览", edgeBack(commit = false) { !resting(picker) })
+        await { resting(picker) }
+        assertTrue("提交之前即可看到选周弹窗的预览", edgeBack(commit = true, fromRight = true) { !resting(picker) })
+        await { dialogs().isEmpty() }
+        main { assertEquals(weekBefore, field(page, "viewedWeek")) }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackDiscardsOnlyThePendingDateAndKeepsTheProtectedEditor() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main { text(trace.dialog.window!!.decorView, "编辑")!!.performClick() }
+        await { dialogs().size == 2 }
+        val editor = dialogPanel(1, "编辑课程")
+        assertFalse("编辑表单保持展开", edgeBack(commit = true) { !resting(editor) })
+        await { dialogs().size == 2 && resting(editor) }
+        lateinit var date: TextView
+        lateinit var initialDate: String
+        main {
+            val root = dialogs().last().window!!.decorView
+            date = descendants(root).filterIsInstance<TextView>().single { it.contentDescription == "选择日期" }
+            initialDate = date.text.toString()
+            date.performClick()
+        }
+        await { dialogs().size == 3 }
+        val calendar = dialogPanel(2, "选择日期")
+        main {
+            val root = dialogs().last().window!!.decorView
+            descendants(root).single { it.contentDescription == "2042年3月4日" }.performClick()
+        }
+        assertTrue("只预览最上层日期弹窗", edgeBack(commit = true) { !resting(calendar) && resting(editor) })
+        await { dialogs().size == 2 && resting(editor) }
+        main { assertEquals(initialDate, date.text.toString()) }
+    }
+
+    private fun dialogPanel(index: Int, title: String): View {
+        lateinit var dialog: Dialog
+        lateinit var panel: View
+        main {
+            dialog = dialogs()[index]
+            val root = dialog.window!!.decorView
+            assertNotNull(text(root, title))
+            panel = descendants(root).filterIsInstance<DialogFrostedColumn>().single().parent as View
+        }
+        await { dialog.window!!.decorView.hasWindowFocus() && resting(panel) }
+        return panel
+    }
+
+    private fun edgeBack(commit: Boolean, fromRight: Boolean = false, hasPreview: () -> Boolean): Boolean {
         val width = activity.resources.displayMetrics.widthPixels.toFloat()
         val y = activity.resources.displayMetrics.heightPixels * .5f
         val downAt = SystemClock.uptimeMillis()
@@ -259,7 +329,8 @@ class CourseCardTransitionTest {
                 id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER
             }
             val point = MotionEvent.PointerCoords().apply {
-                this.x = x; this.y = y; pressure = 1f; size = 1f
+                this.x = if (fromRight) width - 1f - x else x
+                this.y = y; pressure = 1f; size = 1f
             }
             MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 1,
                 arrayOf(finger), arrayOf(point), 0, 0, 1f, 1f, 0, 0,
@@ -275,15 +346,17 @@ class CourseCardTransitionTest {
         }
         Thread.sleep(80)
         var previewed = false
-        main { previewed = trace.panel.surfaceBounds().width() < trace.panel.width * .99f }
-        for (step in 7 downTo 0) {
-            touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
-            Thread.sleep(20)
+        main { previewed = hasPreview() }
+        if (commit) {
+            touch(MotionEvent.ACTION_UP, width * .28f)
+        } else {
+            for (step in 7 downTo 0) {
+                touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
+                Thread.sleep(20)
+            }
+            touch(MotionEvent.ACTION_UP, 1f)
         }
-        touch(MotionEvent.ACTION_UP, 1f)
-        assertTrue("系统手势进行中即预览缩小", previewed)
-        await { resting(trace.panel) }
-        main { assertTrue("取消系统返回仍保留详情", trace.dialog.isShowing) }
+        return previewed
     }
 
     @Test fun disabledAnimationsShowFullDetailsAndDismissImmediately() {
