@@ -437,9 +437,9 @@ object GlassMaterial {
 
         private fun axisStretch(distancePx: Float, windowProgress: Float, aspect: Float): Float {
             // 短拖按实际距离起拉，长拖在靠近窗口边缘时仍有形变空间。
-            val engagement = .78f * tanh(abs(distancePx) / (resistanceLength * .62f)) + .22f * windowProgress
             val earlyProgress = 1f - (1f - windowProgress).pow(aspect)
-            val progress = .76f * earlyProgress + .24f * windowProgress
+            val progress = .90f * earlyProgress + .10f * windowProgress
+            val engagement = .78f * tanh(abs(distancePx) / (resistanceLength * .62f)) + .22f * progress
             val extension = ((progress - .10f) / .90f).coerceAtLeast(0f)
             return engagement * (maxStretch + .27f * extension)
         }
