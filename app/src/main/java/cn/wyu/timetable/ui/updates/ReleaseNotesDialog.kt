@@ -34,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** 目录只展示版本；点开一个版本才创建它的 Markdown 视图。 */
 internal object ReleaseNotesDialog {
     private const val MIN_LOADING_MILLIS = 750L
+    private data class DirectoryEntry(val note: ReleaseUpdates.ReleaseNote, val badge: String)
 
     private fun failureLabel(reason: ReleaseUpdates.CheckFailure): String = when (reason) {
         ReleaseUpdates.CheckFailure.TIMEOUT -> "日志读取超时"
@@ -116,7 +117,18 @@ internal object ReleaseNotesDialog {
             notes.forEach { release ->
                 val key = if (release.id > 0) "id:${release.id}" else "tag:${release.version}"
                 if (!seen.add(key)) return@forEach
+                val index = seen.size - 1
+                val badge = when {
+                    release.version.removePrefix("v") == BuildConfig.VERSION_NAME -> " · 当前版本"
+                    index == 0 && !page.offline -> " · 最新发布"
+                    else -> ""
+                }
+                val entry = DirectoryEntry(release, badge)
+                val previous = rows.getChildAt(index)
+                if (previous?.tag == entry) return@forEach
+                if (previous != null) rows.removeViewAt(index)
                 val row = LinearLayout(activity).apply {
+                    tag = entry
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(Glass.dp(activity, 14), Glass.dp(activity, 6), Glass.dp(activity, 14), Glass.dp(activity, 6))
@@ -127,11 +139,6 @@ internal object ReleaseNotesDialog {
                     contentDescription = "查看 ${release.version} 更新日志"
                 }
                 row.addView(TextView(activity).apply {
-                    val badge = when {
-                        release.version.removePrefix("v") == BuildConfig.VERSION_NAME -> " · 当前版本"
-                        seen.size == 1 && !page.offline -> " · 最新发布"
-                        else -> ""
-                    }
                     text = release.version + badge + " ›"
                     setAppTextSize(15f)
                     setTypeface(typeface, Typeface.BOLD)
@@ -152,9 +159,10 @@ internal object ReleaseNotesDialog {
                         }, negative = null, maxHeightRatio = .248f, fixedHeight = true)
                 }
                 AnchoredTouch.install(row, cornerDp = 14)
-                rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
+                rows.addView(row, index, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
             }
             nextPage = page.nextPage
+            if (rows.childCount > seen.size) rows.removeViews(seen.size, rows.childCount - seen.size)
             status.text = when {
                 page.offline -> page.failure?.let { "${failureLabel(it)} · 旧日志" } ?: "离线日志"
                 nextPage != null -> "正在加载全部版本…（已加载 ${seen.size} 个）"
@@ -184,10 +192,7 @@ internal object ReleaseNotesDialog {
                     busy = false
                     if (!alive()) return@runOnUiThread
                     result.onSuccess {
-                        if (refreshFirstPage && !it.offline) {
-                            seen.clear()
-                            rows.removeAllViews()
-                        }
+                        if (refreshFirstPage && !it.offline) seen.clear()
                         append(it)
                         if (!it.offline) loadRemaining()
                     }.onFailure(::showLoadFailure)

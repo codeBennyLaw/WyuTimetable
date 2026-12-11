@@ -22,6 +22,8 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
     private var night = nightFraction.coerceIn(0f, 1f)
     private var drawableAlpha = 255
     private var strain = 0f
+    private var pullX = 0f
+    private var pullY = 0f
     private var compactRim = false
     private val reflectionMatrix = Matrix()
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -69,12 +71,13 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
         if (rect.isEmpty) return
         light.shader = RadialGradient(rect.left + rect.width() * 0.30f, rect.top,
             rect.width() * 0.52f,
-            intArrayOf(Color.argb(178, 244, 251, 255), Color.argb(42, 231, 248, 255), Color.TRANSPARENT),
+            intArrayOf(Color.argb(192, 250, 253, 255), Color.argb(47, 239, 250, 255), Color.TRANSPARENT),
             floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
         reflected.shader = RadialGradient(rect.right - rect.width() * 0.18f, rect.bottom,
             rect.width() * 0.42f,
-            intArrayOf(Color.argb(70, 207, 233, 250), Color.TRANSPARENT),
+            intArrayOf(Color.argb(82, 224, 242, 253), Color.TRANSPARENT),
             floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
+        moveReflections()
     }
 
     override fun draw(canvas: Canvas) {
@@ -98,12 +101,27 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
 
     /** 曲面变形时反光随之偏移；只移动反光，不改玻璃采样位置。 */
     fun setInteraction(x: Float, y: Float, deformation: Float) {
-        strain = deformation.coerceIn(0f, .2f)
-        reflectionMatrix.setTranslate(rect.width() * .08f * x.coerceIn(-1f, 1f),
-            rect.height() * .14f * y.coerceIn(-1f, 1f))
-        light.shader?.setLocalMatrix(reflectionMatrix)
-        reflected.shader?.setLocalMatrix(reflectionMatrix)
+        val nextX = x.coerceIn(-1f, 1f)
+        val nextY = y.coerceIn(-1f, 1f)
+        val nextStrain = deformation.coerceIn(0f, .2f)
+        if (nextX == pullX && nextY == pullY && nextStrain == strain) return
+        pullX = nextX
+        pullY = nextY
+        strain = nextStrain
+        moveReflections()
         invalidateSelf()
+    }
+
+    private fun moveReflections() {
+        val dx = (rect.height() * .24f).coerceAtMost(rect.width() * .14f) * pullX
+        val dy = rect.height() * .21f * pullY
+        val spread = 1f + strain * .95f
+        reflectionMatrix.setScale(spread, spread, rect.left + rect.width() * .30f, rect.top)
+        reflectionMatrix.postTranslate(dx, dy)
+        light.shader?.setLocalMatrix(reflectionMatrix)
+        // 对侧反光和主高光沿曲面反向移动，轮廓保持在同一圆角上。
+        reflectionMatrix.setTranslate(-dx * .65f, -dy * .65f)
+        reflected.shader?.setLocalMatrix(reflectionMatrix)
     }
 
     fun setNightFraction(fraction: Float) {

@@ -49,7 +49,10 @@ internal class SemesterTimetableList(
                     entry.info = info
                 }
                 val top = Glass.dp(context, if (index == 0) 0 else 10)
-                if (entry.row.paddingTop != top) entry.row.setPadding(0, top, 0, entry.row.paddingBottom)
+                val bottom = Glass.dp(context, if (index == list.lastIndex) 4 else 10)
+                if (entry.row.paddingTop != top || entry.row.paddingBottom != bottom) {
+                    entry.row.setPadding(0, top, 0, bottom)
+                }
                 if (index > 0) add(entry.divider)
                 add(entry.row)
             }
@@ -78,14 +81,15 @@ internal class SemesterTimetableList(
         }
         val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(color(R.color.on_surface_muted)) }
         val row = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, Glass.dp(context, 10))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
             addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(action, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
-            }, LinearLayout.LayoutParams(-1, -2))
-            addView(summary)
+                orientation = LinearLayout.VERTICAL
+                addView(title)
+                addView(summary)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(action, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
         }
         Widgets.applyTo(row)
         Widgets.glassButtons(row)

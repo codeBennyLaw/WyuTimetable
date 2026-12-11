@@ -65,8 +65,7 @@ class DirectionalDragTest {
         main {
             val row = field(dock, "row") as View
             assertTrue("左侧上拉应让整个底栏略向左移动", dock.translationX < -dp(0.1f))
-            assertTrue(dock.translationY < -dp(2f))
-            assertTrue(dock.translationY >= -dp(5.5f))
+            assertTrue(dock.translationY in -dp(12f)..-dp(9f))
             assertEquals(dock.translationX, row.translationX, 0.01f)
             assertEquals(dock.translationY, row.translationY, 0.01f)
             assertEquals(dock.scaleX, row.scaleX, 0.001f)
@@ -146,32 +145,216 @@ class DirectionalDragTest {
         checkButtonDragAndCancel(button)
     }
 
-    @Test fun directionalStretchConservesAreaAndReversesWithoutResettingMomentum() {
+    @Test fun roundDockControlKeepsRespondingAcrossTheWindowWithoutOpeningTheEditor() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        var farX = 0f
+        var farY = 0f
+        main {
+            val page = field(activity, "agendaPage") as AgendaPage
+            button = field(page, "addButton") as View
+            val origin = IntArray(2).also(button.rootView::getLocationOnScreen)
+            farX = origin[0] + button.rootView.width * .08f
+            farY = origin[1] + button.rootView.height * .12f
+        }
+        down(button)
+        val travel = (farY - startY) / dp(1f)
+        assertTrue("需要有贯穿窗口的拖动距离", travel < -200f)
+        moveAndHold(0f, travel * .28f)
+        Thread.sleep(200L)
+        var nearOffset = 0f
+        var nearAspect = 0f
+        main {
+            nearOffset = button.translationY
+            nearAspect = button.scaleY / button.scaleX
+            assertTrue("离开按钮后仍应跟手", nearOffset < -dp(8f))
+        }
+        move(0f, travel)
+        Thread.sleep(200L)
+        main {
+            assertTrue("靠近窗口另一端时仍能继续拉动", button.translationY < nearOffset - dp(1f))
+            assertTrue("浮动控件围绕原位置移动", button.translationY >= -dp(14f))
+            assertTrue("位移接近上限后仍有清晰的纵向拉伸", button.scaleY / button.scaleX > nearAspect + .15f)
+        }
+        val across = (farX - startX) / dp(1f)
+        fun normalizedOffset() = kotlin.math.hypot(button.translationX / dp(6f), button.translationY / dp(14f))
+        move(across * .90f, travel * .90f)
+        Thread.sleep(120L)
+        var diagonalOffset = 0f
+        var diagonalScaleX = 0f
+        var diagonalScaleY = 0f
+        main {
+            diagonalOffset = normalizedOffset()
+            diagonalScaleX = button.scaleX
+            diagonalScaleY = button.scaleY
+        }
+        move(across, travel)
+        Thread.sleep(120L)
+        main {
+            assertTrue("接近对角位置时仍保留拖拽行程", normalizedOffset() > diagonalOffset + .01f)
+            assertTrue("接近对角位置时轮廓继续变宽", button.scaleX > diagonalScaleX + .002f)
+            assertTrue("接近对角位置时轮廓继续变长", button.scaleY > diagonalScaleY + .01f)
+        }
+        end(MotionEvent.ACTION_UP, across, travel)
+        Thread.sleep(850L)
+        main {
+            assertResting(button)
+            assertTrue("拖动松手不会打开日程编辑", dialogs().isEmpty())
+        }
+        down(button)
+        moveAndHold(0f, travel * .28f)
+        Thread.sleep(200L)
+        main { assertEquals("新的短拖从静止轮廓开始", nearAspect, button.scaleY / button.scaleX, .015f) }
+        end(MotionEvent.ACTION_CANCEL, 0f, travel * .28f)
+        Thread.sleep(850L)
+        down(button)
+        end(MotionEvent.ACTION_UP, 0f, 0f)
+        Thread.sleep(500L)
+        main { assertTrue("拖动结束后仍可点击新增日程", dialogs().isNotEmpty()) }
+    }
+
+    @Test fun directionalStretchConservesAreaAndFollowsDirectionChangesInTheSameFrame() {
         lateinit var surface: View
         lateinit var pull: GlassMaterial.AnchoredPull
         main {
             surface = View(activity).apply { layout(0, 0, dp(80f).toInt(), dp(60f).toInt()) }
             pull = GlassMaterial.AnchoredPull(surface, maxStretch = .12f, pressSwell = 0f)
+            pull.press()
             pull.pull(dp(120f), 0f)
-        }
-        Thread.sleep(450)
-        var before = 0f
-        main {
             assertTrue("受力方向拉长", surface.scaleX > 1.06f)
             assertTrue("横向相应收缩", surface.scaleY < .95f)
             assertEquals("拖拽形变不能把整个液滴越拉越大", 1f, surface.scaleX * surface.scaleY, .001f)
-            before = surface.translationX
+            val before = surface.translationX
             pull.pull(-dp(120f), 0f)
-            assertEquals("反向拖动保留当前位置，不跳回原点", before, surface.translationX, .001f)
-        }
-        Thread.sleep(450)
-        main {
-            assertTrue(surface.translationX < -dp(2f))
+            assertEquals("反向拖动在同一帧到达新的受力位置", -before, surface.translationX, .001f)
             assertEquals(1f, surface.scaleX * surface.scaleY, .001f)
             pull.release()
         }
         Thread.sleep(1500)
         main { assertResting(surface); pull.reset() }
+    }
+
+    @Test fun roundDockControlBalancesAxisStretchAndExpandsBothAxesWhenDraggedDiagonally() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        var distance = 0f
+        main {
+            val page = field(activity, "agendaPage") as AgendaPage
+            button = field(page, "addButton") as View
+            distance = button.rootView.width * .42f / dp(1f)
+        }
+        fun dragAspect(dx: Float, dy: Float): Float {
+            down(button)
+            moveAndHold(dx, dy)
+            Thread.sleep(200L)
+            var aspect = 0f
+            main {
+                aspect = if (dx != 0f) button.scaleX / button.scaleY else button.scaleY / button.scaleX
+            }
+            end(MotionEvent.ACTION_CANCEL, dx, dy)
+            Thread.sleep(850L)
+            main { assertResting(button) }
+            return aspect
+        }
+        val horizontal = dragAspect(-distance, 0f)
+        val vertical = dragAspect(0f, -distance)
+        // 圆形控件的另一轴保持按压尺寸，比例直接反映拉伸轴的增幅。
+        assertTrue("横竖拖动的受力轴都应拉长至少 8%", minOf(horizontal, vertical) > 1.08f)
+        assertEquals("手指走过相同距离时拉伸幅度接近", horizontal, vertical, .055f)
+
+        down(button)
+        Thread.sleep(200L)
+        var pressScale = 0f
+        main { pressScale = button.scaleX }
+        moveAndHold(-distance, -distance)
+        Thread.sleep(200L)
+        main {
+            assertTrue("对角拖动时横向轮廓也会伸展", button.scaleX > pressScale * 1.05f)
+            assertTrue("对角拖动时纵向轮廓也会伸展", button.scaleY > pressScale * 1.05f)
+            assertEquals("四十五度拖动时两轴均衡伸展", button.scaleX, button.scaleY, .025f)
+            assertFlat(button)
+        }
+        end(MotionEvent.ACTION_CANCEL, -distance, -distance)
+        Thread.sleep(850L)
+        main { assertResting(button) }
+    }
+
+    @Test fun roundDockControlKeepsItsHeightWhenTheFingerMovesSideways() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        main { button = field(field(activity, "agendaPage") as AgendaPage, "addButton") as View }
+        down(button)
+        Thread.sleep(200L)
+        moveAndHold(-90f, -160f)
+        var diagonalWidth = 0f
+        var diagonalHeight = 0f
+        main {
+            diagonalWidth = button.scaleX
+            diagonalHeight = button.scaleY
+        }
+        listOf(-60f, -30f, 0f).forEach { dx ->
+            moveAndHold(dx, -160f)
+            main { assertEquals("手指等高横移时，液滴保持高度", diagonalHeight, button.scaleY, .005f) }
+        }
+        main { assertTrue("横向拉力减小时，液滴变窄", button.scaleX < diagonalWidth - .035f) }
+        moveAndHold(0f, -205f)
+        main { assertTrue("继续向上拉时，液滴继续变高", button.scaleY > diagonalHeight + .01f) }
+
+        moveAndHold(-90f, -160f)
+        moveAndHold(-90f, -50f)
+        main { assertEquals("手指等宽竖移时，液滴保持宽度", diagonalWidth, button.scaleX, .005f) }
+        end(MotionEvent.ACTION_CANCEL, -90f, -50f)
+        Thread.sleep(850L)
+        main { assertResting(button) }
+    }
+
+    @Test fun roundDockControlCarriesFlickMomentumIntoItsRebound() {
+        lateinit var surface: View
+        lateinit var pull: GlassMaterial.AnchoredPull
+        main {
+            surface = View(activity).apply { layout(0, 0, dp(420f).toInt(), dp(900f).toInt()) }
+            pull = GlassMaterial.dockActionPull(surface)
+        }
+
+        fun release(pauseMs: Long = 0L, cancelled: Boolean = false): Triple<Float, Float, Float> {
+            var releaseY = 0f
+            var releaseAspect = 0f
+            val at = SystemClock.uptimeMillis()
+            main {
+                pull.press(at - 64L)
+                listOf(-120f, -146f, -178f).forEachIndexed { index, dy ->
+                    pull.pullFromAnchor(0f, dp(dy), surface.width / 2f, surface.width, at - 48L + index * 16L)
+                }
+                releaseY = surface.translationY
+                releaseAspect = surface.scaleY / surface.scaleX
+                pull.release(at + pauseMs, cancelled)
+                assertEquals("松手时位置连续", releaseY, surface.translationY, .001f)
+            }
+            var coast = 0f
+            var overshoot = 0f
+            var extraStretch = 0f
+            repeat(24) {
+                Thread.sleep(16L)
+                main {
+                    coast = maxOf(coast, releaseY - surface.translationY)
+                    overshoot = maxOf(overshoot, surface.translationY)
+                    extraStretch = maxOf(extraStretch, surface.scaleY / surface.scaleX - releaseAspect)
+                }
+            }
+            Thread.sleep(550L)
+            main { assertResting(surface) }
+            return Triple(coast, overshoot, extraStretch)
+        }
+
+        val (coast, overshoot, extraStretch) = release()
+        assertTrue("快甩松手后沿原方向多走一段", coast > dp(1.8f))
+        assertTrue("回位越过原点后再收稳", overshoot > dp(2.4f))
+        assertTrue("快甩松手后纵向仍会伸展一小段", extraStretch > .012f)
+        assertTrue("停住再放手不会继续向外滑", release(pauseMs = 200L).first < dp(.2f))
+        assertTrue("系统取消不会注入松手惯性", release(cancelled = true).first < dp(.2f))
     }
 
     @Test fun opticalResponseDecaysAfterReleaseAndResetsWhenDetached() {
@@ -213,9 +396,8 @@ class DirectionalDragTest {
         move(-54f, -72f)
         Thread.sleep(350L)
         main {
-            assertTrue(button.translationX < -dp(1f))
-            assertTrue(button.translationY < -dp(2f))
-            assertTrue(kotlin.math.hypot(button.translationX, button.translationY) <= dp(6.6f))
+            assertTrue(button.translationX in -dp(6f)..-dp(1f))
+            assertTrue(button.translationY in -dp(14f)..-dp(9f))
             assertFlat(button)
             assertClearGlass(button)
         }
@@ -264,6 +446,14 @@ class DirectionalDragTest {
     }
 
     private fun move(dxDp: Float, dyDp: Float) = event(MotionEvent.ACTION_MOVE, dxDp, dyDp)
+
+    private fun moveAndHold(dxDp: Float, dyDp: Float) {
+        // 用一次短距离移动到达采样点，避免系统合并重复位置并沿前段速度外推。
+        move(dxDp, dyDp + .5f)
+        Thread.sleep(40L)
+        move(dxDp, dyDp)
+        Thread.sleep(40L)
+    }
     private fun end(action: Int, dxDp: Float, dyDp: Float) = event(action, dxDp, dyDp)
 
     private fun event(action: Int, dxDp: Float, dyDp: Float) {

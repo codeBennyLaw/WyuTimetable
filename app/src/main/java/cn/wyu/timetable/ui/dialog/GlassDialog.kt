@@ -273,8 +273,10 @@ object GlassDialog {
         }
 
         val buttons = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false).apply {
-            // 上下留白统一由操作区管理，按钮在底部遮罩内保持垂直居中。
-            setPadding(0, Glass.dp(context, 10), 0, Glass.dp(context, 10))
+            // 圆形操作需要给偏移和拉伸留空间，完整轮廓留在面板圆角内。
+            val end = if (footerAction != null) 4 else 0
+            val bottom = if (footerAction != null) 22 else 10
+            setPaddingRelative(0, Glass.dp(context, 10), Glass.dp(context, end), Glass.dp(context, bottom))
             clipChildren = false
             clipToPadding = false
         }

@@ -94,7 +94,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()
         }
         if (glass) AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
-            maxStretch = .01f, pressSwell = .02f, maxDragDp = 2f))
+            maxStretch = .01f, pressSwell = .02f, maxDragDp = 4f))
         else AnchoredTouch.installGlow(this)
     }
 

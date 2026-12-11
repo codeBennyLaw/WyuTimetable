@@ -3,6 +3,7 @@ package cn.wyu.timetable.sync
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.FitnessAcademicYear
 import org.json.JSONObject
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 
 /** 只比较页面实际展示的字段；分页顺序和门户无关字段变化不触发提醒。 */
@@ -62,5 +63,5 @@ internal object AcademicReadChanges {
     }
     fun fingerprint(kind: String, body: String): String = MessageDigest.getInstance("SHA-256")
         .digest(entries(kind, body).toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value.signature}" }.toByteArray())
-        .joinToString("") { "%02x".format(it) }
+        .toDigestHex()
 }

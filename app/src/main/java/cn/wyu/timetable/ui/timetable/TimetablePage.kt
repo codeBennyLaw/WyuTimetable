@@ -161,13 +161,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         cn.wyu.timetable.ui.timetable.TimetableGridView(context).apply { headerOnly = true },
         cn.wyu.timetable.ui.timetable.TimetableGridView(context).apply { headerOnly = true }
     )
-    // 和底栏液滴一样，整体轻微跟手并柔和回弹。
-    private val fabPull by lazy {
-        GlassMaterial.AnchoredPull(
-            fab, maxStretch = 0.06f, pressSwell = 0.085f,
-            damping = 0.58f, maxDragDp = 6f
-        )
-    }
+    private val fabPull by lazy { GlassMaterial.dockActionPull(fab) }
 
     // 表头、网格与切换快照共用视口，顶部固定栏由外层布局独立测量。
     private val timetableViewport = FrameLayout(context)

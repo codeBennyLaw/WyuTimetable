@@ -29,7 +29,7 @@ internal object SettingsCards {
     }
 
     fun create(host: View, title: String, expanded: Boolean? = null,
-        onExpansionChanged: (Boolean) -> Unit = {},
+        onExpansionChanged: (Boolean) -> Unit = {}, contentGapDp: Int = 10,
         fill: (LinearLayout) -> Unit): LinearLayout {
         val context = host.context
         val container = LinearLayout(context).apply {
@@ -73,7 +73,7 @@ internal object SettingsCards {
             heading.addView(chevron, LinearLayout.LayoutParams(Glass.dp(context, 40), Glass.dp(context, 40)))
             container.addView(heading)
             fill(content)
-            spaceOut(content)
+            spaceOut(content, contentGapDp)
             container.addView(content)
             content.visibility = if (expanded) View.VISIBLE else View.GONE
         }

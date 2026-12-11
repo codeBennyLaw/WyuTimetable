@@ -23,19 +23,13 @@ object ReleaseUpdates {
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable"
     private val notesRepository by lazy {
-        val context = AppCore.context
-        ReleaseNotesRepository(File(context.filesDir, "github-release-notes.json"), bundledNotes = {
-            context.assets.open("github-release-notes.json").bufferedReader().use { it.readText() }
-        }) { page, etag ->
-            if (BuildConfig.GITHUB_RELEASE_TOKEN.isBlank())
+        ReleaseNotesRepository(File(AppCore.context.filesDir, "github-release-notes.json")) { page ->
+            if (sourceToken(Source.GITHUB).isBlank())
                 throw RequestFailure(CheckFailure.NOT_CONFIGURED, CheckFailure.NOT_CONFIGURED.label)
             val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
-                "application/vnd.github+json", etag, connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
+                "application/vnd.github+json", connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
             try {
-                val unchanged = connection.responseCode == HttpURLConnection.HTTP_NOT_MODIFIED
-                ReleaseNotesRepository.Response(
-                    body = if (unchanged) null else connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() },
-                    etag = connection.getHeaderField("ETag"), notModified = unchanged)
+                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             } finally { connection.disconnect() }
         }
     }
@@ -331,7 +325,10 @@ object ReleaseUpdates {
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", accept)
             connection.setRequestProperty("User-Agent", "WyuTimetable/${BuildConfig.VERSION_NAME}")
-            if (revalidate) connection.setRequestProperty("Cache-Control", "no-cache")
+            if (revalidate) {
+                connection.useCaches = false
+                connection.setRequestProperty("Cache-Control", "no-cache")
+            }
             if (index == 0) {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
