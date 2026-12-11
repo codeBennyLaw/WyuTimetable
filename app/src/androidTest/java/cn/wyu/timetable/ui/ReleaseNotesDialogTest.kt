@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Window
 import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.FrameLayout
@@ -623,12 +624,8 @@ class ReleaseNotesDialogTest {
         try {
             send(MotionEvent.ACTION_MOVE, dx, dy)
             await { action.translationX > Glass.dp(activity, 1) && action.translationY > Glass.dp(activity, 7) }
-            val copied = java.util.concurrent.CountDownLatch(1)
             val samples = Array(2) { IntArray(2) }
-            lateinit var bitmap: Bitmap
-            var result = android.view.PixelCopy.ERROR_UNKNOWN
-            main {
-                val decor = window.decorView
+            val bitmap = captureWindow(window) { decor ->
                 val panel = descendants(decor).filterIsInstance<DialogFrostedColumn>().single()
                 val panelOrigin = IntArray(2).also(panel::getLocationOnScreen)
                 val windowOrigin = IntArray(2).also(decor::getLocationOnScreen)
@@ -642,14 +639,7 @@ class ReleaseNotesDialogTest {
                 samples[0][1] = ((moved[1] + bottom) / 2 - windowOrigin[1]).toInt()
                 samples[1][0] = ((moved[0] + right) / 2 - windowOrigin[0]).toInt()
                 samples[1][1] = (bottom - inkInset - windowOrigin[1]).toInt()
-                bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
-                android.view.PixelCopy.request(window, bitmap, {
-                    result = it
-                    copied.countDown()
-                }, android.os.Handler(android.os.Looper.getMainLooper()))
             }
-            assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
-            assertEquals(android.view.PixelCopy.SUCCESS, result)
             try {
                 for (point in samples) {
                     val color = bitmap.getPixel(point[0], point[1])
@@ -712,9 +702,27 @@ class ReleaseNotesDialogTest {
         await { root().hasWindowFocus() &&
             (descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f }
         Thread.sleep(100)
-        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        val bitmap = captureWindow(dialogs().last().window!!)
         File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    private fun captureWindow(window: Window, measure: (View) -> Unit = {}): Bitmap {
+        val copied = java.util.concurrent.CountDownLatch(1)
+        lateinit var bitmap: Bitmap
+        var result = android.view.PixelCopy.ERROR_UNKNOWN
+        main {
+            val decor = window.decorView
+            measure(decor)
+            bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(window, bitmap, {
+                result = it
+                copied.countDown()
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(android.view.PixelCopy.SUCCESS, result)
+        return bitmap
     }
     private fun root() = dialogs().last().window!!.decorView
     private fun text(root: View, value: String) = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
