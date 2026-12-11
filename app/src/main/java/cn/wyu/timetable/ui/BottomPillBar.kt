@@ -85,6 +85,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     private var capsuleX = 0f
     /** 液滴移动弹簧。 */
     private var springX: SpringAnimation? = null
+    private var settleDirection = 0f
     private var dockFrame = GlassMaterial.PullFrame()
     private var capsuleFrame = GlassMaterial.PullFrame()
     /** 玻璃和文字处于同一浮动平面，共同轻微跟手。 */
@@ -284,16 +285,22 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         springX?.cancel()
         springX = SpringAnimation(this, CAPSULE_X).apply {
             // 弹簧从液滴当前位置开始，并设置明确终点。
-            spring = SpringForce(capsuleX).apply {
+            val positionSpring = SpringForce(capsuleX).apply {
                 // 使用较软阻尼，保留液滴回弹感。
                 stiffness = SpringForce.STIFFNESS_LOW * 0.55f
                 dampingRatio = 0.42f
             }
-            addUpdateListener { _, _, velocity ->
-                syncCapsule()
-                capsulePull.setTravelVelocity(velocity)
+            spring = positionSpring
+            addUpdateListener { _, position, velocity ->
+                val destination = positionSpring.finalPosition
+                val remaining = (destination - position) * settleDirection
+                // 越过落点时宽度收紧，后续随位置弹簧一起恢复。
+                val compression = (-remaining / (tabSpan * .24f)).coerceIn(0f, 1f)
+                capsulePull.setTravelDeformation(velocity, compression)
             }
-            addEndListener { _, _, _, _ -> capsulePull.setTravelVelocity(0f) }
+            addEndListener { _, cancelled, _, _ ->
+                if (!cancelled) capsulePull.setTravelDeformation(0f)
+            }
         }
     }
 
@@ -425,12 +432,17 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             springX?.cancel()
             springX = null
             capsuleX = target
-            syncCapsule()
+            capsulePull.setTravelDeformation(0f)
             return
         }
-            // 使用同一弹簧回位，保留轻微晃动。
+        // 只有更换落点时重新记录来向，回摆经过落点后仍能辨认压缩侧。
         if (springX == null) startSpring()
-        springX?.animateToFinalPosition(target)
+        springX?.let { animation ->
+            if (!animation.isRunning || animation.spring?.finalPosition != target) {
+                settleDirection = kotlin.math.sign(target - capsuleX)
+            }
+            animation.animateToFinalPosition(target)
+        }
     }
 
     private fun touchTargetX(touchX: Float): Float {
@@ -447,7 +459,6 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         val limit = Glass.dp(context, 10).toFloat()
         val rubber = kotlin.math.tanh((raw - edge) / (limit * 3f)) * limit
         capsuleX = edge + rubber
-        syncCapsule()
     }
 
     private fun settleTo(index: Int, velocity: Float = 0f) {
@@ -497,7 +508,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                     startSpring()
                     springX?.spring?.stiffness = 600f
                     springX?.spring?.dampingRatio = 0.68f
-                    springX?.animateToFinalPosition(touchTargetX(touchX))
+                    val target = touchTargetX(touchX)
+                    settleDirection = kotlin.math.sign(target - capsuleX)
+                    springX?.animateToFinalPosition(target)
                 }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 dockPull.press(event.eventTime)
@@ -519,8 +532,8 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
                     followFinger(dx / downDockScale)
                     if (elapsed > 0L) {
                         dragVelocityX = .35f * dragVelocityX + .65f * (capsuleX - previousX) * 1000f / elapsed.coerceAtLeast(8L)
-                        capsulePull.setTravelVelocity(dragVelocityX)
                     }
+                    capsulePull.setTravelDeformation(dragVelocityX)
                     val index = ((downTouchX + dx / downDockScale) / tabSpan).toInt().coerceIn(0, appearance.labels.lastIndex)
                     if (index != hapticTab) {
                         hapticTab = index
@@ -618,7 +631,6 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             override fun getValue(host: BottomPillBar): Float = host.capsuleX
             override fun setValue(host: BottomPillBar, value: Float) {
                 host.capsuleX = value
-                host.syncCapsule()
             }
         }
     }

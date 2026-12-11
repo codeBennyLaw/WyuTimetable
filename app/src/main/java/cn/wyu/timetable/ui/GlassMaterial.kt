@@ -281,12 +281,13 @@ object GlassMaterial {
         private var inputAt = 0L
         private var pickupX = 0f
         private var pickupY = 0f
+        private var pullAxisX = 0f
+        private var pullAxisY = 0f
         private var velocityX = 0f
         private var velocityY = 0f
         private val xSpring = makeSpring(damping, .006f) { x = it }
         private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
-        private val travelSpring = makeSpring(.82f) { travel = it }
 
         private fun makeSpring(damping: Float, minimumChange: Float = .001f, set: (Float) -> Unit): SpringAnimation =
             SpringAnimation(FloatValueHolder(0f)).apply {
@@ -335,14 +336,20 @@ object GlassMaterial {
                 velocityY = (.35f * velocityY + .65f * (nextY - y) * sample).coerceIn(-12f, 12f)
                 inputAt = eventTime
             }
+            val displacement = hypot(nextX, nextY)
+            // 重新抓住压缩中的玻璃时，先沿用受力轴，直到新手势接管形变。
+            if (displacement > .001f && (engagement > .24f || hypot(pickupX, pickupY) < .001f)) {
+                pullAxisX = nextX / displacement
+                pullAxisY = nextY / displacement
+            }
             x = nextX; y = nextY
             render()
         }
 
         fun release(eventTime: Long = SystemClock.uptimeMillis(), cancelled: Boolean = false) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
-            positionResponse(310f, restDamping)
-            swellSpring.spring?.apply { stiffness = 350f; dampingRatio = (restDamping + .05f).coerceAtMost(1f) }
+            positionResponse(265f, (restDamping - .07f).coerceAtLeast(.15f))
+            swellSpring.spring?.apply { stiffness = 380f; dampingRatio = .86f }
             if (tracking) {
                 val momentum = if (cancelled) 0f else 1f - ((eventTime - inputAt) / 80f).coerceIn(0f, 1f)
                 xSpring.setStartValue(x).setStartVelocity(velocityX * momentum)
@@ -352,7 +359,6 @@ object GlassMaterial {
             xSpring.animateToFinalPosition(0f)
             ySpring.animateToFinalPosition(0f)
             swellSpring.animateToFinalPosition(0f)
-            travelSpring.animateToFinalPosition(0f)
         }
 
         fun pullFromAnchor(dxPx: Float, dyPx: Float, grabX: Float, width: Int,
@@ -362,18 +368,21 @@ object GlassMaterial {
             pull(dxPx * 0.62f + anchorPull, dyPx, eventTime)
         }
 
-        /** 设置底栏移动速度。 */
-        fun setTravelVelocity(velocityPxPerSecond: Float) {
+        /** 位移弹簧同帧驱动液滴轮廓。 */
+        fun setTravelDeformation(velocityPxPerSecond: Float, compression: Float = 0f) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
-            travelSpring.animateToFinalPosition((velocityPxPerSecond / density / 3000f).coerceIn(-1f, 1f) * .16f)
+            val speed = (abs(velocityPxPerSecond) / density / 2300f).coerceAtMost(1f)
+            travel = speed * .15f * (1f - compression) - compression * .16f
+            render()
         }
 
         fun reset() {
-            listOf(xSpring, ySpring, swellSpring, travelSpring).forEach {
+            listOf(xSpring, ySpring, swellSpring).forEach {
                 it.cancel(); it.setStartValue(0f); it.setStartVelocity(0f)
             }
             x = 0f; y = 0f; swell = 0f; travel = 0f
             pickupX = 0f; pickupY = 0f
+            pullAxisX = 0f; pullAxisY = 0f
             tracking = false
             velocityX = 0f; velocityY = 0f
             render()
@@ -385,11 +394,13 @@ object GlassMaterial {
             val bounded = magnitude.coerceAtMost(1.1f)
             val nx = if (magnitude > 0.001f) x / magnitude else 0f
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
-            val stretch = bounded * maxStretch
+            // 过中点后，位移在原受力轴上的投影为负，玻璃由拉长变为横向鼓起。
+            val strain = (x * pullAxisX + y * pullAxisY).coerceIn(-.36f, 1.1f)
+            val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch
             val base = 1f + swell.coerceIn(-0.06f, 0.14f)
-            // 拖拽沿受力方向拉长，并向横向收缩，保持投影面积；按压鼓起单独处理。
-            val alongX = 1f + stretch * 2f * nx * nx + abs(travel) * .5f
-            val alongY = 1f + stretch * 2f * ny * ny
+            // 拉伸与压缩都保持投影面积，按压时的整体鼓起单独处理。
+            val alongX = 1f + stretch * 2f * pullAxisX * pullAxisX + travel
+            val alongY = 1f + stretch * 2f * pullAxisY * pullAxisY
             val conserveArea = 1f / sqrt(alongX * alongY)
             val frame = PullFrame(
                 nx * bounded * maxDragDp * density,
@@ -398,7 +409,7 @@ object GlassMaterial {
                 base * alongY * conserveArea
             )
             (reflectionView.foreground as? LensReflection)?.setInteraction(
-                nx * bounded, ny * bounded, stretch + abs(swell) + abs(travel))
+                nx * bounded, ny * bounded, abs(stretch) + abs(swell) + abs(travel))
             if (onFrame != null) onFrame.invoke(frame) else {
                 view.translationX = frame.offsetX
                 view.translationY = frame.offsetY
