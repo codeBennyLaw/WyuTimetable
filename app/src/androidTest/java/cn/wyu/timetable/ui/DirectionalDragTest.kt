@@ -149,11 +149,13 @@ class DirectionalDragTest {
         main { show(BottomPillBar.Tab.AGENDA, today) }
         Thread.sleep(750L)
         lateinit var button: View
+        var farX = 0f
         var farY = 0f
         main {
             val page = field(activity, "agendaPage") as AgendaPage
             button = field(page, "addButton") as View
             val origin = IntArray(2).also(button.rootView::getLocationOnScreen)
+            farX = origin[0] + button.rootView.width * .08f
             farY = origin[1] + button.rootView.height * .12f
         }
         down(button)
@@ -172,7 +174,16 @@ class DirectionalDragTest {
             assertTrue("靠近窗口另一端时仍能继续拉动", button.translationY < nearOffset - dp(1f))
             assertTrue("浮动控件围绕原位置移动", button.translationY >= -dp(14f))
         }
-        end(MotionEvent.ACTION_UP, 0f, travel)
+        val across = (farX - startX) / dp(1f)
+        fun normalizedOffset() = kotlin.math.hypot(button.translationX / dp(6f), button.translationY / dp(14f))
+        move(across * .90f, travel * .90f)
+        Thread.sleep(120L)
+        var diagonalOffset = 0f
+        main { diagonalOffset = normalizedOffset() }
+        move(across, travel)
+        Thread.sleep(120L)
+        main { assertTrue("接近对角位置时仍保留拖拽行程", normalizedOffset() > diagonalOffset + .01f) }
+        end(MotionEvent.ACTION_UP, across, travel)
         Thread.sleep(850L)
         main {
             assertResting(button)
