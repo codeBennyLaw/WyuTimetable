@@ -232,6 +232,35 @@ class DirectionalDragTest {
         main { assertResting(surface); pull.reset() }
     }
 
+    @Test fun roundDockControlStretchesSimilarlyForEqualHorizontalAndVerticalDrags() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        var distance = 0f
+        main {
+            val page = field(activity, "agendaPage") as AgendaPage
+            button = field(page, "addButton") as View
+            distance = button.rootView.width * .42f / dp(1f)
+        }
+        fun dragAspect(dx: Float, dy: Float): Float {
+            down(button)
+            move(dx, dy)
+            Thread.sleep(200L)
+            var aspect = 0f
+            main {
+                aspect = if (dx != 0f) button.scaleX / button.scaleY else button.scaleY / button.scaleX
+            }
+            end(MotionEvent.ACTION_CANCEL, dx, dy)
+            Thread.sleep(850L)
+            main { assertResting(button) }
+            return aspect
+        }
+        val horizontal = dragAspect(-distance, 0f)
+        val vertical = dragAspect(0f, -distance)
+        assertTrue("横竖拖动都应有明显的定向形变", minOf(horizontal, vertical) > 1.15f)
+        assertEquals("手指走过相同距离时拉伸幅度接近", horizontal, vertical, .055f)
+    }
+
     @Test fun opticalResponseDecaysAfterReleaseAndResetsWhenDetached() {
         var speed = 0f
         lateinit var energy: GlassMaterial.MotionEnergy
