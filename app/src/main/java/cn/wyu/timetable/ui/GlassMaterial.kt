@@ -408,7 +408,8 @@ object GlassMaterial {
             val horizontal = (abs(dxPx) / window.width).coerceAtMost(1f)
             val vertical = (abs(dyPx) / window.height).coerceAtMost(1f)
             // 竖长窗口用相近的实际距离起拉，靠近上下边缘时仍有形变空间。
-            val verticalShape = 1f - (1f - vertical).pow(maxOf(1f, window.height.toFloat() / window.width))
+            val earlyVerticalShape = 1f - (1f - vertical).pow(maxOf(1f, window.height.toFloat() / window.width))
+            val verticalShape = .76f * earlyVerticalShape + .24f * vertical
             pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical), maxOf(horizontal, verticalShape), fingerDx = dxPx)
         }
 
@@ -449,7 +450,8 @@ object GlassMaterial {
             val alongX = 1f + stretch * 2f * pullAxisX * pullAxisX + travel
             val alongY = 1f + stretch * 2f * pullAxisY * pullAxisY
             val conserveArea = 1f / sqrt(alongX * alongY)
-            val diagonalStretch = if (windowDrag && stretch > 0f) 1.7f * abs(pullAxisX * pullAxisY) else 0f
+            val diagonal = 2f * abs(pullAxisX * pullAxisY)
+            val diagonalStretch = if (windowDrag && stretch > 0f) .85f * diagonal * (2f - diagonal) else 0f
             val shapeScale = conserveArea + (1f - conserveArea) * diagonalStretch
             val frame = PullFrame(
                 nx * bounded * maxHorizontalDragDp * density,
