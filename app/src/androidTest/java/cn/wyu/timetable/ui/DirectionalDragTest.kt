@@ -164,8 +164,10 @@ class DirectionalDragTest {
         move(0f, travel * .28f)
         Thread.sleep(200L)
         var nearOffset = 0f
+        var nearAspect = 0f
         main {
             nearOffset = button.translationY
+            nearAspect = button.scaleY / button.scaleX
             assertTrue("离开按钮后仍应跟手", nearOffset < -dp(8f))
         }
         move(0f, travel)
@@ -173,22 +175,36 @@ class DirectionalDragTest {
         main {
             assertTrue("靠近窗口另一端时仍能继续拉动", button.translationY < nearOffset - dp(1f))
             assertTrue("浮动控件围绕原位置移动", button.translationY >= -dp(14f))
+            assertTrue("位移接近上限后仍有清晰的纵向拉伸", button.scaleY / button.scaleX > nearAspect + .15f)
         }
         val across = (farX - startX) / dp(1f)
         fun normalizedOffset() = kotlin.math.hypot(button.translationX / dp(6f), button.translationY / dp(14f))
         move(across * .90f, travel * .90f)
         Thread.sleep(120L)
         var diagonalOffset = 0f
-        main { diagonalOffset = normalizedOffset() }
+        var diagonalAspect = 0f
+        main {
+            diagonalOffset = normalizedOffset()
+            diagonalAspect = button.scaleY / button.scaleX
+        }
         move(across, travel)
         Thread.sleep(120L)
-        main { assertTrue("接近对角位置时仍保留拖拽行程", normalizedOffset() > diagonalOffset + .01f) }
+        main {
+            assertTrue("接近对角位置时仍保留拖拽行程", normalizedOffset() > diagonalOffset + .01f)
+            assertTrue("接近对角位置时继续变形", button.scaleY / button.scaleX > diagonalAspect + .015f)
+        }
         end(MotionEvent.ACTION_UP, across, travel)
         Thread.sleep(850L)
         main {
             assertResting(button)
             assertTrue("拖动松手不会打开日程编辑", dialogs().isEmpty())
         }
+        down(button)
+        move(0f, travel * .28f)
+        Thread.sleep(200L)
+        main { assertEquals("新的短拖从静止轮廓开始", nearAspect, button.scaleY / button.scaleX, .015f) }
+        end(MotionEvent.ACTION_CANCEL, 0f, travel * .28f)
+        Thread.sleep(850L)
         down(button)
         end(MotionEvent.ACTION_UP, 0f, 0f)
         Thread.sleep(500L)
