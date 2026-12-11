@@ -161,7 +161,7 @@ class DirectionalDragTest {
         down(button)
         val travel = (farY - startY) / dp(1f)
         assertTrue("需要有贯穿窗口的拖动距离", travel < -200f)
-        move(0f, travel * .28f)
+        moveAndHold(0f, travel * .28f)
         Thread.sleep(200L)
         var nearOffset = 0f
         var nearAspect = 0f
@@ -203,7 +203,7 @@ class DirectionalDragTest {
             assertTrue("拖动松手不会打开日程编辑", dialogs().isEmpty())
         }
         down(button)
-        move(0f, travel * .28f)
+        moveAndHold(0f, travel * .28f)
         Thread.sleep(200L)
         main { assertEquals("新的短拖从静止轮廓开始", nearAspect, button.scaleY / button.scaleX, .015f) }
         end(MotionEvent.ACTION_CANCEL, 0f, travel * .28f)
@@ -247,7 +247,7 @@ class DirectionalDragTest {
         }
         fun dragAspect(dx: Float, dy: Float): Float {
             down(button)
-            move(dx, dy)
+            moveAndHold(dx, dy)
             Thread.sleep(200L)
             var aspect = 0f
             main {
@@ -268,7 +268,7 @@ class DirectionalDragTest {
         Thread.sleep(200L)
         var pressScale = 0f
         main { pressScale = button.scaleX }
-        move(-distance, -distance)
+        moveAndHold(-distance, -distance)
         Thread.sleep(200L)
         main {
             assertTrue("对角拖动时横向轮廓也会伸展", button.scaleX > pressScale * 1.05f)
@@ -288,7 +288,7 @@ class DirectionalDragTest {
         main { button = field(field(activity, "agendaPage") as AgendaPage, "addButton") as View }
         down(button)
         Thread.sleep(200L)
-        move(-90f, -160f)
+        moveAndHold(-90f, -160f)
         var diagonalWidth = 0f
         var diagonalHeight = 0f
         main {
@@ -296,14 +296,15 @@ class DirectionalDragTest {
             diagonalHeight = button.scaleY
         }
         listOf(-60f, -30f, 0f).forEach { dx ->
-            move(dx, -160f)
+            moveAndHold(dx, -160f)
             main { assertEquals("手指等高横移时，液滴保持高度", diagonalHeight, button.scaleY, .005f) }
         }
         main { assertTrue("横向拉力减小时，液滴变窄", button.scaleX < diagonalWidth - .035f) }
-        move(0f, -205f)
+        moveAndHold(0f, -205f)
         main { assertTrue("继续向上拉时，液滴继续变高", button.scaleY > diagonalHeight + .01f) }
 
-        move(-90f, -50f)
+        moveAndHold(-90f, -160f)
+        moveAndHold(-90f, -50f)
         main { assertEquals("手指等宽竖移时，液滴保持宽度", diagonalWidth, button.scaleX, .005f) }
         end(MotionEvent.ACTION_CANCEL, -90f, -50f)
         Thread.sleep(850L)
@@ -399,6 +400,14 @@ class DirectionalDragTest {
     }
 
     private fun move(dxDp: Float, dyDp: Float) = event(MotionEvent.ACTION_MOVE, dxDp, dyDp)
+
+    private fun moveAndHold(dxDp: Float, dyDp: Float) {
+        // 用一次短距离移动到达采样点，避免系统合并重复位置并沿前段速度外推。
+        move(dxDp, dyDp + .5f)
+        Thread.sleep(40L)
+        move(dxDp, dyDp)
+        Thread.sleep(40L)
+    }
     private fun end(action: Int, dxDp: Float, dyDp: Float) = event(action, dxDp, dyDp)
 
     private fun event(action: Int, dxDp: Float, dyDp: Float) {
