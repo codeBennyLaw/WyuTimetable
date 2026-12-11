@@ -179,7 +179,7 @@ object CourseEditDialog {
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
                 dateButton.text = date.toString()
-            }, maxHeightRatio = 0.92f)
+            }, maxHeightRatio = 0.92f, dismissOnBack = true)
         }
         val periods = LinearLayout(activity).apply { clipChildren = false; clipToPadding = false }
         form.addView(periods)

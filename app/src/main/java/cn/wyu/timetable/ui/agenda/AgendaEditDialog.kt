@@ -74,7 +74,7 @@ object AgendaEditDialog {
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
                 dateButton.text = date.toString()
-            }, maxHeightRatio = 0.92f)
+            }, maxHeightRatio = 0.92f, dismissOnBack = true)
         }
         val name = field("日程名称", existing?.title.orEmpty())
         var selectedTags = cn.wyu.timetable.data.AgendaTags.initialSelection(existing)
@@ -125,7 +125,7 @@ object AgendaEditDialog {
                             picker.clearFocus()
                             text = LocalTime.of(picker.hour, picker.minute).format(timeFormat)
                             androidx.core.view.ViewCompat.setStateDescription(this, text)
-                        }, maxHeightRatio = 0.92f,
+                        }, maxHeightRatio = 0.92f, dismissOnBack = true,
                         onDismissed = { timeDialog = null })
                 }
             }

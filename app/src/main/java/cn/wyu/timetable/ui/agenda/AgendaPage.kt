@@ -596,7 +596,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val picker = CalendarDatePicker(context, day)
         GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
             jumpToDate(picker.selectedDate)
-        }, maxHeightRatio = 0.92f)
+        }, maxHeightRatio = 0.92f, dismissOnBack = true)
     }
 
     fun jumpToDate(date: LocalDate) {
