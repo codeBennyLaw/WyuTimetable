@@ -468,7 +468,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             springX?.let { animation ->
                 animation.spring?.apply {
                     stiffness = 285f
-                    dampingRatio = maxOf(.48f, appearance.horizontalReleaseDamping)
+                    dampingRatio = appearance.horizontalReleaseDamping
                 }
                 if (!animation.isRunning) {
                     val momentum = velocity.coerceIn(-tabSpan * 5f, tabSpan * 5f) * appearance.horizontalReleaseMomentum
