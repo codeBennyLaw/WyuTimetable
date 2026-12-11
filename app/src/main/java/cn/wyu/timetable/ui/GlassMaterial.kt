@@ -258,7 +258,13 @@ object GlassMaterial {
     /** Dock 与下载浮窗共用整体跟手的阻尼、幅度和回弹。 */
     fun dockPull(view: View, reflectionView: View = view, onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
         view, maxStretch = 0.045f, pressSwell = 0.030f, damping = 0.49f,
-        maxDragDp = 5f, reflectionView = reflectionView, onFrame = onFrame
+        maxDragDp = 12f, maxHorizontalDragDp = 10f, reflectionView = reflectionView, onFrame = onFrame
+    )
+
+    /** 贴近屏幕边缘的浮动按钮有更长的纵向行程，横向受窄窗口的留边约束。 */
+    fun dockActionPull(view: View) = AnchoredPull(
+        view, maxStretch = .06f, pressSwell = .085f, damping = .58f,
+        maxDragDp = 14f, maxHorizontalDragDp = 6f
     )
 
     /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
@@ -267,11 +273,13 @@ object GlassMaterial {
         private val maxStretch: Float = 0.045f,
         private val pressSwell: Float = 0.045f,
         damping: Float = 0.49f,
-        private val maxDragDp: Float = 5f,
+        private val maxDragDp: Float = 9f,
+        private val maxHorizontalDragDp: Float = maxDragDp,
         private val reflectionView: View = view,
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
+        private val resistanceLength = (35f + 2.5f * maxDragDp) * density
         private val restDamping = damping.coerceIn(.15f, 1f)
         private var x = 0f
         private var y = 0f
@@ -323,7 +331,7 @@ object GlassMaterial {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
-            val engagement = tanh(distance / (45f * density))
+            val engagement = tanh(distance / resistanceLength)
             val resistance = if (distance > 0f) engagement / distance else 0f
             // 回弹途中重新抓住时从当前形变起步，随新的拖动距离交接。
             val remaining = 1f - engagement
@@ -363,7 +371,7 @@ object GlassMaterial {
 
         fun pullFromAnchor(dxPx: Float, dyPx: Float, grabX: Float, width: Int,
                            eventTime: Long = SystemClock.uptimeMillis()) {
-            val engagement = tanh(hypot(dxPx, dyPx) / (45f * density))
+            val engagement = tanh(hypot(dxPx, dyPx) / resistanceLength)
             val anchorPull = (grabX - width / 2f) * 0.18f * engagement
             pull(dxPx * 0.62f + anchorPull, dyPx, eventTime)
         }
@@ -391,11 +399,12 @@ object GlassMaterial {
         private fun render() {
             val magnitude = hypot(x, y)
             // 所有控件保持在同一平面，不使用剪切、透视或两端翘动。
-            val bounded = magnitude.coerceAtMost(1.1f)
+            // 快甩松手后，超过拖拽行程的部分仍连续衰减，避免撞上硬限位。
+            val bounded = if (magnitude <= 1f) magnitude else 1f + .22f * tanh((magnitude - 1f) / .22f)
             val nx = if (magnitude > 0.001f) x / magnitude else 0f
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
             // 过中点后，位移在原受力轴上的投影为负，玻璃由拉长变为横向鼓起。
-            val strain = (x * pullAxisX + y * pullAxisY).coerceIn(-.36f, 1.1f)
+            val strain = ((nx * pullAxisX + ny * pullAxisY) * bounded).coerceAtLeast(-.36f)
             val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch
             val base = 1f + swell.coerceIn(-0.06f, 0.14f)
             // 拉伸与压缩都保持投影面积，按压时的整体鼓起单独处理。
@@ -403,7 +412,7 @@ object GlassMaterial {
             val alongY = 1f + stretch * 2f * pullAxisY * pullAxisY
             val conserveArea = 1f / sqrt(alongX * alongY)
             val frame = PullFrame(
-                nx * bounded * maxDragDp * density,
+                nx * bounded * maxHorizontalDragDp * density,
                 ny * bounded * maxDragDp * density,
                 base * alongX * conserveArea,
                 base * alongY * conserveArea

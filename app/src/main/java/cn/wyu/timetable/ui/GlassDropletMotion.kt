@@ -13,7 +13,7 @@ internal class GlassDropletMotion(
     private val density = view.resources.displayMetrics.density
     private val pull = GlassMaterial.AnchoredPull(
         view, maxStretch = 0.055f, pressSwell = 0.12f,
-        damping = 0.53f, maxDragDp = 2.5f
+        damping = 0.53f, maxDragDp = 4f
     )
     private val glow = TouchGlow(view, cornerDp)
     private val motion = GlassMaterial.MotionEnergy(::updateOptics)

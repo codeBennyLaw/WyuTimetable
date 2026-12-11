@@ -95,7 +95,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     }
     /** 液滴在导航位移之上叠加柔韧的跟手反馈。 */
     private val capsulePull = GlassMaterial.AnchoredPull(
-        capsule, maxStretch = 0.065f, pressSwell = 0.085f, damping = 0.52f, maxDragDp = 4f,
+        capsule, maxStretch = 0.065f, pressSwell = 0.085f, damping = 0.52f, maxDragDp = 7f,
         onFrame = { capsuleFrame = it; syncCapsule() }
     )
     private val opticalMotion = GlassMaterial.MotionEnergy { speed ->

@@ -168,8 +168,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
     private val fab = Glass.dockButton(context)
     private val fabPull by lazy {
-        GlassMaterial.AnchoredPull(fab, maxStretch = 0.06f, pressSwell = 0.085f,
-            damping = 0.58f, maxDragDp = 6f)
+        GlassMaterial.dockActionPull(fab)
     }
     private val returnButtonMotion by lazy { DockReturnButtonMotion(fabHolder, fabPull) }
     private val today = text(14, R.color.floating_control_foreground).apply {
@@ -183,8 +182,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         contentDescription = "新增日程"
     }
     private val addPull by lazy {
-        GlassMaterial.AnchoredPull(addButton, maxStretch = 0.06f, pressSwell = 0.085f,
-            damping = 0.58f, maxDragDp = 6f)
+        GlassMaterial.dockActionPull(addButton)
     }
     private val addLabel = text(30, R.color.floating_control_foreground).apply {
         text = "+"; gravity = Gravity.CENTER
