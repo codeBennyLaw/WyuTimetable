@@ -182,16 +182,19 @@ class DirectionalDragTest {
         move(across * .90f, travel * .90f)
         Thread.sleep(120L)
         var diagonalOffset = 0f
-        var diagonalAspect = 0f
+        var diagonalScaleX = 0f
+        var diagonalScaleY = 0f
         main {
             diagonalOffset = normalizedOffset()
-            diagonalAspect = button.scaleY / button.scaleX
+            diagonalScaleX = button.scaleX
+            diagonalScaleY = button.scaleY
         }
         move(across, travel)
         Thread.sleep(120L)
         main {
             assertTrue("接近对角位置时仍保留拖拽行程", normalizedOffset() > diagonalOffset + .01f)
-            assertTrue("接近对角位置时继续变形", button.scaleY / button.scaleX > diagonalAspect + .015f)
+            assertTrue("接近对角位置时轮廓继续变宽", button.scaleX > diagonalScaleX + .002f)
+            assertTrue("接近对角位置时轮廓继续变长", button.scaleY > diagonalScaleY + .01f)
         }
         end(MotionEvent.ACTION_UP, across, travel)
         Thread.sleep(850L)
