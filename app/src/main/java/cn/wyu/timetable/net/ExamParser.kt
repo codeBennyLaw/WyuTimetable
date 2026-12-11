@@ -2,6 +2,7 @@ package cn.wyu.timetable.net
 
 import cn.wyu.timetable.data.Exam
 import org.json.JSONObject
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalTime
@@ -39,7 +40,7 @@ object ExamParser {
             }
             val id = MessageDigest.getInstance("SHA-256")
                 .digest("$semester|$identity".toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+                .toDigestHex()
             val kind = row.first("kslbmc", "kslbdm", "kslxmc", "ksxsmc", "ksaplxmc", "ksaplx")
             val deferred = row.keys().asSequence().any { key ->
                 val normalizedKey = key.lowercase().replace("_", "").replace("-", "")

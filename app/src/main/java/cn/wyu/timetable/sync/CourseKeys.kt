@@ -3,6 +3,7 @@ package cn.wyu.timetable.sync
 import cn.wyu.timetable.data.StoredCourse
 import org.json.JSONArray
 import org.json.JSONObject
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 
 /** 同步覆盖和旧数据迁移使用的稳定键。 */
@@ -79,5 +80,5 @@ object CourseKeys {
 
     fun sha1(value: String): String =
         MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .toDigestHex()
 }
