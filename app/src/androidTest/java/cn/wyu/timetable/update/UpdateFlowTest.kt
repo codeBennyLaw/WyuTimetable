@@ -619,7 +619,18 @@ class UpdateFlowTest {
     }
 
     @Test fun dockFastHorizontalReleaseKeepsOvershootNearTheSelectedTab() {
-        val dock = field(activity, "pill") as BottomPillBar
+        assertFastHorizontalRelease(field(activity, "pill") as BottomPillBar)
+    }
+
+    @Test fun moreDockFastHorizontalReleaseKeepsOvershootNearTheSelectedTab() {
+        main { show(BottomPillBar.Tab.AGENDA) }
+        val more = field(activity, "morePage")!!
+        val dock = field(field(more, "dock")!!, "surface") as BottomPillBar
+        await { dock.isShown && dock.width > 0 }
+        assertFastHorizontalRelease(dock)
+    }
+
+    private fun assertFastHorizontalRelease(dock: BottomPillBar) {
         lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
         var target = 0f
         var overshoot = 0f
