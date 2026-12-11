@@ -291,15 +291,42 @@ object GlassMaterial {
         private var inputAt = 0L
         private var pickupX = 0f
         private var pickupY = 0f
-        private var pickupStretch = 0f
         private var pullAxisX = 0f
         private var pullAxisY = 0f
-        private var longDragStretch = 0f
         private var velocityX = 0f
         private var velocityY = 0f
         private val xSpring = makeSpring(damping, .006f) { x = it }
         private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
+        private val widthStretch = if (windowDrag) AxisStretch() else null
+        private val heightStretch = if (windowDrag) AxisStretch() else null
+
+        private inner class AxisStretch {
+            var amount = 0f
+                private set
+            private var pickup = 0f
+            private val returnSpring = makeSpring(restDamping - .07f) { amount = it }.apply {
+                spring?.stiffness = 265f
+            }
+
+            fun press() {
+                returnSpring.cancel()
+                pickup = amount
+            }
+
+            fun pull(target: Float, remaining: Float) { amount = target + pickup * remaining }
+
+            fun release() {
+                returnSpring.setStartValue(amount).setStartVelocity(0f)
+                returnSpring.animateToFinalPosition(0f)
+            }
+
+            fun reset() {
+                returnSpring.cancel()
+                amount = 0f
+                pickup = 0f
+            }
+        }
 
         private fun makeSpring(damping: Float, minimumChange: Float = .001f, set: (Float) -> Unit): SpringAnimation =
             SpringAnimation(FloatValueHolder(0f)).apply {
@@ -324,7 +351,8 @@ object GlassMaterial {
             xSpring.cancel(); ySpring.cancel()
             pickupX = x
             pickupY = y
-            pickupStretch = if (x == 0f && y == 0f) 0f else longDragStretch
+            widthStretch?.press()
+            heightStretch?.press()
             tracking = true
             inputAt = eventTime
             velocityX = 0f; velocityY = 0f
@@ -337,7 +365,7 @@ object GlassMaterial {
         }
 
         private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float,
-                         shapeProgress: Float = windowProgress, fingerDx: Float = dxPx) {
+                         targetWidthStretch: Float = 0f, targetHeightStretch: Float = 0f) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
@@ -352,11 +380,8 @@ object GlassMaterial {
             val nextY = dyPx * resistance + pickupY * remaining
             val displacement = hypot(nextX, nextY)
             val pickupDisplacement = hypot(pickupX, pickupY)
-            // 位移接近上限后，跨窗口的拖动继续增加轮廓拉伸。
-            val longDragProgress = ((shapeProgress - .10f) / .90f).coerceAtLeast(0f)
-            // 再次抓取时只接续当时实际可见的形变，避免回弹末尾把长拖强度带进新的短拖。
-            val pickupWeight = (pickupDisplacement / displacement.coerceAtLeast(.001f)).coerceAtMost(1f)
-            longDragStretch = pickupStretch * remaining * pickupWeight + longDragProgress * .20f
+            widthStretch?.pull(targetWidthStretch, remaining)
+            heightStretch?.pull(targetHeightStretch, remaining)
             val elapsed = eventTime - inputAt
             if (elapsed > 0L) {
                 val sample = 1000f / elapsed.coerceAtLeast(8L)
@@ -365,15 +390,9 @@ object GlassMaterial {
                 inputAt = eventTime
             }
             // 重新抓住压缩中的玻璃时，先沿用受力轴，直到新手势接管形变。
-            if (displacement > .001f && (engagement > .24f || pickupDisplacement < .001f)) {
-                val fingerDistance = hypot(fingerDx, dyPx)
-                if (windowDrag && fingerDistance > .001f) {
-                    pullAxisX = fingerDx / fingerDistance
-                    pullAxisY = dyPx / fingerDistance
-                } else {
-                    pullAxisX = nextX / displacement
-                    pullAxisY = nextY / displacement
-                }
+            if (!windowDrag && displacement > .001f && (engagement > .24f || pickupDisplacement < .001f)) {
+                pullAxisX = nextX / displacement
+                pullAxisY = nextY / displacement
             }
             x = nextX; y = nextY
             render()
@@ -388,6 +407,8 @@ object GlassMaterial {
                 val momentum = if (cancelled) 0f else 1f - ((eventTime - inputAt) / 80f).coerceIn(0f, 1f)
                 xSpring.setStartValue(x).setStartVelocity(velocityX * momentum * horizontalMomentum)
                 ySpring.setStartValue(y).setStartVelocity(velocityY * momentum)
+                widthStretch?.release()
+                heightStretch?.release()
                 tracking = false
             }
             xSpring.animateToFinalPosition(0f)
@@ -407,10 +428,20 @@ object GlassMaterial {
             val window = view.rootView
             val horizontal = (abs(dxPx) / window.width).coerceAtMost(1f)
             val vertical = (abs(dyPx) / window.height).coerceAtMost(1f)
-            // 竖长窗口用相近的实际距离起拉，靠近上下边缘时仍有形变空间。
-            val earlyVerticalShape = 1f - (1f - vertical).pow(maxOf(1f, window.height.toFloat() / window.width))
-            val verticalShape = .76f * earlyVerticalShape + .24f * vertical
-            pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical), maxOf(horizontal, verticalShape), fingerDx = dxPx)
+            // 两轴各自跟随手指位移，等高横移只改变宽度。
+            val shortSide = minOf(window.width, window.height).toFloat()
+            pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical),
+                axisStretch(dxPx, horizontal, window.width / shortSide),
+                axisStretch(dyPx, vertical, window.height / shortSide))
+        }
+
+        private fun axisStretch(distancePx: Float, windowProgress: Float, aspect: Float): Float {
+            // 短拖按实际距离起拉，长拖在靠近窗口边缘时仍有形变空间。
+            val engagement = .78f * tanh(abs(distancePx) / (resistanceLength * .62f)) + .22f * windowProgress
+            val earlyProgress = 1f - (1f - windowProgress).pow(aspect)
+            val progress = .76f * earlyProgress + .24f * windowProgress
+            val extension = ((progress - .10f) / .90f).coerceAtLeast(0f)
+            return engagement * (maxStretch + .27f * extension)
         }
 
         /** 位移弹簧同帧驱动液滴轮廓。 */
@@ -427,7 +458,8 @@ object GlassMaterial {
             }
             x = 0f; y = 0f; swell = 0f; travel = 0f
             pickupX = 0f; pickupY = 0f
-            pickupStretch = 0f; longDragStretch = 0f
+            widthStretch?.reset()
+            heightStretch?.reset()
             pullAxisX = 0f; pullAxisY = 0f
             tracking = false
             velocityX = 0f; velocityY = 0f
@@ -443,24 +475,22 @@ object GlassMaterial {
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
             // 过中点后，位移在原受力轴上的投影为负，玻璃由拉长变为横向鼓起。
             val strain = ((nx * pullAxisX + ny * pullAxisY) * bounded).coerceAtLeast(-.36f)
-            // 长拖存下的形变跟随同一个回位弹簧释放，松手瞬间轮廓不会跳回原形。
-            val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch + strain * longDragStretch
+            val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch
             val base = 1f + swell.coerceIn(-0.06f, 0.14f)
-            // 单轴拉伸保留横向收缩，圆形控件沿对角拉动时两轴都能伸展。
             val alongX = 1f + stretch * 2f * pullAxisX * pullAxisX + travel
             val alongY = 1f + stretch * 2f * pullAxisY * pullAxisY
             val conserveArea = 1f / sqrt(alongX * alongY)
-            val diagonal = 2f * abs(pullAxisX * pullAxisY)
-            val diagonalStretch = if (windowDrag && stretch > 0f) .85f * diagonal * (2f - diagonal) else 0f
-            val shapeScale = conserveArea + (1f - conserveArea) * diagonalStretch
+            val widthScale = widthStretch?.let { 1f + it.amount } ?: (alongX * conserveArea)
+            val heightScale = heightStretch?.let { 1f + it.amount } ?: (alongY * conserveArea)
             val frame = PullFrame(
                 nx * bounded * maxHorizontalDragDp * density,
                 ny * bounded * maxDragDp * density,
-                base * alongX * shapeScale,
-                base * alongY * shapeScale
+                base * widthScale,
+                base * heightScale
             )
+            val deformation = maxOf(abs(stretch), abs(widthStretch?.amount ?: 0f), abs(heightStretch?.amount ?: 0f))
             (reflectionView.foreground as? LensReflection)?.setInteraction(
-                nx * bounded, ny * bounded, abs(stretch) + abs(swell) + abs(travel))
+                nx * bounded, ny * bounded, deformation + abs(swell) + abs(travel))
             if (onFrame != null) onFrame.invoke(frame) else {
                 view.translationX = frame.offsetX
                 view.translationY = frame.offsetY
