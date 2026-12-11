@@ -284,11 +284,10 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     private fun startSpring() {
         springX?.cancel()
         springX = SpringAnimation(this, CAPSULE_X).apply {
-            // 弹簧从液滴当前位置开始，并设置明确终点。
+            // 程序切换和手势松手使用接近的回弹节奏。
             val positionSpring = SpringForce(capsuleX).apply {
-                // 使用较软阻尼，保留液滴回弹感。
-                stiffness = SpringForce.STIFFNESS_LOW * 0.55f
-                dampingRatio = 0.42f
+                stiffness = 255f
+                dampingRatio = 0.47f
             }
             spring = positionSpring
             addUpdateListener { _, position, velocity ->
