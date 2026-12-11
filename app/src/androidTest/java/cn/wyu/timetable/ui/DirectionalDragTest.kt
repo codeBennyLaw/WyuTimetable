@@ -260,7 +260,8 @@ class DirectionalDragTest {
         }
         val horizontal = dragAspect(-distance, 0f)
         val vertical = dragAspect(0f, -distance)
-        assertTrue("横竖拖动都应有明显的定向形变", minOf(horizontal, vertical) > 1.15f)
+        // 圆形控件的另一轴保持按压尺寸，比例直接反映拉伸轴的增幅。
+        assertTrue("横竖拖动的受力轴都应拉长至少 8%", minOf(horizontal, vertical) > 1.08f)
         assertEquals("手指走过相同距离时拉伸幅度接近", horizontal, vertical, .055f)
 
         down(button)
@@ -276,6 +277,35 @@ class DirectionalDragTest {
             assertFlat(button)
         }
         end(MotionEvent.ACTION_CANCEL, -distance, -distance)
+        Thread.sleep(850L)
+        main { assertResting(button) }
+    }
+
+    @Test fun roundDockControlKeepsItsHeightWhenTheFingerMovesSideways() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        main { button = field(field(activity, "agendaPage") as AgendaPage, "addButton") as View }
+        down(button)
+        Thread.sleep(200L)
+        move(-90f, -160f)
+        var diagonalWidth = 0f
+        var diagonalHeight = 0f
+        main {
+            diagonalWidth = button.scaleX
+            diagonalHeight = button.scaleY
+        }
+        listOf(-60f, -30f, 0f).forEach { dx ->
+            move(dx, -160f)
+            main { assertEquals("手指等高横移时，液滴保持高度", diagonalHeight, button.scaleY, .005f) }
+        }
+        main { assertTrue("横向拉力减小时，液滴变窄", button.scaleX < diagonalWidth - .035f) }
+        move(0f, -205f)
+        main { assertTrue("继续向上拉时，液滴继续变高", button.scaleY > diagonalHeight + .01f) }
+
+        move(-90f, -50f)
+        main { assertEquals("手指等宽竖移时，液滴保持宽度", diagonalWidth, button.scaleX, .005f) }
+        end(MotionEvent.ACTION_CANCEL, -90f, -50f)
         Thread.sleep(850L)
         main { assertResting(button) }
     }
