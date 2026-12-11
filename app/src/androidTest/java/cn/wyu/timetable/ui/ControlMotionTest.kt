@@ -102,8 +102,8 @@ class ControlMotionTest {
                     assertEquals(2, changes)
                 }
             } finally {
+                page.dispose()
                 AppCore.syncEngine.listener = previousListener
-                listOf("io", "releaseIo").forEach { (field(page, it) as java.util.concurrent.ExecutorService).shutdownNow() }
             }
         }
     }
@@ -225,6 +225,75 @@ class ControlMotionTest {
         main { assertResting(button) }
     }
 
+    @Test fun regrabbingKeepsTheCurrentPoseAndReleaseCrossesTheRestingPosition() {
+        val compressedAfterCrossing = java.util.concurrent.CountDownLatch(1)
+        lateinit var pull: GlassMaterial.AnchoredPull
+        var pose = GlassMaterial.PullFrame()
+        var released = false
+        main {
+            val view = Button(activity)
+            attach(view)
+            pull = GlassMaterial.dockPull(view) { frame ->
+                pose = frame
+                if (released && frame.offsetX < -dp(1.5f) && frame.scaleX / frame.scaleY < .98f) {
+                    compressedAfterCrossing.countDown()
+                }
+            }
+            val start = SystemClock.uptimeMillis()
+            pull.press(start)
+            pull.pull(dp(18f), 0f, start + 16)
+            val shortPull = pose.offsetX
+            pull.pull(dp(135f), 0f, start + 116)
+            val beforeRegrab = pose
+            assertTrue("短拖立即跟手", shortPull > dp(2f))
+            assertTrue("长拖能继续拉远", beforeRegrab.offsetX > dp(9f))
+            assertTrue("受力轴在拉动时伸长", beforeRegrab.scaleX / beforeRegrab.scaleY > 1.04f)
+            pull.release(start + 220)
+            pull.press(start + 220)
+            pull.pull(0f, 0f, start + 220)
+            assertEquals(beforeRegrab, pose)
+            released = true
+            pull.release(start + 220)
+        }
+        assertTrue("越过静止点后沿原受力轴压缩",
+            compressedAfterCrossing.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(580L)
+        main {
+            assertEquals(0f, pose.offsetX, dp(.10f))
+            assertEquals(1f, pose.scaleX / pose.scaleY, .002f)
+        }
+    }
+
+    @Test fun quickReleaseCarriesMomentumButPausedOrCancelledGesturesDoNot() {
+        val outward = java.util.concurrent.CountDownLatch(1)
+        val maxAdvance = FloatArray(3)
+        main {
+            for (index in maxAdvance.indices) {
+                val view = Button(activity)
+                val start = SystemClock.uptimeMillis()
+                var releasedFrom: Float? = null
+                var offset = 0f
+                val pull = GlassMaterial.dockPull(view) { frame ->
+                    offset = frame.offsetX
+                    releasedFrom?.let {
+                        maxAdvance[index] = maxOf(maxAdvance[index], offset - it)
+                        if (index == 0 && maxAdvance[index] > dp(.60f)) outward.countDown()
+                    }
+                }
+                pull.press(start)
+                pull.pull(dp(26f), 0f, start + 16)
+                releasedFrom = offset
+                pull.release(start + if (index == 1) 140 else 16, cancelled = index == 2)
+            }
+        }
+        assertTrue("快甩松手后先沿原方向延续运动", outward.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(580L)
+        main {
+            assertEquals("停住再松手时直接回位", 0f, maxAdvance[1], dp(.06f))
+            assertEquals("取消手势时直接回位", 0f, maxAdvance[2], dp(.06f))
+        }
+    }
+
     @Test fun agendaTimeButtonCanBeHeldAndDraggedBeyondItsLayoutInEveryDirection() {
         lateinit var button: TextView
         main {
@@ -256,10 +325,23 @@ class ControlMotionTest {
             )
             button = text(semesterBox, "课表")!!
             button.setBackgroundColor(Color.MAGENTA)
+            (field(settings, "completeTimetablesTarget") as View).visibility = View.VISIBLE
             val rect = android.graphics.Rect(0, 0, button.width, button.height)
             button.requestRectangleOnScreen(rect, true)
         }
         Thread.sleep(450L)
+        main {
+            val action = motion(button)
+            val row = action.parent as ViewGroup
+            val labels = row.getChildAt(0)
+            assertEquals("课表按钮与标题和摘要整体垂直居中",
+                labels.top + labels.height / 2f, action.top + action.height / 2f, 1f)
+            val summary = text(labels, "共 1 门")!!
+            val footer = motion(field(settings, "completeTimetablesButton") as View)
+            val summaryY = IntArray(2).also(summary::getLocationOnScreen)[1]
+            val footerY = IntArray(2).also(footer::getLocationOnScreen)[1]
+            assertTrue("补齐课表紧接学期摘要", (footerY - summaryY - summary.height) in 0..dp(16f).toInt())
+        }
         assertDragVisible(button)
         // 松手后仍能从按钮开始正常滚动，长按捕获不能遗留到下一次手势。
         val before = settings.scrollY
@@ -278,6 +360,7 @@ class ControlMotionTest {
     }
 
     private fun assertDragVisible(view: View) {
+        val moving = motion(view)
         listOf(-150f to 0f, 150f to 0f, 0f to -90f, 0f to 90f).forEach { (dx, dy) ->
             val original = android.graphics.Rect()
             main {
@@ -302,22 +385,37 @@ class ControlMotionTest {
             Thread.sleep(280L)
             val sample = FloatArray(2)
             main {
-                assertFlat(view)
+                assertFlat(moving)
                 // 在原始布局范围外取样，直接确认绘制越过了原来的裁切边界。
                 sample[0] = if (dx < 0f) original.left - dp(1f) else if (dx > 0f) original.right + dp(1f) else original.exactCenterX()
                 sample[1] = if (dy < 0f) original.top - dp(1f) else if (dy > 0f) original.bottom + dp(1f) else original.exactCenterY()
             }
-            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            val window = dialog?.window ?: activity.window
+            val windowOrigin = IntArray(2)
+            val copied = java.util.concurrent.CountDownLatch(1)
+            lateinit var screenshot: android.graphics.Bitmap
+            var result = android.view.PixelCopy.ERROR_UNKNOWN
+            main {
+                val decor = window.decorView
+                decor.getLocationOnScreen(windowOrigin)
+                screenshot = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
+                android.view.PixelCopy.request(window, screenshot, {
+                    result = it
+                    copied.countDown()
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            }
+            assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(android.view.PixelCopy.SUCCESS, result)
             java.io.File(context.getExternalFilesDir(null), "control-drag-${dx.toInt()}-${dy.toInt()}.png").outputStream().use {
                 screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
-            val color = screenshot.getPixel(sample[0].toInt(), sample[1].toInt())
+            val color = screenshot.getPixel(sample[0].toInt() - windowOrigin[0], sample[1].toInt() - windowOrigin[1])
             screenshot.recycle()
-            assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${view.translationX},${view.translationY}",
+            assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${moving.translationX},${moving.translationY}",
                 Color.red(color) > 190 && Color.blue(color) > 190 && Color.green(color) < 150)
             up(dx, dy)
             Thread.sleep(900L)
-            main { assertResting(view) }
+            main { assertResting(moving) }
         }
     }
 
@@ -343,7 +441,7 @@ class ControlMotionTest {
             assertEquals("width=${input.width}, start=$startX,$startY, delta=$targetDx, position=${IntArray(2).also(input::getLocationOnScreen).toList()}", 75, slider.progress)
             assertTrue(bead.scaleY > 1.04f)
             assertFlat(bead)
-            assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(2.75f))
+            assertTrue(kotlin.math.hypot(bead.translationX, bead.translationY) <= dp(4f))
             assertClearOptics(bead)
             slider.setGlassColors(activity.getColor(cn.wyu.timetable.R.color.accent),
                 activity.getColor(cn.wyu.timetable.R.color.grid_line))

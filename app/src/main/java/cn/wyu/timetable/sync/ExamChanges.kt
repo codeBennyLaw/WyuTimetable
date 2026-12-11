@@ -1,6 +1,7 @@
 package cn.wyu.timetable.sync
 
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 
 data class ExamChanges(val added: List<Exam>, val changed: List<Exam>, val removed: List<Exam>) {
@@ -22,6 +23,6 @@ data class ExamChanges(val added: List<Exam>, val changed: List<Exam>, val remov
 
         fun fingerprint(exams: List<Exam>): String = MessageDigest.getInstance("SHA-256")
             .digest(exams.sortedBy { it.id }.joinToString("\n") { it.id + it.signature() }.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .toDigestHex()
     }
 }

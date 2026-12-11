@@ -47,10 +47,13 @@ internal class AnchoredTouch private constructor(
     private val hold = Runnable {
         if (pressing && !dragged && view.isEnabled && view.isAttachedToWindow) {
             held = true
-                // 只有停留按压才捕获后续拉伸，普通竖向滑动交给滚动容器。
-            ownsParent = true
-            view.parent?.requestDisallowInterceptTouchEvent(true)
+            captureGesture()
         }
+    }
+
+    private fun captureGesture() {
+        ownsParent = true
+        view.parent?.requestDisallowInterceptTouchEvent(true)
     }
 
     init {
@@ -86,8 +89,10 @@ internal class AnchoredTouch private constructor(
                 lastAt = event.eventTime
                 motionAt = 0L
                 view.isPressed = true
-                pull?.press()
+                pull?.press(event.eventTime)
                 glow.show(event.x, event.y)
+                // 浮动圆形控件从按住时就跟踪手势，离开可见范围后仍会继续跟手。
+                if (pull?.windowDrag == true) captureGesture()
                 if (pull != null) view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
@@ -97,7 +102,7 @@ internal class AnchoredTouch private constructor(
                     dragged = true
                     view.removeCallbacks(hold)
                 }
-                pull?.pullFromAnchor(dx, dy, grabX, view.width)
+                pull?.pullFromAnchor(dx, dy, grabX, view.width, event.eventTime)
                 glow.move(event.x, event.y)
                 val dt = (event.eventTime - lastAt).coerceAtLeast(1L)
                 val speed = hypot(event.rawX - lastX, event.rawY - lastY) *
@@ -110,12 +115,13 @@ internal class AnchoredTouch private constructor(
                 lastY = event.rawY
                 lastAt = event.eventTime
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> finish()
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL ->
+                finish(eventTime = event.eventTime, cancelled = true)
             MotionEvent.ACTION_UP -> {
                 val click = pressing && !dragged && !held &&
                     hypot(event.rawX - downX, event.rawY - downY) <= slop &&
                     event.x >= 0f && event.y >= 0f && event.x < view.width && event.y < view.height
-                finish()
+                finish(eventTime = event.eventTime)
                 // 保留原点击监听和无障碍事件。
                 if (click) view.performClick()
             }
@@ -123,7 +129,8 @@ internal class AnchoredTouch private constructor(
         return true
     }
 
-    private fun finish(reset: Boolean = false) {
+    private fun finish(reset: Boolean = false, eventTime: Long = android.os.SystemClock.uptimeMillis(),
+                       cancelled: Boolean = false) {
         pressing = false
         view.removeCallbacks(hold)
         view.isPressed = false
@@ -133,7 +140,7 @@ internal class AnchoredTouch private constructor(
             pull?.reset()
             glow.reset()
         } else {
-            pull?.release()
+            pull?.release(eventTime, cancelled)
             glow.hide()
         }
         if (reset) motion?.reset() else motion?.release()
@@ -199,8 +206,9 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
 
     fun show(x: Float, y: Float) {
         setBounds(0, 0, view.width, view.height)
+        strength = maxOf(strength, .18f)
         move(x, y)
-        animateTo(1f, 90L)
+        animateTo(1f, 68L)
     }
 
     fun move(x: Float, y: Float) {
@@ -210,7 +218,7 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
         invalidateSelf()
     }
 
-    fun hide() = animateTo(0f, 200L)
+    fun hide() = animateTo(0f, 220L)
 
     fun reset() {
         animator?.cancel()
@@ -228,6 +236,7 @@ internal class TouchGlow(private val view: View, cornerDp: Int?) : Drawable() {
         }
         animator = ValueAnimator.ofFloat(strength, target).apply {
             duration = durationMs
+            interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener {
                 strength = it.animatedValue as Float
                 invalidateSelf()

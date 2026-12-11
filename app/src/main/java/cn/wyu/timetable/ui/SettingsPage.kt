@@ -348,7 +348,7 @@ class SettingsPage internal constructor(context: Context,
             accountActions.addView(logoutButton)
             card.addView(accountFooter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
         }
-        collapsibleCard("semesters", "学期课表", expandedByDefault = true) { content ->
+        collapsibleCard("semesters", "学期课表", expandedByDefault = true, contentGapDp = 0) { content ->
             content.addView(semesterBox)
             content.addView(completeTimetablesTarget, LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = Gravity.END
@@ -802,9 +802,9 @@ class SettingsPage internal constructor(context: Context,
         addCard(SettingsCards.create(this, title, fill = fill))
 
     private fun collapsibleCard(key: String, title: String, expandedByDefault: Boolean,
-        fill: (LinearLayout) -> Unit): LinearLayout =
+        contentGapDp: Int = 10, fill: (LinearLayout) -> Unit): LinearLayout =
         addCard(SettingsCards.create(this, title, expandedSections.getBoolean(key, expandedByDefault),
-            onExpansionChanged = { expandedSections.putBoolean(key, it) }, fill = fill))
+            onExpansionChanged = { expandedSections.putBoolean(key, it) }, contentGapDp = contentGapDp, fill = fill))
 
     private fun addCard(container: LinearLayout): LinearLayout {
         cards += container

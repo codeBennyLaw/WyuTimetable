@@ -27,8 +27,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context))
     }
-    private val pull = GlassMaterial.AnchoredPull(button, maxStretch = .06f, pressSwell = .085f,
-        damping = .58f, maxDragDp = 6f)
+    private val pull = GlassMaterial.dockActionPull(button)
     private val palette = ThemePalette(context)
     private var dialogScene: DialogScene? = null
 
@@ -44,7 +43,8 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         if (dialogAction) button.setOnDialogClickListener(click) else button.setOnClickListener(click)
         AnchoredTouch.install(button, cornerDp = if (compact) 24 else 30, pull = pull, onMotion = { speed ->
             (button as? LiquidGlassView)?.let {
-                GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed)
+                val tier = if (dialogScene == null) GlassMaterial.Tier.BASE else GlassMaterial.Tier.ACCENT
+                GlassMaterial.applyInteractiveMotion(it, tier, context, speed)
             }
         })
         blockedByRefresh()
@@ -63,7 +63,13 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     fun bind(source: ViewGroup) = Glass.bind(button, source)
 
     fun bindDialogSurface(surface: DialogFrostedColumn) {
-        dialogScene = DialogScene(surface)
+        val panelColor = context.getColor(R.color.dialog_surface) or Color.BLACK
+        dialogScene = DialogScene(surface, panelColor)
+        (button as? LiquidGlassView)?.let {
+            GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, cornerDp = 24)
+            it.setBlurRadius(0f)
+            it.setSampleBackgroundColor(panelColor)
+        }
         Glass.bind(button, this)
     }
 
@@ -73,13 +79,13 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
 
     override fun drawGlassSource(canvas: Canvas) {
         val scene = dialogScene ?: return
-        canvas.drawColor(context.getColor(R.color.dialog_surface) or Color.BLACK)
+        canvas.drawColor(scene.panelColor)
         DialogButtonScene.drawBelow(canvas, scene.surface, this, scene.transform, scene.step)
     }
 
     override fun getGlassSourceRevision(): Long = dialogScene?.surface?.samplingRevision ?: -1L
 
-    private class DialogScene(val surface: DialogFrostedColumn) {
+    private class DialogScene(val surface: DialogFrostedColumn, val panelColor: Int) {
         val transform = Matrix()
         val step = Matrix()
     }

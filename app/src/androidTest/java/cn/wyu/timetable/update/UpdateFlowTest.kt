@@ -298,8 +298,8 @@ class UpdateFlowTest {
         Thread.sleep(320L)
         main {
             assertTrue(body.translationX < 0f)
-            assertTrue(body.translationY < -2f * density)
-            assertTrue(kotlin.math.hypot(body.translationX, body.translationY) <= 5.5f * density)
+            assertTrue("长拖时浮窗整体随手移出原位", body.translationY < -8f * density)
+            assertTrue(kotlin.math.hypot(body.translationX, body.translationY) <= 12f * density)
             assertSame("文字与玻璃作为同一整体运动", body, row.parent)
             assertSame(body, surface.parent)
             assertEquals(0f, surface.translationX, 0f); assertEquals(0f, row.translationX, 0f)
@@ -318,7 +318,6 @@ class UpdateFlowTest {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             assertTrue(UpdateDownloads.state.progress > initialProgress)
         }
-        captureOverlay("download-glass-held")
         pointer(down, MotionEvent.ACTION_UP, x - 45f * density, y - 70f * density)
         Thread.sleep(1_000L)
         main {
@@ -377,8 +376,9 @@ class UpdateFlowTest {
             val sample = FloatArray(2)
             main {
                 // 在浮窗原来的布局范围外取样，原先外层裁切会使这里只剩页面背景。
-                sample[0] = if (dx < 0f) -density else if (dx > 0f) row.width + density else row.width / 2f
-                sample[1] = if (dy < 0f) -density else if (dy > 0f) row.height + density else row.height / 2f
+                val outside = 6f * density
+                sample[0] = if (dx < 0f) -outside else if (dx > 0f) row.width + outside else row.width / 2f
+                sample[1] = if (dy < 0f) -outside else if (dy > 0f) row.height + outside else row.height / 2f
             }
             val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
             val color = screenshot.getPixel((at[0] + row.left + sample[0]).toInt(),
@@ -559,15 +559,20 @@ class UpdateFlowTest {
             assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
             assertEquals(0f, config.BLUR_RADIUS, 0f)
             val down = android.os.SystemClock.uptimeMillis()
-            val x = dock.width * 0.82f
+            val restX = field(dock, "capsuleX") as Float
+            val x = restX + dock.capsule.width / 2f
             val y = dock.height / 2f
+            val screen = IntArray(2).also(dock::getLocationOnScreen)
             fun gesture(action: Int, delay: Long, atX: Float) {
-                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX, y, 0)
+                val event = android.view.MotionEvent.obtain(down, down + delay, action, atX + screen[0], y + screen[1], 0)
+                event.offsetLocation(-screen[0].toFloat(), -screen[1].toFloat())
                 dock.dispatchTouchEvent(event)
                 event.recycle()
             }
             gesture(android.view.MotionEvent.ACTION_DOWN, 0, x)
             gesture(android.view.MotionEvent.ACTION_MOVE, 160, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertEquals("当前输入帧内液滴已跟到手指位置",
+                restX - cn.wyu.timetable.ui.Glass.dp(context, 48), field(dock, "capsuleX") as Float, 1f)
             assertTrue(config.REFRACTION_OFFSET <= staticOffset)
             gesture(android.view.MotionEvent.ACTION_UP, 260, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
             assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
@@ -581,13 +586,103 @@ class UpdateFlowTest {
         }
     }
 
+    @Test fun dockDropletCompressesAsItOvershootsTheNewTab() {
+        val compressed = java.util.concurrent.CountDownLatch(1)
+        lateinit var dock: BottomPillBar
+        lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
+        var target = 0f
+        var overshoot = 0f
+        main {
+            dock = field(activity, "pill") as BottomPillBar
+            dock.selectIndex(1, animate = false)
+            target = field(dock, "capsuleX") as Float
+            dock.selectIndex(0, animate = false)
+            observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                val pastTarget = (field(dock, "capsuleX") as Float) - target
+                overshoot = maxOf(overshoot, pastTarget)
+                if (pastTarget > 0f && dock.capsule.scaleX / dock.capsule.scaleY < .99f) {
+                    compressed.countDown()
+                }
+                true
+            }
+            dock.viewTreeObserver.addOnPreDrawListener(observer)
+            dock.selectIndex(1)
+        }
+        assertTrue("液滴越过标签落点后短暂压缩", compressed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        await { (field(dock, "springX") as? androidx.dynamicanimation.animation.SpringAnimation)?.isRunning != true }
+        main {
+            dock.viewTreeObserver.removeOnPreDrawListener(observer)
+            assertTrue("切换相邻标签时只轻微越过落点", overshoot <= cn.wyu.timetable.ui.Glass.dp(context, 6))
+            assertEquals(target, field(dock, "capsuleX") as Float, 1f)
+            assertEquals(1f, dock.capsule.scaleX / dock.capsule.scaleY, .002f)
+        }
+    }
+
+    @Test fun dockFastHorizontalReleaseKeepsOvershootNearTheSelectedTab() {
+        assertFastHorizontalRelease(field(activity, "pill") as BottomPillBar)
+    }
+
+    @Test fun moreDockFastHorizontalReleaseKeepsOvershootNearTheSelectedTab() {
+        main { show(BottomPillBar.Tab.AGENDA) }
+        val more = field(activity, "morePage")!!
+        val dock = field(field(more, "dock")!!, "surface") as BottomPillBar
+        await { dock.isShown && dock.width > 0 }
+        assertFastHorizontalRelease(dock)
+    }
+
+    private fun assertFastHorizontalRelease(dock: BottomPillBar) {
+        lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
+        var target = 0f
+        var overshoot = 0f
+        main {
+            dock.selectIndex(1, animate = false)
+            target = field(dock, "capsuleX") as Float
+            dock.selectIndex(0, animate = false)
+            val start = field(dock, "capsuleX") as Float
+            val screen = IntArray(2).also(dock::getLocationOnScreen)
+            val x = start + dock.capsule.width / 2f + screen[0]
+            val y = dock.height / 2f + screen[1]
+            val down = android.os.SystemClock.uptimeMillis()
+            fun gesture(action: Int, time: Long, dx: Float) {
+                val event = MotionEvent.obtain(down, down + time, action, x + dx, y, 0)
+                event.offsetLocation(-screen[0].toFloat(), -screen[1].toFloat())
+                dock.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            val dragDistance = target - start - cn.wyu.timetable.ui.Glass.dp(context, 4)
+            gesture(MotionEvent.ACTION_DOWN, 0, 0f)
+            gesture(MotionEvent.ACTION_MOVE, 16, dragDistance)
+            assertEquals(start + dragDistance, field(dock, "capsuleX") as Float, 1f)
+            observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                overshoot = maxOf(overshoot, (field(dock, "capsuleX") as Float) - target)
+                true
+            }
+            dock.viewTreeObserver.addOnPreDrawListener(observer)
+            gesture(MotionEvent.ACTION_UP, 17, dragDistance)
+        }
+        await { (field(dock, "springX") as? androidx.dynamicanimation.animation.SpringAnimation)?.isRunning != true }
+        main {
+            dock.viewTreeObserver.removeOnPreDrawListener(observer)
+            assertEquals(target, field(dock, "capsuleX") as Float, 1f)
+            assertTrue("快甩后的横向回摆超出 5dp", overshoot <= cn.wyu.timetable.ui.Glass.dp(context, 5))
+        }
+    }
+
     @Test fun repeatedGlassParameterChangesSampleOnceAndHiddenSurfaceDoesNotSample() {
         main {
+            val scene = FrameLayout(activity)
             val source = FrameLayout(activity)
             val holder = FrameLayout(activity)
-            (activity.window.decorView as ViewGroup).addView(holder)
+            val decor = activity.window.decorView as ViewGroup
+            val size = cn.wyu.timetable.ui.Glass.dp(context, 72)
+            decor.addView(scene, FrameLayout.LayoutParams(size, size))
+            scene.addView(source, FrameLayout.LayoutParams(-1, -1))
+            scene.addView(holder, FrameLayout.LayoutParams(-1, -1))
             val renderer = com.qmdeve.liquidglass.LiquidGlass(activity, com.qmdeve.liquidglass.Config())
-            holder.addView(renderer)
+            holder.addView(renderer, FrameLayout.LayoutParams(-1, -1))
+            val spec = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+            scene.measure(spec, spec)
+            scene.layout(0, 0, size, size)
             renderer.init(source)
             var captures = 0
             val impl = renderer.javaClass.getDeclaredField("impl").apply { isAccessible = true }
@@ -597,14 +692,17 @@ class UpdateFlowTest {
                 override fun draw(canvas: android.graphics.Canvas) = Unit
                 override fun onPreDraw() { captures++ }
             })
-            repeat(30) { renderer.updateParameters() }
-            assertEquals(0, captures)
-            source.viewTreeObserver.dispatchOnPreDraw()
-            assertEquals(1, captures)
-            holder.visibility = View.GONE
-            source.viewTreeObserver.dispatchOnPreDraw()
-            assertEquals(1, captures)
-            (holder.parent as ViewGroup).removeView(holder)
+            try {
+                repeat(30) { renderer.updateParameters() }
+                assertEquals(0, captures)
+                source.viewTreeObserver.dispatchOnPreDraw()
+                assertEquals(1, captures)
+                holder.visibility = View.GONE
+                source.viewTreeObserver.dispatchOnPreDraw()
+                assertEquals(1, captures)
+            } finally {
+                decor.removeView(scene)
+            }
         }
     }
 

@@ -159,10 +159,11 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             "date IN (${outside.joinToString(",") { "?" }})", outside.toTypedArray())
         val undated = rows("origin = 'manual' AND date = ''", emptyArray())
         val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        val projections = mutableMapOf<String, SemesterConflictProjection>()
         return (dated + swapped + undated).mapNotNull { row ->
             val displayed = swap.project(completeManualSchedule(row, dates))
             if (displayed.date !in start..end || displayed.startTime.isBlank()) return@mapNotNull null
-            val projection = cachedWeekProjection(row.semester)
+            val projection = projections.getOrPut(row.semester) { cachedWeekProjection(row.semester) }
             val preferred = if (row.week == 0 && row.date.isBlank()) projection.all() else projection.week(row.week)
             displayed.copy(conflictGroup = projection.groupKey(row), preferredInConflict = preferred.any { it.course.id == row.id })
         }

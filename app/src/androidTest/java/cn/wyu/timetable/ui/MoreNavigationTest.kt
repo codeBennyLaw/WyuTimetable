@@ -1227,7 +1227,7 @@ class MoreNavigationTest {
             Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
             pointer(MotionEvent.ACTION_MOVE, dp(24).toFloat())
             await { frame.translationY > .5f }
-            main { assertTrue("玻璃按钮跟手位移仍受限", frame.translationY <= dp(2).toFloat()) }
+            main { assertTrue("玻璃按钮跟手位移仍受限", frame.translationY <= dp(9).toFloat()) }
             screenshot("more400-settings-glass-held")
         } finally { pointer(MotionEvent.ACTION_CANCEL) }
         await { !button.isPressed && kotlin.math.abs(frame.scaleX - 1f) < .002f && kotlin.math.abs(frame.translationY) < .5f }

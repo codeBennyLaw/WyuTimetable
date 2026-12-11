@@ -121,7 +121,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val glow = TouchGlow(surface, 24)
     private val opticalMotion = GlassMaterial.MotionEnergy(::applyMotion)
     private var feedback = GlassMaterial.PullFrame()
-    private val pull = GlassMaterial.dockPull(body) { frame ->
+    private val pull = GlassMaterial.dockPull(body, reflectionView = surface) { frame ->
         feedback = frame
         // 玻璃、文字与阴影属于同一个运动实体，外层只负责布局及入退场。
         applyFeedback(body, frame)
@@ -197,7 +197,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 grabX = event.x
                 lastEventAt = event.eventTime
                 lastMotionAt = 0L
-                pull.press()
+                pull.press(event.eventTime)
                 moveGlow(event, show = true)
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             }
@@ -206,7 +206,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
                 val dy = event.rawY - downY
                 val distance = kotlin.math.hypot(dx, dy)
                 if (distance > touchSlop) dragged = true
-                pull.pullFromAnchor(dx, dy, grabX, width)
+                pull.pullFromAnchor(dx, dy, grabX, width, event.eventTime)
                 moveGlow(event)
                 val dt = (event.eventTime - lastEventAt).coerceAtLeast(1L)
                 if (event.eventTime - lastMotionAt >= 48L) {
@@ -220,11 +220,11 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             }
             MotionEvent.ACTION_UP -> {
                 if (pressing) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY_RELEASE)
-                finishInteraction()
+                finishInteraction(eventTime = event.eventTime)
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
                 dragged = true
-                finishInteraction()
+                finishInteraction(eventTime = event.eventTime, cancelled = true)
             }
         }
         return super.dispatchTouchEvent(event)
@@ -260,9 +260,10 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         (surface as? LiquidGlassView)?.let { GlassMaterial.applyDockDropletRefraction(it, context, speedDp) }
     }
 
-    private fun finishInteraction(reset: Boolean = false) {
+    private fun finishInteraction(reset: Boolean = false, eventTime: Long = android.os.SystemClock.uptimeMillis(),
+                                  cancelled: Boolean = false) {
         pressing = false
-        if (reset) { pull.reset(); glow.reset() } else { pull.release(); glow.hide() }
+        if (reset) { pull.reset(); glow.reset() } else { pull.release(eventTime, cancelled); glow.hide() }
         if (reset) opticalMotion.reset() else opticalMotion.release()
     }
 

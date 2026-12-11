@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.Window
 import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.FrameLayout
@@ -20,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.update.ReleaseNotesRepository
 import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.data.PrefsRepository
 import io.noties.markwon.image.AsyncDrawableSpan
@@ -28,13 +30,18 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.SocketTimeoutException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -236,6 +243,52 @@ class ReleaseNotesDialogTest {
         } finally {
             release.countDown()
             main { (settings.parent as? ViewGroup)?.removeView(settings) }
+        }
+    }
+
+    @Test fun openingFromSettingsAndRefreshingBothReplaceTheOfflineCache() {
+        val file = File.createTempFile("release-notes-test", ".json", context.cacheDir)
+        val version = "v2.0.1"
+        val onlineBody = AtomicReference("打开时读取的正文")
+        val requests = AtomicInteger()
+        val repository = ReleaseNotesRepository(file) { page ->
+            assertEquals(1, page)
+            requests.incrementAndGet()
+            JSONArray().put(JSONObject().put("id", 1).put("tag_name", version)
+                .put("body", onlineBody.get())).toString()
+        }
+        lateinit var settings: SettingsPage
+        lateinit var button: View
+        main {
+            settings = SettingsPage(activity, readReleaseNotes = repository::load)
+            activity.addContentView(settings, FrameLayout.LayoutParams(-1, -1))
+        }
+        fun cachedBody(): String = ReleaseNotesRepository(file) { throw SocketTimeoutException() }
+            .load(1).notes.single().notes
+        try {
+            await { settings.isLaidOut && settings.getChildAt(0).height > 0 }
+            main {
+                settings.scrollTo(0, settings.getChildAt(0).height)
+                button = descendants(settings).single { it.contentDescription == "更新日志" }
+                button.performClick()
+            }
+            await { dialogs().singleOrNull()?.let { refresh(it).isEnabled && described(it, "查看 $version 更新日志")?.isShown == true } == true }
+            assertEquals(1, requests.get())
+            assertEquals(onlineBody.get(), cachedBody())
+
+            onlineBody.set("同一个版本刷新后的正文")
+            main { refresh(dialogs().single()).performClick() }
+            await { requests.get() == 2 && refresh(dialogs().single()).isEnabled }
+            assertEquals(onlineBody.get(), cachedBody())
+
+            main { described(dialogs().single(), "查看 $version 更新日志")!!.performClick() }
+            await { dialogs().size == 2 && descendants(root()).filterIsInstance<TextView>().any { it.text.toString().contains(onlineBody.get()) } }
+        } finally {
+            main {
+                dialogs().asReversed().forEach { it.dismiss() }
+                (settings.parent as? ViewGroup)?.removeView(settings)
+            }
+            file.delete()
         }
     }
 
@@ -512,6 +565,33 @@ class ReleaseNotesDialogTest {
         }
     }
 
+    @Test fun refreshReusesUnchangedRowsAndOpensEditedReleaseBody() {
+        val first = (1L..40L).map(::note)
+        val updated = first.dropLast(1).toMutableList().apply { this[1] = note(2, "修改后的正文") }
+        val pending = mutableListOf<Runnable>()
+        lateinit var directory: Dialog
+        lateinit var previous: List<View>
+        main {
+            directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(first, null),
+                Executor { pending += it }) { ReleaseUpdates.NotesPage(updated, null) }
+        }
+        await { resting(root()) && refresh(directory).isEnabled }
+        main {
+            previous = first.map { described(directory, "查看 ${it.version} 更新日志")!! }
+            refresh(directory).performClick()
+        }
+        pending.single().run()
+        await { text(root(), "共 39 个版本 · 点选查看更新说明") != null }
+        main {
+            updated.forEachIndexed { index, release ->
+                if (index != 1) assertSame(previous[index], described(directory, "查看 ${release.version} 更新日志"))
+            }
+            assertNull(described(directory, "查看 v2.40.0 更新日志"))
+            described(directory, "查看 v2.2.0 更新日志")!!.performClick()
+        }
+        await { dialogs().size == 2 && text(root(), "修改后的正文") != null }
+    }
+
     @Test fun failedPageCanBeRefreshedAndClosingWhileLoadingCannotReopenTheDirectory() {
         val pending = mutableListOf<Runnable>()
         val requested = mutableListOf<Int>()
@@ -587,6 +667,70 @@ class ReleaseNotesDialogTest {
         }
     }
 
+    @Test fun footerRefreshKeepsItsFullCircleWhenDraggedTowardThePanelCorner() {
+        lateinit var directory: Dialog
+        val requests = mutableListOf<Int>()
+        main {
+            directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(listOf(note(1)), null),
+                Executor { it.run() }) { page ->
+                requests += page
+                ReleaseUpdates.NotesPage(listOf(note(1)), null)
+            }
+        }
+        await { resting(root()) && refresh(directory).isEnabled && refresh(directory).width > 0 }
+        val action = refresh(directory)
+        val window = directory.window!!
+        val origin = IntArray(2)
+        main {
+            action.foreground = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.MAGENTA)
+            }
+            action.getLocationOnScreen(origin)
+        }
+        val down = SystemClock.uptimeMillis()
+        val x = origin[0] + action.width / 2f
+        val y = origin[1] + action.height / 2f
+        val dx = Glass.dp(activity, 68)
+        val dy = Glass.dp(activity, 124)
+        fun send(actionType: Int, deltaX: Int = 0, deltaY: Int = 0) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), actionType, x + deltaX, y + deltaY, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            send(MotionEvent.ACTION_MOVE, dx, dy)
+            await { action.translationX > Glass.dp(activity, 1) && action.translationY > Glass.dp(activity, 7) }
+            val samples = Array(2) { IntArray(2) }
+            val bitmap = captureWindow(window) { decor ->
+                val panel = descendants(decor).filterIsInstance<DialogFrostedColumn>().single()
+                val panelOrigin = IntArray(2).also(panel::getLocationOnScreen)
+                val windowOrigin = IntArray(2).also(decor::getLocationOnScreen)
+                val moved = IntArray(2).also(action::getLocationOnScreen)
+                val right = moved[0] + action.width * action.scaleX
+                val bottom = moved[1] + action.height * action.scaleY
+                assertTrue("圆形按钮拖动后仍在弹窗以内", right < panelOrigin[0] + panel.width &&
+                    bottom < panelOrigin[1] + panel.height)
+                val inkInset = Glass.dp(activity, 3)
+                samples[0][0] = (right - inkInset - windowOrigin[0]).toInt()
+                samples[0][1] = ((moved[1] + bottom) / 2 - windowOrigin[1]).toInt()
+                samples[1][0] = ((moved[0] + right) / 2 - windowOrigin[0]).toInt()
+                samples[1][1] = (bottom - inkInset - windowOrigin[1]).toInt()
+            }
+            try {
+                for (point in samples) {
+                    val color = bitmap.getPixel(point[0], point[1])
+                    assertTrue("右缘和底缘都应完整显示", Color.red(color) > 200 &&
+                        Color.green(color) < 80 && Color.blue(color) > 200)
+                }
+            } finally { bitmap.recycle() }
+        } finally { send(MotionEvent.ACTION_UP, dx, dy) }
+        await { action.translationX == 0f && action.translationY == 0f }
+        main { assertTrue("拖动松手不会触发刷新", requests.isEmpty()) }
+    }
+
     @Test fun updatePromptRendersMarkdownBeyond600CharactersAndDownloadsOnlyAfterDismissal() {
         val tail = "新版本日志末尾"
         var downloads = 0
@@ -637,9 +781,27 @@ class ReleaseNotesDialogTest {
         await { root().hasWindowFocus() &&
             (descendants(root()).filterIsInstance<DialogFrostedColumn>().single().parent as View).alpha >= .999f }
         Thread.sleep(100)
-        val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
+        val bitmap = captureWindow(dialogs().last().window!!)
         File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+    }
+
+    private fun captureWindow(window: Window, measure: (View) -> Unit = {}): Bitmap {
+        val copied = java.util.concurrent.CountDownLatch(1)
+        lateinit var bitmap: Bitmap
+        var result = android.view.PixelCopy.ERROR_UNKNOWN
+        main {
+            val decor = window.decorView
+            measure(decor)
+            bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(window, bitmap, {
+                result = it
+                copied.countDown()
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(android.view.PixelCopy.SUCCESS, result)
+        return bitmap
     }
     private fun root() = dialogs().last().window!!.decorView
     private fun text(root: View, value: String) = descendants(root).filterIsInstance<TextView>().firstOrNull { it.text.toString() == value }
