@@ -318,7 +318,6 @@ class UpdateFlowTest {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             assertTrue(UpdateDownloads.state.progress > initialProgress)
         }
-        captureOverlay("download-glass-held")
         pointer(down, MotionEvent.ACTION_UP, x - 45f * density, y - 70f * density)
         Thread.sleep(1_000L)
         main {

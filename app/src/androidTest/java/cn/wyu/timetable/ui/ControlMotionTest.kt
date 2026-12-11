@@ -347,6 +347,7 @@ class ControlMotionTest {
     }
 
     private fun assertDragVisible(view: View) {
+        val moving = motion(view)
         listOf(-150f to 0f, 150f to 0f, 0f to -90f, 0f to 90f).forEach { (dx, dy) ->
             val original = android.graphics.Rect()
             main {
@@ -371,22 +372,40 @@ class ControlMotionTest {
             Thread.sleep(280L)
             val sample = FloatArray(2)
             main {
-                assertFlat(view)
+                assertFlat(moving)
                 // 在原始布局范围外取样，直接确认绘制越过了原来的裁切边界。
                 sample[0] = if (dx < 0f) original.left - dp(1f) else if (dx > 0f) original.right + dp(1f) else original.exactCenterX()
                 sample[1] = if (dy < 0f) original.top - dp(1f) else if (dy > 0f) original.bottom + dp(1f) else original.exactCenterY()
             }
-            val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+            val window = dialog?.window
+            val windowOrigin = IntArray(2)
+            val screenshot = if (window == null) instrumentation.uiAutomation.takeScreenshot()!! else {
+                val copied = java.util.concurrent.CountDownLatch(1)
+                lateinit var bitmap: android.graphics.Bitmap
+                var result = android.view.PixelCopy.ERROR_UNKNOWN
+                main {
+                    val decor = window.decorView
+                    decor.getLocationOnScreen(windowOrigin)
+                    bitmap = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    android.view.PixelCopy.request(window, bitmap, {
+                        result = it
+                        copied.countDown()
+                    }, android.os.Handler(android.os.Looper.getMainLooper()))
+                }
+                assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(android.view.PixelCopy.SUCCESS, result)
+                bitmap
+            }
             java.io.File(context.getExternalFilesDir(null), "control-drag-${dx.toInt()}-${dy.toInt()}.png").outputStream().use {
                 screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
-            val color = screenshot.getPixel(sample[0].toInt(), sample[1].toInt())
+            val color = screenshot.getPixel(sample[0].toInt() - windowOrigin[0], sample[1].toInt() - windowOrigin[1])
             screenshot.recycle()
-            assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${view.translationX},${view.translationY}",
+            assertTrue("拖动 ($dx, $dy) 后边缘应完整显示，实际颜色 ${Integer.toHexString(color)}，位置 ${sample.toList()}，位移 ${moving.translationX},${moving.translationY}",
                 Color.red(color) > 190 && Color.blue(color) > 190 && Color.green(color) < 150)
             up(dx, dy)
             Thread.sleep(900L)
-            main { assertResting(view) }
+            main { assertResting(moving) }
         }
     }
 
