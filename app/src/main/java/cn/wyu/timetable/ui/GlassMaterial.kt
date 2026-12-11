@@ -264,7 +264,7 @@ object GlassMaterial {
     /** 贴近屏幕边缘的浮动按钮有更长的纵向行程，横向受窄窗口的留边约束。 */
     fun dockActionPull(view: View) = AnchoredPull(
         view, maxStretch = .06f, pressSwell = .085f, damping = .58f,
-        maxDragDp = 14f, maxHorizontalDragDp = 6f
+        maxDragDp = 14f, maxHorizontalDragDp = 6f, windowDrag = true
     )
 
     /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
@@ -276,6 +276,7 @@ object GlassMaterial {
         private val maxDragDp: Float = 9f,
         private val maxHorizontalDragDp: Float = maxDragDp,
         private val reflectionView: View = view,
+        internal val windowDrag: Boolean = false,
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
@@ -328,10 +329,17 @@ object GlassMaterial {
         }
 
         fun pull(dxPx: Float, dyPx: Float, eventTime: Long = SystemClock.uptimeMillis()) {
+            pull(dxPx, dyPx, eventTime, windowProgress = 0f)
+        }
+
+        private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
-            val engagement = tanh(distance / resistanceLength)
+            val engagement = if (windowDrag) {
+                // 短拖仍灵敏，给后续跨窗口的移动留出一部分形变和位移。
+                .78f * tanh(distance / (resistanceLength * .62f)) + .22f * windowProgress
+            } else tanh(distance / resistanceLength)
             val resistance = if (distance > 0f) engagement / distance else 0f
             // 回弹途中重新抓住时从当前形变起步，随新的拖动距离交接。
             val remaining = 1f - engagement
@@ -374,7 +382,11 @@ object GlassMaterial {
                            eventTime: Long = SystemClock.uptimeMillis()) {
             val engagement = tanh(hypot(dxPx, dyPx) / resistanceLength)
             val anchorPull = (grabX - width / 2f) * 0.18f * engagement
-            pull(dxPx * 0.62f + anchorPull, dyPx, eventTime)
+            val windowProgress = if (windowDrag) {
+                val window = view.rootView
+                hypot(dxPx / window.width, dyPx / window.height).coerceAtMost(1f)
+            } else 0f
+            pull(dxPx * 0.62f + anchorPull, dyPx, eventTime, windowProgress)
         }
 
         /** 位移弹簧同帧驱动液滴轮廓。 */

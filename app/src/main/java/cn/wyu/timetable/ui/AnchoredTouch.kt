@@ -47,10 +47,13 @@ internal class AnchoredTouch private constructor(
     private val hold = Runnable {
         if (pressing && !dragged && view.isEnabled && view.isAttachedToWindow) {
             held = true
-                // 只有停留按压才捕获后续拉伸，普通竖向滑动交给滚动容器。
-            ownsParent = true
-            view.parent?.requestDisallowInterceptTouchEvent(true)
+            captureGesture()
         }
+    }
+
+    private fun captureGesture() {
+        ownsParent = true
+        view.parent?.requestDisallowInterceptTouchEvent(true)
     }
 
     init {
@@ -88,6 +91,8 @@ internal class AnchoredTouch private constructor(
                 view.isPressed = true
                 pull?.press(event.eventTime)
                 glow.show(event.x, event.y)
+                // 浮动圆形控件从按住时就跟踪手势，离开可见范围后仍会继续跟手。
+                if (pull?.windowDrag == true) captureGesture()
                 if (pull != null) view.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
