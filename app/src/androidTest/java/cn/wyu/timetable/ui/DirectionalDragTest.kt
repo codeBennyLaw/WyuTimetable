@@ -145,6 +145,45 @@ class DirectionalDragTest {
         checkButtonDragAndCancel(button)
     }
 
+    @Test fun roundDockControlKeepsRespondingAcrossTheWindowWithoutOpeningTheEditor() {
+        main { show(BottomPillBar.Tab.AGENDA, today) }
+        Thread.sleep(750L)
+        lateinit var button: View
+        var farY = 0f
+        main {
+            val page = field(activity, "agendaPage") as AgendaPage
+            button = field(page, "addButton") as View
+            val origin = IntArray(2).also(button.rootView::getLocationOnScreen)
+            farY = origin[1] + button.rootView.height * .12f
+        }
+        down(button)
+        val travel = (farY - startY) / dp(1f)
+        assertTrue("需要有贯穿窗口的拖动距离", travel < -200f)
+        move(0f, travel * .28f)
+        Thread.sleep(200L)
+        var nearOffset = 0f
+        main {
+            nearOffset = button.translationY
+            assertTrue("离开按钮后仍应跟手", nearOffset < -dp(8f))
+        }
+        move(0f, travel)
+        Thread.sleep(200L)
+        main {
+            assertTrue("靠近窗口另一端时仍能继续拉动", button.translationY < nearOffset - dp(1f))
+            assertTrue("浮动控件围绕原位置移动", button.translationY >= -dp(14f))
+        }
+        end(MotionEvent.ACTION_UP, 0f, travel)
+        Thread.sleep(850L)
+        main {
+            assertResting(button)
+            assertTrue("拖动松手不会打开日程编辑", dialogs().isEmpty())
+        }
+        down(button)
+        end(MotionEvent.ACTION_UP, 0f, 0f)
+        Thread.sleep(500L)
+        main { assertTrue("拖动结束后仍可点击新增日程", dialogs().isNotEmpty()) }
+    }
+
     @Test fun directionalStretchConservesAreaAndFollowsDirectionChangesInTheSameFrame() {
         lateinit var surface: View
         lateinit var pull: GlassMaterial.AnchoredPull
