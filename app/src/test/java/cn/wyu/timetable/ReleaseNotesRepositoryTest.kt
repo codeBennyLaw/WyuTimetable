@@ -8,6 +8,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.net.SocketTimeoutException
 import java.time.Instant
 
 class ReleaseNotesRepositoryTest {
@@ -22,9 +23,9 @@ class ReleaseNotesRepositoryTest {
 
     @Test fun firstLoadFetchesOnlyOnePageAndOlderVersionsRemainAvailableOnDemand() {
         val requests = mutableListOf<Int>()
-        val repository = ReleaseNotesRepository { page, _ ->
+        val repository = ReleaseNotesRepository { page ->
             requests += page
-            ReleaseNotesRepository.Response(body(if (page == 1) pageSize else 3))
+            body(if (page == 1) pageSize else 3)
         }
         val first = repository.load(1)
         assertEquals(pageSize, first.notes.size)
@@ -34,64 +35,43 @@ class ReleaseNotesRepositoryTest {
         assertEquals(listOf(1, 2), requests)
     }
 
-    @Test fun everyReadSendsTheEtagForItsOwnPageAnd304ReusesTheResult() {
-        val requests = mutableListOf<Pair<Int, String?>>()
-        val repository = ReleaseNotesRepository { page, etag ->
-            requests += page to etag
-            if (etag != null) ReleaseNotesRepository.Response(notModified = true)
-            else ReleaseNotesRepository.Response(body(pageSize), "etag-$page")
-        }
-        val first = repository.load(1)
-        val older = repository.load(2)
-        assertSame(first, repository.load(1))
-        assertSame(older, repository.load(2))
-        assertEquals(listOf(1 to null, 2 to null, 1 to "etag-1", 2 to "etag-2"), requests)
-    }
-
     @Test fun failedOlderPageCanBeRetriedWithoutDroppingTheFirstPage() {
         var failures = 1
-        val repository = ReleaseNotesRepository { page, etag ->
-            when {
-                etag != null -> ReleaseNotesRepository.Response(notModified = true)
-                page == 2 && failures-- > 0 -> error("网络暂时不可用")
-                else -> ReleaseNotesRepository.Response(body(if (page == 1) pageSize else 1), "etag-$page")
-            }
+        val repository = ReleaseNotesRepository { page ->
+            if (page == 2 && failures-- > 0) throw SocketTimeoutException()
+            body(if (page == 1) pageSize else 1)
         }
         val first = repository.load(1)
         assertTrue(runCatching { repository.load(2) }.isFailure)
-        assertSame(first, repository.load(1))
+        assertEquals(first, repository.load(1))
         assertEquals(1, repository.load(2).notes.size)
     }
 
     @Test fun editedBodiesOnTheFirstAndOlderPagesAppearOnTheNextReadWithoutChangingVersions() {
         val published = mutableMapOf(1 to "原始说明", 2 to "旧版说明")
-        val requests = mutableListOf<Pair<Int, String?>>()
-        val repository = ReleaseNotesRepository { page, etag ->
-            requests += page to etag
-            val notes = published.getValue(page)
-            if (etag == notes) ReleaseNotesRepository.Response(notModified = true)
-            else ReleaseNotesRepository.Response(body(if (page == 1) pageSize else 1, "v$page", notes = notes), notes)
+        val requests = mutableListOf<Int>()
+        val repository = ReleaseNotesRepository { page ->
+            requests += page
+            body(if (page == 1) pageSize else 1, "v$page", notes = published.getValue(page))
         }
         val first = repository.load(1)
         val older = repository.load(2).notes.single()
         published[2] = "旧版说明已编辑"
-        assertSame(first, repository.load(1))
+        assertEquals(first, repository.load(1))
         assertEquals(older.copy(notes = "旧版说明已编辑"), repository.load(2).notes.single())
 
         published[1] = "原始说明已编辑"
         assertEquals(first.notes.first().copy(notes = "原始说明已编辑"), repository.load(1).notes.first())
         assertEquals(older.copy(notes = "旧版说明已编辑"), repository.load(2).notes.single())
-        assertEquals(listOf(1 to null, 2 to null, 1 to "原始说明", 2 to "旧版说明",
-            1 to "原始说明", 2 to "旧版说明已编辑"), requests)
+        assertEquals(listOf(1, 2, 1, 2, 1, 2), requests)
     }
 
     @Test fun draftOnlyPagesDoNotHideLaterHistoryAndPublishedDatesAndFullMarkdownSurvive() {
         val markdown = "# 新增\n\n" + "- **长说明**与 `代码`。\n".repeat(300)
-        val repository = ReleaseNotesRepository { page, _ ->
-            val json = if (page == 1) body(pageSize, draft = true) else JSONArray().put(JSONObject()
+        val repository = ReleaseNotesRepository { page ->
+            if (page == 1) body(pageSize, draft = true) else JSONArray().put(JSONObject()
                 .put("id", 33).put("tag_name", "").put("name", "v2.3.4")
                 .put("body", markdown).put("published_at", "2026-10-17T10:13:46Z")).toString()
-            ReleaseNotesRepository.Response(json)
         }
         assertTrue(repository.load(1).notes.isEmpty())
         assertEquals(2, repository.load(1).nextPage)
@@ -102,66 +82,73 @@ class ReleaseNotesRepositoryTest {
         assertEquals(Instant.parse("2026-10-17T10:13:46Z"), release.publishedAt)
     }
 
-    @Test fun malformedResponsesDoNotPoisonThePreviousEtagAndInvalidDatesAreOptional() {
+    @Test fun malformedResponsesKeepTheLastSuccessfulNotesAndInvalidDatesAreOptional() {
+        val firstResponse = "[{\"tag_name\":\"v1\",\"published_at\":\"invalid\"}]"
         var calls = 0
-        val etags = mutableListOf<String?>()
-        val repository = ReleaseNotesRepository { _, etag ->
-            etags += etag
-            when (calls++) {
-                0 -> ReleaseNotesRepository.Response("[{\"tag_name\":\"v1\",\"published_at\":\"invalid\"}]", "first")
-                1 -> ReleaseNotesRepository.Response("invalid JSON", "broken")
-                else -> ReleaseNotesRepository.Response(notModified = true)
-            }
+        val repository = ReleaseNotesRepository { _ ->
+            if (calls++ == 1) "invalid JSON" else firstResponse
         }
         val first = repository.load(1)
         assertNull(first.notes.single().publishedAt)
         assertEquals(first.copy(offline = true, failure = ReleaseUpdates.CheckFailure.INVALID_METADATA), repository.load(1))
-        assertSame(first, repository.load(1))
-        assertEquals(listOf(null, "first", "first"), etags)
+        assertEquals(first, repository.load(1))
         assertTrue(runCatching { repository.load(0) }.isFailure)
     }
 
-    @Test fun firstOfflineOpenUsesBundledGitHubNotesThenRetriesWithoutAnEtag() {
-        val requests = mutableListOf<String?>()
-        val repository = ReleaseNotesRepository(bundledNotes = { body(1, "v5.0", notes = "随包发布说明") }) { _, etag ->
-            requests += etag
-            if (requests.size == 1) throw java.net.SocketTimeoutException()
-            ReleaseNotesRepository.Response(body(1, "v5.0", notes = "GitHub 编辑后的说明"), "fresh")
+    @Test fun firstOfflineOpenFailsAndTheNextSuccessfulReadCreatesTheCache() {
+        val file = files.root.resolve("stored-notes.json")
+        var requests = 0
+        val repository = ReleaseNotesRepository(file) {
+            if (++requests == 1) throw SocketTimeoutException()
+            body(1, "v5.0", notes = "GitHub 编辑后的说明")
         }
-        val offline = repository.load(1)
-        assertTrue(offline.offline)
-        assertEquals(ReleaseUpdates.CheckFailure.TIMEOUT, offline.failure)
-        assertEquals("随包发布说明", offline.notes.single().notes)
-        assertNull(offline.nextPage)
+        assertThrows(SocketTimeoutException::class.java) { repository.load(1) }
+        assertFalse(file.exists())
         val online = repository.load(1)
         assertFalse(online.offline)
         assertEquals("GitHub 编辑后的说明", online.notes.single().notes)
-        assertEquals(listOf(null, null), requests)
+        assertTrue(file.exists())
+        assertEquals(2, requests)
     }
 
-    @Test fun offlineRestartKeepsTheLastGoodNotesAndConditionalRequests() {
+    @Test fun offlineRestartReadsAllPersistedPagesAndKeepsEditsToTheSameRelease() {
         val file = files.root.resolve("stored-notes.json")
-        val bundled = { body(1, notes = "旧的随包说明") }
-        val first = ReleaseNotesRepository(file, bundled) { _, _ ->
-            ReleaseNotesRepository.Response(body(pageSize, notes = "最近读取的说明"), "first")
-        }.load(1)
-        val etags = mutableListOf<String?>()
-        val reopened = ReleaseNotesRepository(file, bundled) { _, etag ->
-            etags += etag
-            when (etags.size) {
-                1 -> error("GitHub HTTP 503")
-                2 -> ReleaseNotesRepository.Response(notModified = true)
-                else -> ReleaseNotesRepository.Response(body(1, notes = "修改后的说明"), "edited")
-            }
+        var latest = "最初的说明"
+        val repository = ReleaseNotesRepository(file) { page ->
+            if (page == 1) body(pageSize, notes = latest) else body(1, "v0", notes = "更早的说明")
         }
-        assertEquals(first.copy(nextPage = null, offline = true, failure = ReleaseUpdates.CheckFailure.OTHER), reopened.load(1))
-        assertEquals(first, reopened.load(1))
-        assertEquals("修改后的说明", reopened.load(1).notes.single().notes)
-        assertEquals(listOf("first", "first", "first"), etags)
-        val latest = ReleaseNotesRepository(file, bundled) { _, etag ->
-            assertEquals("edited", etag)
-            error("离线")
-        }.load(1)
-        assertEquals("修改后的说明", latest.notes.single().notes)
+        repository.load(1)
+        val earlier = repository.load(2).notes.single()
+        latest = "GitHub 编辑后的说明"
+        repository.load(1)
+        val offline = ReleaseNotesRepository(file) { throw SocketTimeoutException() }.load(1)
+        assertTrue(offline.offline)
+        assertEquals(ReleaseUpdates.CheckFailure.TIMEOUT, offline.failure)
+        assertNull(offline.nextPage)
+        assertEquals(pageSize + 1, offline.notes.size)
+        assertEquals(latest, offline.notes.first().notes)
+        assertEquals(earlier, offline.notes.last())
+    }
+
+    @Test fun paginationShiftDropsTheObsoleteCachedTail() {
+        val file = files.root.resolve("stored-notes.json")
+        var latest = "v1"
+        val repository = ReleaseNotesRepository(file) { page ->
+            if (page == 1) body(pageSize, latest) else body(1, "v0")
+        }
+        repository.load(1)
+        repository.load(2)
+        latest = "v2"
+        val current = repository.load(1)
+        val offline = ReleaseNotesRepository(file) { throw SocketTimeoutException() }.load(1)
+        assertEquals(current.notes, offline.notes)
+    }
+
+    @Test fun offlineUpgradeCanReadThePreviousDeviceCache() {
+        val file = files.root.resolve("stored-notes.json")
+        file.writeText(JSONObject().put("notes", JSONArray(body(1))).put("etag", "old-etag").toString())
+        val offline = ReleaseNotesRepository(file) { throw SocketTimeoutException() }.load(1)
+        assertTrue(offline.offline)
+        assertEquals("v1.0", offline.notes.single().version)
     }
 }

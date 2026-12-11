@@ -21,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.update.ReleaseNotesRepository
 import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.data.PrefsRepository
 import io.noties.markwon.image.AsyncDrawableSpan
@@ -29,13 +30,18 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.SocketTimeoutException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -237,6 +243,52 @@ class ReleaseNotesDialogTest {
         } finally {
             release.countDown()
             main { (settings.parent as? ViewGroup)?.removeView(settings) }
+        }
+    }
+
+    @Test fun openingFromSettingsAndRefreshingBothReplaceTheOfflineCache() {
+        val file = File.createTempFile("release-notes-test", ".json", context.cacheDir)
+        val version = "v2.0.1"
+        val onlineBody = AtomicReference("打开时读取的正文")
+        val requests = AtomicInteger()
+        val repository = ReleaseNotesRepository(file) { page ->
+            assertEquals(1, page)
+            requests.incrementAndGet()
+            JSONArray().put(JSONObject().put("id", 1).put("tag_name", version)
+                .put("body", onlineBody.get())).toString()
+        }
+        lateinit var settings: SettingsPage
+        lateinit var button: View
+        main {
+            settings = SettingsPage(activity, readReleaseNotes = repository::load)
+            activity.addContentView(settings, FrameLayout.LayoutParams(-1, -1))
+        }
+        fun cachedBody(): String = ReleaseNotesRepository(file) { throw SocketTimeoutException() }
+            .load(1).notes.single().notes
+        try {
+            await { settings.isLaidOut && settings.getChildAt(0).height > 0 }
+            main {
+                settings.scrollTo(0, settings.getChildAt(0).height)
+                button = descendants(settings).single { it.contentDescription == "更新日志" }
+                button.performClick()
+            }
+            await { dialogs().singleOrNull()?.let { refresh(it).isEnabled && described(it, "查看 $version 更新日志")?.isShown == true } == true }
+            assertEquals(1, requests.get())
+            assertEquals(onlineBody.get(), cachedBody())
+
+            onlineBody.set("同一个版本刷新后的正文")
+            main { refresh(dialogs().single()).performClick() }
+            await { requests.get() == 2 && refresh(dialogs().single()).isEnabled }
+            assertEquals(onlineBody.get(), cachedBody())
+
+            main { described(dialogs().single(), "查看 $version 更新日志")!!.performClick() }
+            await { dialogs().size == 2 && descendants(root()).filterIsInstance<TextView>().any { it.text.toString().contains(onlineBody.get()) } }
+        } finally {
+            main {
+                dialogs().asReversed().forEach { it.dismiss() }
+                (settings.parent as? ViewGroup)?.removeView(settings)
+            }
+            file.delete()
         }
     }
 
