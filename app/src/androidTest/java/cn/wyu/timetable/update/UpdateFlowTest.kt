@@ -589,31 +589,71 @@ class UpdateFlowTest {
     @Test fun dockDropletCompressesAsItOvershootsTheNewTab() {
         val compressed = java.util.concurrent.CountDownLatch(1)
         lateinit var dock: BottomPillBar
+        lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
         var target = 0f
+        var overshoot = 0f
         main {
             dock = field(activity, "pill") as BottomPillBar
             dock.selectIndex(1, animate = false)
             target = field(dock, "capsuleX") as Float
             dock.selectIndex(0, animate = false)
-            val observer = dock.viewTreeObserver
-            val listener = object : android.view.ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if ((field(dock, "capsuleX") as Float) > target &&
-                        dock.capsule.scaleX / dock.capsule.scaleY < .98f) {
-                        compressed.countDown()
-                        observer.removeOnPreDrawListener(this)
-                    }
-                    return true
+            observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                val pastTarget = (field(dock, "capsuleX") as Float) - target
+                overshoot = maxOf(overshoot, pastTarget)
+                if (pastTarget > 0f && dock.capsule.scaleX / dock.capsule.scaleY < .99f) {
+                    compressed.countDown()
                 }
+                true
             }
-            observer.addOnPreDrawListener(listener)
+            dock.viewTreeObserver.addOnPreDrawListener(observer)
             dock.selectIndex(1)
         }
         assertTrue("液滴越过标签落点后短暂压缩", compressed.await(2, java.util.concurrent.TimeUnit.SECONDS))
         await { (field(dock, "springX") as? androidx.dynamicanimation.animation.SpringAnimation)?.isRunning != true }
         main {
+            dock.viewTreeObserver.removeOnPreDrawListener(observer)
+            assertTrue("切换相邻标签时只轻微越过落点", overshoot <= cn.wyu.timetable.ui.Glass.dp(context, 6))
             assertEquals(target, field(dock, "capsuleX") as Float, 1f)
             assertEquals(1f, dock.capsule.scaleX / dock.capsule.scaleY, .002f)
+        }
+    }
+
+    @Test fun dockFastHorizontalReleaseKeepsOvershootNearTheSelectedTab() {
+        val dock = field(activity, "pill") as BottomPillBar
+        lateinit var observer: android.view.ViewTreeObserver.OnPreDrawListener
+        var target = 0f
+        var overshoot = 0f
+        main {
+            dock.selectIndex(1, animate = false)
+            target = field(dock, "capsuleX") as Float
+            dock.selectIndex(0, animate = false)
+            val start = field(dock, "capsuleX") as Float
+            val screen = IntArray(2).also(dock::getLocationOnScreen)
+            val x = start + dock.capsule.width / 2f + screen[0]
+            val y = dock.height / 2f + screen[1]
+            val down = android.os.SystemClock.uptimeMillis()
+            fun gesture(action: Int, time: Long, dx: Float) {
+                val event = MotionEvent.obtain(down, down + time, action, x + dx, y, 0)
+                event.offsetLocation(-screen[0].toFloat(), -screen[1].toFloat())
+                dock.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            val dragDistance = target - start - cn.wyu.timetable.ui.Glass.dp(context, 4)
+            gesture(MotionEvent.ACTION_DOWN, 0, 0f)
+            gesture(MotionEvent.ACTION_MOVE, 16, dragDistance)
+            assertEquals(start + dragDistance, field(dock, "capsuleX") as Float, 1f)
+            observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                overshoot = maxOf(overshoot, (field(dock, "capsuleX") as Float) - target)
+                true
+            }
+            dock.viewTreeObserver.addOnPreDrawListener(observer)
+            gesture(MotionEvent.ACTION_UP, 17, dragDistance)
+        }
+        await { (field(dock, "springX") as? androidx.dynamicanimation.animation.SpringAnimation)?.isRunning != true }
+        main {
+            dock.viewTreeObserver.removeOnPreDrawListener(observer)
+            assertEquals(target, field(dock, "capsuleX") as Float, 1f)
+            assertTrue("快甩后的横向回摆超出 5dp", overshoot <= cn.wyu.timetable.ui.Glass.dp(context, 5))
         }
     }
 
