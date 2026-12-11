@@ -1,6 +1,7 @@
 package cn.wyu.timetable.conflict
 
 import cn.wyu.timetable.data.StoredCourse
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -149,6 +150,6 @@ class SemesterConflictProjection(
         }
 
         private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+            .digest(value.toByteArray(Charsets.UTF_8)).toDigestHex()
     }
 }

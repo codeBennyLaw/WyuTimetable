@@ -5,6 +5,7 @@ import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
+import cn.wyu.timetable.toDigestHex
 import java.security.MessageDigest
 import cn.wyu.timetable.data.TimetableRepository
 import cn.wyu.timetable.net.AcademicApiClient
@@ -46,7 +47,7 @@ object ColdStartScheduleCheck {
         val lines = describeChanges(local, remote)
         val fingerprint = MessageDigest.getInstance("SHA-256")
             .digest(remote.toSortedMap().entries.joinToString("\n") { "${it.key}\u0001${it.value}" }.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+            .toDigestHex()
         requireOwner()
         return ScheduleChangeSnapshot(semester, SemesterDiscovery.synthesizeLabel(semester), fingerprint, lines, owner,
             CapturedSchedule(saved, rows, calendar, bulk.maxOf { it.weeks.max() }, baselineMonday))
