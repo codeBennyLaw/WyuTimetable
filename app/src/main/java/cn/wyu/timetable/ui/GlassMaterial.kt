@@ -348,9 +348,13 @@ object GlassMaterial {
             val remaining = 1f - engagement
             val nextX = dxPx * resistance + pickupX * remaining
             val nextY = dyPx * resistance + pickupY * remaining
+            val displacement = hypot(nextX, nextY)
+            val pickupDisplacement = hypot(pickupX, pickupY)
             // 位移接近上限后，跨窗口的拖动继续增加轮廓拉伸。
             val longDragProgress = ((windowProgress - .10f) / .90f).coerceAtLeast(0f)
-            longDragStretch = pickupStretch * remaining + longDragProgress * .20f
+            // 再次抓取时只接续当时实际可见的形变，避免回弹末尾把长拖强度带进新的短拖。
+            val pickupWeight = (pickupDisplacement / displacement.coerceAtLeast(.001f)).coerceAtMost(1f)
+            longDragStretch = pickupStretch * remaining * pickupWeight + longDragProgress * .20f
             val elapsed = eventTime - inputAt
             if (elapsed > 0L) {
                 val sample = 1000f / elapsed.coerceAtLeast(8L)
@@ -358,9 +362,8 @@ object GlassMaterial {
                 velocityY = (.35f * velocityY + .65f * (nextY - y) * sample).coerceIn(-12f, 12f)
                 inputAt = eventTime
             }
-            val displacement = hypot(nextX, nextY)
             // 重新抓住压缩中的玻璃时，先沿用受力轴，直到新手势接管形变。
-            if (displacement > .001f && (engagement > .24f || hypot(pickupX, pickupY) < .001f)) {
+            if (displacement > .001f && (engagement > .24f || pickupDisplacement < .001f)) {
                 pullAxisX = nextX / displacement
                 pullAxisY = nextY / displacement
             }
