@@ -337,7 +337,7 @@ object GlassMaterial {
         }
 
         private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float,
-                         shapeProgress: Float = windowProgress) {
+                         shapeProgress: Float = windowProgress, fingerDx: Float = dxPx) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
@@ -366,8 +366,14 @@ object GlassMaterial {
             }
             // 重新抓住压缩中的玻璃时，先沿用受力轴，直到新手势接管形变。
             if (displacement > .001f && (engagement > .24f || pickupDisplacement < .001f)) {
-                pullAxisX = nextX / displacement
-                pullAxisY = nextY / displacement
+                val fingerDistance = hypot(fingerDx, dyPx)
+                if (windowDrag && fingerDistance > .001f) {
+                    pullAxisX = fingerDx / fingerDistance
+                    pullAxisY = dyPx / fingerDistance
+                } else {
+                    pullAxisX = nextX / displacement
+                    pullAxisY = nextY / displacement
+                }
             }
             x = nextX; y = nextY
             render()
@@ -403,7 +409,7 @@ object GlassMaterial {
             val vertical = (abs(dyPx) / window.height).coerceAtMost(1f)
             // 竖长窗口用相近的实际距离起拉，靠近上下边缘时仍有形变空间。
             val verticalShape = 1f - (1f - vertical).pow(maxOf(1f, window.height.toFloat() / window.width))
-            pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical), maxOf(horizontal, verticalShape))
+            pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical), maxOf(horizontal, verticalShape), fingerDx = dxPx)
         }
 
         /** 位移弹簧同帧驱动液滴轮廓。 */
@@ -439,15 +445,17 @@ object GlassMaterial {
             // 长拖存下的形变跟随同一个回位弹簧释放，松手瞬间轮廓不会跳回原形。
             val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch + strain * longDragStretch
             val base = 1f + swell.coerceIn(-0.06f, 0.14f)
-            // 拉伸与压缩都保持投影面积，按压时的整体鼓起单独处理。
+            // 单轴拉伸保留横向收缩，圆形控件沿对角拉动时两轴都能伸展。
             val alongX = 1f + stretch * 2f * pullAxisX * pullAxisX + travel
             val alongY = 1f + stretch * 2f * pullAxisY * pullAxisY
             val conserveArea = 1f / sqrt(alongX * alongY)
+            val diagonalStretch = if (windowDrag && stretch > 0f) 1.7f * abs(pullAxisX * pullAxisY) else 0f
+            val shapeScale = conserveArea + (1f - conserveArea) * diagonalStretch
             val frame = PullFrame(
                 nx * bounded * maxHorizontalDragDp * density,
                 ny * bounded * maxDragDp * density,
-                base * alongX * conserveArea,
-                base * alongY * conserveArea
+                base * alongX * shapeScale,
+                base * alongY * shapeScale
             )
             (reflectionView.foreground as? LensReflection)?.setInteraction(
                 nx * bounded, ny * bounded, abs(stretch) + abs(swell) + abs(travel))
