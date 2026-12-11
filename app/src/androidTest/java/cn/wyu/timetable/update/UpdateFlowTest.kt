@@ -610,7 +610,7 @@ class UpdateFlowTest {
             dock.selectIndex(1)
         }
         assertTrue("液滴越过标签落点后短暂压缩", compressed.await(2, java.util.concurrent.TimeUnit.SECONDS))
-        Thread.sleep(580L)
+        await { (field(dock, "springX") as? androidx.dynamicanimation.animation.SpringAnimation)?.isRunning != true }
         main {
             assertEquals(target, field(dock, "capsuleX") as Float, 1f)
             assertEquals(1f, dock.capsule.scaleX / dock.capsule.scaleY, .002f)
