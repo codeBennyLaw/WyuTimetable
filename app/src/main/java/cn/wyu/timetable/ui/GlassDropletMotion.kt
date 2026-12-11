@@ -13,7 +13,7 @@ internal class GlassDropletMotion(
     private val density = view.resources.displayMetrics.density
     private val pull = GlassMaterial.AnchoredPull(
         view, maxStretch = 0.055f, pressSwell = 0.12f,
-        damping = 0.62f, maxDragDp = 2.5f
+        damping = 0.53f, maxDragDp = 2.5f
     )
     private val glow = TouchGlow(view, cornerDp)
     private val motion = GlassMaterial.MotionEnergy(::updateOptics)
@@ -45,12 +45,12 @@ internal class GlassDropletMotion(
                 lastY = event.rawY
                 lastTime = event.eventTime
                 motionAt = 0L
-                pull.press()
+                pull.press(event.eventTime)
                 moveGlow(event.rawX, event.rawY, show = true)
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
                 // 主位移由控件数值决定，避免额外跟手偏移放大读数误差。
-                pull.pull((event.rawX - downX) * 0.12f, (event.rawY - downY) * 0.60f)
+                pull.pull((event.rawX - downX) * 0.12f, (event.rawY - downY) * 0.60f, event.eventTime)
                 moveGlow(event.rawX, event.rawY)
                 val elapsed = (event.eventTime - lastTime).coerceAtLeast(1L)
                 val speed = kotlin.math.hypot(event.rawX - lastX, event.rawY - lastY) *
@@ -63,7 +63,8 @@ internal class GlassDropletMotion(
                 lastY = event.rawY
                 lastTime = event.eventTime
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> release()
+            MotionEvent.ACTION_UP -> release(event.eventTime, cancelled = false)
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> release(event.eventTime, cancelled = true)
         }
     }
 
@@ -75,9 +76,9 @@ internal class GlassDropletMotion(
         motion.reset()
     }
 
-    private fun release() {
+    private fun release(eventTime: Long, cancelled: Boolean) {
         pressing = false
-        pull.release()
+        pull.release(eventTime, cancelled)
         glow.hide()
         motion.release()
     }
