@@ -559,7 +559,8 @@ class UpdateFlowTest {
             assertEquals(rim, config.REFRACTION_HEIGHT, 0f)
             assertEquals(0f, config.BLUR_RADIUS, 0f)
             val down = android.os.SystemClock.uptimeMillis()
-            val x = dock.width * 0.82f
+            val restX = field(dock, "capsuleX") as Float
+            val x = restX + dock.capsule.width / 2f
             val y = dock.height / 2f
             fun gesture(action: Int, delay: Long, atX: Float) {
                 val event = android.view.MotionEvent.obtain(down, down + delay, action, atX, y, 0)
@@ -568,6 +569,8 @@ class UpdateFlowTest {
             }
             gesture(android.view.MotionEvent.ACTION_DOWN, 0, x)
             gesture(android.view.MotionEvent.ACTION_MOVE, 160, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
+            assertEquals("当前输入帧内液滴已跟到手指位置",
+                restX - cn.wyu.timetable.ui.Glass.dp(context, 48), field(dock, "capsuleX") as Float, 1f)
             assertTrue(config.REFRACTION_OFFSET <= staticOffset)
             gesture(android.view.MotionEvent.ACTION_UP, 260, x - cn.wyu.timetable.ui.Glass.dp(context, 48))
             assertEquals(staticOffset, config.REFRACTION_OFFSET, 0f)
