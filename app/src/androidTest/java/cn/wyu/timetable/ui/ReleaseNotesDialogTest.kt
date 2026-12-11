@@ -587,6 +587,81 @@ class ReleaseNotesDialogTest {
         }
     }
 
+    @Test fun footerRefreshKeepsItsFullCircleWhenDraggedTowardThePanelCorner() {
+        lateinit var directory: Dialog
+        val requests = mutableListOf<Int>()
+        main {
+            directory = ReleaseNotesDialog.show(activity, ReleaseUpdates.NotesPage(listOf(note(1)), null),
+                Executor { it.run() }) { page ->
+                requests += page
+                ReleaseUpdates.NotesPage(listOf(note(1)), null)
+            }
+        }
+        await { resting(root()) && refresh(directory).isEnabled && refresh(directory).width > 0 }
+        val action = refresh(directory)
+        val window = directory.window!!
+        val origin = IntArray(2)
+        main {
+            action.foreground = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.MAGENTA)
+            }
+            action.getLocationOnScreen(origin)
+        }
+        val down = SystemClock.uptimeMillis()
+        val x = origin[0] + action.width / 2f
+        val y = origin[1] + action.height / 2f
+        val dx = Glass.dp(activity, 68)
+        val dy = Glass.dp(activity, 124)
+        fun send(actionType: Int, deltaX: Int = 0, deltaY: Int = 0) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), actionType, x + deltaX, y + deltaY, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            send(MotionEvent.ACTION_MOVE, dx, dy)
+            await { action.translationX > Glass.dp(activity, 1) && action.translationY > Glass.dp(activity, 7) }
+            val copied = java.util.concurrent.CountDownLatch(1)
+            val samples = Array(2) { IntArray(2) }
+            lateinit var bitmap: Bitmap
+            var result = android.view.PixelCopy.ERROR_UNKNOWN
+            main {
+                val decor = window.decorView
+                val panel = descendants(decor).filterIsInstance<DialogFrostedColumn>().single()
+                val panelOrigin = IntArray(2).also(panel::getLocationOnScreen)
+                val windowOrigin = IntArray(2).also(decor::getLocationOnScreen)
+                val moved = IntArray(2).also(action::getLocationOnScreen)
+                val right = moved[0] + action.width * action.scaleX
+                val bottom = moved[1] + action.height * action.scaleY
+                assertTrue("圆形按钮拖动后仍在弹窗以内", right < panelOrigin[0] + panel.width &&
+                    bottom < panelOrigin[1] + panel.height)
+                val inkInset = Glass.dp(activity, 3)
+                samples[0][0] = (right - inkInset - windowOrigin[0]).toInt()
+                samples[0][1] = ((moved[1] + bottom) / 2 - windowOrigin[1]).toInt()
+                samples[1][0] = ((moved[0] + right) / 2 - windowOrigin[0]).toInt()
+                samples[1][1] = (bottom - inkInset - windowOrigin[1]).toInt()
+                bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+                android.view.PixelCopy.request(window, bitmap, {
+                    result = it
+                    copied.countDown()
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            }
+            assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(android.view.PixelCopy.SUCCESS, result)
+            try {
+                for (point in samples) {
+                    val color = bitmap.getPixel(point[0], point[1])
+                    assertTrue("右缘和底缘都应完整显示", Color.red(color) > 200 &&
+                        Color.green(color) < 80 && Color.blue(color) > 200)
+                }
+            } finally { bitmap.recycle() }
+        } finally { send(MotionEvent.ACTION_UP, dx, dy) }
+        await { action.translationX == 0f && action.translationY == 0f }
+        main { assertTrue("拖动松手不会触发刷新", requests.isEmpty()) }
+    }
+
     @Test fun updatePromptRendersMarkdownBeyond600CharactersAndDownloadsOnlyAfterDismissal() {
         val tail = "新版本日志末尾"
         var downloads = 0

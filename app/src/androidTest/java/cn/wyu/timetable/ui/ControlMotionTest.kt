@@ -325,10 +325,23 @@ class ControlMotionTest {
             )
             button = text(semesterBox, "课表")!!
             button.setBackgroundColor(Color.MAGENTA)
+            (field(settings, "completeTimetablesTarget") as View).visibility = View.VISIBLE
             val rect = android.graphics.Rect(0, 0, button.width, button.height)
             button.requestRectangleOnScreen(rect, true)
         }
         Thread.sleep(450L)
+        main {
+            val action = motion(button)
+            val row = action.parent as ViewGroup
+            val labels = row.getChildAt(0)
+            assertEquals("课表按钮与标题和摘要整体垂直居中",
+                labels.top + labels.height / 2f, action.top + action.height / 2f, 1f)
+            val summary = text(labels, "共 1 门")!!
+            val footer = motion(field(settings, "completeTimetablesButton") as View)
+            val summaryY = IntArray(2).also(summary::getLocationOnScreen)[1]
+            val footerY = IntArray(2).also(footer::getLocationOnScreen)[1]
+            assertTrue("补齐课表紧接学期摘要", (footerY - summaryY - summary.height) in 0..dp(16f).toInt())
+        }
         assertDragVisible(button)
         // 松手后仍能从按钮开始正常滚动，长按捕获不能遗留到下一次手势。
         val before = settings.scrollY
