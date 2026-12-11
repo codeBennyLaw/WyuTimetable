@@ -377,25 +377,22 @@ class ControlMotionTest {
                 sample[0] = if (dx < 0f) original.left - dp(1f) else if (dx > 0f) original.right + dp(1f) else original.exactCenterX()
                 sample[1] = if (dy < 0f) original.top - dp(1f) else if (dy > 0f) original.bottom + dp(1f) else original.exactCenterY()
             }
-            val window = dialog?.window
+            val window = dialog?.window ?: activity.window
             val windowOrigin = IntArray(2)
-            val screenshot = if (window == null) instrumentation.uiAutomation.takeScreenshot()!! else {
-                val copied = java.util.concurrent.CountDownLatch(1)
-                lateinit var bitmap: android.graphics.Bitmap
-                var result = android.view.PixelCopy.ERROR_UNKNOWN
-                main {
-                    val decor = window.decorView
-                    decor.getLocationOnScreen(windowOrigin)
-                    bitmap = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
-                    android.view.PixelCopy.request(window, bitmap, {
-                        result = it
-                        copied.countDown()
-                    }, android.os.Handler(android.os.Looper.getMainLooper()))
-                }
-                assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                assertEquals(android.view.PixelCopy.SUCCESS, result)
-                bitmap
+            val copied = java.util.concurrent.CountDownLatch(1)
+            lateinit var screenshot: android.graphics.Bitmap
+            var result = android.view.PixelCopy.ERROR_UNKNOWN
+            main {
+                val decor = window.decorView
+                decor.getLocationOnScreen(windowOrigin)
+                screenshot = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
+                android.view.PixelCopy.request(window, screenshot, {
+                    result = it
+                    copied.countDown()
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
             }
+            assertTrue(copied.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(android.view.PixelCopy.SUCCESS, result)
             java.io.File(context.getExternalFilesDir(null), "control-drag-${dx.toInt()}-${dy.toInt()}.png").outputStream().use {
                 screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
