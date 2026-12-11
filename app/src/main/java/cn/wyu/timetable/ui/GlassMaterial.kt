@@ -354,13 +354,14 @@ object GlassMaterial {
             render()
         }
 
-        fun release(eventTime: Long = SystemClock.uptimeMillis(), cancelled: Boolean = false) {
+        fun release(eventTime: Long = SystemClock.uptimeMillis(), cancelled: Boolean = false,
+                    horizontalMomentum: Float = 1f) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             positionResponse(265f, (restDamping - .07f).coerceAtLeast(.15f))
             swellSpring.spring?.apply { stiffness = 380f; dampingRatio = .86f }
             if (tracking) {
                 val momentum = if (cancelled) 0f else 1f - ((eventTime - inputAt) / 80f).coerceIn(0f, 1f)
-                xSpring.setStartValue(x).setStartVelocity(velocityX * momentum)
+                xSpring.setStartValue(x).setStartVelocity(velocityX * momentum * horizontalMomentum)
                 ySpring.setStartValue(y).setStartVelocity(velocityY * momentum)
                 tracking = false
             }
