@@ -32,6 +32,7 @@ import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.settings.SemesterTimetableList
 
 @RunWith(AndroidJUnit4::class)
 class MoreRefinementsTest {
@@ -61,13 +62,11 @@ class MoreRefinementsTest {
     @Test fun settingsSemesterSectionIsExpandedByDefaultAndItsOnlyActionSharesTheTitleRow() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage
-        val semesterBox = field(settings, "semesterBox") as ViewGroup
+        val semesterBox = field(settings, "semesterBox") as SemesterTimetableList
         await { settled(settings) && semesterBox.childCount > 0 }
-        val render = settings.javaClass.getDeclaredMethod("renderSemesters", List::class.java, Boolean::class.javaPrimitiveType)
-            .apply { isAccessible = true }
         val current = SemesterInfo("202601", "2026-2027学年第一学期", true, 8, 0)
         val previous = SemesterInfo("202502", "2025-2026学年第二学期", true, 4, 0)
-        main { render.invoke(settings, listOf(current, previous), true) }
+        main { semesterBox.render(listOf(current, previous), signedIn = true) }
         await { descendants(settings).filterIsInstance<TextView>().any { it.text == "课表" && it.width > 0 } }
         main {
             assertTrue(descendants(settings).none { it.contentDescription == "学期课表，已收起" })
@@ -78,16 +77,16 @@ class MoreRefinementsTest {
             assertTrue(a[0] + title.width <= b[0]); assertTrue(a[1] < b[1] + button.height && b[1] < a[1] + title.height)
             assertTrue(texts(semesterBox).none { it.text.contains("刷新") || it.text == "查看课表" })
             val originalRows = (0 until semesterBox.childCount).map(semesterBox::getChildAt)
-            render.invoke(settings, listOf(current.copy(courseCount = 9), previous), true)
+            semesterBox.render(listOf(current.copy(courseCount = 9), previous), signedIn = true)
             originalRows.forEachIndexed { index, original -> assertSame(original, semesterBox.getChildAt(index)) }
             assertSame(button, texts(settings).single { it.contentDescription == "课表：${current.label}" })
             assertTrue(texts(semesterBox).any { it.text == "共 9 门" })
             assertTrue(texts(semesterBox).any { it.text == "共 4 门" })
             header.performClick()
         }
-        await { !(field(settings, "semesterBox") as View).isShown }
+        await { !semesterBox.isShown }
         main { descendants(settings).single { it.contentDescription == "学期课表，已收起" }.performClick() }
-        await { (field(settings, "semesterBox") as View).let { it.isShown && (it.parent as View).layoutParams.height == ViewGroup.LayoutParams.WRAP_CONTENT && it.height > 0 } }
+        await { semesterBox.isShown && (semesterBox.parent as View).layoutParams.height == ViewGroup.LayoutParams.WRAP_CONTENT && semesterBox.height > 0 }
         capture("next-settings-light")
     }
 

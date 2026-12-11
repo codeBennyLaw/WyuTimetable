@@ -19,11 +19,6 @@
         <item name="android:scrollbarFadeDuration">240</item>
     </style>
 
-    <style name="GlassDialogAnimation">
-        <item name="android:windowEnterAnimation">@anim/glass_dialog_in</item>
-        <item name="android:windowExitAnimation">@anim/glass_dialog_out</item>
-    </style>
-
     <style name="AgendaTimePicker" parent="@android:style/Widget.Material.TimePicker">
         <item name="android:timePickerMode">spinner</item>
     </style>

@@ -1,8 +1,9 @@
-package cn.wyu.timetable.ui
+package cn.wyu.timetable.ui.settings
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -12,9 +13,21 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.setAppTextSize
 
 /** 设置分区共用构建与折叠逻辑；页面负责分区内容和事件。 */
 internal object SettingsCards {
+    fun retheme(card: LinearLayout, surfaceColor: Int, borderColor: Int) {
+        val drawable = (card.background as? GradientDrawable) ?: GradientDrawable().also {
+            card.background = it
+        }
+        drawable.cornerRadius = Glass.dp(card.context, 28).toFloat()
+        drawable.setColor(surfaceColor)
+        drawable.setStroke(Glass.dp(card.context, 1), borderColor)
+    }
+
     fun create(host: View, title: String, expanded: Boolean? = null,
         onExpansionChanged: (Boolean) -> Unit = {},
         fill: (LinearLayout) -> Unit): LinearLayout {

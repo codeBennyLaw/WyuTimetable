@@ -160,8 +160,8 @@ class MainActivity : AppCompatActivity() {
         }
         override fun onReLoginNeeded(username: String) = onFailed("登录已失效，请到设置重新登录")
         override fun onRunningChanged(running: Boolean) {
-            if (!running && scanWaitingForSync && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-                checkStartupChangesInBackground()
+            if (!running && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                startRequestedDailyScan()
             }
         }
     }
@@ -205,7 +205,17 @@ class MainActivity : AppCompatActivity() {
     private var startupPromptActive = false
     private var startupPromptWaiting = false
     private var startupPromptOrder = 0L
-    private var scanWaitingForSync = false
+    private var dailyScanRequested = false
+    private val onLoginStatusChanged: () -> Unit = {
+        val owner = AppCore.account.get()?.username
+        if (owner != null && AppCore.loginStatus.stateFor(owner).status == cn.wyu.timetable.auth.LoginStatusMonitor.Status.EXPIRED) {
+            dailyScanFeedback?.let(feedbackQueue::discard)
+        }
+        // 让手动登录的同步先进入队列，避免状态回调抢占刷新入口。
+        window.decorView.post {
+            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) startRequestedDailyScan()
+        }
+    }
 
     private var reLoginCallback: ((String) -> Unit)? = null
     private var dataChangeCallback: ((AcademicDataChange) -> Unit)? = null
@@ -258,6 +268,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppCore.syncEngine.addObserver(startupSyncObserver)
+        AppCore.loginStatus.listeners.add(onLoginStatusChanged)
         moreState = savedInstanceState?.getBundle("moreState")
         settingsState = savedInstanceState?.getBundle("settingsState")
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
@@ -337,11 +348,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkStartupChangesInBackground() {
-        if (isFinishing || isDestroyed) return
+    private fun requestDailyScan() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val owner = AppCore.account.get()?.username
+        dailyScanRequested = owner != null && !AppCore.syncEngine.hasCompletedDailyScan(today, owner)
+        if (!dailyScanRequested) return
+        AppCore.loginStatus.refresh()
+        startRequestedDailyScan()
+    }
+
+    private fun startRequestedDailyScan() {
+        if (!dailyScanRequested || isFinishing || isDestroyed) return
         val owner = AppCore.account.get()?.username ?: return
-        scanWaitingForSync = !AppCore.syncEngine.scanDailyChanges(today, owner, onProgress = { phase ->
+        val engine = AppCore.loginStatus.verifiedSession(owner) ?: return
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        dailyScanRequested = !AppCore.syncEngine.scanDailyChanges(today, owner, engine,
+            isVerified = { AppCore.loginStatus.isVerified(engine) }, onProgress = { phase ->
             if (!isFinishing && !isDestroyed && AppCore.account.get()?.username == owner) {
                 dailyFeedback().show(phase.progressText, busy = true, updateInPlace = true)
             }
@@ -351,16 +373,17 @@ class MainActivity : AppCompatActivity() {
     private fun dailyFeedback() = dailyScanFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene)
         .also { dailyScanFeedback = it }
 
-    private fun finishStartupChanges(result: DailyScanResult, checkedDate: String, owner: String) {
+    private fun finishStartupChanges(result: DailyScanResult?, checkedDate: String, owner: String) {
         if (isFinishing || isDestroyed) return
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val active = AppCore.account.get()?.username
-        if (active != owner || checkedDate != today) {
+        if (result == null || active != owner || checkedDate != today) {
             dailyScanFeedback?.let(feedbackQueue::discard)
-            scanWaitingForSync = active != null
             return
         }
-        if (result.error == PortalIssue.EXPIRED) settingsPage?.markLoginExpired(owner)
+        if (result.error == PortalIssue.EXPIRED) {
+            AppCore.loginStatus.record(owner, valid = false)
+        }
         val warning = result.warning
         val changes = result.changes
         val message = warning ?: if (changes.hasChanges) "发现更新" else "检测完成"
@@ -392,16 +415,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        checkStartupChangesInBackground()
         lockPortrait()
         if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         settingsPage?.refreshLiveCapability()
         if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
+        else if (!resumedOnce) AppCore.loginStatus.refresh(initialOnly = true)
         if (::updateProgress.isInitialized) updateProgress.resume()
         // 每次进入前台独立检查当前窗口，不依赖课表页面的首屏回调。
         val dateChanged = refreshCalendarIfNeeded()
         if (!dateChanged) {
+            requestDailyScan()
             liveRefresh.request()
             if (resumedOnce) widgetRefresh.request()
         }
@@ -413,7 +437,7 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
         if (!force && today == calendarDate) return false
         calendarDate = today
-        checkStartupChangesInBackground()
+        requestDailyScan()
         timetablePage?.refresh(recenter = false)
         refreshAgendaData()
         morePage?.refreshExamClock()
@@ -546,6 +570,7 @@ class MainActivity : AppCompatActivity() {
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {
                 runCatching {
+                    AppCore.loginStatus.record(name, valid = false)
                     show(BottomPillBar.Tab.SETTINGS)
                     settingsPage?.prefill(name)
                 }
@@ -738,6 +763,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         feedbackQueue.clear()
+        AppCore.loginStatus.listeners.remove(onLoginStatusChanged)
         AppCore.syncEngine.removeObserver(startupSyncObserver)
         AppCore.syncEngine.detachUi(dataChangeCallback, syncCallback, batchCallback)
         if (reLoginCallback != null && AppCore.session.onReLoginNeeded === reLoginCallback) AppCore.session.onReLoginNeeded = null

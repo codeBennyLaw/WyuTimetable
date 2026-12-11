@@ -46,10 +46,10 @@ import cn.wyu.timetable.ExamReminderReceiver
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.LoginStatusMonitor
 import cn.wyu.timetable.data.AccountRow
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.data.PrefsRepository
-import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.net.AcademicReadClient
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
@@ -67,13 +67,16 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
+import cn.wyu.timetable.ui.settings.SemesterTimetableList
+import cn.wyu.timetable.ui.settings.SettingsCards
+import cn.wyu.timetable.ui.settings.StudentProfileView
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 
 /** 设置页：登录、课表、提醒和个性化。 */
 class SettingsPage internal constructor(context: Context,
     private val login: (String, String, String?, CaptchaState?) -> LoginOutcome = AppCore.session::login,
     restoredState: android.os.Bundle? = null,
-    private val probeSession: () -> Boolean = { AppCore.session.probe() },
+    private val sessionStatus: LoginStatusMonitor = AppCore.loginStatus,
     private val readStudentProfile: (HttpEngine) -> StudentProfile = { AcademicReadClient(it).studentProfile() },
     readReleaseNotes: (Int) -> ReleaseUpdates.NotesPage = { ReleaseUpdates.releaseNotes(it) }) : AppScrollView(context) {
     private val surfaceOpacity = SurfaceOpacity()
@@ -187,21 +190,23 @@ class SettingsPage internal constructor(context: Context,
     private var savedPasswordOwner = AppCore.account.savedUsername()
     private var rejectedSavedOwner: String? = null
     private var loginInProgress = false
-    private var sessionCheckInProgress = false
+    private val sessionStatusListener = ::showSessionStatus
     private val loginForm = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val statusLight = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         gradientType = GradientDrawable.RADIAL_GRADIENT
         val size = Glass.dp(context, 16)
         gradientRadius = size / 2f
-        setBounds(0, 0, size, size)
     }
-    private var statusAnimator: ValueAnimator? = null
+    private var displayedStatusLightColor = Color.TRANSPARENT
+    private val statusLightView = ImageView(context).apply {
+        setImageDrawable(statusLight)
+        scaleType = ImageView.ScaleType.FIT_XY
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val status = DataValueText(context).apply {
         setAppTextSize(13f)
         gravity = Gravity.CENTER_VERTICAL
-        compoundDrawablePadding = Glass.dp(context, 4)
-        setCompoundDrawablesRelative(statusLight, null, null, null)
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val studentProfile = StudentProfileView(context)
@@ -233,10 +238,28 @@ class SettingsPage internal constructor(context: Context,
     private val accountFooter = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = Glass.dp(context, 44)
-        addView(status, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+        val indicator = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(statusLightView, LinearLayout.LayoutParams(Glass.dp(context, 16), Glass.dp(context, 16)).apply {
+                marginEnd = Glass.dp(context, 4)
+            })
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addView(indicator, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
         addView(accountActions, LinearLayout.LayoutParams(-2, -2))
     }
-    private val semesterBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val semesterBox = SemesterTimetableList(
+        context = context,
+        color = ::settingsColor,
+        onRowsAppearing = ::animateSettingsContent,
+        onOpenSemester = { code ->
+            AppCore.prefs.selectedSemester = code
+            onSwitchToTimetable?.invoke()
+        },
+        rethemeNewRow = { row ->
+            themeFrame?.let { (fraction, start, end) -> Widgets.retheme(row, themePalette, fraction, start, end) }
+        }
+    )
     private val semesterReveal = InitialContentReveal(semesterBox)
     private val completeTimetablesButton = Button(context).apply { text = "补齐课表" }
     private val completeTimetablesTarget = FrameLayout(context).apply {
@@ -247,10 +270,6 @@ class SettingsPage internal constructor(context: Context,
             view.touchDelegate = TouchDelegate(Rect(0, 0, right - left, bottom - top), completeTimetablesButton)
         }
     }
-    private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
-        val summary: TextView, var info: SemesterInfo? = null)
-    private val semesterRows = mutableMapOf<String, SemesterRow>()
-    private val emptySemesters = TextView(context).apply { setAppTextSize(13f) }
     private var semesterOwner: String? = null
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
@@ -509,7 +528,6 @@ class SettingsPage internal constructor(context: Context,
                     else -> null
                 })
                 rebuildSemesters()
-                if (isShown && loginState == LoginState.EXPIRED) refreshLoginStatus()
             }
             override fun onFailed(message: String) {
                 showSyncFailure(message)
@@ -524,8 +542,8 @@ class SettingsPage internal constructor(context: Context,
                 if (running) return
                 syncDialogOrigin = null
                 val (user, origin) = pendingLoginSync ?: return
-                pendingLoginSync = null
                 if (AppCore.account.get()?.username == user) startLoginSync(user, origin)
+                else pendingLoginSync = null
             }
             override fun onBatchDone(summary: SemesterSyncSummary) {
                 when {
@@ -538,11 +556,7 @@ class SettingsPage internal constructor(context: Context,
             }
         }
         AppCore.syncEngine.listener = syncListener
-        val account = AppCore.account.get()
-        if (account != null) {
-            setLoginAccount(account)
-            renderLoginState(LoginState.CHECKING)
-        } else renderLoginState(LoginState.SIGNED_OUT)
+        showSessionStatus()
         Widgets.glassButtons(column)
     }
 
@@ -599,8 +613,8 @@ class SettingsPage internal constructor(context: Context,
     }
 
     override fun onDetachedFromWindow() {
-        statusAnimator?.cancel()
-        statusAnimator = null
+        sessionStatus.listeners.remove(sessionStatusListener)
+        applyStatusLightColor(status.currentTextColor)
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
@@ -610,9 +624,12 @@ class SettingsPage internal constructor(context: Context,
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         AppCore.syncEngine.listener = syncListener
+        sessionStatus.listeners.add(sessionStatusListener)
+        showSessionStatus()
     }
 
     internal fun dispose() {
+        sessionStatus.listeners.remove(sessionStatusListener)
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         TransitionManager.endTransitions(column)
         main.removeCallbacksAndMessages(null)
@@ -688,14 +705,9 @@ class SettingsPage internal constructor(context: Context,
         rethemeScrollbar(themePalette.color(R.color.scrollbar_thumb, fraction, startNight, endNight))
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
-        cards.forEach { card ->
-            val drawable = (card.background as? GradientDrawable) ?: GradientDrawable().also {
-                card.background = it
-            }
-            drawable.cornerRadius = Glass.dp(context, 28).toFloat()
-            drawable.setColor(color(R.color.surface))
-            drawable.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
-        }
+        val cardSurface = color(R.color.surface)
+        val cardBorder = color(R.color.grid_line)
+        cards.forEach { SettingsCards.retheme(it, cardSurface, cardBorder) }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
         themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
         appearanceDivider.setBackgroundColor(color(R.color.grid_line))
@@ -712,12 +724,7 @@ class SettingsPage internal constructor(context: Context,
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
         githubMark.imageTintList = ColorStateList.valueOf(color(R.color.on_surface_muted))
-        emptySemesters.setTextColor(color(R.color.on_surface_muted))
-        semesterRows.values.forEach { row ->
-            row.divider.setBackgroundColor(color(R.color.grid_line))
-            row.title.setTextColor(color(R.color.on_surface))
-            row.summary.setTextColor(color(R.color.on_surface_muted))
-        }
+        semesterBox.retheme()
     }
 
     private fun footerAction(label: String, action: (View) -> Unit) = TextView(context).apply {
@@ -1062,30 +1069,25 @@ class SettingsPage internal constructor(context: Context,
 
     private fun colorLoginStatus(animate: Boolean = true) {
         val indicator = if (loginInProgress) LoginState.SIGNING_IN else loginState
-        val color = semesterColor(indicator.color)
+        val color = settingsColor(indicator.color)
         val label = if (indicator == LoginState.UNAVAILABLE) loginCheckIssue?.label ?: "校验失败" else indicator.label
-        val changed = status.text.toString() != label
-        if (changed) {
-            val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() && ValueAnimator.areAnimatorsEnabled() }
-            status.show(label, previous)
-            statusAnimator?.cancel()
-            statusAnimator = previous?.let {
-                ValueAnimator.ofArgb(status.currentTextColor, color).apply {
-                    duration = 170L
-                    addUpdateListener { frame -> applyStatusColor(frame.animatedValue as Int) }
-                    start()
-                }
+        if (status.text.toString() != label) {
+            val previous = status.text.takeIf { animate && isShown && it.isNotEmpty() }
+            val from = displayedStatusLightColor
+            status.show(label, previous, duration = 240L) { progress ->
+                applyStatusLightColor(ColorUtils.blendARGB(from, color, progress))
             }
-        } else if (!animate) {
-            statusAnimator?.cancel()
-            statusAnimator = null
+        } else if (!animate || !status.isTransitioning) {
+            if (!animate && status.isTransitioning) status.finish()
+            applyStatusLightColor(color)
         }
-        if (statusAnimator?.isRunning != true) applyStatusColor(color)
-        studentProfile.retheme(::semesterColor)
+        status.setTextColor(color)
+        studentProfile.retheme(::settingsColor)
     }
 
-    private fun applyStatusColor(color: Int) {
-        status.setTextColor(color)
+    private fun applyStatusLightColor(color: Int) {
+        if (displayedStatusLightColor == color) return
+        displayedStatusLightColor = color
         statusLight.colors = intArrayOf(ColorUtils.blendARGB(color, Color.WHITE, .3f), color,
             ColorUtils.setAlphaComponent(color, 0))
     }
@@ -1113,6 +1115,7 @@ class SettingsPage internal constructor(context: Context,
                     if (loginState == LoginState.VALID) refreshLoginStatus()
                     return@post
                 }
+                if (result.exceptionOrNull() is HttpEngine.SessionExpired) sessionStatus.onExpired(owner, session.engine)
                 if (profile != null) {
                     refreshedProfile = session
                     cachedProfile = profile
@@ -1127,39 +1130,34 @@ class SettingsPage internal constructor(context: Context,
     }
 
     internal fun refreshLoginStatus() {
-        if (sessionCheckInProgress || loginInProgress) return
-        val row = AppCore.account.get() ?: return
-        setLoginAccount(row)
-        renderLoginState(LoginState.CHECKING)
-        sessionCheckInProgress = true
-        val engine = AppCore.session.engine
-        val generation = ++loginGeneration
-        authIo.execute {
-            val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8), probeSession)
-            }
-            main.post {
-                if (generation != loginGeneration || isFinishingContext()) return@post
-                sessionCheckInProgress = false
-                if (AppCore.session.engine !== engine) {
-                    if (AppCore.account.get() == null) renderLoginState(LoginState.SIGNED_OUT)
-                    else refreshLoginStatus()
-                    return@post
-                }
-                result.fold(
-                    onSuccess = { renderLoginState(if (it) LoginState.VALID else LoginState.EXPIRED) },
-                    onFailure = { renderLoginState(LoginState.UNAVAILABLE, PortalIssue.from(it)) })
-            }
+        if (loginInProgress) return
+        showSessionStatus()
+        sessionStatus.refresh()
+    }
+
+    private fun showSessionStatus() {
+        if (loginInProgress) return
+        val row = AppCore.account.get()
+        if (row == null) {
+            if (loginState != LoginState.SIGNED_OUT || status.text.isBlank()) renderLoginState(LoginState.SIGNED_OUT)
+            return
         }
+        val ownerChanged = row.username != accountUsername
+        setLoginAccount(row)
+        val result = sessionStatus.stateFor(row.username)
+        val state = when (result.status) {
+            LoginStatusMonitor.Status.CHECKING -> LoginState.CHECKING
+            LoginStatusMonitor.Status.VALID -> LoginState.VALID
+            LoginStatusMonitor.Status.EXPIRED -> LoginState.EXPIRED
+            LoginStatusMonitor.Status.UNAVAILABLE -> LoginState.UNAVAILABLE
+        }
+        if (ownerChanged || state != loginState || result.issue != loginCheckIssue) renderLoginState(state, result.issue)
+        else if (state == LoginState.VALID) refreshStudentProfile()
     }
 
     internal fun markLoginExpired(name: String) {
         if (loginInProgress) return
-        val row = AppCore.account.get()?.takeIf { it.username == name } ?: return
-        loginGeneration++
-        sessionCheckInProgress = false
-        setLoginAccount(row)
-        renderLoginState(LoginState.EXPIRED)
+        sessionStatus.record(name, valid = false)
     }
 
     private fun confirmLogout() {
@@ -1174,7 +1172,7 @@ class SettingsPage internal constructor(context: Context,
     private fun logout() {
         AppCore.session.logout()
         loginGeneration++
-        sessionCheckInProgress = false
+        sessionStatus.clear()
         rejectedSavedOwner = null
         accountUsername = ""
         accountName = ""
@@ -1230,9 +1228,13 @@ class SettingsPage internal constructor(context: Context,
                     is LoginOutcome.Success -> {
                         rejectedSavedOwner = null
                         val row = AppCore.account.get()
-                        if (row != null) setLoginAccount(row)
-                        else { accountUsername = user; accountName = outcome.displayName }
-                        renderLoginState(LoginState.VALID)
+                        if (row != null) {
+                            sessionStatus.record(row.username, valid = true)
+                        } else {
+                            accountUsername = user
+                            accountName = outcome.displayName
+                            renderLoginState(LoginState.VALID)
+                        }
                         if (row?.hasPassword == false) {
                             loginFeedback.show("登录成功，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
                         } else {
@@ -1288,6 +1290,12 @@ class SettingsPage internal constructor(context: Context,
     }
 
     private fun startLoginSync(user: String, origin: DialogOrigin?) {
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        if (AppCore.syncEngine.hasCompletedDailyScan(today, user)) {
+            if (pendingLoginSync != null) syncFeedback.dismissProgress {}
+            pendingLoginSync = null
+            return
+        }
         if (startSync(origin) { AppCore.syncEngine.syncLoginInformation(user) }) {
             pendingLoginSync = null
             showSyncFeedback("正在同步教务", true)
@@ -1313,7 +1321,7 @@ class SettingsPage internal constructor(context: Context,
         val owner = AppCore.db.currentOwner()
         completeTimetablesTarget.visibility = if (owner.isBlank()) View.GONE else View.VISIBLE
         updateTimetableImportButton(AppCore.syncEngine.isRunning)
-        if (semesterOwner != null && semesterOwner != owner) renderSemesters(emptyList(), owner.isNotBlank())
+        if (semesterOwner != null && semesterOwner != owner) semesterBox.render(emptyList(), owner.isNotBlank())
         semesterOwner = owner
         val generation = rebuildGeneration.incrementAndGet()
         localIo.execute {
@@ -1321,7 +1329,7 @@ class SettingsPage internal constructor(context: Context,
             post {
                 if (generation != rebuildGeneration.get() || isFinishingContext()) return@post
                 if (owner != AppCore.db.currentOwner()) { rebuildSemesters(); return@post }
-                if (list != null || semesterBox.childCount == 0) renderSemesters(list.orEmpty(), owner.isNotBlank())
+                if (list != null || semesterBox.childCount == 0) semesterBox.render(list.orEmpty(), owner.isNotBlank())
                 restoreScrollAnchor()
                 semesterReveal.reveal()
             }
@@ -1337,79 +1345,7 @@ class SettingsPage internal constructor(context: Context,
         it.isFinishing || it.isDestroyed
     } ?: false
 
-    private fun renderSemesters(list: List<SemesterInfo>, signedIn: Boolean) {
-        semesterRows.keys.retainAll(list.mapTo(mutableSetOf()) { it.code })
-        val children: List<View> = if (list.isEmpty()) {
-            val message = if (signedIn) "暂无课表" else "请先登录再展示课表"
-            if (emptySemesters.text != message) emptySemesters.text = message
-            emptySemesters.setTextColor(semesterColor(R.color.on_surface_muted))
-            listOf(emptySemesters)
-        } else buildList {
-            list.forEachIndexed { index, info ->
-                val entry = semesterRows.getOrPut(info.code) { createSemesterRow(info.code) }
-                if (entry.info != info) {
-                    val label = info.label.ifBlank { info.code }
-                    entry.title.text = label
-                    entry.action.contentDescription = "课表：$label"
-                    entry.summary.text = buildString {
-                        if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
-                        if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
-                    }
-                    entry.info = info
-                }
-                val top = Glass.dp(context, if (index == 0) 0 else 10)
-                if (entry.row.paddingTop != top) entry.row.setPadding(0, top, 0, entry.row.paddingBottom)
-                if (index > 0) add(entry.divider)
-                add(entry.row)
-            }
-        }
-        val retained = children.toSet()
-        if (list.isNotEmpty() && semesterBox.isShown && semesterBox.alpha == 1f) {
-            val newRows = children.filter { it.parent !== semesterBox }
-            if (newRows.isNotEmpty()) animateSettingsContent(newRows)
-        }
-        for (i in semesterBox.childCount - 1 downTo 0) {
-            if (semesterBox.getChildAt(i) !in retained) semesterBox.removeViewAt(i)
-        }
-        children.forEachIndexed { index, child ->
-            if (semesterBox.getChildAt(index) !== child) {
-                if (child.parent === semesterBox) semesterBox.removeView(child)
-                semesterBox.addView(child, index)
-            }
-        }
-    }
-
-    private fun createSemesterRow(code: String): SemesterRow {
-        val title = TextView(context).apply { setAppTextSize(15f); setTextColor(semesterColor(R.color.on_surface)) }
-        val action = Button(context).apply {
-            text = "课表"
-            setOnClickListener {
-                AppCore.prefs.selectedSemester = code
-                onSwitchToTimetable?.invoke()
-            }
-        }
-        val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(semesterColor(R.color.on_surface_muted)) }
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, Glass.dp(context, 10))
-            addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(action, LinearLayout.LayoutParams(-2, -2).apply { marginStart = Glass.dp(context, 10) })
-            }, LinearLayout.LayoutParams(-1, -2))
-            addView(summary)
-        }
-        Widgets.applyTo(row)
-        Widgets.glassButtons(row)
-        themeFrame?.let { (fraction, start, end) -> Widgets.retheme(row, themePalette, fraction, start, end) }
-        val divider = View(context).apply {
-            setBackgroundColor(semesterColor(R.color.grid_line))
-            layoutParams = LinearLayout.LayoutParams(-1, 1)
-        }
-        return SemesterRow(row, divider, title, action, summary)
-    }
-
-    private fun semesterColor(id: Int): Int = themeFrame?.let { (fraction, start, end) ->
+    private fun settingsColor(id: Int): Int = themeFrame?.let { (fraction, start, end) ->
         themePalette.color(id, fraction, start, end)
     } ?: ContextCompat.getColor(context, id)
 
