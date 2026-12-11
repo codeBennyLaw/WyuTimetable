@@ -115,7 +115,7 @@ class InitialContentRevealTest {
                 AppCore.account.save(owner, profile.name, null, null)
                 AcademicReadRepository(AppCore.db).putStudentProfile(owner, profile)
                 fixtureCreated = true
-                page = SettingsPage(activity, probeSession = {
+                page = SettingsPage(activity, sessionStatus = cn.wyu.timetable.auth.LoginStatusMonitor {
                     started.countDown()
                     check(release.await(12, TimeUnit.SECONDS))
                     true
@@ -130,7 +130,7 @@ class InitialContentRevealTest {
             assertTrue(started.await(3, TimeUnit.SECONDS))
             await {
                 column.isShown && column.alpha == 1f && status.text == "正在校验" &&
-                    status.compoundDrawablesRelative[0] != null &&
+                    view("statusLightView").isShown &&
                     view("studentProfile").isShown && textLabels(view("studentProfile"))
                         .containsAll(listOf(profile.name, "学号 $owner", profile.department, profile.major, profile.className)) &&
                     semesterBox.alpha == 1f && (semesterBox.getChildAt(0) as? TextView)?.text == "暂无课表"

@@ -20,6 +20,7 @@ import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
 import cn.wyu.timetable.auth.CaptchaState
 import cn.wyu.timetable.auth.LoginOutcome
+import cn.wyu.timetable.auth.LoginStatusMonitor
 import cn.wyu.timetable.data.AcademicReadRepository
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.StudentProfile
@@ -37,9 +38,11 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.settings.StudentProfileView
 
 /** 登录结果由测试提供，不连接教务、不使用或保存真实账号。 */
 @RunWith(AndroidJUnit4::class)
@@ -53,6 +56,7 @@ class LoginFeedbackTest {
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
     private var probe: () -> Boolean = { true }
+    private val sessionStatus = LoginStatusMonitor { probe() }
     private var profile: () -> StudentProfile = {
         StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
     }
@@ -77,7 +81,7 @@ class LoginFeedbackTest {
                 lastLogin = owner to password.isEmpty()
                 requests.incrementAndGet()
                 outcome()
-            }, probeSession = { probe() }, readStudentProfile = { profile() })
+            }, sessionStatus = sessionStatus, readStudentProfile = { profile() })
             activity.javaClass.getDeclaredField("settingsPage").apply { isAccessible = true }.set(activity, settings)
             (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
             settings.rebuildSemesters()
@@ -306,6 +310,171 @@ class LoginFeedbackTest {
         await { requests.get() == 3 && lastLogin == ("fixture" to true) }
     }
 
+    @Test fun returningToSettingsKeepsTheLastResultUntilTheProbeConfirmsExpiry() {
+        val select = (field(activity, "pill") as BottomPillBar).onTab!!
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1).also { gates += it }
+        val attempts = AtomicInteger()
+        main { seedLoginAccount(); settings.refreshLoginStatus() }
+        await { status.text == "登录有效" }
+        main {
+            probe = {
+                attempts.incrementAndGet()
+                throw HttpEngine.ConnectionUnavailable()
+            }
+            select(BottomPillBar.Tab.TIMETABLE)
+            select(BottomPillBar.Tab.SETTINGS)
+        }
+        await { attempts.get() == 1 && field(sessionStatus, "pending") == null }
+        main {
+            assertEquals("登录有效", status.text.toString())
+            probe = {
+                attempts.incrementAndGet()
+                started.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                false
+            }
+            assertTrue(activity.moveTaskToBack(true))
+        }
+        await { !activity.hasWindowFocus() }
+        instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val animatedColors = mutableSetOf<Int>()
+        val light = field(settings, "statusLightView") as android.widget.ImageView
+        val drawable = light.drawable as android.graphics.drawable.GradientDrawable
+        val initialColor = drawable.colors!![1]
+        val sample = ViewTreeObserver.OnPreDrawListener {
+            if ((status as DataValueText).isTransitioning && status.text == "登录失效") {
+                assertEquals(1f, light.alpha, 0f)
+                animatedColors += drawable.colors!![1]
+            }
+            true
+        }
+        main {
+            assertEquals("登录有效", status.text.toString())
+            assertTrue((field(settings, "logoutButton") as Button).isShown)
+            assertFalse(button.isShown)
+            settings.viewTreeObserver.addOnPreDrawListener(sample)
+        }
+        try {
+            finish.countDown()
+            await { status.text == "登录失效" && button.isShown && !(status as DataValueText).isTransitioning }
+            main {
+                val finalColor = drawable.colors!![1]
+                assertEquals(status.currentTextColor, finalColor)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue(animatedColors.any { it != initialColor && it != finalColor })
+                }
+            }
+        } finally {
+            main { settings.viewTreeObserver.removeOnPreDrawListener(sample) }
+        }
+        main {
+            select(BottomPillBar.Tab.TIMETABLE)
+            select(BottomPillBar.Tab.SETTINGS)
+            settings.refreshLoginStatus()
+            assertEquals("登录失效", status.text.toString())
+            assertEquals("重新登录", button.text.toString())
+            assertNull(field(sessionStatus, "pending"))
+            assertEquals(2, attempts.get())
+        }
+    }
+
+    @Test fun verifiedAcademicSessionRestoresTheValidIndicatorWithoutAnotherProbe() {
+        val attempts = AtomicInteger()
+        main {
+            seedLoginAccount()
+            probe = { attempts.incrementAndGet(); false }
+            settings.refreshLoginStatus()
+        }
+        await { status.text == "登录失效" && button.isShown }
+        sessionStatus.onVerified("fixture", AppCore.session.engine)
+        await { status.text == "登录有效" && !button.isShown }
+        sessionStatus.onExpired("fixture", HttpEngine(cn.wyu.timetable.net.CookieJar()))
+        instrumentation.waitForIdleSync()
+        main { assertEquals("登录有效", status.text.toString()) }
+        sessionStatus.onExpired("fixture", AppCore.session.engine)
+        await { status.text == "登录失效" && button.isShown }
+        main { assertEquals(1, attempts.get()) }
+    }
+
+    @Test fun reloginAfterTodaysCompleteScanDoesNotStartAnotherAcademicSync() {
+        val marker = "dailyScanCompleted:fixture"
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
+        val starts = AtomicInteger()
+        val listener = object : cn.wyu.timetable.sync.SyncEngine.Listener {
+            override fun onRunningChanged(running: Boolean) { if (running) starts.incrementAndGet() }
+        }
+        main {
+            seedLoginAccount()
+            saved[marker] = AppCore.prefs.getString(marker)
+            AppCore.prefs.putString(marker, today)
+            probe = { false }
+            settings.refreshLoginStatus()
+            AppCore.syncEngine.addObserver(listener)
+        }
+        try {
+            await { status.text == "登录失效" && button.isShown }
+            outcome = { LoginOutcome.Success("测试用户") }
+            main { button.performClick() }
+            await { status.text == "登录有效" && feedback.contentDescription == "登录成功" }
+            assertEquals(0, starts.get())
+        } finally {
+            AppCore.syncEngine.removeObserver(listener)
+        }
+    }
+
+    @Test fun expiredSessionDoesNotStartDailyScanOrShowProgress() {
+        val marker = "dailyScanCompleted:fixture"
+        val monitor = AppCore.loginStatus
+        try {
+            main {
+                seedLoginAccount()
+                saved[marker] = AppCore.prefs.getString(marker)
+                AppCore.prefs.putString(marker, "")
+                monitor.record("fixture", valid = false)
+                activity.javaClass.getDeclaredMethod("requestDailyScan").apply { isAccessible = true }.invoke(activity)
+                assertFalse(AppCore.syncEngine.isRunning)
+                assertNull(field(activity, "dailyScanFeedback"))
+            }
+            instrumentation.waitForIdleSync()
+            main { assertNull(field(activity, "dailyScanFeedback")) }
+        } finally {
+            main { monitor.clear() }
+        }
+    }
+
+    @Test fun wakingOnSettingsKeepsTheValidIndicatorDuringTheProbe() {
+        val power = activity.getSystemService(android.os.PowerManager::class.java)
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1).also { gates += it }
+        fun shell(command: String) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+                .use { it.readBytes() }
+        }
+        main { seedLoginAccount(); settings.refreshLoginStatus() }
+        await { status.text == "登录有效" }
+        main {
+            probe = {
+                started.countDown()
+                check(finish.await(10, TimeUnit.SECONDS))
+                true
+            }
+        }
+        try {
+            shell("input keyevent KEYCODE_SLEEP")
+            await { !power.isInteractive && !activity.hasWindowFocus() }
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+        }
+        assertTrue(started.await(8, TimeUnit.SECONDS))
+        main { assertEquals("登录有效", status.text.toString()) }
+        finish.countDown()
+        await { status.text == "登录有效" && field(sessionStatus, "pending") == null }
+    }
+
     @Test fun logoutConfirmsOnceAndAllowsDismissalOutsideOrBack() {
         val logout = field(settings, "logoutButton") as Button
         val profileStarted = CountDownLatch(1)
@@ -323,7 +492,7 @@ class LoginFeedbackTest {
             probe = { check(finishCheck.await(15, TimeUnit.SECONDS)); false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "正在校验" && logout.isShown && !button.isShown }
+        await { status.text == "登录有效" && logout.isShown && !button.isShown && field(sessionStatus, "pending") != null }
         fun open(): android.app.Dialog {
             main { logout.performClick() }
             lateinit var dialog: android.app.Dialog
@@ -368,7 +537,7 @@ class LoginFeedbackTest {
         finishProfile.countDown()
         finishCheck.countDown()
         (field(settings, "profileIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
-        (field(settings, "authIo") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
+        (field(sessionStatus, "io") as java.util.concurrent.ExecutorService).submit {}.get(3, TimeUnit.SECONDS)
         instrumentation.waitForIdleSync()
         main {
             assertNull(AppCore.account.get())

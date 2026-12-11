@@ -1,8 +1,6 @@
 package cn.wyu.timetable.update
 
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import android.telephony.TelephonyManager
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
@@ -14,7 +12,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -25,7 +22,6 @@ object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable"
-    private const val MAX_APK_SIZE = 100L * 1024 * 1024
     private val notesRepository by lazy {
         val context = AppCore.context
         ReleaseNotesRepository(File(context.filesDir, "github-release-notes.json"), bundledNotes = {
@@ -99,10 +95,8 @@ object ReleaseUpdates {
         OTHER("下载失败")
     }
 
-    private class ArtifactFailure(val reason: DownloadFailure) : IllegalArgumentException(reason.label)
-
     internal fun downloadFailure(error: Throwable): DownloadFailure = when (error) {
-        is ArtifactFailure -> error.reason
+        is UpdateApk.Failure -> error.reason
         is InterruptedException -> DownloadFailure.INTERRUPTED
         else -> when (checkFailure(error)) {
             CheckFailure.TIMEOUT -> DownloadFailure.TIMEOUT
@@ -227,13 +221,13 @@ object ReleaseUpdates {
             }
         } else release.optJSONArray("assets") ?: return invalid
         val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-        val asset = releaseAssets.firstOrNull { it.optString("name") == releaseApkName(version) }
+        val asset = releaseAssets.firstOrNull { it.optString("name") == UpdateApk.fileName(version) }
             ?: return Check.Failed(CheckFailure.MISSING_ASSET, version)
         val digest = if (asset.isNull("digest")) "" else asset.optString("digest").removePrefix("sha256:")
         val size = asset.optLong("size")
         val assetId = asset.optLong("id")
         val hasDigest = digest.matches(Regex("[0-9a-fA-F]{64}"))
-        if (size !in 1..MAX_APK_SIZE || assetId <= 0 || (digest.isNotEmpty() && !hasDigest) ||
+        if (size !in 1..UpdateApk.MAX_APK_SIZE || assetId <= 0 || (digest.isNotEmpty() && !hasDigest) ||
             (source == Source.GITHUB && !hasDigest) || (source == Source.GITEE && releaseId <= 0))
             return invalid
         val publishedAt = runCatching {
@@ -267,10 +261,6 @@ object ReleaseUpdates {
         }
         return request("$api/releases/$path", accept, etag, connectTimeout = 4_000, readTimeout = 6_000)
     }
-
-    /** 只接受与 Release 标签版本匹配的 APK，不回退到未标版本的附件。 */
-    private fun releaseApkName(version: String) =
-        "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
     private fun versionParts(value: String): List<Int>? {
         val parts = value.split('.')
@@ -320,77 +310,14 @@ object ReleaseUpdates {
         return candidate.copy(digest = selected.digest.ifEmpty { candidate.digest })
     }
 
-    private fun downloadFrom(context: Context, update: Update, onProgress: (Int) -> Unit): File {
-        val expectedSize = update.size
-        if (expectedSize !in 1..MAX_APK_SIZE) throw ArtifactFailure(DownloadFailure.DETAILS)
-        val dir = File(context.cacheDir, "updates")
-        if (!dir.isDirectory && !dir.mkdirs()) throw ArtifactFailure(DownloadFailure.WRITE)
-        if (dir.usableSpace < expectedSize) throw ArtifactFailure(DownloadFailure.SPACE)
-        val target = File(dir, releaseApkName(update.version))
-        // 取消后立即重试时，旧连接可能仍在退出，临时文件必须互相隔离。
-        val part = saveArtifact { File.createTempFile("app-release-", ".part.apk", dir) }
-        try {
+    private fun downloadFrom(context: Context, update: Update, onProgress: (Int) -> Unit): File =
+        UpdateApk.download(context, update, onProgress) {
             val address = when (update.source) {
                 Source.GITHUB -> "$API/releases/assets/${update.assetId}"
                 Source.GITEE -> "$GITEE_API/releases/${update.releaseId}/attach_files/${update.assetId}/download"
             }
-            val response = request(address, "application/octet-stream")
-            try {
-                response.inputStream.use { input ->
-                    saveArtifact { part.outputStream().buffered() }.use { output ->
-                        val digest = MessageDigest.getInstance("SHA-256")
-                        val buffer = ByteArray(64 * 1024)
-                        var received = 0L
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            received += count
-                            if (received > expectedSize) throw ArtifactFailure(DownloadFailure.CORRUPTED)
-                            digest.update(buffer, 0, count)
-                            saveArtifact { output.write(buffer, 0, count) }
-                            onProgress((received * 100 / expectedSize).toInt().coerceAtMost(99))
-                        }
-                        val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                        if (received != expectedSize ||
-                            (update.digest.isNotEmpty() && actual != update.digest))
-                            throw ArtifactFailure(DownloadFailure.CORRUPTED)
-                        saveArtifact { output.flush() }
-                    }
-                }
-            } finally {
-                response.disconnect()
-            }
-            verifyApk(context, part, update.version)
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            target.delete()
-            if (!part.renameTo(target)) throw ArtifactFailure(DownloadFailure.WRITE)
-            return target
-        } catch (e: Exception) {
-            part.delete()
-            throw e
+            request(address, "application/octet-stream")
         }
-    }
-
-    private inline fun <T> saveArtifact(write: () -> T): T = try {
-        write()
-    } catch (_: IOException) {
-        throw ArtifactFailure(DownloadFailure.WRITE)
-    }
-
-    @Suppress("DEPRECATION")
-    internal fun verifyApk(context: Context, file: File, version: String) {
-        val modern = Build.VERSION.SDK_INT >= 28
-        val flags = if (modern) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val pm = context.packageManager
-        val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: throw ArtifactFailure(DownloadFailure.INVALID_APK)
-        val installed = pm.getPackageInfo(context.packageName, flags)
-        val code = if (modern) archive.longVersionCode else archive.versionCode.toLong()
-        if (archive.packageName != context.packageName) throw ArtifactFailure(DownloadFailure.PACKAGE)
-        if (archive.versionName != version || code <= BuildConfig.VERSION_CODE) throw ArtifactFailure(DownloadFailure.VERSION)
-        val candidate = if (modern) archive.signingInfo?.apkContentsSigners else archive.signatures
-        val current = if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures
-        if (candidate.isNullOrEmpty() || candidate.toSet() != current?.toSet()) throw ArtifactFailure(DownloadFailure.SIGNATURE)
-    }
 
     private fun request(address: String, accept: String, etag: String? = null,
         connectTimeout: Int = 10_000, readTimeout: Int = 30_000, revalidate: Boolean = false): HttpURLConnection {

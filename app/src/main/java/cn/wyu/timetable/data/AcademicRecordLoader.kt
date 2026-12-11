@@ -37,18 +37,22 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         val courseSemesters = AppCore.courses.semesters().map { it.code }
         val examRefresh = runCatching {
             if (!force || owner == null || !tryNetwork()) return@runCatching null
-            val client = AcademicApiClient(authenticated(owner))
+            val engine = authenticated(owner)
+            val client = AcademicApiClient(engine)
             val codes = (courseSemesters + AppCore.exams.semesterCodes() +
                 previousGrades.orEmpty().map { it.semester } + currentSemester)
                 .filter { it.matches(Regex("20\\d{4}")) }.distinct().sortedDescending()
-            AppCore.exams.fetchSemesters(owner, codes, client::fetchExams)
+            AppCore.exams.fetchSemesters(owner, codes) { code ->
+                withSessionStatus(owner, engine) { client.fetchExams(code) }
+            }
         }
         cancellation?.checkActive()
         val gradeAccount = owner?.takeIf { (force || previousGrades == null) && tryNetwork() }
         var gradesUpdated = previous?.updatedAt ?: 0L
         val refreshedGrades = runCatching {
             val account = gradeAccount ?: return@runCatching null
-            val body = AcademicReadClient(authenticated(account)).grades()
+            val engine = authenticated(account)
+            val body = withSessionStatus(account, engine) { AcademicReadClient(engine).grades() }
             body to AcademicContent.grades(body)
         }
         cancellation?.checkActive()
@@ -121,7 +125,8 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         if ((!force && previous != null) || !tryNetwork()) return Snapshot(previous.orEmpty(), updated = saved?.updatedAt ?: 0)
         var updated = saved?.updatedAt ?: 0L
         val result = runCatching {
-            val body = fetch(AcademicReadClient(authenticated(account)), saved?.body)
+            val engine = authenticated(account)
+            val body = withSessionStatus(account, engine) { fetch(AcademicReadClient(engine), saved?.body) }
             decode(body).also { commitRefresh { updated = cache.put(account, kind, body).updatedAt } }
         }
         cancellation?.checkActive()
@@ -143,6 +148,13 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
     private fun authenticated(account: String): HttpEngine {
         if (!AppCore.session.ensureSession(silent = true)) throw HttpEngine.SessionExpired("请到设置中重新登录教务系统")
         return AppCore.session.engineForOwner(account)
+    }
+
+    private inline fun <T> withSessionStatus(account: String, engine: HttpEngine, request: () -> T): T = try {
+        request()
+    } catch (error: HttpEngine.SessionExpired) {
+        AppCore.loginStatus.onExpired(account, engine)
+        throw error
     }
 
     private companion object {

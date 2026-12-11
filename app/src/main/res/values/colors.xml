@@ -31,12 +31,9 @@
     <color name="course_11">#465C96</color>
     <color name="course_12">#834663</color>
     <color name="glass_scrim">#59FFFFFF</color>
-    <color name="glass_droplet">#66FFFFFF</color>
-    <color name="glass_droplet_stroke">#99FFFFFF</color>
     <color name="row_ripple">#1F176B87</color>
     <color name="glass_indicator">#3DFFFFFF</color>
     <color name="glass_indicator_stroke">#66FFFFFF</color>
     <color name="field_fill">#D8E4ED</color>
     <color name="button_fill">#D7E4EE</color>
-    <color name="button_fill_pressed">#BCD1E1</color>
 </resources>
