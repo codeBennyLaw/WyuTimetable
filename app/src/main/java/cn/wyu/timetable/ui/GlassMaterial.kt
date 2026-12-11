@@ -290,8 +290,10 @@ object GlassMaterial {
         private var inputAt = 0L
         private var pickupX = 0f
         private var pickupY = 0f
+        private var pickupStretch = 0f
         private var pullAxisX = 0f
         private var pullAxisY = 0f
+        private var longDragStretch = 0f
         private var velocityX = 0f
         private var velocityY = 0f
         private val xSpring = makeSpring(damping, .006f) { x = it }
@@ -321,6 +323,7 @@ object GlassMaterial {
             xSpring.cancel(); ySpring.cancel()
             pickupX = x
             pickupY = y
+            pickupStretch = if (x == 0f && y == 0f) 0f else longDragStretch
             tracking = true
             inputAt = eventTime
             velocityX = 0f; velocityY = 0f
@@ -345,6 +348,9 @@ object GlassMaterial {
             val remaining = 1f - engagement
             val nextX = dxPx * resistance + pickupX * remaining
             val nextY = dyPx * resistance + pickupY * remaining
+            // 位移接近上限后，跨窗口的拖动继续增加轮廓拉伸。
+            val longDragProgress = ((windowProgress - .10f) / .90f).coerceAtLeast(0f)
+            longDragStretch = pickupStretch * remaining + longDragProgress * .20f
             val elapsed = eventTime - inputAt
             if (elapsed > 0L) {
                 val sample = 1000f / elapsed.coerceAtLeast(8L)
@@ -403,6 +409,7 @@ object GlassMaterial {
             }
             x = 0f; y = 0f; swell = 0f; travel = 0f
             pickupX = 0f; pickupY = 0f
+            pickupStretch = 0f; longDragStretch = 0f
             pullAxisX = 0f; pullAxisY = 0f
             tracking = false
             velocityX = 0f; velocityY = 0f
@@ -418,7 +425,8 @@ object GlassMaterial {
             val ny = if (magnitude > 0.001f) y / magnitude else 0f
             // 过中点后，位移在原受力轴上的投影为负，玻璃由拉长变为横向鼓起。
             val strain = ((nx * pullAxisX + ny * pullAxisY) * bounded).coerceAtLeast(-.36f)
-            val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch
+            // 长拖存下的形变跟随同一个回位弹簧释放，松手瞬间轮廓不会跳回原形。
+            val stretch = (if (strain < 0f) strain * 2f else strain) * maxStretch + strain * longDragStretch
             val base = 1f + swell.coerceIn(-0.06f, 0.14f)
             // 拉伸与压缩都保持投影面积，按压时的整体鼓起单独处理。
             val alongX = 1f + stretch * 2f * pullAxisX * pullAxisX + travel
