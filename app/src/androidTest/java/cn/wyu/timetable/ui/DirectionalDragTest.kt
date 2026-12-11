@@ -311,6 +311,52 @@ class DirectionalDragTest {
         main { assertResting(button) }
     }
 
+    @Test fun roundDockControlCarriesFlickMomentumIntoItsRebound() {
+        lateinit var surface: View
+        lateinit var pull: GlassMaterial.AnchoredPull
+        main {
+            surface = View(activity).apply { layout(0, 0, dp(420f).toInt(), dp(900f).toInt()) }
+            pull = GlassMaterial.dockActionPull(surface)
+        }
+
+        fun release(pauseMs: Long = 0L, cancelled: Boolean = false): Triple<Float, Float, Float> {
+            var releaseY = 0f
+            var releaseAspect = 0f
+            val at = SystemClock.uptimeMillis()
+            main {
+                pull.press(at - 64L)
+                listOf(-120f, -146f, -178f).forEachIndexed { index, dy ->
+                    pull.pullFromAnchor(0f, dp(dy), surface.width / 2f, surface.width, at - 48L + index * 16L)
+                }
+                releaseY = surface.translationY
+                releaseAspect = surface.scaleY / surface.scaleX
+                pull.release(at + pauseMs, cancelled)
+                assertEquals("松手时位置连续", releaseY, surface.translationY, .001f)
+            }
+            var coast = 0f
+            var overshoot = 0f
+            var extraStretch = 0f
+            repeat(24) {
+                Thread.sleep(16L)
+                main {
+                    coast = maxOf(coast, releaseY - surface.translationY)
+                    overshoot = maxOf(overshoot, surface.translationY)
+                    extraStretch = maxOf(extraStretch, surface.scaleY / surface.scaleX - releaseAspect)
+                }
+            }
+            Thread.sleep(550L)
+            main { assertResting(surface) }
+            return Triple(coast, overshoot, extraStretch)
+        }
+
+        val (coast, overshoot, extraStretch) = release()
+        assertTrue("快甩松手后沿原方向多走一段", coast > dp(1.8f))
+        assertTrue("回位越过原点后再收稳", overshoot > dp(2.4f))
+        assertTrue("快甩松手后纵向仍会伸展一小段", extraStretch > .012f)
+        assertTrue("停住再放手不会继续向外滑", release(pauseMs = 200L).first < dp(.2f))
+        assertTrue("系统取消不会注入松手惯性", release(cancelled = true).first < dp(.2f))
+    }
+
     @Test fun opticalResponseDecaysAfterReleaseAndResetsWhenDetached() {
         var speed = 0f
         lateinit var energy: GlassMaterial.MotionEnergy
