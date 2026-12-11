@@ -384,7 +384,7 @@ object GlassMaterial {
             val anchorPull = (grabX - width / 2f) * 0.18f * engagement
             val windowProgress = if (windowDrag) {
                 val window = view.rootView
-                hypot(dxPx / window.width, dyPx / window.height).coerceAtMost(1f)
+                maxOf(abs(dxPx) / window.width, abs(dyPx) / window.height).coerceAtMost(1f)
             } else 0f
             pull(dxPx * 0.62f + anchorPull, dyPx, eventTime, windowProgress)
         }
