@@ -17,6 +17,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
@@ -293,6 +294,8 @@ object GlassMaterial {
         private var pickupY = 0f
         private var pullAxisX = 0f
         private var pullAxisY = 0f
+        private var fingerX = 0f
+        private var fingerY = 0f
         private var velocityX = 0f
         private var velocityY = 0f
         private val xSpring = makeSpring(damping, .006f) { x = it }
@@ -305,8 +308,9 @@ object GlassMaterial {
             var amount = 0f
                 private set
             private var pickup = 0f
-            private val returnSpring = makeSpring(restDamping - .07f) { amount = it }.apply {
-                spring?.stiffness = 265f
+            private var direction = 0f
+            private val returnSpring = makeSpring(.42f) { amount = it }.apply {
+                spring?.stiffness = 240f
             }
 
             fun press() {
@@ -314,10 +318,14 @@ object GlassMaterial {
                 pickup = amount
             }
 
-            fun pull(target: Float, remaining: Float) { amount = target + pickup * remaining }
+            fun pull(target: Float, remaining: Float, fingerOffset: Float) {
+                amount = target + pickup * remaining
+                direction = sign(fingerOffset)
+            }
 
-            fun release() {
-                returnSpring.setStartValue(amount).setStartVelocity(0f)
+            fun release(velocity: Float) {
+                val stretchVelocity = (velocity * direction * .15f).coerceIn(-2.1f, 2.1f)
+                returnSpring.setStartValue(amount).setStartVelocity(stretchVelocity)
                 returnSpring.animateToFinalPosition(0f)
             }
 
@@ -325,6 +333,7 @@ object GlassMaterial {
                 returnSpring.cancel()
                 amount = 0f
                 pickup = 0f
+                direction = 0f
             }
         }
 
@@ -355,6 +364,7 @@ object GlassMaterial {
             heightStretch?.press()
             tracking = true
             inputAt = eventTime
+            fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
             swellSpring.spring?.apply { stiffness = 600f; dampingRatio = .78f }
             swellSpring.animateToFinalPosition(pressSwell.coerceIn(0f, 0.22f))
@@ -365,7 +375,8 @@ object GlassMaterial {
         }
 
         private fun pull(dxPx: Float, dyPx: Float, eventTime: Long, windowProgress: Float,
-                         targetWidthStretch: Float = 0f, targetHeightStretch: Float = 0f) {
+                         targetWidthStretch: Float = 0f, targetHeightStretch: Float = 0f,
+                         fingerDx: Float = dxPx) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
             // 输入直接作用于受力位置，不再让第二层弹簧追赶手指。
             val distance = hypot(dxPx, dyPx)
@@ -380,13 +391,18 @@ object GlassMaterial {
             val nextY = dyPx * resistance + pickupY * remaining
             val displacement = hypot(nextX, nextY)
             val pickupDisplacement = hypot(pickupX, pickupY)
-            widthStretch?.pull(targetWidthStretch, remaining)
-            heightStretch?.pull(targetHeightStretch, remaining)
+            widthStretch?.pull(targetWidthStretch, remaining, fingerDx)
+            heightStretch?.pull(targetHeightStretch, remaining, dyPx)
             val elapsed = eventTime - inputAt
             if (elapsed > 0L) {
                 val sample = 1000f / elapsed.coerceAtLeast(8L)
-                velocityX = (.35f * velocityX + .65f * (nextX - x) * sample).coerceIn(-12f, 12f)
-                velocityY = (.35f * velocityY + .65f * (nextY - y) * sample).coerceIn(-12f, 12f)
+                // 长拖时控件位移受限，圆形按钮仍从手指本身取得松手速度。
+                val speedLimit = if (windowDrag) 26f else 12f
+                val deltaX = if (windowDrag) (fingerDx - fingerX) / (108f * density) else nextX - x
+                val deltaY = if (windowDrag) (dyPx - fingerY) / (108f * density) else nextY - y
+                velocityX = (.35f * velocityX + .65f * deltaX * sample).coerceIn(-speedLimit, speedLimit)
+                velocityY = (.35f * velocityY + .65f * deltaY * sample).coerceIn(-speedLimit, speedLimit)
+                fingerX = fingerDx; fingerY = dyPx
                 inputAt = eventTime
             }
             // 重新抓住压缩中的玻璃时，先沿用受力轴，直到新手势接管形变。
@@ -401,14 +417,18 @@ object GlassMaterial {
         fun release(eventTime: Long = SystemClock.uptimeMillis(), cancelled: Boolean = false,
                     horizontalMomentum: Float = 1f) {
             if (!ValueAnimator.areAnimatorsEnabled()) { reset(); return }
-            positionResponse(265f, (restDamping - .07f).coerceAtLeast(.15f))
+            if (windowDrag) positionResponse(195f, .37f)
+            else positionResponse(265f, (restDamping - .07f).coerceAtLeast(.15f))
             swellSpring.spring?.apply { stiffness = 380f; dampingRatio = .86f }
             if (tracking) {
-                val momentum = if (cancelled) 0f else 1f - ((eventTime - inputAt) / 80f).coerceIn(0f, 1f)
-                xSpring.setStartValue(x).setStartVelocity(velocityX * momentum * horizontalMomentum)
-                ySpring.setStartValue(y).setStartVelocity(velocityY * momentum)
-                widthStretch?.release()
-                heightStretch?.release()
+                val retentionMs = if (windowDrag) 115f else 80f
+                val momentum = if (cancelled) 0f else 1f - ((eventTime - inputAt) / retentionMs).coerceIn(0f, 1f)
+                val releaseX = velocityX * momentum * horizontalMomentum
+                val releaseY = velocityY * momentum
+                xSpring.setStartValue(x).setStartVelocity(releaseX)
+                ySpring.setStartValue(y).setStartVelocity(releaseY)
+                widthStretch?.release(releaseX)
+                heightStretch?.release(releaseY)
                 tracking = false
             }
             xSpring.animateToFinalPosition(0f)
@@ -432,7 +452,7 @@ object GlassMaterial {
             val shortSide = minOf(window.width, window.height).toFloat()
             pull(offsetX, dyPx, eventTime, maxOf(horizontal, vertical),
                 axisStretch(dxPx, horizontal, window.width / shortSide),
-                axisStretch(dyPx, vertical, window.height / shortSide))
+                axisStretch(dyPx, vertical, window.height / shortSide), fingerDx = dxPx)
         }
 
         private fun axisStretch(distancePx: Float, windowProgress: Float, aspect: Float): Float {
@@ -462,6 +482,7 @@ object GlassMaterial {
             heightStretch?.reset()
             pullAxisX = 0f; pullAxisY = 0f
             tracking = false
+            fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
             render()
         }
