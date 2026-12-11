@@ -225,6 +225,35 @@ class ControlMotionTest {
         main { assertResting(button) }
     }
 
+    @Test fun regrabbingKeepsTheCurrentPoseAndReleaseCrossesTheRestingPosition() {
+        val crossedRestingPosition = java.util.concurrent.CountDownLatch(1)
+        lateinit var pull: GlassMaterial.AnchoredPull
+        var offset = 0f
+        var released = false
+        main {
+            val view = Button(activity)
+            attach(view)
+            pull = GlassMaterial.dockPull(view) { frame ->
+                offset = frame.offsetX
+                if (released && offset < -dp(.20f)) crossedRestingPosition.countDown()
+            }
+            val start = SystemClock.uptimeMillis()
+            pull.press(start)
+            pull.pull(dp(60f), 0f, start + 16)
+            val beforeRegrab = offset
+            assertTrue(beforeRegrab > dp(2f))
+            pull.release(start + 120)
+            pull.press(start + 120)
+            pull.pull(0f, 0f, start + 120)
+            assertEquals(beforeRegrab, offset, .001f)
+            released = true
+            pull.release(start + 120)
+        }
+        assertTrue("回弹有一次可见的越过静止点", crossedRestingPosition.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        Thread.sleep(580L)
+        main { assertEquals(0f, offset, dp(.10f)) }
+    }
+
     @Test fun agendaTimeButtonCanBeHeldAndDraggedBeyondItsLayoutInEveryDirection() {
         lateinit var button: TextView
         main {
