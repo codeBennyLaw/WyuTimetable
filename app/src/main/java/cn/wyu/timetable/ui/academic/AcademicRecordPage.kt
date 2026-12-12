@@ -23,6 +23,7 @@ import cn.wyu.timetable.data.AcademicRecordLoader
 import cn.wyu.timetable.data.AcademicRecordRow as Row
 import cn.wyu.timetable.data.CreditOrdering
 import cn.wyu.timetable.data.ExamPresentation
+import cn.wyu.timetable.data.ExamListProjection
 import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.data.FitnessGraduation
 import cn.wyu.timetable.data.GradePresentation
@@ -590,39 +591,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val index = searchIndex ?: AcademicRecordSearch(rows).also { searchIndex = it }
             index.find(searchKeywords)
         }
-        val matchedRows = matches.toHashSet()
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) matches else matches.filter { it.semester == semester }
-        val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
-            for (row in rows) {
-                if (row.exam == null) continue
-                val phase = examState(row).phase
-                if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE ||
-                    semester.isEmpty() || row.semester == semester) {
-                    getOrPut(phase) { mutableListOf() }.add(row)
-                }
-            }
-        } else emptyMap()
-        val projectedRows = if (tab == MoreTab.EXAMS) ExamPresentation.Phase.entries.filter { it != ExamPresentation.Phase.COMPLETED }.flatMap { phase ->
-            val entries = groups[phase].orEmpty()
-            val ordered = entries.sortedWith(compareBy<Row> { it.exam!!.date }.thenBy { it.exam!!.startTime }.thenBy { it.title })
-            if (entries.isEmpty()) emptyList() else listOf(Row(phase.label, "${entries.size} 场", "", section = phase)) +
-                ordered
-        } + run {
-            // 已结束安排和只有成绩的课程一起排序，不能把部分成绩锁在另一组中。
-            val completed = groups[ExamPresentation.Phase.COMPLETED].orEmpty().filter { it in matchedRows }
-            val results = completed + filtered.filter { it.exam == null }
-            val unit = when {
-                results.all { it.exam == null } -> "门"
-                results.all { it.grade == null } -> "场"
-                else -> "条"
-            }
-            val heading = if (results.isEmpty()) emptyList() else listOf(Row(
-                "已结束", "${results.size} $unit", "", section = ExamPresentation.Phase.COMPLETED))
+        val exams = if (tab == MoreTab.EXAMS) ExamListProjection.create(rows, matches, semester, now, today) else null
+        val groups = exams?.groups.orEmpty()
+        val projectedRows = if (exams != null) {
+            val results = exams.completed
             val ordered = if (results == completedRows && appliedGradeSort == gradeSort) previousRows.takeLast(results.size)
                 else ExamResultOrdering.sorted(results, gradeSort)
             completedRows = results
             appliedGradeSort = gradeSort
-            heading + ordered
+            exams.rows(ordered)
         } else if (tab == MoreTab.CREDITS) {
             appliedGradeSort = gradeSort
             CreditOrdering.sorted(filtered, gradeSort)
@@ -634,7 +612,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         visibleRows = projectedRows
         val searching = searchKeywords.isNotEmpty()
         val matchCount = if (searching) (if (tab == MoreTab.EXAMS) completedRows.size else projectedRows.size) else 0
-        hasMatchesInOtherSemesters = searching && tab == MoreTab.EXAMS && semester.isNotEmpty() && matches.count { it.exam == null || examState(it).phase == ExamPresentation.Phase.COMPLETED } > matchCount
+        hasMatchesInOtherSemesters = searching && exams?.hasMatchesInOtherSemesters == true
         if (tab == MoreTab.EXAMS) searchBar?.showResult(when {
             !searching -> ""
             matchCount > 0 -> "匹配 $matchCount 条"
