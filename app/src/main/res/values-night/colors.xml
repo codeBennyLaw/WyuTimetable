@@ -18,6 +18,7 @@
     <color name="scrollbar_thumb">#995ABBD9</color>
     <color name="accent">#4FC3E8</color>
     <color name="dock_selected_foreground">@color/accent</color>
+    <color name="floating_shadow">@android:color/black</color>
     <color name="control_track">@color/grid_line</color>
     <color name="countdown_live">#6AD7A1</color>
     <color name="countdown_next">#FF7B81</color>
