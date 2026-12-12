@@ -201,10 +201,18 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    override fun onDetachedFromWindow() {
+    /** 只在宿主销毁或换号丢弃页面时释放执行器，临时 detach 后仍可挂回。 */
+    internal fun dispose() {
         onHostPause()
         entries.values.forEach { it.motion.cancel() }
         recordExecutors.values.forEach { it.shutdownNow() }
+        recordExecutors.clear()
+        agenda.dispose()
+    }
+
+    override fun onDetachedFromWindow() {
+        onHostPause()
+        entries.values.forEach { it.motion.cancel() }
         super.onDetachedFromWindow()
     }
 }
