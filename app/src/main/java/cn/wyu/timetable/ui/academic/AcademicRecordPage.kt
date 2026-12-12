@@ -1028,6 +1028,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 post {
                     saving = false
+                    if (AppCore.account.get()?.username != account) return@post
                     result.onSuccess {
                         val update = {
                             refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)

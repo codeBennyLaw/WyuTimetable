@@ -81,7 +81,7 @@ internal object AcademicCardPresentation {
             status.takeIf { arrangement != null && failed })
         return AcademicCardContent(grade.name, badge, hero, caption, color, resultFields,
             footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE,
-            editableScore = phase == null || phase == ExamPresentation.Phase.COMPLETED)
+            editableScore = !pending || phase == null || phase == ExamPresentation.Phase.COMPLETED)
     }
 
     private fun examCard(row: Row, exam: Exam, state: ExamPresentation,
