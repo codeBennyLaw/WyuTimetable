@@ -19,6 +19,8 @@ import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.MorePage
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -271,8 +273,41 @@ class MainActivity : AppCompatActivity() {
         AppCore.loginStatus.listeners.add(onLoginStatusChanged)
         moreState = savedInstanceState?.getBundle("moreState")
         settingsState = savedInstanceState?.getBundle("settingsState")
-        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            private var gestureInProgress = false
+            private var dialogAtStart: GlassDialog.BackTarget? = null
+
+            override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                gestureInProgress = true
+                dialogAtStart = GlassDialog.backTarget(this@MainActivity)
+                dialogAtStart?.startBack(when (backEvent.swipeEdge) {
+                    BackEventCompat.EDGE_LEFT -> 1
+                    BackEventCompat.EDGE_RIGHT -> -1
+                    else -> 0
+                })
+            }
+
+            override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                dialogAtStart?.progressBack(backEvent.progress)
+            }
+
+            override fun handleOnBackCancelled() {
+                dialogAtStart?.cancelBack()
+                dialogAtStart = null
+                gestureInProgress = false
+            }
+
             override fun handleOnBackPressed() {
+                // 系统可能把返回发给宿主。一次手势锁定起始层，期间出现的子层不接管提交。
+                val activeDialog = GlassDialog.backTarget(this@MainActivity)
+                val target = if (gestureInProgress) dialogAtStart else activeDialog
+                dialogAtStart = null
+                gestureInProgress = false
+                if (target != null) {
+                    target.commitBack()
+                    return
+                }
+                if (activeDialog != null) return
                 // 通知、组件等非桌面入口的默认返回可能 finish 主窗口；统一保留任务交给系统收回。
                 if (moveTaskToBack(false)) return
                 isEnabled = false

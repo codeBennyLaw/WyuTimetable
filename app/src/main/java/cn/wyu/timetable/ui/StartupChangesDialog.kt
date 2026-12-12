@@ -69,8 +69,7 @@ internal object StartupChangesDialog {
                 }
             },
             negative = "忽略", onNegative = onIgnore,
-            dismissOnOutside = false, dismissOnBack = false, origin = null)
-        dialog.setCancelable(false)
+            dismissOnOutside = false, origin = null)
         return dialog
     }
 }

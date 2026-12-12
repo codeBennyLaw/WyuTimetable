@@ -247,7 +247,7 @@ internal object AgendaTagPicker {
                         selectionError.width, selectionError.height))
                 }
             },
-            dismissOnOutside = false, dismissOnBack = false, maxHeightRatio = .56f, fixedHeight = true)
+            dismissOnOutside = false, maxHeightRatio = .56f, fixedHeight = true)
         reload()
     }
 }

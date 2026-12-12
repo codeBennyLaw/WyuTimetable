@@ -111,14 +111,14 @@ class MainBackNavigationTest {
             val parent = open(activity, "父层")
             val child = open(activity, "子层")
             back()
-            await { !child.isShowing }
+            await { !child.isShowing && parent.window!!.decorView.hasWindowFocus() }
             main {
                 assertTrue(parent.isShowing)
                 assertTrue(resumed(activity))
                 assertEquals(tab, selected(activity))
             }
             back()
-            await { !parent.isShowing && !GlassDialog.hasOpenDialogs(activity) }
+            await { !parent.isShowing && !GlassDialog.hasOpenDialogs(activity) && activity.hasWindowFocus() }
             main {
                 assertTrue(resumed(activity))
                 assertEquals(tab, selected(activity))
@@ -127,6 +127,51 @@ class MainBackNavigationTest {
             awaitBackground(activity)
             main { assertEquals(tab, selected(activity)) }
         }
+    }
+
+    @Test fun hostBackProgressPreviewsAndClosesOnlyTheTopDialog() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        val activity = launch(BottomPillBar.Tab.SETTINGS)
+        val parent = open(activity, "编辑")
+        val child = open(activity, "确认")
+        val dispatcher = activity.onBackPressedDispatcher
+        val start = BackEventCompat(1f, 0f, 0f, BackEventCompat.EDGE_LEFT)
+        val progress = BackEventCompat(140f, 0f, .65f, BackEventCompat.EDGE_LEFT)
+        lateinit var panel: View
+        main {
+            panel = descendants(child.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
+            dispatcher.dispatchOnBackStarted(start)
+            dispatcher.dispatchOnBackProgressed(progress)
+            assertTrue("主窗口收到进度时，弹窗在松手前缩小", panel.scaleX < .95f)
+            assertTrue(parent.isShowing && child.isShowing)
+            dispatcher.dispatchOnBackCancelled()
+        }
+        await { settled(panel) && child.isShowing }
+        main {
+            dispatcher.dispatchOnBackStarted(start)
+            dispatcher.dispatchOnBackProgressed(progress)
+            dispatcher.onBackPressed()
+        }
+        await { !child.isShowing && parent.window!!.decorView.hasWindowFocus() }
+        main {
+            assertTrue(resumed(activity) && parent.isShowing)
+            assertEquals(BottomPillBar.Tab.SETTINGS, selected(activity))
+        }
+    }
+
+    @Test fun aDialogOpenedMidGestureDoesNotReceiveThePreviousDialogsBack() {
+        val activity = launch(BottomPillBar.Tab.TIMETABLE)
+        val parent = open(activity, "父层")
+        val dispatcher = activity.onBackPressedDispatcher
+        main {
+            dispatcher.dispatchOnBackStarted(BackEventCompat(1f, 0f, 0f, BackEventCompat.EDGE_LEFT))
+            dispatcher.dispatchOnBackProgressed(BackEventCompat(120f, 0f, .7f, BackEventCompat.EDGE_LEFT))
+        }
+        val child = open(activity, "子层")
+        main { dispatcher.onBackPressed() }
+        await { resumed(activity) && child.isShowing && parent.isShowing }
+        main { dispatcher.onBackPressed() }
+        await { !child.isShowing && parent.isShowing }
     }
 
     @Test fun backDuringTabExpansionDoesNotStartAReturnToTimetable() {
@@ -301,7 +346,8 @@ class MainBackNavigationTest {
         lateinit var dialog: Dialog
         main { dialog = GlassDialog.show(activity, title, message = "返回行为检查", negative = null) }
         await {
-            descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>()
+            val decor = dialog.window!!.decorView
+            decor.hasWindowFocus() && descendants(decor).filterIsInstance<DialogFrostedColumn>()
                 .singleOrNull()?.parent?.let { settled(it as View) } == true
         }
         return dialog
