@@ -14,8 +14,13 @@
     <color name="countdown_next">#B3343D</color>
     <color name="countdown_holiday">#9A6500</color>
     <color name="grid_line">#C5D0DA</color>
+    <color name="timetable_header_surface">#F3F8FC</color>
+    <color name="timetable_boundary">#A1B5C5</color>
+    <color name="timetable_period_pair">#B6C7D4</color>
     <color name="timetable_header_hint">#356C68</color>
-    <color name="today_highlight">#33176B87</color>
+    <color name="today_highlight">#24176B87</color>
+    <color name="timetable_today_header">#49176B87</color>
+    <color name="timetable_today_date">#164C63</color>
     <color name="current_class_edge">#FF537D96</color>
     <color name="current_class_light">#FF9CCCE7</color>
     <color name="course_1">#21688C</color>
