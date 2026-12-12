@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
@@ -145,21 +146,23 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             content.muted -> R.color.academic_archived_surface
             else -> R.color.surface
         }
+        val surfaceColor = palette.color(surface, t, from, to)
+        val background = ColorUtils.compositeColors(surfaceColor, palette.color(R.color.app_bg, t, from, to))
         val outline = if (content.active) R.color.academic_active_outline else R.color.card_outline
         title.setTextColor(text)
         hero.setTextColor(palette.color(content.color, t, from, to))
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
         if (badge.visibility == VISIBLE)
-            AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to))
+            AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to), background)
         content.tags.forEachIndexed { index, tag ->
             val color = AgendaBadge.resource(tag) ?: AcademicCardColors.badge(tag, R.color.accent)
-            AgendaBadge.retheme(stateTags[index], palette.color(color, t, from, to))
+            AgendaBadge.retheme(stateTags[index], palette.color(color, t, from, to), background)
         }
         for (index in content.fields.indices.take(fieldRows.size)) {
             fieldLabels[index].setTextColor(muted)
             fieldValues[index].setTextColor(text)
         }
-        fill.setColor(palette.color(surface, t, from, to))
+        fill.setColor(surfaceColor)
         fill.setStroke(dp(1), palette.color(outline, t, from, to))
         divider.setBackgroundColor(palette.color(R.color.card_divider, t, from, to))
         if (agendaDate != null) agendaButton?.retheme(t, from, to)

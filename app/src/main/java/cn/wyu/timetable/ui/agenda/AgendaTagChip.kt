@@ -36,6 +36,8 @@ internal class AgendaTagChip(
     unavailableReason: String? = null,
     onLongPress: (() -> Unit)? = null
 ) : FrameLayout(context) {
+    private val backdrop = ColorUtils.compositeColors(
+        context.getColor(R.color.dialog_surface), context.getColor(R.color.app_bg))
     private val surface = AgendaBadge.surface(context, color)
     private val label = AgendaBadge.label(context, value, color).apply {
         setAppTextSize(textSizeSp)
@@ -123,11 +125,12 @@ internal class AgendaTagChip(
         selectedFraction = selected
         lockedFraction = locked
         val tone = ColorUtils.blendARGB(color, context.getColor(R.color.on_surface_muted), locked)
-        label.setTextColor(tone)
         val fillAlpha = ((44 + 32 * selected) * (1 - locked) + 12 * locked).toInt()
+        val foreground = AgendaBadge.readableText(tone, backdrop, fillAlpha)
+        label.setTextColor(foreground)
         surface.setColor(ColorUtils.setAlphaComponent(tone, fillAlpha))
         surface.setStroke(Glass.dp(context, 1), ColorUtils.setAlphaComponent(tone, (92 - 48 * locked).toInt()))
-        icon.tone = tone
+        icon.tone = foreground
         icon.check = selected * (1 - locked)
         icon.lock = locked
         icon.invalidate()

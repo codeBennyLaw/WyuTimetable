@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.data.StableTagColors
@@ -52,11 +53,29 @@ internal object AgendaBadge {
         tint(this, context, color)
     }
 
-    fun retheme(label: TextView, color: Int) {
-        label.setTextColor(color)
+    fun retheme(label: TextView, color: Int, backdrop: Int) {
+        label.setTextColor(readableText(color, backdrop))
         val shape = label.background as? GradientDrawable
         if (shape == null) label.background = surface(label.context, color)
         else tint(shape, label.context, color)
+    }
+
+    /** 降低浅色背景上的文字亮度，或提亮深色背景上的文字；胶囊颜色仍使用标签原色。 */
+    fun readableText(color: Int, backdrop: Int, fillAlpha: Int = 44): Int {
+        val background = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(color, fillAlpha), backdrop)
+        val minContrast = 4.5
+        if (ColorUtils.calculateContrast(color, background) >= minContrast) return color
+        val endpoint = if (ColorUtils.calculateContrast(Color.BLACK, background) >= minContrast)
+            Color.BLACK else Color.WHITE
+        var low = 0
+        var high = 255
+        while (low < high) {
+            val middle = (low + high) / 2
+            val candidate = ColorUtils.blendARGB(color, endpoint, middle / 255f)
+            if (ColorUtils.calculateContrast(candidate, background) >= minContrast) high = middle
+            else low = middle + 1
+        }
+        return ColorUtils.blendARGB(color, endpoint, high / 255f)
     }
 
     private fun tint(shape: GradientDrawable, context: Context, color: Int) {
@@ -77,7 +96,6 @@ internal object AgendaBadge {
         setTextColor(color)
     }
 
-    fun create(context: Context, value: String, color: Int) = label(context, value, color).apply {
-        background = surface(context, color)
-    }
+    fun create(context: Context, value: String, color: Int, backdrop: Int = context.getColor(R.color.app_bg)) =
+        label(context, value, readableText(color, backdrop)).apply { background = surface(context, color) }
 }
