@@ -5,6 +5,7 @@
     <color name="academic_inset">#242E36</color>
     <color name="card_outline">@color/grid_line</color>
     <color name="card_divider">@color/grid_line</color>
+    <color name="settings_secondary">@color/on_surface</color>
     <color name="academic_summary">@color/on_surface_muted</color>
     <color name="academic_archived_surface">@color/surface</color>
     <color name="academic_active_surface">@color/surface</color>
@@ -53,5 +54,7 @@
     <color name="glass_indicator">#38FFFFFF</color>
     <color name="glass_indicator_stroke">#59FFFFFF</color>
     <color name="field_fill">#33FFFFFF</color>
+    <color name="field_outline">@android:color/transparent</color>
+    <color name="field_focus_outline">@android:color/transparent</color>
     <color name="button_fill">#24FFFFFF</color>
 </resources>
