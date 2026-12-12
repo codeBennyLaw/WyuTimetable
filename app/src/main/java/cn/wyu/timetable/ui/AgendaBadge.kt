@@ -35,7 +35,7 @@ internal object AgendaBadge {
     @Synchronized
     fun colors(context: Context, tags: List<String>): Map<String, Int> {
         val stored = AppCore.prefs.getString("agendaTagColors", "{}")
-        val json = runCatching { JSONObject(stored) }.getOrDefault(JSONObject())
+        val json = JSONObject(stored.ifBlank { "{}" })
         val saved = json.keys().asSequence().associateWith { json.getInt(it) }
         val theme = ThemePalette(context)
         val reserved = tones.flatMap { (_, resource) ->
@@ -55,9 +55,7 @@ internal object AgendaBadge {
 
     fun retheme(label: TextView, color: Int, backdrop: Int) {
         label.setTextColor(readableText(color, backdrop))
-        val shape = label.background as? GradientDrawable
-        if (shape == null) label.background = surface(label.context, color)
-        else tint(shape, label.context, color)
+        tint(label.background as GradientDrawable, label.context, color)
     }
 
     /** 降低浅色背景上的文字亮度，或提亮深色背景上的文字；胶囊颜色仍使用标签原色。 */
