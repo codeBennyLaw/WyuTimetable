@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
+import android.os.Bundle
 import android.view.ViewGroup
 import android.text.InputType
 import android.view.Gravity
@@ -22,8 +23,10 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
 
-internal class AcademicSearchBar(context: Context, label: String, onTextChanged: (String) -> Unit) :
+internal class AcademicSearchBar(context: Context, label: String, onTextChanged: (String) -> Unit,
+    private val onEditingChanged: (Boolean) -> Unit = {}) :
     LinearLayout(context) {
+    private var restoring = false
     private val icon = requireNotNull(context.getDrawable(R.drawable.ic_search)).mutate().apply {
         val size = Glass.dp(context, 20)
         setBounds(0, 0, size, size)
@@ -74,13 +77,19 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
     }
     private var resultAction: (() -> Unit)? = null
 
+    private val revealInput = Runnable {
+        field.requestRectangleOnScreen(Rect(0, 0, field.width, field.height), false)
+    }
+
     init {
         orientation = VERTICAL
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setPadding(0, Glass.dp(context, 4), 0, Glass.dp(context, 6))
         field.setOnFocusChangeListener { _, focused ->
             updateOutline()
-            if (focused) post { field.requestRectangleOnScreen(Rect(0, 0, field.width, field.height), false) }
+            onEditingChanged(focused)
+            removeCallbacks(revealInput)
+            if (focused) post(revealInput)
         }
         val input = FrameLayout(context).apply {
             background = surface
@@ -92,7 +101,7 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         addView(result, LayoutParams(-1, -2))
         field.doAfterTextChanged {
             clear.visibility = if (it.isNullOrEmpty()) INVISIBLE else VISIBLE
-            onTextChanged(it?.toString().orEmpty().trim())
+            if (!restoring) onTextChanged(it?.toString().orEmpty().trim())
         }
         val night = Glass.isNight(context)
         retheme(ThemePalette(context), 1f, night, night)
@@ -102,10 +111,37 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         resultAction = action
         if (result.text != text) result.text = text
         result.visibility = if (text.isEmpty()) GONE else VISIBLE
-        result.setOnClickListener(if (action == null) null else OnClickListener { action() })
+        result.setOnClickListener(if (action == null) null else OnClickListener { if (isAttachedToWindow) action() })
         result.isClickable = action != null
         val (fraction, from, to) = tone
         result.setTextColor(palette.color(if (action == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
+    }
+
+    fun saveState(): Bundle = Bundle().apply {
+        putString("text", field.text?.toString().orEmpty())
+        putInt("start", field.selectionStart)
+        putInt("end", field.selectionEnd)
+        putBoolean("editing", field.hasFocus())
+    }
+
+    fun restoreState(state: Bundle) {
+        restoring = true
+        try {
+            val text = state.getString("text").orEmpty()
+            field.setText(text)
+            field.setSelection(state.getInt("start", text.length).coerceIn(0, text.length),
+                state.getInt("end", text.length).coerceIn(0, text.length))
+        } finally { restoring = false }
+    }
+
+    fun startEditing() {
+        field.requestFocus()
+        SoftwareKeyboardControllerCompat(field).show()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(revealInput)
+        super.onDetachedFromWindow()
     }
 
     fun clearQuery() { field.setText("") }
