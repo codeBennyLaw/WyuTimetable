@@ -147,7 +147,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var headerTapDate: LocalDate? = null
     private val weekdayHost = FrameLayout(context).apply {
         clipChildren = true
-        setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
+        setBackgroundColor(ContextCompat.getColor(context, R.color.timetable_header_surface))
     }
     private val weekdayHint = TextView(context).apply {
         text = "点日期看日程 · 长按日期调换课表"
@@ -487,7 +487,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             themePalette.color(resId, fraction, startNight, endNight)
         }
         fixedHeader.setBackgroundColor(color(R.color.app_bg))
-        weekdayHost.setBackgroundColor(color(R.color.app_bg))
+        weekdayHost.setBackgroundColor(color(R.color.timetable_header_surface))
         pager.retheme(color)
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
