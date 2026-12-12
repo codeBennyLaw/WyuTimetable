@@ -1827,13 +1827,15 @@ class MoreNavigationTest {
             input.setText("跨学年")
             input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
         }
-        await { dataAdapter(page).count == 1 }
+        await { dataAdapter(page).count == 1 &&
+            ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
         for (night in listOf(false, true)) {
             main {
                 AppCore.prefs.themeMode = if (night) "dark" else "light"
                 activity.applyThemeInPlace(night)
             }
-            await { field(activity, "themeAnimator") == null && !search.isLayoutRequested }
+            await { field(activity, "themeAnimator") == null && !search.isLayoutRequested &&
+                ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
             main {
                 assertTrue("使用实际液态玻璃材质", field(search, "material") is com.qmdeve.liquidglass.widget.LiquidGlassView)
                 assertTrue("大字号仍有足够输入区域", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(72))

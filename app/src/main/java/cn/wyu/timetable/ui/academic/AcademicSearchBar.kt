@@ -96,16 +96,21 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     private val revealInput = Runnable {
         field.requestRectangleOnScreen(Rect(0, 0, field.width, field.height), false)
     }
+    private val showKeyboard = Runnable {
+        if (field.hasFocus() && isAttachedToWindow) SoftwareKeyboardControllerCompat(field).show()
+    }
 
     init {
         orientation = VERTICAL
+        clipChildren = false
+        clipToPadding = false
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setPadding(0, Glass.dp(context, 4), 0, Glass.dp(context, 6))
         field.setOnFocusChangeListener { _, focused ->
             animateFocus(focused)
             onEditingChanged(focused)
             removeCallbacks(revealInput)
-            if (focused) post(revealInput)
+            if (focused) post(revealInput) else removeCallbacks(showKeyboard)
         }
         val input = FrameLayout(context).apply {
             foreground = focusRing
@@ -168,11 +173,13 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
 
     fun startEditing() {
         field.requestFocus()
-        SoftwareKeyboardControllerCompat(field).show()
+        removeCallbacks(showKeyboard)
+        post(showKeyboard)
     }
 
     override fun onDetachedFromWindow() {
         removeCallbacks(revealInput)
+        removeCallbacks(showKeyboard)
         focusMotion?.cancel()
         focusMotion = null
         result.finish()
@@ -182,6 +189,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     fun clearQuery() { field.setText("") }
 
     fun finishEditing() {
+        removeCallbacks(showKeyboard)
         if (!field.hasFocus()) return
         field.clearFocus()
         SoftwareKeyboardControllerCompat(field).hide()
