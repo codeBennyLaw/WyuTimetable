@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,6 +13,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 
@@ -51,8 +53,14 @@ object Widgets {
         )
         field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        styleFieldSelection(field, context.getColor(R.color.accent))
         field.setAppTextSize(15f)
         FieldTouchFeedback.install(field)
+    }
+
+    private fun styleFieldSelection(field: EditText, accent: Int) {
+        field.highlightColor = ColorUtils.setAlphaComponent(accent, 66)
+        if (Build.VERSION.SDK_INT >= 29) field.textCursorDrawable?.mutate()?.setTint(accent)
     }
 
     private fun styleFieldOutline(background: GradientDrawable, width: Int, normal: Int, focused: Int) {
@@ -172,6 +180,7 @@ object Widgets {
                         color(R.color.field_outline), color(R.color.field_focus_outline))
                     child.setTextColor(color(R.color.on_surface))
                     child.setHintTextColor(color(R.color.on_surface_muted))
+                    styleFieldSelection(child, color(R.color.accent))
                 }
                 is ViewGroup -> retheme(child, palette, fraction, startNight, endNight)
             }

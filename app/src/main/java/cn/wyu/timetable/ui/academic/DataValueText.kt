@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextDirectionHeuristics
 import android.text.TextUtils
 import android.text.SpannableString
 import android.text.Spanned
@@ -110,7 +111,7 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
             .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
             .setMaxLines(maxLines.takeIf { it > 0 } ?: Int.MAX_VALUE)
             .setEllipsize(ellipsize)
-            .setTextDirection(TextViewCompat.getTextMetricsParams(this).textDirection)
+            .setTextDirection(TextViewCompat.getTextMetricsParams(this).textDirection ?: TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .build()
 
     override fun onDraw(canvas: Canvas) {
