@@ -144,7 +144,7 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             val settings = field(activity, "settingsPage") as SettingsPage
-            val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+            val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
             assertEquals(10, slider.max)
             assertEquals(slider.max, slider.progress)
             assertEquals("应用字号：130%", (field(settings, "fontSizeLabel") as TextView).text.toString())
@@ -165,9 +165,9 @@ class AppFontScaleTest {
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             settings = field(activity, "settingsPage") as SettingsPage
-            val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+            val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
             input = field(slider, "input") as SeekBar
-            preview = field(settings, "fontSizePreview") as TextView
+            preview = field(field(settings, "appearance")!!, "fontSizePreview") as TextView
             oldPreview = preview.textSize
             preview.viewTreeObserver.addOnPreDrawListener(previewObserver)
         }
@@ -175,7 +175,7 @@ class AppFontScaleTest {
         main { (text(settings, "个性化")!!.parent as View).performClick() }
         Thread.sleep(300L)
         main {
-            val slider = field(settings, "fontSizeSlider") as View
+            val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as View
             slider.requestRectangleOnScreen(android.graphics.Rect(0, 0, slider.width, slider.height), true)
         }
         Thread.sleep(100L)
@@ -202,7 +202,7 @@ class AppFontScaleTest {
             assertEquals(100, AppCore.prefs.appFontPercent)
             assertEquals(9, input.progress)
             assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
-            assertTrue((field(settings, "fontSizePreview") as TextView).textSize > oldPreview)
+            assertTrue((field(field(settings, "appearance")!!, "fontSizePreview") as TextView).textSize > oldPreview)
             val target = AppFontScale.textSizePx(activity, 16f, 125)
             assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
                 it > oldPreview + 0.01f && it < target - 0.01f
@@ -260,7 +260,7 @@ class AppFontScaleTest {
             assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
             assertEquals(BottomPillBar.Tab.SETTINGS, field(activity, "tab"))
             settings = field(activity, "settingsPage") as SettingsPage
-            assertEquals(9, (field(settings, "fontSizeSlider") as GlassSeekBar).progress)
+            assertEquals(9, (field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar).progress)
             assertTrue("应用字号后保留设置页滚动位置", settings.scrollY > 0)
             AppCore.db.readableDatabase.rawQuery("SELECT value FROM app_prefs WHERE key = 'appFontPercent'", null).use {
                 assertTrue(it.moveToFirst()); assertEquals("125", it.getString(0))
@@ -282,7 +282,7 @@ class AppFontScaleTest {
         main {
             assertEquals(1.25f, activity.resources.configuration.fontScale, 0f)
             val restored = field(activity, "settingsPage") as SettingsPage
-            assertEquals(9, (field(restored, "fontSizeSlider") as GlassSeekBar).progress)
+            assertEquals(9, (field(field(restored, "appearance")!!, "fontSizeSlider") as GlassSeekBar).progress)
         }
     }
 
@@ -296,7 +296,7 @@ class AppFontScaleTest {
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             val page = field(activity, "settingsPage") as SettingsPage
             (text(page, "个性化")!!.parent as View).performClick()
-            val input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
+            val input = field(field(field(page, "appearance")!!, "fontSizeSlider")!!, "input") as SeekBar
             input.requestFocus()
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
             input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
@@ -310,7 +310,7 @@ class AppFontScaleTest {
             assertEquals(1f, (field(activity, "rootView") as View).alpha, 0f)
             val page = field(activity, "settingsPage") as SettingsPage
             assertEquals(AppFontScale.textSizePx(activity, 16f, 105),
-                (field(page, "fontSizePreview") as TextView).textSize, 0.01f)
+                (field(field(page, "appearance")!!, "fontSizePreview") as TextView).textSize, 0.01f)
         }
     }
 
@@ -326,7 +326,7 @@ class AppFontScaleTest {
                 .apply { isAccessible = true }.invoke(activity, BottomPillBar.Tab.SETTINGS, null)
             page = field(activity, "settingsPage") as SettingsPage
             (text(page, "个性化")!!.parent as View).performClick()
-            input = field(field(page, "fontSizeSlider")!!, "input") as SeekBar
+            input = field(field(field(page, "appearance")!!, "fontSizeSlider")!!, "input") as SeekBar
             label = field(page, "fontSizeLabel") as TextView
             username = field(page, "username") as android.widget.EditText
             username.setText("字号缩放时保留尚未提交的输入")
@@ -391,7 +391,7 @@ class AppFontScaleTest {
 
     @Test fun animationSpeedSliderSavesNineTouchPositionsAndKeyboardChangesAcrossRestart() {
         var settings = openPersonalization()
-        var slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+        var slider = field(field(settings, "appearance")!!, "animationSpeedSlider") as GlassSeekBar
         var input = field(slider, "input") as SeekBar
         main {
             assertEquals(8, input.max)
@@ -436,7 +436,7 @@ class AppFontScaleTest {
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
         settings = openPersonalization()
-        slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+        slider = field(field(settings, "appearance")!!, "animationSpeedSlider") as GlassSeekBar
         input = field(slider, "input") as SeekBar
         main { assertEquals(7, input.progress); assertNotNull(text(settings, "动画速度：450ms")) }
     }
@@ -521,7 +521,7 @@ class AppFontScaleTest {
             val settings = openPersonalization()
             main {
                 val label = field(settings, "animationSpeedLabel") as TextView
-                val slider = field(settings, "animationSpeedSlider") as GlassSeekBar
+                val slider = field(field(settings, "appearance")!!, "animationSpeedSlider") as GlassSeekBar
                 assertTrue(label.width > 0 && label.layout.getLineBottom(label.lineCount - 1) <= label.height)
                 val bounds = android.graphics.Rect()
                 assertTrue(slider.getGlobalVisibleRect(bounds))
@@ -585,7 +585,7 @@ class AppFontScaleTest {
             (text(settings, "个性化")!!.parent as View).performClick()
         }
         waitUntil {
-            val slider = field(settings, "animationSpeedSlider") as View
+            val slider = field(field(settings, "appearance")!!, "animationSpeedSlider") as View
             slider.isShown && slider.height > 0 && (slider.parent as View).alpha == 1f
         }
         main {

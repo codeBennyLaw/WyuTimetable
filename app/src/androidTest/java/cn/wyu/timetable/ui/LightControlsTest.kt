@@ -240,13 +240,13 @@ class LightControlsTest {
             show(BottomPillBar.Tab.SETTINGS)
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
-                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
                 ((slider.parent as View).parent as android.view.ViewGroup).getChildAt(0).performClick()
             }
             Thread.sleep(400)
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
-                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
                 slider.requestRectangleOnScreen(android.graphics.Rect(0, 0, slider.width, slider.height), true)
                 checkGlass(field(slider, "droplet") as View, true)
                 listOf(0f, .5f, 1f, .5f, 0f, 1f).forEach { fraction ->
@@ -255,7 +255,7 @@ class LightControlsTest {
                 }
             }
             capture("light-settings-slider")
-            val slider = field(field(activity, "settingsPage"), "fontSizeSlider") as GlassSeekBar
+            val slider = field(field(field(activity, "settingsPage"), "appearance")!!, "fontSizeSlider") as GlassSeekBar
             listOf("start" to 0, "middle" to slider.max / 2, "end" to slider.max).forEach { (name, progress) ->
                 main { slider.progress = progress }
                 capture("light-settings-slider-$name", slider)
