@@ -493,7 +493,7 @@ class AgendaTagPickerTest {
         }
     }
 
-    @Test fun cancelDialogsIgnoreOutsideAndBackWhileExplicitActionsStillWorkForNestedDialogs() {
+    @Test fun protectedDialogsIgnoreOutsideAndBackClosesOnlyTheFocusedLayer() {
         var cancelled = 0
         var confirmed = 0
         lateinit var parent: Dialog
@@ -504,7 +504,6 @@ class AgendaTagPickerTest {
         }
         Thread.sleep(350)
         tapOutside()
-        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         Thread.sleep(300)
         main {
             assertTrue(parent.isShowing)
@@ -514,14 +513,17 @@ class AgendaTagPickerTest {
         }
         Thread.sleep(350)
         tapOutside()
+        main { assertEquals("点空白不会关闭子弹窗", 2, dialogs().size) }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        Thread.sleep(300)
-        main { assertEquals(2, dialogs().size); click("取消") }
-        await { dialogs().size == 1 }
-        main { assertTrue(parent.isShowing); click("确定") }
+        await { dialogs().size == 1 && root().hasWindowFocus() }
+        main {
+            assertTrue(parent.isShowing)
+            assertNotNull(text(root(), "尚未保存的内容"))
+        }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await { dialogs().isEmpty() }
         main {
-            assertEquals(1, confirmed)
+            assertEquals("返回不触发确认", 0, confirmed)
             GlassDialog.show(activity, "主动取消", message = "保留取消入口", positive = "确定", onNegative = { cancelled++ })
             val cancel = text(root(), "取消")!!
             cancel.performClick(); cancel.performClick()
