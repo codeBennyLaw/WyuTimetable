@@ -32,6 +32,6 @@ class ExamReminderReceiver : BroadcastReceiver() {
             .setContentText(details.ifBlank { "请准备考试" })
             .setContentIntent(openApp).setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT).build()
-        manager.notify(name.hashCode(), notification)
+        manager.notify(CHANNEL, name.hashCode(), notification)
     }
 }
