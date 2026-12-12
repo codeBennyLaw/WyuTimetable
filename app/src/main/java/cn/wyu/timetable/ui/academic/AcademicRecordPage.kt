@@ -77,6 +77,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var appliedGradeSort = gradeSort
     private val supportsSort = tab == MoreTab.EXAMS || tab == MoreTab.CREDITS
     private var searchKeywords = emptyList<String>()
+    private var searchAcrossSemesters = false
+    private var hasMatchesInOtherSemesters = false
     private var readingScroll = false
     private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
     private var pendingProjection: PendingProjection? = null
@@ -132,6 +134,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         tag = R.color.academic_summary
         setTextColor(palette.color(R.color.academic_summary, fraction, fromNight, toNight))
     }
+    private val creditMatchCount = label("", 12, R.color.on_surface_muted).apply { visibility = GONE }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
@@ -229,6 +232,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
+            if (tab == MoreTab.CREDITS) addView(creditMatchCount, LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dp(8)
+            })
         }
         searchBar?.let { column.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         column.addView(heading)
@@ -385,6 +391,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
+        searchBar?.finishEditing()
         filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel),
             cancelLabel = null, selectedIndex = gradeSort.ordinal) { index ->
             val choice = GradeSort.entries[index]
@@ -412,14 +419,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSemester() {
         if (filterDialog?.isShowing == true) return
+        searchBar?.finishEditing()
         val options = listOf("") + (semesterOptions + currentSemester() + effectiveSemester())
             .filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
-            if (choice != selectedSemester) {
+            if (choice != selectedSemester || searchAcrossSemesters) {
                 if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
+                searchAcrossSemesters = false
                 selectedSemester = choice
                 render(true)
             }
@@ -431,6 +440,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (keywords == searchKeywords) return
         if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
         searchKeywords = keywords
+        if (keywords.isEmpty()) searchAcrossSemesters = false
         rowMotion.finish()
         render(false)
         if (keywords.isEmpty()) positions[presentedSemester]?.let(::restoreReading) ?: list.setSelection(0)
@@ -439,6 +449,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun resetSearch() {
         searchKeywords = emptyList()
+        searchAcrossSemesters = false
         searchBar?.clearQuery()
     }
 
@@ -465,7 +476,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun currentSemester(now: Long = currentTime()): String = WeekMath.defaultSemesterCode(examDate(now))
 
-    private fun effectiveSemester(now: Long = currentTime()): String = selectedSemester ?: currentSemester(now)
+    private fun effectiveSemester(now: Long = currentTime()): String =
+        if (searchAcrossSemesters) "" else selectedSemester ?: currentSemester(now)
 
     /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
     private fun semesterSlotWidth(available: Int): Int {
@@ -561,18 +573,27 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val nextIds = if (animateRows && changed) projectedRows.mapTo(hashSetOf(), ::stableId) else emptySet()
         val removed = if (animateUpdate && !scopeChanged) rowMotion.captureRemoved(previousIds - nextIds) else emptyList()
         visibleRows = projectedRows
+        val searching = searchKeywords.isNotEmpty()
+        val matchCount = if (searching) projectedRows.count { it.section == null } else 0
+        hasMatchesInOtherSemesters = searching && tab == MoreTab.EXAMS && semester.isNotEmpty() && matches.size > matchCount
         endedStartPosition = if (completedRows.isEmpty()) Int.MAX_VALUE else visibleRows.size - completedRows.size - 1
         sort.describe("排序：${sortLabel(gradeSort)}")
         val nextSummary = when (tab) {
             MoreTab.EXAMS -> {
                 filter.updateText(filterCaption(semester), animate = hostActive && isShown)
                 filter.contentDescription = "${tab.label}学期筛选：${if (semester.isEmpty()) "全部学期" else semesterLabel(semester)}"
+                val upcoming = groups[ExamPresentation.Phase.UPCOMING].orEmpty().size
                 val compactSummary = pageWidth() - listSidePadding() * 2 - semesterSlotWidth(pageWidth() - listSidePadding() * 2) <
                     android.text.Layout.getDesiredWidth("已出成绩 00 门", summary.paint)
                 val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
-                statistics("待考 ${groups[ExamPresentation.Phase.UPCOMING].orEmpty().size} 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
+                if (searching) statistics("匹配 $matchCount 条", "待考 $upcoming 场")
+                else statistics("待考 $upcoming 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             }
-            MoreTab.CREDITS -> creditTotal()
+            MoreTab.CREDITS -> {
+                creditMatchCount.visibility = if (searching) VISIBLE else GONE
+                if (searching) creditMatchCount.text = "匹配 $matchCount 条"
+                creditTotal()
+            }
             MoreTab.FITNESS -> fitnessTotal()
             else -> ""
         }
@@ -651,9 +672,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun renderStatus() {
         val noRows = visibleRows.isEmpty()
         val noMatch = noRows && searchKeywords.isNotEmpty() && rows.isNotEmpty()
+        val offerAllSemesters = noMatch && hasMatchesInOtherSemesters
         val showError = noRows && !noMatch && !loading && readError != null
         val next = when {
             !noRows -> ""
+            offerAllSemesters -> "所选学期无匹配 · 搜索全部学期"
             noMatch -> "没有匹配的记录"
             loading -> "正在读取${tab.label}…"
             showError && readErrorNeedsLogin -> "${shortFailureMessage(readError.orEmpty(), "请先登录")} · 前往设置"
@@ -681,11 +704,21 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 status.show(next, previous.takeIf { visibleUpdate && it.isNotEmpty() })
             }
         }
-        status.setOnClickListener(when {
+        val click = when {
+            offerAllSemesters -> OnClickListener {
+                searchBar?.finishEditing()
+                searchAcrossSemesters = true
+                render(restoreScroll = true)
+            }
             showError && readErrorNeedsLogin -> OnClickListener { onLogin() }
             showError -> OnClickListener { load(true) }
             else -> null
-        })
+        }
+        status.setOnClickListener(click)
+        status.isClickable = click != null
+        val tone = if (offerAllSemesters) R.color.accent else R.color.on_surface_muted
+        status.tag = tone
+        status.setTextColor(palette.color(tone, fraction, fromNight, toNight))
     }
 
     private fun statistics(total: String, detail: String): CharSequence = android.text.SpannableString("$total\n$detail").apply {
@@ -1023,7 +1056,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         refresh.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
         searchBar?.retheme(palette, t, from, to)
-        listOf(summary, status).forEach {
+        listOf(summary, status, creditMatchCount).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
