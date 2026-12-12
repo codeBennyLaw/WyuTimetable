@@ -17,18 +17,22 @@ data class Exam(
     val seat: String = "",
     val raw: String = ""
 ) {
-    /** 教务系统既有文字类型，也有 sfhk/isHk 等布尔字段；兼容已保存的 raw 快照。 */
-    val deferred: Boolean get() = kind.contains("缓考") || runCatching {
-        val json = JSONObject(raw)
-        json.keys().asSequence().any { key ->
-            val normalizedKey = key.lowercase().replace("_", "").replace("-", "")
-            val value = json.optString(key).trim().lowercase()
-            val deferredKey = normalizedKey in setOf("sfhk", "ishk", "hk", "deferred", "defer") ||
-                normalizedKey.contains("sfhk") || normalizedKey.contains("ishk") ||
-                normalizedKey.contains("defer") || normalizedKey.contains("缓考") || normalizedKey.contains("hk")
-            deferredKey && value !in setOf("", "0", "false", "no", "否", "x", "✕", "×")
+    /** 类型文字与明确的布尔字段共同判定，课程名、备注不参与分类。 */
+    val deferred: Boolean get() = kind.contains("缓考") || try {
+        raw.isNotBlank() && hasDeferredFlag(JSONObject(raw))
+    } catch (_: org.json.JSONException) {
+        false
+    }
+
+    companion object {
+        private val deferredKeys = setOf("sfhk", "ishk", "hk", "deferred", "defer", "是否缓考", "缓考")
+        private val deferredValues = setOf("1", "true", "yes", "是", "y", "✓", "✔", "缓考", "已缓考")
+
+        internal fun hasDeferredFlag(row: JSONObject): Boolean = row.keys().asSequence().any { key ->
+            key.lowercase(java.util.Locale.ROOT).replace("_", "").replace("-", "") in deferredKeys &&
+                row.optString(key).trim().lowercase(java.util.Locale.ROOT) in deferredValues
         }
-    }.getOrDefault(false)
+    }
     val intrinsicTag: String? get() = when {
         kind.contains("已缓考") -> "已缓考"
         kind.contains("补考") -> "补考"
