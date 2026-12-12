@@ -158,7 +158,7 @@ object CourseEditDialog {
         val name = field("课程名称", existing?.name.orEmpty())
         val teacher = field("教师", existing?.teacher.orEmpty())
         val location = field("地点", existing?.location.orEmpty())
-        if (existing != null) label(activity, form, "课程名称、教师和地点的修改会同步到本学期这门课的所有课次。")
+        if (existing != null) label(activity, form, "修改将应用于本学期同课的全部课次。")
         var date = displayedDate
         label(activity, form, "日期")
         val dateButton = TextView(activity).apply {
