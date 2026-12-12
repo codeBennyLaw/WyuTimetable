@@ -219,7 +219,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     setTextColor(palette.color(AcademicCardColors.phase(row.section!!), fraction, fromNight, toNight))
                 }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
-                    bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
+                    val content = richCard(row)
+                    bind(content, fraction, fromNight, toNight, priorRecordCards[binding.id])
+                    setScoreEditor(if (content.editableScore && tab == MoreTab.EXAMS) ({ editScore(row) }) else null)
                 }
                 else -> ((recycled as? FitnessCardView) ?: FitnessCardView(context)).apply {
                     bind(requireNotNull(row.fitness), fraction, fromNight, toNight, priorFitnessCards[binding.id])
@@ -989,6 +991,55 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         "考试读取失败", "成绩读取失败", "刷新启动失败" -> error
         "考试和成绩读取失败" -> "考务读取失败"
         else -> shortFailureMessage(error, "${tab.label}读取失败")
+    }
+
+    private fun editScore(row: Row) {
+        val activity = context as? Activity ?: return
+        val account = owner ?: run {
+            refreshFeedback.show("请先登录", false, warning = true)
+            return
+        }
+        val edits = cn.wyu.timetable.data.GradeScoreEdits(AppCore.prefs)
+        val input = androidx.appcompat.widget.AppCompatEditText(context).apply {
+            hint = "分数或等级，留空为未出分"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setSingleLine()
+            cn.wyu.timetable.ui.Widgets.styleField(this)
+            setText(row.grade?.takeUnless { it.pendingEvaluation }?.score.orEmpty())
+            selectAll()
+        }
+        var saving = false
+        lateinit var dialog: android.app.Dialog
+        fun save(restore: Boolean) {
+            if (saving) return
+            val score = input.text.toString().trim()
+            if (!restore) cn.wyu.timetable.data.GradeScoreEdits.validationError(score)?.let {
+                input.error = it
+                return
+            }
+            saving = true
+            executor.execute {
+                val result = runCatching {
+                    AppCore.db.withTransaction {
+                        AppCore.db.requireOwner(account)
+                        if (restore) edits.restore(account, row) else edits.save(account, row, score)
+                    }
+                }
+                post {
+                    saving = false
+                    if (!dialog.isShowing) return@post
+                    result.onSuccess {
+                        GlassDialog.dismiss(dialog)
+                        refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
+                        if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
+                    }.onFailure { input.error = "保存失败" }
+                }
+            }
+        }
+        dialog = GlassDialog.show(activity, "编辑分数", message = "仅保存在本机", content = input,
+            positive = "保存", dismissOnPositive = false, onPositive = { save(false) },
+            neutral = "恢复教务成绩".takeIf { row.localScore }, dismissOnNeutral = false,
+            onNeutral = { save(true) })
     }
 
     private fun richCard(row: Row): AcademicCardContent =

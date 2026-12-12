@@ -58,14 +58,15 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             task.asExam()?.let { it to task.tags }
         }
         val hints = AppCore.examCourseHints.read()
+        val scoreEdits = GradeScoreEdits(AppCore.prefs)
         val mapped = ExamRecordProjection.merge(exams + manualExams.map { it.first }, grades, ExamClassification.tags(exams, hints.names),
             hints.hints, manualExams.associate { it.first.id to it.second }).map { record ->
             val exam = record.exam
-            AcademicRecordRow(record.name, semester = record.semester,
+            scoreEdits.apply(owner, AcademicRecordRow(record.name, semester = record.semester,
                 date = exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
                 exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in AgendaTags.examStates }.orEmpty(),
                 tags = record.tags, timing = exam?.let(ExamPresentation::timing),
-                assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN)
+                assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN))
         }
         val options = (mapped.map { it.semester } + courseSemesters).filter(String::isNotBlank).distinct().sortedDescending()
         val failures = refreshed?.failures.orEmpty()

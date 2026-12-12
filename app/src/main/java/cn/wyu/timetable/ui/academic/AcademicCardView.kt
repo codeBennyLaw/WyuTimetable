@@ -15,6 +15,7 @@ import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 
@@ -135,6 +136,17 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             badge.alpha = .55f
             badge.animate().alpha(1f).setDuration(170L).start()
         }
+    }
+
+    fun setScoreEditor(edit: (() -> Unit)?) {
+        hero.setOnLongClickListener(null)
+        hero.isLongClickable = edit != null
+        if (edit != null) hero.setOnDialogLongClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            edit()
+            true
+        }
+        hero.contentDescription = if (edit == null) null else "${hero.text}，长按编辑分数"
     }
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
