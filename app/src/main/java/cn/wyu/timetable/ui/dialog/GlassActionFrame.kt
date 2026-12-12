@@ -20,12 +20,12 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 保留真实按钮的点击语义，玻璃从所在页面或弹窗采样。 */
 internal class GlassActionFrame(val button: TextView, private val baseColor: Int,
-    private val textColor: Int) : FrameLayout(button.context), GlassSource {
+    private val textColor: Int, private val prominent: Boolean) : FrameLayout(button.context), GlassSource {
     private val palette = ThemePalette(context)
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
     private var night = GlassMaterial.controlNightFraction(context)
-    private var emphasized = button.isSelected
+    private var emphasized = prominent || button.isSelected
     private var backdrop: java.lang.ref.WeakReference<ViewGroup>? = null
     private var dialogSurface: java.lang.ref.WeakReference<ViewGroup>? = null
     private val sourceMatrix = Matrix()
@@ -34,8 +34,9 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         val changed = visibility != button.visibility
         if (changed) visibility = button.visibility
         material.alpha = if (button.isEnabled) 1f else .45f
-        if (emphasized != button.isSelected) {
-            emphasized = button.isSelected
+        val nextEmphasis = prominent || button.isSelected
+        if (emphasized != nextEmphasis) {
+            emphasized = nextEmphasis
             applyMaterialTone()
         }
         !changed
@@ -159,13 +160,14 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     }
 
     companion object {
-        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent): GlassActionFrame? {
+        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent,
+            prominent: Boolean = false): GlassActionFrame? {
             val parent = button.parent as? ViewGroup ?: return null
             if (parent is GlassActionFrame) return parent
             val index = parent.indexOfChild(button)
             val params = button.layoutParams
             parent.removeViewAt(index)
-            val frame = GlassActionFrame(button, baseColor, textColor).apply { visibility = button.visibility }
+            val frame = GlassActionFrame(button, baseColor, textColor, prominent).apply { visibility = button.visibility }
             parent.addView(frame, index, params)
             return frame
         }

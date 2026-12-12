@@ -194,7 +194,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
                 // 背景保持挂载，只切换状态，避免重置 TextView 的内边距和测量尺寸。
                 isSelected = date == selectedDate
                 setTextColor(ContextCompat.getColor(context,
-                    if (date == selectedDate) R.color.accent else R.color.on_surface))
+                    if (date == selectedDate) R.color.dialog_selection_text else R.color.on_surface))
                 setOnClickListener(if (date == null) null else View.OnClickListener {
                     selectedDate = date
                     updateMonth()

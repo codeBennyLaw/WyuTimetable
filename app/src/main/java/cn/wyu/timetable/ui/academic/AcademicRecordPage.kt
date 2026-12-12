@@ -353,7 +353,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
-        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel), cancelLabel = null) { index ->
+        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel),
+            cancelLabel = null, selectedIndex = gradeSort.ordinal) { index ->
             val choice = GradeSort.entries[index]
             if (choice == gradeSort) return@showList
             gradeSort = choice
@@ -383,7 +384,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             .filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
-        }) { index ->
+        }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
             if (choice != selectedSemester) {
                 positions[presentedSemester] = readingPosition()
