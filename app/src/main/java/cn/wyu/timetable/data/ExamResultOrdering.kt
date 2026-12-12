@@ -20,6 +20,10 @@ internal object ExamResultOrdering {
         val time = records.associateWith { it.exam?.startTime?.let { value -> runCatching { LocalTime.parse(value) }.getOrNull() } }
         val score = records.associateWith { it.grade?.let(GradePresentation::score) }
         return records.sortedWith { a, b ->
+            val unpublished = compareValues(
+                a.grade?.let(GradePresentation::isPublished) == true,
+                b.grade?.let(GradePresentation::isPublished) == true)
+            if (unpublished != 0) return@sortedWith unpublished
             val order = when (mode) {
                 GradeSort.TIME_ASC, GradeSort.TIME_DESC -> {
                     val left = date[a]; val right = date[b]
