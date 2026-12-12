@@ -5,6 +5,7 @@
     <color name="academic_inset">#E6EFF6</color>
     <color name="card_outline">#B7C8D5</color>
     <color name="card_divider">#D4E0E9</color>
+    <color name="settings_secondary">@color/on_surface_muted</color>
     <color name="academic_summary">#2A4558</color>
     <color name="academic_archived_surface">#F3F7FB</color>
     <color name="academic_active_surface">#F0FAF5</color>
@@ -55,5 +56,7 @@
     <color name="glass_indicator">#688DAFC3</color>
     <color name="glass_indicator_stroke">#66FFFFFF</color>
     <color name="field_fill">#D8E4ED</color>
+    <color name="field_outline">#B0C3D2</color>
+    <color name="field_focus_outline">#59869E</color>
     <color name="button_fill">#D7E4EE</color>
 </resources>

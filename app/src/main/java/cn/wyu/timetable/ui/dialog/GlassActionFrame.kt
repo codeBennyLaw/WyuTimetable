@@ -24,6 +24,8 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     private val palette = ThemePalette(context)
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
+    private var night = GlassMaterial.controlNightFraction(context)
+    private var emphasized = button.isSelected
     private var backdrop: java.lang.ref.WeakReference<ViewGroup>? = null
     private var dialogSurface: java.lang.ref.WeakReference<ViewGroup>? = null
     private val sourceMatrix = Matrix()
@@ -32,6 +34,10 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         val changed = visibility != button.visibility
         if (changed) visibility = button.visibility
         material.alpha = if (button.isEnabled) 1f else .45f
+        if (emphasized != button.isSelected) {
+            emphasized = button.isSelected
+            applyMaterialTone()
+        }
         !changed
     }
 
@@ -128,9 +134,20 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         sourceColor = palette.color(baseColor, t, from, to)
+        night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
         button.setTextColor(palette.color(textColor, t, from, to))
-        (material as? LiquidGlassView)?.let { GlassMaterial.rethemeDockButton(it, sourceColor, t, from, to) }
-            ?: (material.background as? GradientDrawable)?.setColor(sourceColor)
+        applyMaterialTone()
+    }
+
+    private fun applyMaterialTone() {
+        val glass = material as? LiquidGlassView
+        if (glass != null) {
+            GlassMaterial.rethemeDockButton(glass, sourceColor, night, emphasized)
+        } else {
+            val tint = if (emphasized) .16f * (1f - night) else 0f
+            (material.background as? GradientDrawable)?.setColor(
+                ThemePalette.blend(sourceColor, context.getColor(R.color.accent), tint))
+        }
         invalidate()
     }
 

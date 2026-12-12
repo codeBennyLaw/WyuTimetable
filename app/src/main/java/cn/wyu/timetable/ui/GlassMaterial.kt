@@ -205,10 +205,16 @@ object GlassMaterial {
     fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
         fraction: Float, startNight: Boolean, endNight: Boolean) {
         val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
-        view.setTintColorRed(0.82f - 0.20f * night)
-        view.setTintColorGreen(0.86f - 0.19f * night)
-        view.setTintColorBlue(0.92f - 0.16f * night)
-        view.setTintAlpha(0.035f + 0.065f * night)
+        rethemeDockButton(view, backgroundColor, night)
+    }
+
+    internal fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
+        night: Float, emphasized: Boolean = false) {
+        val daylightEmphasis = if (emphasized) 1f - night else 0f
+        view.setTintColorRed(0.82f - 0.20f * night - 0.22f * daylightEmphasis)
+        view.setTintColorGreen(0.86f - 0.19f * night - 0.12f * daylightEmphasis)
+        view.setTintColorBlue(0.92f - 0.16f * night - 0.055f * daylightEmphasis)
+        view.setTintAlpha(0.035f + 0.065f * night + 0.14f * daylightEmphasis)
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
         updateControlContrast(view, night)
