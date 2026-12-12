@@ -19,7 +19,8 @@ import java.time.LocalDate
 
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
     val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
-    val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList())
+    val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList(),
+    val active: Boolean = false)
 
 /** 标题完整占一行；安排、结果和课程属性分层阅读，卡片自身采用平面底色。 */
 internal class AcademicCardView(context: Context, private val source: ViewGroup,
@@ -144,7 +145,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         val content = boundContent ?: return
         val text = palette.color(R.color.on_surface, t, from, to)
         val muted = palette.color(R.color.on_surface_muted, t, from, to)
-        val grid = palette.color(R.color.grid_line, t, from, to)
+        val surface = when {
+            content.active -> R.color.academic_active_surface
+            content.muted -> R.color.academic_archived_surface
+            else -> R.color.surface
+        }
+        val outline = if (content.active) R.color.academic_active_outline else R.color.card_outline
         title.setTextColor(text)
         hero.setTextColor(palette.color(content.color, t, from, to))
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
@@ -158,9 +164,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             fieldLabels[index].setTextColor(muted)
             fieldValues[index].setTextColor(text)
         }
-        fill.setColor(palette.color(R.color.surface, t, from, to))
-        fill.setStroke(dp(1), grid)
-        divider.setBackgroundColor(grid)
+        fill.setColor(palette.color(surface, t, from, to))
+        fill.setStroke(dp(1), palette.color(outline, t, from, to))
+        divider.setBackgroundColor(palette.color(R.color.card_divider, t, from, to))
         if (agendaDate != null) agendaButton?.retheme(t, from, to)
     }
 

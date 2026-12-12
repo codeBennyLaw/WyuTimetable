@@ -82,7 +82,7 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         caption.setTextColor(muted); notes.setTextColor(muted)
         basicTitle.setTextColor(accent); projectTitle.setTextColor(accent)
         fill.setColor(palette.color(R.color.surface, t, from, to))
-        fill.setStroke(dp(1), palette.color(R.color.grid_line, t, from, to))
+        fill.setStroke(dp(1), palette.color(R.color.card_outline, t, from, to))
         basics.retheme(text, muted, inset, t, from, to)
         projects.retheme(text, muted, inset, t, from, to)
     }
