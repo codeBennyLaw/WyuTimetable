@@ -975,6 +975,11 @@ class MoreNavigationTest {
         val source = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
         return object : android.widget.BaseAdapter() {
             override fun getCount() = source.count
+            override fun hasStableIds() = source.hasStableIds()
+            override fun getViewTypeCount() = source.viewTypeCount
+            override fun getItemViewType(position: Int) = source.getItemViewType(position)
+            override fun areAllItemsEnabled() = source.areAllItemsEnabled()
+            override fun isEnabled(position: Int) = source.isEnabled(position)
             override fun getItem(position: Int): Any = when (val item = source.getItem(position)) {
                 is cn.wyu.timetable.ui.academic.AcademicListItem.Record -> item.row
                 else -> item
