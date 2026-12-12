@@ -13,6 +13,13 @@
     <color name="countdown_live">#1B754B</color>
     <color name="countdown_next">#B3343D</color>
     <color name="countdown_holiday">#9A6500</color>
+    <color name="agenda_idle_countdown">@color/on_surface_muted</color>
+    <color name="agenda_completed_panel">#F4F7FA</color>
+    <color name="agenda_completed_outline">#CFDAE3</color>
+    <color name="agenda_active_panel">#E3F2EA</color>
+    <color name="agenda_active_outline">#9ABFAC</color>
+    <color name="agenda_upcoming_panel">#E5F0F8</color>
+    <color name="agenda_upcoming_outline">#AAC4D6</color>
     <color name="grid_line">#C5D0DA</color>
     <color name="timetable_header_surface">#F3F8FC</color>
     <color name="timetable_boundary">#A1B5C5</color>
