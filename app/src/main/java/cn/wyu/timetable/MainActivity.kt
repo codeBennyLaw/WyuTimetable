@@ -483,7 +483,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
         timetablePage?.onHostPause()
-        morePage?.onHostPause()
+        morePage?.onHostPause(preserveSearch = true)
         super.onPause()
     }
 

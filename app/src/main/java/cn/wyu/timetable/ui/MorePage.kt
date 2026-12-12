@@ -149,9 +149,13 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         if (selected == MoreTab.AGENDA) agenda.onHostResume()
         (entries[selected]?.view as? AcademicRecordPage)?.resume()
     }
-    fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach {
-        (it.view as? AcademicRecordPage)?.pause()
-    } }
+    fun onHostPause(preserveSearch: Boolean = false) {
+        active = false
+        agenda.onHostPause()
+        entries.forEach { (tab, entry) ->
+            (entry.view as? AcademicRecordPage)?.pause(preserveSearch && tab == selected && isShown)
+        }
+    }
     fun onHostHidden() {
         onHostPause(); agenda.onHostHidden()
         entries.forEach { (tab, entry) ->
@@ -169,6 +173,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
                     val key = "$prefix:${tab.name}"
                     if (previous.containsKey(key)) state.putString(key, previous.getString(key))
                 }
+                val searchKey = "moreSearch:${tab.name}"
+                previous.getBundle(searchKey)?.let { state.putBundle(searchKey, Bundle(it)) }
             }
         }
         state.putString("moreTab", selected.name)
