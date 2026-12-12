@@ -14,6 +14,7 @@ import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.reminder.vendor.VendorCompatibility
 import cn.wyu.timetable.reminder.vendor.VendorDetector
 import java.time.Instant
@@ -204,7 +205,8 @@ object LiveNotificationManager {
                 }
             }
             settings.exam?.let { timing ->
-                snapshot.exams.forEach { exam ->
+                val exams = snapshot.exams + snapshot.tasks.mapNotNull(ManualAgenda::asExam)
+                exams.forEach { exam ->
                     val start = examStart(exam) ?: return@forEach
                     val window = timing.window(start)
                     if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
