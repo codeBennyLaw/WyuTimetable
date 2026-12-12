@@ -689,7 +689,7 @@ class SyncEngine internal constructor(
 
 private fun refreshSystemSurfaces() {
     val context = AppCore.context
-    runCatching { cn.wyu.timetable.ReminderScheduler.rebuildFromLocalData(context) }
-    runCatching { cn.wyu.timetable.reminder.LiveNotificationManager.refresh(context) }
-    runCatching { cn.wyu.timetable.widget.WidgetUpdater.updateAll(context) }
+    cn.wyu.timetable.ReminderScheduler.rebuildFromLocalData(context)
+    cn.wyu.timetable.reminder.LiveNotificationManager.refresh(context)
+    cn.wyu.timetable.widget.WidgetUpdater.updateAll(context)
 }

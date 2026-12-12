@@ -129,12 +129,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val reminderRefresh = CoalescedRefresh {
-        runCatching { ReminderScheduler.rebuildFromLocalData(this) }
-        runCatching { WidgetUpdater.scheduleMidnight(this) }
+        ReminderScheduler.rebuildFromLocalData(this)
+        WidgetUpdater.scheduleMidnight(this)
     }
     // 实时通知有独立线程，不必等待普通提醒或桌面组件。
     private val liveRefresh = CoalescedRefresh {
-        runCatching { LiveNotificationManager.refresh(this) }
+        LiveNotificationManager.refresh(this)
         runOnUiThread {
             // 发布后再读取系统中的通知状态。
             settingsPage?.postDelayed({
@@ -143,7 +143,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val widgetRefresh = CoalescedRefresh {
-        runCatching { WidgetUpdater.updateAll(this) }
+        WidgetUpdater.updateAll(this)
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
     private var academicFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
@@ -604,18 +604,16 @@ class MainActivity : AppCompatActivity() {
         pill.onTab = { show(it) }
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {
-                runCatching {
-                    AppCore.loginStatus.record(name, valid = false)
-                    show(BottomPillBar.Tab.SETTINGS)
-                    settingsPage?.prefill(name)
-                }
+                AppCore.loginStatus.record(name, valid = false)
+                show(BottomPillBar.Tab.SETTINGS)
+                settingsPage?.prefill(name)
             }
         }
         AppCore.syncEngine.afterDataChange = ::applyAcademicDataChange
         AppCore.syncEngine.afterSync = { semester ->
             val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
-            val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
+            val hasConflicts = AppCore.courses.hasSemesterConflicts(semester)
             if (hasConflicts) runOnUiThread {
                 if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
                     GlassDialog.show(this, "该学期有课程冲突", origin = origin,
@@ -625,7 +623,7 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
             val origin = settingsPage?.takeSyncDialogOrigin()
-            val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
+            val conflicts = semesters.filter(AppCore.courses::hasSemesterConflicts)
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
@@ -856,19 +854,17 @@ class MainActivity : AppCompatActivity() {
             interpolator = android.view.animation.AccelerateDecelerateInterpolator()
             addUpdateListener { frame ->
                 val fraction = frame.animatedValue as Float
-                runCatching {
-                    val background = themeColor(R.color.app_bg, fraction, startNight, targetNight)
-                    rootView.setBackgroundColor(background)
-                    scene.setBackgroundColor(background)
-                    content.setBackgroundColor(background)
-                    scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
-                    timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    pill.retheme(fraction, startNight, targetNight)
-                    updateProgress.retheme(fraction, startNight, targetNight)
-                    globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
-                }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
+                val background = themeColor(R.color.app_bg, fraction, startNight, targetNight)
+                rootView.setBackgroundColor(background)
+                scene.setBackgroundColor(background)
+                content.setBackgroundColor(background)
+                scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
+                timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                pill.retheme(fraction, startNight, targetNight)
+                updateProgress.retheme(fraction, startNight, targetNight)
+                globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
