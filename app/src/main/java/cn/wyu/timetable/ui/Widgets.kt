@@ -110,14 +110,14 @@ object Widgets {
     fun styleSlider(slider: GlassSeekBar) {
         slider.setGlassColors(
             ContextCompat.getColor(slider.context, R.color.accent),
-            ContextCompat.getColor(slider.context, R.color.grid_line)
+            ContextCompat.getColor(slider.context, R.color.control_track)
         )
     }
 
     fun styleSwitch(toggle: GlassSwitch) {
         toggle.setGlassColors(
             ContextCompat.getColor(toggle.context, R.color.accent),
-            ContextCompat.getColor(toggle.context, R.color.grid_line),
+            ContextCompat.getColor(toggle.context, R.color.control_track),
             ContextCompat.getColor(toggle.context, R.color.on_surface)
         )
     }
@@ -133,9 +133,9 @@ object Widgets {
                     child.setTextColor(color(R.color.on_surface))
                 }
                 is GlassSwitch -> child.setGlassColors(
-                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface), night
+                    color(R.color.accent), color(R.color.control_track), color(R.color.on_surface), night
                 )
-                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line), night)
+                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.control_track), night)
                 is SeekBar -> {
                     val accent = ColorStateList.valueOf(color(R.color.accent))
                     child.progressTintList = accent

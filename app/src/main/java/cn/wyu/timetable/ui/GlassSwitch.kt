@@ -87,6 +87,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         labelView.setTextColor(textColor)
         track.accentColor = accent
         track.trackColor = trackColor
+        track.daylight = 1f - nightFraction
         track.invalidate()
         (droplet as? LiquidGlassView)?.let { view ->
             GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
@@ -218,7 +219,8 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
         private val bounds = RectF()
         var accentColor = ContextCompat.getColor(context, R.color.accent)
-        var trackColor = ContextCompat.getColor(context, R.color.grid_line)
+        var trackColor = ContextCompat.getColor(context, R.color.control_track)
+        var daylight = 1f - GlassMaterial.controlNightFraction(context)
         var checked = false
             set(value) { field = value; fraction = if (value) 1f else 0f }
         var fraction = 0f
@@ -228,10 +230,14 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         override fun onDraw(canvas: Canvas) {
             bounds.set(0f, 0f, width.toFloat(), height.toFloat())
             val radius = height / 2f
-            paint.color = withAlpha(blend(trackColor, accentColor, fraction * 0.72f), 0.56f)
+            val fill = blend(trackColor, accentColor, fraction * 0.72f)
+            paint.color = withAlpha(fill, 0.56f + 0.19f * daylight)
             canvas.drawRoundRect(bounds, radius, radius, paint)
-            edge.color = withAlpha(Color.WHITE, 0.09f + 0.07f * fraction)
-            canvas.drawRoundRect(bounds, radius, radius, edge)
+            edge.color = blend(withAlpha(Color.WHITE, 0.09f + 0.07f * fraction),
+                withAlpha(fill, .92f), daylight)
+            val inset = edge.strokeWidth * .5f * daylight
+            bounds.inset(inset, inset)
+            canvas.drawRoundRect(bounds, radius - inset, radius - inset, edge)
         }
     }
 

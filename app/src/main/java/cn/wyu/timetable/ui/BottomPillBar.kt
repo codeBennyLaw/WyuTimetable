@@ -232,7 +232,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             val selected = key == index
             view.isSelected = selected
             view.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            view.setTextColor(ContextCompat.getColor(context, if (selected) R.color.accent else R.color.on_surface_muted))
+            view.setTextColor(ContextCompat.getColor(context, if (selected) R.color.dock_selected_foreground else R.color.on_surface_muted))
         }
         moveCapsuleTo(selectedIndex, animate = animate)
     }
@@ -329,7 +329,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         tabs.forEach { (tab, label) ->
             label.setTextColor(themePalette.color(
-                if (tab == selectedIndex) R.color.accent else R.color.on_surface_muted,
+                if (tab == selectedIndex) R.color.dock_selected_foreground else R.color.on_surface_muted,
                 fraction, startNight, endNight
             ))
         }

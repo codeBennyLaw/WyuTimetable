@@ -193,7 +193,11 @@ object GlassMaterial {
 
     /** 提高折射层的占比，避免背景原图把折射稀释；着色仍保持清透。 */
     fun rethemeDockDroplet(view: LiquidGlassView, nightFraction: Float) {
-        view.setTintAlpha(0.035f + 0.025f * nightFraction)
+        val daylight = 1f - nightFraction
+        view.setTintColorRed(1f - 0.29f * daylight)
+        view.setTintColorGreen(1f - 0.18f * daylight)
+        view.setTintColorBlue(1f - 0.10f * daylight)
+        view.setTintAlpha(0.11f - 0.05f * nightFraction)
         view.setSurfaceAlpha(0.78f + 0.06f * nightFraction)
         (view.foreground as? LensReflection)?.setNightFraction(nightFraction)
     }
