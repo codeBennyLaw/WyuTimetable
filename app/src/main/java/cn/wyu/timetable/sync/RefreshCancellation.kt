@@ -2,7 +2,7 @@ package cn.wyu.timetable.sync
 
 import java.net.HttpURLConnection
 import java.util.concurrent.CancellationException
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -78,7 +78,7 @@ internal class RefreshCancellation(private val timeoutMillis: Long = 90_000L) {
 
     companion object {
         private val active = ThreadLocal<RefreshCancellation>()
-        private val disconnectExecutor = Executors.newCachedThreadPool()
+        private val disconnectExecutor = AppExecutors.cached("http-disconnect")
         private val timeoutExecutor = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
         fun current(): RefreshCancellation? = active.get()
     }

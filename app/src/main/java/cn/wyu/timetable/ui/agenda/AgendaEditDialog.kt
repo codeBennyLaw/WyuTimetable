@@ -31,11 +31,11 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 
 /** 自建日程表单：日期、名称、时间段、地点和标签。 */
 object AgendaEditDialog {
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("agenda-write")
     private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
 
     fun show(activity: Activity, selectedDate: LocalDate, existing: ManualAgenda? = null,

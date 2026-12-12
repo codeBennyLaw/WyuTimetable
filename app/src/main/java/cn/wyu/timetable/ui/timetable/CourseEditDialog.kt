@@ -27,13 +27,13 @@ import cn.wyu.timetable.ui.setAppTextSize
 import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** 查看课程与编辑安排分开，只有确认进入编辑后才接受输入。 */
 object CourseEditDialog {
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("course-write")
 
     fun create(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int = 0,
         presetPeriod: Int = 0, defaultWeek: Int = 1, displayedDate: LocalDate? = null,

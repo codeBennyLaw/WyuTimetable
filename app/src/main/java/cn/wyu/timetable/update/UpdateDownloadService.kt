@@ -15,12 +15,12 @@ import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.reminder.LiveUpdatePlatform
 import org.json.JSONObject
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 
 /** 用户点击后启动前台下载服务，切页或离开应用均不打断下载。 */
 class UpdateDownloadService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("update-download")
     @Volatile private var running = false
     @Volatile private var task = 0L
     private var worker: java.util.concurrent.Future<*>? = null

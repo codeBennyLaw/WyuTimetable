@@ -15,7 +15,7 @@ import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.TimeUnit
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
@@ -76,7 +76,7 @@ class SyncEngine internal constructor(
         if (afterBatchSync === batch) afterBatchSync = null
     }
 
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = AppExecutors.single("academic-sync")
     private val main = Handler(Looper.getMainLooper())
     private val admission = SyncAdmission()
 

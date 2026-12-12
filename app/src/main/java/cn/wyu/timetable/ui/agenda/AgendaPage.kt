@@ -52,7 +52,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -76,7 +76,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     private val zone = ZoneId.of("Asia/Shanghai")
     private val theme = ThemePalette(context)
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = AppExecutors.single("agenda-read")
     private val generation = AtomicLong()
     private val timer = Handler(Looper.getMainLooper())
     private var events: List<AgendaEvent> = emptyList()
@@ -125,7 +125,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         val eventsByDate: Map<String, List<AgendaEvent>>, val weeks: Map<String, Map<Int, List<LocalDate>>>)
 
     companion object {
-        private val warmExecutor = Executors.newSingleThreadExecutor()
+        private val warmExecutor = AppExecutors.single("agenda-prewarm")
         private var prewarmed: Future<AgendaSnapshot>? = null
 
         @Synchronized

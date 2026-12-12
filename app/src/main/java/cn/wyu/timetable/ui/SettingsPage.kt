@@ -59,7 +59,7 @@ import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.academic.DataValueText
@@ -143,11 +143,11 @@ class SettingsPage internal constructor(context: Context,
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val authIo = Executors.newSingleThreadExecutor()
-    private val localIo = Executors.newSingleThreadExecutor()
-    private val profileIo = Executors.newSingleThreadExecutor()
+    private val authIo = AppExecutors.single("settings-auth")
+    private val localIo = AppExecutors.single("settings-local")
+    private val profileIo = AppExecutors.single("student-profile")
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private val releaseIo = Executors.newFixedThreadPool(2)
+    private val releaseIo = AppExecutors.fixed("release-fetch", 2)
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"

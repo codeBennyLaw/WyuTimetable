@@ -1,5 +1,6 @@
 package cn.wyu.timetable.widget
 
+import cn.wyu.timetable.concurrent.AppExecutors
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
@@ -14,7 +15,7 @@ import java.time.ZoneId
 
 /** 负责事件刷新和跨日刷新。 */
 object WidgetUpdater {
-    private val receiverExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val receiverExecutor = AppExecutors.single("widget-refresh")
     private const val MIDNIGHT_REQUEST = 9201
     private const val EVENT_REQUEST = 9204
     const val EXTRA_AGENDA_DATE = "cn.wyu.timetable.extra.AGENDA_DATE"
