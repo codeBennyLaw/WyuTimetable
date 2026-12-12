@@ -76,9 +76,6 @@ class StartupChangesDialogTest {
             assertNotNull(text(dialog, "教务信息有变化"))
             assertNotNull(text(dialog, "课表课程 · 1 项变化"))
             assertNotNull(text(dialog, "考试安排 · 1 项变化"))
-            @Suppress("DEPRECATION")
-            dialog.onBackPressed()
-            assertTrue("系统返回不可误取消这轮确认", dialog.isShowing)
             text(dialog, "忽略")!!.performClick()
             assertEquals(schedule.fingerprint, AppCore.prefs.getString("ignoredSchedule:209901"))
             assertEquals(exams.fingerprint, AppCore.prefs.getString("ignoredExams:209901"))
@@ -88,6 +85,17 @@ class StartupChangesDialogTest {
         await { dialogs().isEmpty() }
         instrumentation.waitForIdleSync()
         main { assertTrue("忽略后不再补弹另一类变化", dialogs().isEmpty()) }
+    }
+
+    @Test fun systemBackClosesThePromptWithoutConfirmingOrIgnoringChanges() {
+        lateinit var dialog: Dialog
+        main {
+            dialog = StartupChangesDialog.show(activity, changes,
+                { throw AssertionError("返回不可更新") }, { fail("返回不可记为忽略") })
+        }
+        await { resting(dialog) && dialog.window!!.decorView.hasWindowFocus() }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { !dialog.isShowing }
     }
 
     @Test fun busyRefreshKeepsTheCombinedPromptAndAcceptedUpdateRunsOnlyOnce() {

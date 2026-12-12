@@ -7,17 +7,20 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AppScrollView
@@ -28,6 +31,7 @@ import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
 object GlassDialog {
@@ -37,18 +41,77 @@ object GlassDialog {
     private val layers = mutableListOf<ManagedDialog>()
     private val idleWaiters = java.util.WeakHashMap<Activity, MutableList<() -> Unit>>()
 
+    internal interface BackTarget {
+        fun startBack(direction: Int)
+        fun progressBack(progress: Float)
+        fun cancelBack()
+        fun commitBack()
+    }
+
     /** 生命周期不依赖可被调用方覆盖的 OnDismissListener。 */
-    private class ManagedDialog(activity: Activity) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar) {
+    private class ManagedDialog(activity: Activity) : AlertDialog(
+        MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_WyuTimetable_GlassDialog).context,
+        R.style.ThemeOverlay_WyuTimetable_GlassDialog
+    ),
+        BackTarget {
         var parent: ManagedDialog? = null
         var closing = false
         var finished = false
         var requestClose: () -> Unit = { dismiss() }
         var cover: (Boolean) -> Unit = {}
-        var cancelMotion: () -> Unit = {}
-        var releaseBackdrop: () -> Unit = {}
+        var motion: DialogOriginMotion? = null
+        var backdrop: BackdropTransition? = null
         var scene: DialogPanelLayout? = null
+        var acceptsTextInput = false
         var agendaSampling = false
         private val completions = mutableListOf<() -> Unit>()
+
+        private fun canNavigateBack() = !closing && top(ownerActivity) === this
+
+        override fun startBack(direction: Int) {
+            if (canNavigateBack() && motion?.beginBack(direction) == true) backdrop?.beginBackPreview()
+        }
+
+        override fun progressBack(progress: Float) {
+            if (canNavigateBack()) motion?.updateBack(progress)
+        }
+
+        override fun cancelBack() {
+            if (!canNavigateBack() || motion?.isTrackingBack != true) return
+            backdrop?.cancelBackPreview()
+            motion?.cancelBack()
+        }
+
+        override fun commitBack() {
+            if (canNavigateBack()) requestClose()
+        }
+
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            val nativePanel = requireNotNull(findViewById<View>(androidx.appcompat.R.id.parentPanel))
+            val host = nativePanel.parent as ViewGroup
+            host.removeView(nativePanel)
+            host.addView(requireNotNull(scene), ViewGroup.LayoutParams(-1, -1))
+            window?.apply {
+                if (acceptsTextInput) clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    if (acceptsTextInput) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN else 0)
+            }
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                    val direction = when (backEvent.swipeEdge) {
+                        BackEventCompat.EDGE_LEFT -> 1
+                        BackEventCompat.EDGE_RIGHT -> -1
+                        else -> 0
+                    }
+                    startBack(direction)
+                }
+
+                override fun handleOnBackProgressed(backEvent: BackEventCompat) = progressBack(backEvent.progress)
+                override fun handleOnBackCancelled() = cancelBack()
+                override fun handleOnBackPressed() = commitBack()
+            })
+        }
 
         fun afterDismiss(action: () -> Unit) {
             if (finished) ownerActivity?.window?.decorView?.post(action) else completions += action
@@ -63,7 +126,7 @@ object GlassDialog {
             closing = true
             // Activity 销毁、调用方直接 dismiss 时，同步清理后代，不能留下孤立窗口。
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
-            cancelMotion()
+            motion?.cancel()
             scene?.retire()
             super.dismiss()
             finish()
@@ -74,15 +137,15 @@ object GlassDialog {
             finished = true
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
-            cancelMotion()
+            motion?.cancel()
             scene?.retire()
-            releaseBackdrop()
+            backdrop?.release()
             scene = null
             parent = null
             requestClose = {}
             cover = {}
-            cancelMotion = {}
-            releaseBackdrop = {}
+            motion = null
+            backdrop = null
             layers.remove(this)
             ownerActivity?.let(::clearInactiveBackdrop)
             openDialogs.removeAll { it.get() == null || it.get() === this }
@@ -105,6 +168,8 @@ object GlassDialog {
     }
 
     internal fun hasOpenDialogs(activity: Activity): Boolean = top(activity) != null
+
+    internal fun backTarget(activity: Activity): BackTarget? = top(activity)
 
     internal fun clearInactiveBackdrop(activity: Activity) {
         // 包括正在建立及正在退场的窗口，防止切页或子层关闭时清掉仍在使用的背景。
@@ -136,6 +201,11 @@ object GlassDialog {
 
     private const val MAX_HEIGHT_RATIO = 0.62f
 
+    private fun containsTextEditor(view: View): Boolean =
+        view.onCheckIsTextEditor() || view is ViewGroup && (0 until view.childCount).any {
+            containsTextEditor(view.getChildAt(it))
+        }
+
     fun show(
         activity: Activity,
         title: String,
@@ -151,7 +221,6 @@ object GlassDialog {
         neutralColor: Int? = null,
         maxHeightRatio: Float = MAX_HEIGHT_RATIO,
         dismissOnPositive: Boolean = true,
-        dismissOnBack: Boolean = true,
         positiveColor: Int? = null,
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
@@ -161,9 +230,8 @@ object GlassDialog {
     ): Dialog {
         val context = activity
         origin?.prepare()
-        // 有明确“取消”入口时，外部点击和返回键不应丢弃用户正在确认的内容。
+        // 防误触只拦截点空白，系统返回始终能退出当前层。
         val allowOutsideDismiss = dismissOnOutside && negative != "取消"
-        val allowBackDismiss = dismissOnBack && negative != "取消"
         val dialog = ManagedDialog(activity)
         dialog.setOwnerActivity(activity)
         if (activity.isFinishing || activity.isDestroyed) return dialog
@@ -175,7 +243,7 @@ object GlassDialog {
         dialog.agendaSampling = agendaSource != null || dialog.parent?.agendaSampling == true
         val backdrop = BackdropTransition(dialog,
             dialog.parent?.scene ?: activity.window.decorView, previous != null && dialog.parent == null)
-        dialog.releaseBackdrop = backdrop::release
+        dialog.backdrop = backdrop
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -250,6 +318,7 @@ object GlassDialog {
         }
 
         val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
+        dialog.motion = originMotion
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }
@@ -268,9 +337,6 @@ object GlassDialog {
             closePanel()
         }
         dialog.requestClose = ::closeDialog
-        dialog.cancelMotion = {
-            originMotion.cancel()
-        }
 
         val buttons = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false).apply {
             // 圆形操作需要给偏移和拉伸留空间，完整轮廓留在面板圆角内。
@@ -332,18 +398,10 @@ object GlassDialog {
     // 弹窗内部点击不向下传递。
         glass.isClickable = true
 
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(outer)
+        dialog.setTitle(title)
+        dialog.acceptsTextInput = contentView?.let(::containsTextEditor) == true
         dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setCancelable(allowBackDismiss)
-        dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode != KeyEvent.KEYCODE_BACK) false
-            else {
-                if (allowBackDismiss && top(activity) === dialog && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
-                true
-            }
-        }
         onDismissed?.let(dialog::afterDismiss)
         var covered = false
         val accessibility = column.importantForAccessibility
@@ -359,6 +417,10 @@ object GlassDialog {
         dialog.cover = { value ->
             if (covered != value) {
                 covered = value
+                if (value && originMotion.isTrackingBack) {
+                    backdrop.cancelBackPreview()
+                    originMotion.cancelBack()
+                }
                 backdrop.setCovered(value)
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
                 sampleActions(column, !value)
@@ -372,6 +434,7 @@ object GlassDialog {
         dialog.window?.apply {
             setWindowAnimations(0)
             setBackgroundDrawableResource(android.R.color.transparent)
+            WindowCompat.setDecorFitsSystemWindows(this, false)
             clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             statusBarColor = Color.TRANSPARENT
@@ -392,8 +455,6 @@ object GlassDialog {
                 setBackgroundBlurRadius(0)
             }
         }
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         glass.alpha = 0f
         // 在采样前确定首帧变换，避免先采到居中画面、随后才缩到来源位置。
         outer.doOnPreDraw {
@@ -413,34 +474,10 @@ object GlassDialog {
             dialog.finish()
             throw error
         }
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         layers.add(dialog)
         openDialogs.add(java.lang.ref.WeakReference(dialog))
         updateLayers()
-        if (Build.VERSION.SDK_INT >= 33) {
-            // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
-            val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
-                override fun onBackStarted(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.beginBack()
-                }
-                override fun onBackProgressed(event: android.window.BackEvent) {
-                    if (allowBackDismiss && !dialog.closing && top(activity) === dialog) originMotion.updateBack(event.progress)
-                }
-                override fun onBackCancelled() {
-                    if (!dialog.closing && top(activity) === dialog) originMotion.cancelBack()
-                }
-                override fun onBackInvoked() { if (allowBackDismiss && top(activity) === dialog) closeDialog() }
-            } else android.window.OnBackInvokedCallback {
-                if (allowBackDismiss && top(activity) === dialog) closeDialog()
-            }
-            dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-            glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: View) = Unit
-                override fun onViewDetachedFromWindow(view: View) {
-                    dialog.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
-                }
-            })
-        }
         return dialog
     }
 
@@ -461,7 +498,7 @@ object GlassDialog {
         }
     }
 
-/** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
+/** 背景暗度跟随窗口，手势预览期间保持模糊强度。 */
     private class BackdropTransition(private val dialog: ManagedDialog, target: View,
         inherited: Boolean) {
         private val effect = DialogBackdrop.acquire(target)
@@ -469,13 +506,32 @@ object GlassDialog {
         private var fraction = entranceFloor
         private var entering = true
         private var covered = false
+        private var blur = entranceFloor
+        private var previewBlur: Float? = null
+        private var restoringPreview = false
+        private var exitBlur: Pair<Float, Float>? = null
         init { effect.follow(entranceFloor) }
 
         fun follow(value: Float) {
             if (dialog.isShowing) apply(value.coerceIn(0f, 1f))
         }
 
-        fun beginExit() { entering = false }
+        fun beginBackPreview() {
+            entering = false
+            previewBlur = blur
+            restoringPreview = false
+        }
+
+        fun cancelBackPreview() {
+            restoringPreview = true
+        }
+
+        fun beginExit() {
+            entering = false
+            if (previewBlur != null) exitBlur = fraction to blur
+            previewBlur = null
+            restoringPreview = false
+        }
 
         fun setCovered(covered: Boolean) {
             // 子层可能在父层首次绘制或入场完成前出现。此时父层必须先拥有
@@ -489,8 +545,19 @@ object GlassDialog {
 
         private fun apply(value: Float) {
             fraction = value
-            effect.follow(if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value)
-            if (value >= 1f) entering = false
+            val dim = if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value
+            blur = if (covered) 1f else exitBlur?.let { (fromFraction, fromBlur) ->
+                if (fromFraction > 0f) fromBlur * (dim / fromFraction).coerceIn(0f, 1f) else 0f
+            } ?: maxOf(dim, previewBlur ?: 0f)
+            effect.follow(dim, blur)
+            if (value >= 1f) {
+                entering = false
+                // 系统在手势开始时也会发 0 进度；仅撤回完成后恢复常态。
+                if (restoringPreview) {
+                    previewBlur = null
+                    restoringPreview = false
+                }
+            }
         }
     }
 

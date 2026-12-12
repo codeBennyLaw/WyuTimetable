@@ -205,7 +205,7 @@ object CourseEditDialog {
         var dialog: Dialog? = null
         dialog = GlassDialog.show(activity, if (existing == null) "新增课程" else "编辑课程", content = form,
             origin = origin,
-            positive = "保存", negative = "取消", dismissOnOutside = false, dismissOnBack = false,
+            positive = "保存", negative = "取消", dismissOnOutside = false,
             dismissOnPositive = false, onPositive = {
                 if (!saving) {
                     val values = CourseEditValues(name.text.toString().trim(), teacher.text.toString().trim(),

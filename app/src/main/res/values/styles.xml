@@ -11,6 +11,14 @@
         <item name="android:windowLightNavigationBar">true</item>
     </style>
 
+    <style name="ThemeOverlay.WyuTimetable.GlassDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <style name="AppScrollView" parent="@android:style/Widget.ScrollView">
         <item name="android:scrollbarStyle">insideOverlay</item>
         <item name="android:scrollbarSize">8dp</item>

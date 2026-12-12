@@ -30,6 +30,7 @@ import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.timetable.WeekPager
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogBackdrop
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -251,6 +252,112 @@ class CourseCardTransitionTest {
         main { course = courses().first { it.dayOfWeek == 1 } }
         val trace = open(course)
         await { resting(trace.panel) }
+        val previewed = edgeBack(commit = false) {
+            trace.panel.surfaceBounds().width() < trace.panel.width * .99f
+        }
+        assertTrue("系统手势进行中即预览缩小", previewed)
+        await { resting(trace.panel) }
+        main { assertTrue("取消系统返回仍保留详情", trace.dialog.isShowing) }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackPreviewsWeekPickerBeforeCancelOrCommit() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        main {
+            val weekLine = field(page, "weekLine") as View
+            generateSequence(weekLine) { it.parent as? View }.first { it.isClickable }.performClick()
+        }
+        await { dialogs().size == 1 }
+        val picker = dialogPanel(0, "选择周次")
+        val weekBefore = field(page, "viewedWeek")
+        assertTrue("取消之前即可看到选周弹窗的预览", edgeBack(commit = false) { !resting(picker) })
+        await { resting(picker) }
+        assertTrue("提交之前即可看到选周弹窗的预览", edgeBack(commit = true, fromRight = true) { !resting(picker) })
+        await { dialogs().isEmpty() }
+        main { assertEquals(weekBefore, field(page, "viewedWeek")) }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackDiscardsOneLayerAtATimeWithoutSavingTheEditor() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main { text(trace.dialog.window!!.decorView, "编辑")!!.performClick() }
+        await { dialogs().size == 2 }
+        val editor = dialogPanel(1, "编辑课程")
+        lateinit var name: android.widget.EditText
+        main {
+            name = descendants(dialogs().last().window!!.decorView).filterIsInstance<android.widget.EditText>()
+                .single { it.contentDescription == "课程名称" }
+            name.setText("未保存的课程")
+        }
+        assertTrue("受保护的编辑表单也随手势收回", edgeBack(commit = false) { !resting(editor) })
+        await { dialogs().size == 2 && resting(editor) }
+        lateinit var date: TextView
+        lateinit var initialDate: String
+        main {
+            val root = dialogs().last().window!!.decorView
+            assertEquals("未保存的课程", name.text.toString())
+            date = descendants(root).filterIsInstance<TextView>().single { it.contentDescription == "选择日期" }
+            initialDate = date.text.toString()
+            date.performClick()
+        }
+        await { dialogs().size == 3 }
+        val calendar = dialogPanel(2, "选择日期")
+        main {
+            val root = dialogs().last().window!!.decorView
+            descendants(root).single { it.contentDescription == "2042年3月4日" }.performClick()
+        }
+        assertTrue("只预览最上层日期弹窗", edgeBack(commit = true) { !resting(calendar) && resting(editor) })
+        await { dialogs().size == 2 && resting(editor) }
+        main { assertEquals(initialDate, date.text.toString()) }
+        assertTrue("返回编辑表单也有跟手预览", edgeBack(commit = true, fromRight = true) { !resting(editor) })
+        await { dialogs().size == 1 && resting(trace.panel) }
+        main {
+            assertTrue(trace.dialog.isShowing)
+            assertNull(text(trace.dialog.window!!.decorView, "未保存的课程"))
+            assertTrue(courses().any { it.name == course.name })
+        }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackMovesAnUnanchoredDialogWithEitherEdge() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        main {
+            GlassDialog.show(activity, "删除确认", message = "保留当前内容", positive = "删除",
+                onPositive = { fail("返回不可确认删除") }, dismissOnOutside = false, origin = null)
+        }
+        await { dialogs().size == 1 }
+        val panel = dialogPanel(0, "删除确认")
+        assertTrue(edgeBack(commit = false) { panel.translationX > panel.width * .015f && panel.scaleX < .97f })
+        await { resting(panel) }
+        var translation = 0f
+        var scale = 1f
+        val previewed = edgeBack(commit = true, fromRight = true) {
+            translation = minOf(translation, panel.translationX / panel.width)
+            scale = minOf(scale, panel.scaleX)
+            translation < -.015f && scale < .97f
+        }
+        assertTrue("右侧手势预览，横移比例=$translation，缩放=$scale", previewed)
+        await { dialogs().isEmpty() }
+    }
+
+    private fun dialogPanel(index: Int, title: String): View {
+        lateinit var dialog: Dialog
+        lateinit var panel: View
+        main {
+            dialog = dialogs()[index]
+            val root = dialog.window!!.decorView
+            assertNotNull(text(root, title))
+            panel = descendants(root).filterIsInstance<DialogFrostedColumn>().single().parent as View
+        }
+        await { dialog.window!!.decorView.hasWindowFocus() && resting(panel) }
+        return panel
+    }
+
+    private fun edgeBack(commit: Boolean, fromRight: Boolean = false, hasPreview: () -> Boolean): Boolean {
         val width = activity.resources.displayMetrics.widthPixels.toFloat()
         val y = activity.resources.displayMetrics.heightPixels * .5f
         val downAt = SystemClock.uptimeMillis()
@@ -259,7 +366,8 @@ class CourseCardTransitionTest {
                 id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER
             }
             val point = MotionEvent.PointerCoords().apply {
-                this.x = x; this.y = y; pressure = 1f; size = 1f
+                this.x = if (fromRight) width - 1f - x else x
+                this.y = y; pressure = 1f; size = 1f
             }
             MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, 1,
                 arrayOf(finger), arrayOf(point), 0, 0, 1f, 1f, 0, 0,
@@ -269,21 +377,27 @@ class CourseCardTransitionTest {
             }
         }
         touch(MotionEvent.ACTION_DOWN, 1f)
-        for (step in 1..8) {
+        val steps = 11
+        for (step in 1..steps) {
             touch(MotionEvent.ACTION_MOVE, width * .035f * step)
             Thread.sleep(20)
         }
-        Thread.sleep(80)
+        val previewDeadline = SystemClock.uptimeMillis() + 900
         var previewed = false
-        main { previewed = trace.panel.surfaceBounds().width() < trace.panel.width * .99f }
-        for (step in 7 downTo 0) {
-            touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
-            Thread.sleep(20)
+        do {
+            main { previewed = hasPreview() }
+            if (!previewed) Thread.sleep(20)
+        } while (!previewed && SystemClock.uptimeMillis() < previewDeadline)
+        if (commit) {
+            touch(MotionEvent.ACTION_UP, width * .035f * steps)
+        } else {
+            for (step in (steps - 1) downTo 0) {
+                touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
+                Thread.sleep(20)
+            }
+            touch(MotionEvent.ACTION_UP, 1f)
         }
-        touch(MotionEvent.ACTION_UP, 1f)
-        assertTrue("系统手势进行中即预览缩小", previewed)
-        await { resting(trace.panel) }
-        main { assertTrue("取消系统返回仍保留详情", trace.dialog.isShowing) }
+        return previewed
     }
 
     @Test fun disabledAnimationsShowFullDetailsAndDismissImmediately() {
@@ -299,6 +413,59 @@ class CourseCardTransitionTest {
             GlassDialog.dismiss(trace.dialog)
             assertFalse(trace.dialog.isShowing)
         }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun rightEdgeBackPreviewsTheCourseWithAnimatorScaleDisabled() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        shell("settings put global animator_duration_scale 0")
+        await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) && trace.dialog.window!!.decorView.hasWindowFocus() }
+        assertTrue("关闭定时动画时，右侧手势仍能驱动课程详情预览",
+            edgeBack(commit = false, fromRight = true) {
+                trace.panel.surfaceBounds().width() < trace.panel.width * .95f && trace.panel.alpha < .97f
+            })
+        await { resting(trace.panel) && trace.dialog.isShowing }
+        assertTrue("松手前预览，完成手势后关闭",
+            edgeBack(commit = true, fromRight = true) {
+                trace.panel.surfaceBounds().width() < trace.panel.width * .95f
+            })
+        await { !trace.dialog.isShowing }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    fun backPreviewKeepsTheTimetableBlurStableUntilCommit() {
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main {
+            val hosts = DialogBackdrop::class.java.getDeclaredField("hosts")
+                .apply { isAccessible = true }.get(null) as Map<*, *>
+            val host = checkNotNull(hosts[activity.window.decorView])
+            val initialBlur = field(host, "lastRadius") as Int
+            assertTrue(initialBlur > 0)
+            val back = checkNotNull(GlassDialog.backTarget(activity))
+            back.startBack(-1)
+            for (progress in listOf(0f, .25f, 1f, .65f, 0f, .9f)) {
+                back.progressBack(progress)
+                assertEquals("拖动与反向拖动都不替换背景模糊", initialBlur, field(host, "lastRadius"))
+            }
+            assertTrue(trace.panel.surfaceBounds().width() < trace.panel.width * .75f)
+            back.cancelBack()
+            assertEquals(initialBlur, field(host, "lastRadius"))
+        }
+        await { resting(trace.panel) }
+        main {
+            val back = checkNotNull(GlassDialog.backTarget(activity))
+            back.startBack(-1)
+            back.progressBack(.8f)
+            back.commitBack()
+        }
+        await { !trace.dialog.isShowing }
     }
 
     @Test fun emptyCellEditorAndLongPressedWeekdayReturnToTheirOwnCanvasRegions() {
