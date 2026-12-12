@@ -77,7 +77,9 @@ object GlassDialog {
         }
 
         override fun cancelBack() {
-            if (canNavigateBack()) motion?.cancelBack()
+            if (!canNavigateBack() || motion?.isTrackingBack != true) return
+            backdrop?.cancelBackPreview()
+            motion?.cancelBack()
         }
 
         override fun commitBack() {
@@ -415,7 +417,10 @@ object GlassDialog {
         dialog.cover = { value ->
             if (covered != value) {
                 covered = value
-                if (value) originMotion.cancelBack()
+                if (value && originMotion.isTrackingBack) {
+                    backdrop.cancelBackPreview()
+                    originMotion.cancelBack()
+                }
                 backdrop.setCovered(value)
                 (glass as? LiquidGlassView)?.setSamplingEnabled(!value)
                 sampleActions(column, !value)
@@ -503,6 +508,7 @@ object GlassDialog {
         private var covered = false
         private var blur = entranceFloor
         private var previewBlur: Float? = null
+        private var restoringPreview = false
         private var exitBlur: Pair<Float, Float>? = null
         init { effect.follow(entranceFloor) }
 
@@ -513,12 +519,18 @@ object GlassDialog {
         fun beginBackPreview() {
             entering = false
             previewBlur = blur
+            restoringPreview = false
+        }
+
+        fun cancelBackPreview() {
+            restoringPreview = true
         }
 
         fun beginExit() {
             entering = false
             if (previewBlur != null) exitBlur = fraction to blur
             previewBlur = null
+            restoringPreview = false
         }
 
         fun setCovered(covered: Boolean) {
@@ -540,7 +552,11 @@ object GlassDialog {
             effect.follow(dim, blur)
             if (value >= 1f) {
                 entering = false
-                previewBlur = null
+                // 系统在手势开始时也会发 0 进度；仅撤回完成后恢复常态。
+                if (restoringPreview) {
+                    previewBlur = null
+                    restoringPreview = false
+                }
             }
         }
     }
