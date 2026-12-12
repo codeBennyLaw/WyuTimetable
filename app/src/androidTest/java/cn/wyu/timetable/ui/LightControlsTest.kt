@@ -30,6 +30,25 @@ class LightControlsTest {
     private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)!!
 
+    private fun text(view: View, value: String): TextView? {
+        if (view is TextView && view.text.toString() == value) return view
+        if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+            text(view.getChildAt(i), value)?.let { return it }
+        }
+        return null
+    }
+
+    @Test fun settingsCardDoesNotShareItsMutableBackgroundWithOtherSurfaces() = main {
+        val host = View(instrumentation.targetContext)
+        val card = cn.wyu.timetable.ui.settings.SettingsCards.create(host, "背景隔离测试") {}
+        val color = android.graphics.Color.rgb(20, 30, 40)
+        cn.wyu.timetable.ui.settings.SettingsCards.retheme(card, color, color)
+        val other = androidx.core.content.ContextCompat.getDrawable(host.context, cn.wyu.timetable.R.drawable.glass_fallback)
+            as android.graphics.drawable.GradientDrawable
+        other.setColor(android.graphics.Color.WHITE)
+        assertEquals(color, (card.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor)
+    }
+
     @Test fun customBadgeKeepsItsColorAndReadableTextWhenThemeChanges() = main {
         val context = instrumentation.targetContext
         val palette = ThemePalette(context)
@@ -241,7 +260,7 @@ class LightControlsTest {
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
                 val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
-                ((slider.parent as View).parent as android.view.ViewGroup).getChildAt(0).performClick()
+                (requireNotNull(text(settings, "个性化")).parent as View).performClick()
             }
             Thread.sleep(400)
             main {
