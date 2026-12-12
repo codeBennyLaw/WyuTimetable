@@ -10,7 +10,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import cn.wyu.timetable.R
-import cn.wyu.timetable.net.PortalIssue
 import cn.wyu.timetable.sync.RefreshCancellation
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.BottomPillBar
@@ -23,34 +22,8 @@ import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-internal fun shortFailureMessage(message: String, fallback: String): String =
-    PortalIssue.fromMessage(message)?.label ?: fallback
-
-internal fun isRefreshWarning(message: String) = message.startsWith("部分") ||
-    PortalIssue.fromMessage(message)?.isWarning == true
-
 /** 显示时挂载到主窗口，跨标签页保留任务进度和结果，完成后自动收起。 */
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
-    internal data class Message(val text: String, val busy: Boolean, val mark: FeedbackMark, val shortText: String?, val autoDismissMillis: Long? = null,
-        val action: (() -> Unit)? = null, val cancelRefresh: RefreshCancellation? = null,
-        val updateInPlace: Boolean = false, val afterHidden: (() -> Unit)? = null) {
-        val label: String get() {
-            val message = shortText ?: text
-            return when {
-                message == "当前已是最新版本" -> "已是最新版"
-                message == "正在下载" -> "下载中"
-                message == "教务信息已更新" -> "更新完成"
-                message == "已退出登录" -> "已退出"
-                message == "已取消刷新" -> "刷新已取消"
-                !busy && mark != FeedbackMark.SUCCESS -> shortFailureMessage(message, message)
-                busy -> message.removePrefix("正在").trimEnd('…', '.')
-                else -> message
-            }
-        }
-        fun sameDisplay(other: Message) = label == other.label && busy == other.busy && mark == other.mark &&
-            action == null && other.action == null && afterHidden == null && other.afterHidden == null &&
-            updateInPlace == other.updateInPlace && cancelRefresh === other.cancelRefresh
-    }
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
     private val material = Glass.surface(context, 20)
@@ -202,11 +175,11 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
             success -> FeedbackMark.SUCCESS
             else -> FeedbackMark.FAILURE
         }
-        val notice = Message(message, busy, mark, shortMessage, autoDismissMillis, action, cancelRefresh, updateInPlace, afterHidden)
+        val notice = FeedbackMessage(message, busy, mark, shortMessage, autoDismissMillis, action, cancelRefresh, updateInPlace, afterHidden)
         val activity = context as? cn.wyu.timetable.MainActivity
         if (activity != null) activity.showRefreshFeedback(this, notice) else present(notice)
     }
-    internal fun present(notice: Message, fromProgress: Boolean = false) {
+    internal fun present(notice: FeedbackMessage, fromProgress: Boolean = false) {
         val busy = notice.busy
         visibility = VISIBLE
         appearanceMotion.show()

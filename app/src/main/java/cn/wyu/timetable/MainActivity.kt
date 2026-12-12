@@ -40,6 +40,9 @@ import cn.wyu.timetable.ui.DockLayout
 import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.FeedbackQueue
+import cn.wyu.timetable.ui.feedback.FeedbackMessage
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -147,11 +150,11 @@ class MainActivity : AppCompatActivity() {
         WidgetUpdater.updateAll(this)
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
-    private var academicFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
-    private var dailyScanFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
-    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.feedback.RefreshFeedback>()
-    private val feedbackQueue = cn.wyu.timetable.ui.feedback.FeedbackQueue()
-    private val downloadingFeedback by lazy { cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene) }
+    private var academicFeedback: RefreshFeedback? = null
+    private var dailyScanFeedback: RefreshFeedback? = null
+    private val globalRefreshFeedbacks = linkedSetOf<RefreshFeedback>()
+    private val feedbackQueue = FeedbackQueue()
+    private val downloadingFeedback by lazy { RefreshFeedback(this, scene) }
     private var updatingStartupInformation = false
     internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
@@ -171,7 +174,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
-        val feedback = academicFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene).also {
+        val feedback = academicFeedback ?: RefreshFeedback(this, scene).also {
             academicFeedback = it
         }
         feedback.show(message, busy, success, shortMessage = if (!busy && !success)
@@ -185,16 +188,16 @@ class MainActivity : AppCompatActivity() {
         downloadingFeedback.show("正在下载", busy = true, autoDismissMillis = 1800L)
     }
 
-    internal fun showRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, message: cn.wyu.timetable.ui.feedback.RefreshFeedback.Message) {
+    internal fun showRefreshFeedback(feedback: RefreshFeedback, message: FeedbackMessage) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         hostRefreshFeedback(feedback)
         feedbackQueue.show(feedback, message)
     }
 
-    internal fun dismissRefreshProgress(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, after: () -> Unit) =
+    internal fun dismissRefreshProgress(feedback: RefreshFeedback, after: () -> Unit) =
         feedbackQueue.dismissProgress(feedback, after)
 
-    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback) {
+    internal fun hostRefreshFeedback(feedback: RefreshFeedback) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         if (feedback.parent !== rootView) {
             (feedback.parent as? ViewGroup)?.removeView(feedback)
@@ -409,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         }, onResult = { result -> finishStartupChanges(result, today, owner) })
     }
 
-    private fun dailyFeedback() = dailyScanFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene)
+    private fun dailyFeedback() = dailyScanFeedback ?: RefreshFeedback(this, scene)
         .also { dailyScanFeedback = it }
 
     private fun finishStartupChanges(result: DailyScanResult?, checkedDate: String, owner: String) {
