@@ -6,12 +6,12 @@ import android.content.Intent
 import android.util.Log
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.widget.WidgetUpdater
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 
 /** 重启或时间变化后重建提醒、通知和组件。 */
 class ReminderRebootReceiver : BroadcastReceiver() {
     companion object {
-        private val executor = Executors.newSingleThreadExecutor()
+        private val executor = AppExecutors.single("reminder-rebuild")
     }
 
     override fun onReceive(context: Context, intent: Intent) {

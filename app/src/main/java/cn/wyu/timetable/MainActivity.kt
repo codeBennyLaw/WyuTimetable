@@ -52,7 +52,7 @@ import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.widget.WidgetUpdater
 import cn.wyu.timetable.ui.setAppTextSize
 import java.util.PriorityQueue
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 三页外壳：课表、更多和设置；更多拥有独立的子导航。 */
@@ -128,12 +128,12 @@ class MainActivity : AppCompatActivity() {
         settingsPage?.refreshLiveCapability()
     }
 
-    private val reminderRefresh = CoalescedRefresh {
+    private val reminderRefresh = CoalescedRefresh("reminder-sync") {
         ReminderScheduler.rebuildFromLocalData(this)
         WidgetUpdater.scheduleMidnight(this)
     }
     // 实时通知有独立线程，不必等待普通提醒或桌面组件。
-    private val liveRefresh = CoalescedRefresh {
+    private val liveRefresh = CoalescedRefresh("live-notification") {
         LiveNotificationManager.refresh(this)
         runOnUiThread {
             // 发布后再读取系统中的通知状态。
@@ -142,7 +142,7 @@ class MainActivity : AppCompatActivity() {
             }, 250L)
         }
     }
-    private val widgetRefresh = CoalescedRefresh {
+    private val widgetRefresh = CoalescedRefresh("widget-sync") {
         WidgetUpdater.updateAll(this)
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
@@ -987,8 +987,8 @@ class MainActivity : AppCompatActivity() {
 }
 
 /** 每类工作独立串行执行，合并等待中的重复请求。 */
-private class CoalescedRefresh(private val refresh: () -> Unit) {
-    private val executor = Executors.newSingleThreadExecutor()
+private class CoalescedRefresh(name: String, private val refresh: () -> Unit) {
+    private val executor = AppExecutors.single("$name")
     private val running = AtomicBoolean(false)
     private val pending = AtomicBoolean(false)
 

@@ -55,7 +55,7 @@ import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -89,7 +89,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private data class BootSnapshot(val semester: String, val snapshot: TimetableWeekSnapshot, val capturedDate: LocalDate)
 
     companion object {
-        private val warmExecutor = Executors.newSingleThreadExecutor()
+        private val warmExecutor = AppExecutors.single("timetable-prewarm")
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
         fun discardPrewarm() { prewarmed?.cancel(false); prewarmed = null }
@@ -123,8 +123,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var needsInitialWeek = false
     private var openDialog: Dialog? = null
     private val editorTapGate = EditorTapGate()
-    private val refreshExecutor = Executors.newSingleThreadExecutor()
-    private val conflictExecutor = Executors.newSingleThreadExecutor()
+    private val refreshExecutor = AppExecutors.single("timetable-refresh")
+    private val conflictExecutor = AppExecutors.single("course-conflicts")
     private val refreshGeneration = AtomicLong()
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)

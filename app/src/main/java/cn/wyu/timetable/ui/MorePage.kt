@@ -10,7 +10,7 @@ import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.dialog.DialogOriginMotion
@@ -92,7 +92,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         val entry = entries.getOrPut(tab) {
             val page: View = when (tab) {
                 MoreTab.AGENDA -> agenda
-                else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { Executors.newSingleThreadExecutor() },
+                else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { AppExecutors.single("record-${tab.name.lowercase(java.util.Locale.ROOT)}") },
                     { date -> openAgenda(date) },
                     { semesters, dates -> onExamsChanged?.invoke(semesters, dates) }, { onOpenSettings?.invoke() })
             }
