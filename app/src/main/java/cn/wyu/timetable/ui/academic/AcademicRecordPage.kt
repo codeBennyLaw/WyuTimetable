@@ -27,7 +27,7 @@ import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.data.FitnessGraduation
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
-import cn.wyu.timetable.data.search
+import cn.wyu.timetable.data.AcademicRecordSearch
 import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -63,7 +63,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var fraction = 1f
     private var fromNight = Glass.isNight(context)
     private var toNight = fromNight
+    private var searchIndex: AcademicRecordSearch? = null
     private var rows = emptyList<Row>()
+        set(value) {
+            field = value
+            searchIndex = null
+        }
     private var visibleRows = emptyList<Row>()
     private var semesterOptions = emptyList<String>()
     // null 跟随当前学期，空串为全部学期，其余值为手动选择。
@@ -71,7 +76,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var gradeSort = GradeSort.SCORE_DESC
     private var appliedGradeSort = gradeSort
     private val supportsSort = tab == MoreTab.EXAMS || tab == MoreTab.CREDITS
-    private var searchQuery = ""
+    private var searchKeywords = emptyList<String>()
     private var readingScroll = false
     private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
     private var pendingProjection: PendingProjection? = null
@@ -414,7 +419,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
             if (choice != selectedSemester) {
-                if (searchQuery.isEmpty()) positions[presentedSemester] = readingPosition()
+                if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
                 selectedSemester = choice
                 render(true)
             }
@@ -422,17 +427,18 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun updateSearchQuery(query: String) {
-        if (query == searchQuery) return
-        if (searchQuery.isEmpty()) positions[presentedSemester] = readingPosition()
-        searchQuery = query
+        val keywords = AcademicRecordSearch.keywords(query)
+        if (keywords == searchKeywords) return
+        if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
+        searchKeywords = keywords
         rowMotion.finish()
         render(false)
-        if (query.isEmpty()) positions[presentedSemester]?.let(::restoreReading) ?: list.setSelection(0)
+        if (keywords.isEmpty()) positions[presentedSemester]?.let(::restoreReading) ?: list.setSelection(0)
         else if (list.firstVisiblePosition != 0) list.setSelection(0)
     }
 
     private fun resetSearch() {
-        searchQuery = ""
+        searchKeywords = emptyList()
         searchBar?.clearQuery()
     }
 
@@ -510,7 +516,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
         if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
         examTime = now; examDay = today; presentedSemester = semester
-        val matches = rows.search(searchQuery)
+        val matches = if (searchKeywords.isEmpty()) rows else {
+            val index = searchIndex ?: AcademicRecordSearch(rows).also { searchIndex = it }
+            index.find(searchKeywords)
+        }
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) matches else matches.filter { it.semester == semester }
         val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
             for (row in matches) {
@@ -586,7 +595,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
         if (restoreScroll) {
-            val position = positions[semester].takeIf { searchQuery.isEmpty() }
+            val position = positions[semester].takeIf { searchKeywords.isEmpty() }
             if (position == null) list.setSelection(0) else restoreReading(position)
         }
         else if (changed && anchor != null) restoreReading(anchor)
@@ -641,7 +650,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun renderStatus() {
         val noRows = visibleRows.isEmpty()
-        val noMatch = noRows && searchQuery.isNotEmpty() && rows.isNotEmpty()
+        val noMatch = noRows && searchKeywords.isNotEmpty() && rows.isNotEmpty()
         val showError = noRows && !noMatch && !loading && readError != null
         val next = when {
             !noRows -> ""
