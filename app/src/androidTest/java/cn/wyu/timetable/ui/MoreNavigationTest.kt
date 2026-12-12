@@ -1482,8 +1482,8 @@ class MoreNavigationTest {
                 assertEquals("已结束", cards.getValue("no-score").badge)
                 assertEquals("—", cards.getValue("no-score").hero)
                 assertEquals("暂无成绩", cards.getValue("no-score").heroCaption)
-                assertEquals("待公布", cards.getValue("pending-score").hero)
-                assertEquals("成绩状态", cards.getValue("pending-score").heroCaption)
+                assertEquals("—", cards.getValue("pending-score").hero)
+                assertEquals("暂无成绩", cards.getValue("pending-score").heroCaption)
             }
             for (night in listOf(false, true)) {
                 main {
@@ -1812,6 +1812,56 @@ class MoreNavigationTest {
         main { assertEquals(listOf("B 项目", "C 项目", "D 项目", "A 项目"), titles()) }
     }
 
+    @Test fun longPressOnlyScoreEditsAndRestoresLocalResult() {
+        seedReadCache()
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        val rows = field(page, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
+        val original = rows.first { it.title == "数据结构" }
+        val edits = cn.wyu.timetable.data.GradeScoreEdits(AppCore.prefs)
+        fun revealCard(): AcademicCardView {
+            main {
+                val position = (field(page, "visibleItems") as List<*>).indexOfFirst {
+                    (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.title == "数据结构"
+                }
+                list(page).setSelectionFromTop(position + list(page).headerViewsCount, dp(70))
+            }
+            lateinit var card: AcademicCardView
+            await { descendants(page).filterIsInstance<AcademicCardView>().firstOrNull {
+                it.boundContent?.title == "数据结构"
+            }?.also { card = it } != null }
+            return card
+        }
+        try {
+            val card = revealCard()
+            main {
+                assertFalse("标题文字不触发编辑", (field(card, "heroCaption") as View).performLongClick())
+                assertTrue((field(card, "hero") as View).performLongClick())
+            }
+            await { dialogs().lastOrNull()?.let { "编辑分数" in texts(it.window!!.decorView) } == true }
+            main {
+                val decor = dialogs().last().window!!.decorView
+                descendants(decor).filterIsInstance<EditText>().single().setText("105")
+                descendants(decor).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
+                assertTrue(dialogs().isNotEmpty())
+                descendants(decor).filterIsInstance<EditText>().single().setText("95")
+                descendants(decor).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
+            }
+            await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .any { it.title == "数据结构" && it.grade?.score == "95" } }
+            val editedCard = revealCard()
+            main { (field(editedCard, "hero") as View).performLongClick() }
+            await { dialogs().isNotEmpty() }
+            main {
+                descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>()
+                    .single { it.text == "恢复教务成绩" }.performClick()
+            }
+            await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .any { it.title == "数据结构" && it.grade?.score == "0" && !it.localScore } }
+        } finally { main { edits.restore(fixtureOwner, original) } }
+    }
+
     @Test fun academicSearchUsesVisibleFieldsAndKeepsEachTabQueryAndSort() {
         seedReadCache()
         val semester = "202601"
@@ -1827,6 +1877,7 @@ class MoreNavigationTest {
             select(MoreTab.EXAMS)
             val exams = records(MoreTab.EXAMS)
             await { settled(exams) && field(exams, "loading") == false }
+            val initialSummary = (field(exams, "summary") as TextView).text.toString()
             val search = cn.wyu.timetable.ui.academic.AcademicListItem.Search
             main {
                 val entries = field(exams, "visibleItems") as List<*>
@@ -1856,6 +1907,7 @@ class MoreNavigationTest {
             await { query.text.toString() == "SQL" && (field(exams, "completedRows") as List<*>).size == 1 }
             main {
                 assertTrue(query.hasFocus())
+                assertEquals("检索不改变顶部待考与成绩统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
                 val visible = field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
                 assertTrue(visible.any { it.title == "待考不受检索影响" })
                 assertTrue(visible.any { it.title == "SQL 数据库考试" })
@@ -1863,7 +1915,7 @@ class MoreNavigationTest {
             }
             await { (field(exams, "completedRows") as List<*>).size == 1 }
             main { query.setText("不会匹配的考试") }
-            await { "没有匹配的已结束考试" in texts(exams) }
+            await { "无匹配考试" in texts(exams) }
             main {
                 assertTrue((field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
                     .any { it.title == "待考不受检索影响" })
@@ -1885,7 +1937,7 @@ class MoreNavigationTest {
                 assertTrue(creditQuery.hasFocus())
                 creditQuery.setText("不存在的项目")
             }
-            await { "没有匹配的记录" in texts(credits) }
+            await { "无匹配记录" in texts(credits) }
             main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
             await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
             var reorderFrames = 0
@@ -1940,7 +1992,7 @@ class MoreNavigationTest {
             }
         }
         main { query.setText("软件工程") }
-        val expand = "所选学期无匹配 · 搜索全部学期"
+        val expand = "本学期无匹配 · 搜索全部学期"
         await { expand in texts(page) }
         main { descendants(page).filterIsInstance<TextView>().single { it.text == expand }.performClick() }
         await { field(page, "searchAcrossSemesters") == true && (field(page, "completedRows") as List<*>).size == 1 }

@@ -14,7 +14,7 @@ import java.util.Locale
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
     val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
     val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList(),
-    val active: Boolean = false)
+    val active: Boolean = false, val editableScore: Boolean = false)
 
 /** 将教务记录和考试时段转换成卡片文案、字段与状态。 */
 internal object AcademicCardPresentation {
@@ -54,7 +54,7 @@ internal object AcademicCardPresentation {
         state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
         val score = GradePresentation.score(grade)
         // 原考试已改期时，门户的低分占位不能作为该场考试的结果。
-        val postponed = row.examTag == "已缓考" && score != null && score < 60
+        val postponed = !row.localScore && row.examTag == "已缓考" && score != null && score < 60
         val pending = postponed || !GradePresentation.isPublished(grade)
         val failed = !pending && score != null && score < 60
         val color = when { pending -> R.color.on_surface_muted; failed -> R.color.countdown_next
@@ -68,7 +68,7 @@ internal object AcademicCardPresentation {
             pending && arrangement != null && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE) ->
                 arrangement.hero to arrangement.heroCaption
             postponed -> "" to ""
-            pending -> status to "成绩状态"
+            pending -> "—" to if (grade.pendingEvaluation) "未评教" else "暂无成绩"
             else -> grade.score to "总评成绩"
         }
         val metrics = listOf("绩点" to grade.points.takeUnless { pending }.orEmpty(), "学分" to grade.credits)
@@ -80,7 +80,8 @@ internal object AcademicCardPresentation {
             "已出成绩".takeIf { published && badge != it },
             status.takeIf { arrangement != null && failed })
         return AcademicCardContent(grade.name, badge, hero, caption, color, resultFields,
-            footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE)
+            footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE,
+            editableScore = phase == null || phase == ExamPresentation.Phase.COMPLETED)
     }
 
     private fun examCard(row: Row, exam: Exam, state: ExamPresentation,
@@ -113,6 +114,7 @@ internal object AcademicCardPresentation {
             }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags, active = state.phase == ExamPresentation.Phase.ACTIVE)
+            tags = row.tags, active = state.phase == ExamPresentation.Phase.ACTIVE,
+            editableScore = state.phase == ExamPresentation.Phase.COMPLETED)
     }
 }

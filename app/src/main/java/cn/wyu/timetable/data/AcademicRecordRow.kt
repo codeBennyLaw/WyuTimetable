@@ -11,6 +11,7 @@ internal data class AcademicRecordRow(
     val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
     val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
     val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null,
+    val localScore: Boolean = false,
     val timing: ExamPresentation.Timing? = null, val assessment: ExamAssessment = ExamAssessment.UNKNOWN
 ) : ExamResultOrdering.Item
 
