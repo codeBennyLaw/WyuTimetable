@@ -27,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
+import cn.wyu.timetable.TimetableApplication
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -37,6 +38,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
 import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
@@ -62,6 +64,7 @@ class TouchGlowTest {
         dialog?.dismiss()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         activity.finish()
+        TimetableApplication.applyTheme(AppCore.prefs.themeMode)
         AgendaPage.discardPrewarm()
     }
 
@@ -108,7 +111,11 @@ class TouchGlowTest {
             var clicks = 0
             main {
                 AppCore.prefs.themeMode = mode
+                TimetableApplication.applyTheme(mode)
                 activity.applyThemeInPlace(mode == "dark")
+            }
+            await { Glass.isNight(activity) == (mode == "dark") }
+            main {
                 button = (if (ripple) TextView(activity).apply {
                     setBackgroundResource(R.drawable.glass_row)
                     isFocusable = true
@@ -139,6 +146,7 @@ class TouchGlowTest {
             val before = capture("touch-glow-$label-before")
             val location = IntArray(2)
             main { button.getLocationOnScreen(location) }
+            val moving = (button.parent as? GlassActionFrame) ?: button
             val leftX = location[0] + dp(60).toFloat()
             val rightX = location[0] + button.width - dp(60).toFloat()
             val y = location[1] + button.height / 2f
@@ -157,7 +165,7 @@ class TouchGlowTest {
                 return abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
             }
             event(MotionEvent.ACTION_DOWN, leftX)
-            await { button.isPressed && button.scaleX > 1.015f }
+            await { button.isPressed && moving.scaleX > 1.015f }
             Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
             var frame = capture("touch-glow-$label-pressed")
             assertTrue("$mode 按压点应明显变亮", difference(frame, leftX) > 15)
@@ -166,7 +174,7 @@ class TouchGlowTest {
             // 主题过渡不能重新创建整块增亮的 pressed 底色。
             main { Widgets.retheme(content, ThemePalette(activity), 1f, mode != "dark", mode == "dark") }
             event(MotionEvent.ACTION_MOVE, rightX)
-            await { button.translationX > .5f }
+            await { moving.translationX > .5f }
             Thread.sleep(350)
             frame = capture("touch-glow-$label-moved")
             assertTrue("$mode 光圈应移动到新触点", difference(frame, rightX) > 15)
