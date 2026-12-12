@@ -147,7 +147,7 @@ class AppFontScaleTest {
             val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
             assertEquals(10, slider.max)
             assertEquals(slider.max, slider.progress)
-            assertEquals("应用字号：130%", (field(settings, "fontSizeLabel") as TextView).text.toString())
+            assertEquals("应用字号：130%", (field(field(settings, "appearance")!!, "fontSizeLabel") as TextView).text.toString())
         }
     }
 
@@ -201,7 +201,7 @@ class AppFontScaleTest {
         main {
             assertEquals(100, AppCore.prefs.appFontPercent)
             assertEquals(9, input.progress)
-            assertTrue((field(settings, "fontSizeLabel") as TextView).text.contains("125%"))
+            assertTrue((field(field(settings, "appearance")!!, "fontSizeLabel") as TextView).text.contains("125%"))
             assertTrue((field(field(settings, "appearance")!!, "fontSizePreview") as TextView).textSize > oldPreview)
             val target = AppFontScale.textSizePx(activity, 16f, 125)
             assertTrue("预览应经过中间字号，不能直接跳到目标", previewFrames.any {
@@ -224,7 +224,7 @@ class AppFontScaleTest {
             true
         }
         main {
-            label = field(settings, "fontSizeLabel") as TextView
+            label = field(field(settings, "appearance")!!, "fontSizeLabel") as TextView
             originalSize = label.textSize
             root.viewTreeObserver.addOnPreDrawListener(sizeObserver)
         }
@@ -327,7 +327,7 @@ class AppFontScaleTest {
             page = field(activity, "settingsPage") as SettingsPage
             (text(page, "个性化")!!.parent as View).performClick()
             input = field(field(field(page, "appearance")!!, "fontSizeSlider")!!, "input") as SeekBar
-            label = field(page, "fontSizeLabel") as TextView
+            label = field(field(page, "appearance")!!, "fontSizeLabel") as TextView
             username = field(page, "username") as android.widget.EditText
             username.setText("字号缩放时保留尚未提交的输入")
             originalSize = label.textSize
@@ -399,7 +399,7 @@ class AppFontScaleTest {
             assertTrue(slider.showSteps)
             assertTrue(slider.height >= Glass.dp(activity, 48))
             val theme = IntArray(2).also { text(settings, "浅色")!!.getLocationOnScreen(it) }
-            val label = IntArray(2).also { (field(settings, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
+            val label = IntArray(2).also { (field(field(settings, "appearance")!!, "animationSpeedLabel") as TextView).getLocationOnScreen(it) }
             assertTrue("动画速度位于深浅模式下方", label[1] >= theme[1] + text(settings, "浅色")!!.height)
         }
         val dragPoint = IntArray(2)
@@ -520,7 +520,7 @@ class AppFontScaleTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
             val settings = openPersonalization()
             main {
-                val label = field(settings, "animationSpeedLabel") as TextView
+                val label = field(field(settings, "appearance")!!, "animationSpeedLabel") as TextView
                 val slider = field(field(settings, "appearance")!!, "animationSpeedSlider") as GlassSeekBar
                 assertTrue(label.width > 0 && label.layout.getLineBottom(label.lineCount - 1) <= label.height)
                 val bounds = android.graphics.Rect()
