@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var moreState: Bundle? = null
     private var settingsState: Bundle? = null
     private var settingsPage: SettingsPage? = null
+    private var accountViewOwner: String? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
     private lateinit var fontTransition: AppFontTransition
@@ -225,6 +226,10 @@ class MainActivity : AppCompatActivity() {
     private var batchCallback: ((List<String>) -> Unit)? = null
 
     private fun discardAccountViews() {
+        val owner = AppCore.account.get()?.username
+        // 同账号续登只更换会话，退出或换号才清理旧账号页面及其窗口。
+        if (accountViewOwner == owner) return
+        accountViewOwner = owner
         AgendaPage.discardPrewarm()
         TimetablePage.discardPrewarm()
         startupPrompts.clear()
@@ -534,6 +539,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildUi() {
         AppCore.init(this)
+        accountViewOwner = AppCore.account.get()?.username
         palette = ThemePalette(this)
         displayedNight = isNight(resources.configuration)
         configureSystemBars()

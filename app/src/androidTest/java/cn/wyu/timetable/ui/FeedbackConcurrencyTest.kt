@@ -72,6 +72,7 @@ class FeedbackConcurrencyTest {
             input = android.widget.EditText(activity).apply { setText("尚未保存的内容") }
             form = GlassDialog.show(activity, "编辑内容", content = input, onDismissed = { dismissed++ })
             nested = GlassDialog.show(activity, "选择日期", message = "当前选择", onDismissed = { dismissed++ })
+            feedback = RefreshFeedback(activity, field(activity, "scene") as ViewGroup)
             feedback.show("正在更新课表", true)
         }
         await { feedback.isShown && feedback.alpha == 1f }
@@ -84,6 +85,9 @@ class FeedbackConcurrencyTest {
             assertEquals(0, dismissed)
             assertEquals("尚未保存的内容", input.text.toString())
             assertSame(nested, GlassDialog.backTarget(activity))
+            val panel = field(field(nested, "scene")!!, "panel") as View
+            assertEquals("通知切换后表面仍完整显示", 1f, panel.alpha, 0f)
+            assertTrue(nested.window!!.decorView.hasWindowFocus())
             GlassDialog.dismiss(nested)
         }
         await { !nested.isShowing }
@@ -91,6 +95,40 @@ class FeedbackConcurrencyTest {
             assertTrue(form.isShowing)
             assertSame(form, GlassDialog.backTarget(activity))
             GlassDialog.dismiss(form)
+        }
+    }
+
+    @Test fun sameAccountLoginFeedbackKeepsDialogsAndLogoutStillClearsThem() {
+        lateinit var settings: SettingsPage
+        lateinit var dialog: android.app.Dialog
+        lateinit var input: android.widget.EditText
+        main {
+            assertNull("仅使用无真实账号的独立模拟器", AppCore.account.get())
+            (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS)
+            settings = field(activity, "settingsPage") as SettingsPage
+        }
+        try {
+            main {
+                AppCore.account.save("feedback-fixture", "测试账号", null, null)
+                settings.onAccountChanged!!.invoke()
+                input = android.widget.EditText(activity).apply { setText("尚未保存") }
+                dialog = GlassDialog.show(activity, "编辑内容", content = input)
+            }
+            await { dialog.window!!.decorView.hasWindowFocus() }
+            main {
+                val notice = RefreshFeedback(activity, field(settings, "column") as ViewGroup)
+                notice.show("登录成功", false)
+                settings.onAccountChanged!!.invoke()
+                assertTrue("同账号登录结果不能清空弹窗栈", dialog.isShowing)
+                assertSame(dialog, GlassDialog.backTarget(activity))
+                assertEquals("尚未保存", input.text.toString())
+                assertTrue("弹窗表面保持显示", (field(dialog, "scene") as View).isShown)
+                AppCore.account.clearSession()
+                settings.onAccountChanged!!.invoke()
+                assertFalse("真正退出账号仍关闭旧账号窗口", dialog.isShowing)
+            }
+        } finally {
+            main { AppCore.account.clearSession() }
         }
     }
 
