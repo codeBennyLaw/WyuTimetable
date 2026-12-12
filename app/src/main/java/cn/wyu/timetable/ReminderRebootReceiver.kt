@@ -27,7 +27,7 @@ class ReminderRebootReceiver : BroadcastReceiver() {
         executor.execute {
             try {
                 AppCore.init(app)
-                ReminderScheduler.rebuildFromLocalData(app, force = true)
+                ReminderScheduler.rebuildFromLocalData(app, force = intent.action != ReminderScheduler.ACTION_RENEW)
                 LiveNotificationManager.refresh(app)
                 WidgetUpdater.updateAll(app)
             } catch (error: Exception) {
