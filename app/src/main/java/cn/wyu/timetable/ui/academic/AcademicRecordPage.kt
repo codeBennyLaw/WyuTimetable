@@ -15,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordLoader
@@ -25,6 +27,7 @@ import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.data.FitnessGraduation
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.data.GradeSort
+import cn.wyu.timetable.data.search
 import cn.wyu.timetable.net.CreditRecord
 import cn.wyu.timetable.net.SemesterDiscovery
 import cn.wyu.timetable.net.WeekMath
@@ -68,6 +71,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var gradeSort = GradeSort.SCORE_DESC
     private var appliedGradeSort = gradeSort
     private val supportsSort = tab == MoreTab.EXAMS || tab == MoreTab.CREDITS
+    private var searchQuery = ""
     private var readingScroll = false
     private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
     private var pendingProjection: PendingProjection? = null
@@ -110,6 +114,13 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var readErrorNeedsLogin = false
     private var filterDialog: android.app.Dialog? = null
     private var systemTopInset = 0
+    private var keyboardBottom = 0
+    private var dockBottomPadding = dp(184)
+    private val searchBar = when (tab) {
+        MoreTab.EXAMS -> AcademicSearchBar(context, "搜索课程名、考场", ::updateSearchQuery)
+        MoreTab.CREDITS -> AcademicSearchBar(context, "搜索项目名、分类", ::updateSearchQuery)
+        else -> null
+    }
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = DataValueText(context).apply {
         setAppTextSize(12f)
@@ -134,7 +145,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
         val side = listSidePadding()
-        clipToPadding = false; setPadding(side, dp(if (tab == MoreTab.EXAMS) 64 else 72), side, dp(184))
+        clipToPadding = false; setPadding(side, controlsTop(), side, dockBottomPadding)
         itemsCanFocus = true
         setSelector(android.R.color.transparent)
     }
@@ -214,6 +225,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
         }
+        searchBar?.let { column.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         column.addView(heading)
         // Header 属于列表内容，不以固定背景遮住顶部玻璃的采样。
         list.addHeaderView(column, null, false)
@@ -227,6 +239,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
             override fun onScroll(view: AbsListView, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) = Unit
         })
+        if (searchBar != null) ViewCompat.setOnApplyWindowInsetsListener(listViewport) { _, insets ->
+            keyboardBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            updateRecordInsets()
+            insets
+        }
         bodyScene.addView(listViewport, LayoutParams(-1, -1))
         addView(materialScene, LayoutParams(-1, -1))
         addView(bodyScene, LayoutParams(-1, -1))
@@ -252,11 +269,20 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun listSidePadding(): Int = dp(if (pageWidth() < dp(350)) 14 else 20)
 
+    private fun controlsTop() = systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72)
+
+    private fun updateRecordInsets() {
+        val side = listSidePadding()
+        val top = controlsTop()
+        val bottom = maxOf(dockBottomPadding, keyboardBottom)
+        if (list.paddingLeft != side || list.paddingTop != top || list.paddingBottom != bottom)
+            list.setPadding(side, top, side, bottom)
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w == oldw || w <= 0) return
-        val side = listSidePadding()
-        if (list.paddingLeft != side) list.setPadding(side, list.paddingTop, side, list.paddingBottom)
+        updateRecordInsets()
         if (tab == MoreTab.EXAMS) filter.updateText(filterCaption(effectiveSemester()), animate = false)
     }
 
@@ -275,6 +301,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     fun pause() {
         hostActive = false
+        searchBar?.finishEditing()
         readingScroll = false
         flushProjection()
         timer.removeCallbacks(examTick)
@@ -323,19 +350,19 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         bindings.clear()
         readError = null
         readErrorNeedsLogin = false
+        resetSearch()
         render(false)
     }
     fun alignWithDock(placement: DockPlacement) {
         refresh.alignWithDock(placement)
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
-        val side = listSidePadding()
-        list.setPadding(side, systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), side,
-            placement.contentBottomPadding(if (supportsSort) 2 else 1, dp(72), dp(14)))
+        dockBottomPadding = placement.contentBottomPadding(if (supportsSort) 2 else 1, dp(72), dp(14))
+        updateRecordInsets()
     }
 
     fun applyTopInset(inset: Int) {
         systemTopInset = inset
-        list.setPadding(list.paddingLeft, inset + dp(if (tab == MoreTab.EXAMS) 64 else 72), list.paddingRight, list.paddingBottom)
+        updateRecordInsets()
     }
 
     fun saveState(state: Bundle) {
@@ -365,7 +392,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun applySort() {
         if (gradeSort == appliedGradeSort) return
         val credits = tab == MoreTab.CREDITS
-        val ordered = if (credits) CreditOrdering.sorted(rows, gradeSort) else ExamResultOrdering.sorted(completedRows, gradeSort)
+        val ordered = if (credits) CreditOrdering.sorted(visibleRows, gradeSort) else ExamResultOrdering.sorted(completedRows, gradeSort)
         appliedGradeSort = gradeSort
         if (visibleRows.takeLast(ordered.size) == ordered) return
         val previous = if (hostActive) rowMotion.capture(if (credits) 0 else endedStartPosition) else emptyMap()
@@ -386,11 +413,26 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }) { index ->
             val choice = options[index]
             if (choice != selectedSemester) {
-                positions[presentedSemester] = readingPosition()
+                if (searchQuery.isEmpty()) positions[presentedSemester] = readingPosition()
                 selectedSemester = choice
                 render(true)
             }
         }
+    }
+
+    private fun updateSearchQuery(query: String) {
+        if (query == searchQuery) return
+        if (searchQuery.isEmpty()) positions[presentedSemester] = readingPosition()
+        searchQuery = query
+        rowMotion.finish()
+        render(false)
+        if (query.isEmpty()) positions[presentedSemester]?.let(::restoreReading) ?: list.setSelection(0)
+        else if (list.firstVisiblePosition != 0) list.setSelection(0)
+    }
+
+    private fun resetSearch() {
+        searchQuery = ""
+        searchBar?.clearQuery()
     }
 
     private fun readingPosition(rememberFollowing: Boolean = false): ReadingPosition {
@@ -467,9 +509,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
         if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
         examTime = now; examDay = today; presentedSemester = semester
-        val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) rows else rows.filter { it.semester == semester }
+        val matches = rows.search(searchQuery)
+        val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) matches else matches.filter { it.semester == semester }
         val groups = if (tab == MoreTab.EXAMS) buildMap<ExamPresentation.Phase, MutableList<Row>> {
-            for (row in rows) {
+            for (row in matches) {
                 if (row.exam == null) continue
                 val phase = examState(row).phase
                 if (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE ||
@@ -541,7 +584,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             scheduleExamTick(now)
         }
         if (loaded) initialReveal.reveal(animate = hostActive && isShown)
-        if (restoreScroll) positions[semester]?.let(::restoreReading) ?: list.setSelection(0)
+        if (restoreScroll) {
+            val position = positions[semester].takeIf { searchQuery.isEmpty() }
+            if (position == null) list.setSelection(0) else restoreReading(position)
+        }
         else if (changed && anchor != null) restoreReading(anchor)
         pruneRowIds()
         renderStatus()
@@ -594,9 +640,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun renderStatus() {
         val noRows = visibleRows.isEmpty()
-        val showError = noRows && !loading && readError != null
+        val noMatch = noRows && searchQuery.isNotEmpty() && rows.isNotEmpty()
+        val showError = noRows && !noMatch && !loading && readError != null
         val next = when {
             !noRows -> ""
+            noMatch -> "没有匹配的记录"
             loading -> "正在读取${tab.label}…"
             showError && readErrorNeedsLogin -> "${shortFailureMessage(readError.orEmpty(), "请先登录")} · 前往设置"
             showError -> "${recordFailureLabel(readError.orEmpty())} · 重试"
@@ -719,7 +767,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                             return@post
                         }
                         val animateUpdate = loaded && !changedOwner && hostActive && isShown
-                        if (changedOwner) { pendingProjection = null; positions.clear(); selectedSemester = null; bindings.clear() }
+                        if (changedOwner) {
+                            pendingProjection = null; positions.clear(); selectedSemester = null; bindings.clear()
+                            resetSearch()
+                        }
                         val nextRows = if (!changedOwner) reuseUnchangedRows(data) else data.also { rowIds.clear() }
                         owner = accountOwner; rows = nextRows; semesterOptions = options; updated = time
                         fitnessGraduation = graduation
@@ -961,6 +1012,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
         filter.retheme(t, from, to); sort.retheme(t, from, to)
+        searchBar?.retheme(palette, t, from, to)
         listOf(summary, status).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
