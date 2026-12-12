@@ -20,6 +20,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.update.UpdateDownloadNotification
 import org.junit.After
 import org.junit.Assert.*
@@ -343,6 +344,59 @@ class LiveNotificationLifetimeTest {
         assertNull(dismissed(course))
         assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationManager.examEvent(first),
             LiveNotificationManager.startEpochMillis(course)!!, System.currentTimeMillis()))
+    }
+
+    @Test fun manualExamUsesExamWindowAndReconcilesEditsAndDeletion() {
+        enableMultiple()
+        val soon = LocalDateTime.now(zone).plusMinutes(15).withSecond(0).withNano(0)
+        val start = if (soon.hour == 23 && soon.minute >= 50) soon.toLocalDate().plusDays(1).atStartOfDay() else soon
+        val task = ManualAgenda(title = "$semester 自建考试", date = start.toLocalDate().toString(),
+            startTime = start.format(clock), endTime = start.plusMinutes(10).format(clock), location = "自建考场")
+        val id = AppCore.agendaTasks.save(task)
+        fun shown() = active().filter { it.notification.extras.getString(Notification.EXTRA_TITLE) == task.title }
+        fun save(value: ManualAgenda) {
+            AppCore.agendaTasks.save(value.copy(id = id))
+            LiveNotificationManager.refresh(context)
+        }
+        try {
+            LiveNotificationManager.refresh(context)
+            assertTrue("普通日程不会触发考试胶囊", shown().isEmpty())
+            val marked = task.copy(tags = listOf("考试"))
+            save(marked)
+            val first = posted(task.title)
+            assertEquals(start.atZone(zone).toInstant().toEpochMilli(), first.notification.`when`)
+            val text = first.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue("胶囊显示考试时间与用户填写的考场", "考试" in text && "自建考场" in text)
+            if (LiveUpdatePlatform.isSupported()) assertEquals(true, LiveUpdatePlatform.isEligible(first.notification))
+
+            val moved = start.plusMinutes(3)
+            val updated = marked.copy(startTime = moved.format(clock), location = "改期考场")
+            save(updated)
+            await {
+                shown().singleOrNull()?.notification?.`when` == moved.atZone(zone).toInstant().toEpochMilli()
+            }
+            assertTrue(posted(task.title).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("改期考场"))
+
+            AppCore.prefs.liveExamNotificationEnabled = false
+            LiveNotificationManager.refresh(context)
+            await { shown().isEmpty() }
+            AppCore.prefs.liveExamNotificationEnabled = true
+            AppCore.prefs.liveExamLeadMinutes = 1
+            LiveNotificationManager.refresh(context)
+            assertTrue("未到自建考试的提醒窗口时保持隐藏", shown().isEmpty())
+            AppCore.prefs.liveExamLeadMinutes = 60
+            AppCore.prefs.liveExamDurationMinutes = 60
+
+            LiveNotificationManager.refresh(context)
+            posted(task.title)
+            save(task)
+            await { shown().isEmpty() }
+            save(updated)
+            posted(task.title)
+            AppCore.agendaTasks.delete(id)
+            LiveNotificationManager.refresh(context)
+            await { shown().isEmpty() }
+        } finally { AppCore.agendaTasks.delete(id) }
     }
 
     @Test fun dismissingEndCountdownLeavesTheNextClassAndExamActive() {
