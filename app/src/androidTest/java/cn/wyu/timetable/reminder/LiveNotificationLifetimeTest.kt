@@ -111,7 +111,7 @@ class LiveNotificationLifetimeTest {
     }
 
     private fun dismissed(row: StoredCourse): Long? = LiveDismissReceiver.dismissedUntil(context,
-        LiveNotificationPlan.courseEvent(row), LiveNotificationPlan.startEpochMillis(row)!!, System.currentTimeMillis())
+        LiveNotificationPlan.courseEvent(row, LiveNotificationPlan.startEpochMillis(row)!!), LiveNotificationPlan.startEpochMillis(row)!!, System.currentTimeMillis())
 
     private fun enableMultiple() {
         AppCore.prefs.liveLeadMinutes = 45
@@ -342,7 +342,7 @@ class LiveNotificationLifetimeTest {
         assertEquals(courseKey, posted(course.name).key)
         assertEquals(examKey, posted(second.name).key)
         assertNull(dismissed(course))
-        assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationPlan.examEvent(first),
+        assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationPlan.examEvent(first, cn.wyu.timetable.data.AgendaEvent.millis(first.date, first.startTime)!!),
             LiveNotificationPlan.startEpochMillis(course)!!, System.currentTimeMillis()))
     }
 
@@ -566,7 +566,7 @@ class LiveNotificationLifetimeTest {
             val rows = JSONArray(prefs.getString("sessions", "[]"))
             for (index in 0 until rows.length()) {
                 val session = rows.getJSONObject(index)
-                if (session.getString("event") == LiveNotificationPlan.courseEvent(row)) {
+                if (session.getString("event") == LiveNotificationPlan.courseEvent(row, LiveNotificationPlan.startEpochMillis(row)!!)) {
                     session.remove("id") // 上一版 JSON 没有数字编号，默认共用 9001。
                     session.remove("untagged")
                     session.put("tag", legacyTag)
