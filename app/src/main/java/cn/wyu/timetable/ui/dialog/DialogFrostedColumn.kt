@@ -26,6 +26,7 @@ import kotlin.math.min
 internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var body: ScrollView? = null
     private val outline = Path()
+    private val outlineBounds = RectF()
     private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
     // 正文内 16dp 和相邻留白 10dp 共用一条软过渡，上下两端镜像绘制。
     private val transitionInset = Glass.dp(context, 16)
@@ -174,7 +175,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         liveBodyFrame.layout(0, 0, width, height)
         outline.rewind()
         val corner = Glass.dp(context, 28).toFloat()
-        outline.addRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), corner, corner, Path.Direction.CW)
+        outlineBounds.set(0f, 0f, width.toFloat(), height.toFloat())
+        outline.addRoundRect(outlineBounds, corner, corner, Path.Direction.CW)
         bodyRevision++
         samplingRevision++
     }
