@@ -29,6 +29,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     }
     private val pull = GlassMaterial.dockActionPull(button)
     private val palette = ThemePalette(context)
+    private var nightFraction = GlassMaterial.controlNightFraction(context)
     private var dialogScene: DialogScene? = null
 
     init {
@@ -93,8 +94,12 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     fun setBusy(busy: Boolean) {
         if (button.isEnabled == !busy) return
         button.isEnabled = !busy
-        icon.alpha = if (busy) .35f else 1f
+        updateIconOpacity()
         if (busy) AnchoredTouch.handoff(button)
+    }
+
+    private fun updateIconOpacity() {
+        icon.alpha = if (button.isEnabled) 1f else .35f + .11f * (1f - nightFraction)
     }
 
     fun alignWithDock(placement: DockPlacement, level: Int = 0) {
@@ -107,8 +112,9 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     }
 
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
-        val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
-        icon.imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context, night))
+        nightFraction = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
+        icon.imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context, nightFraction))
+        updateIconOpacity()
         (button as? LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, fraction, from, to), fraction, from, to)
         }

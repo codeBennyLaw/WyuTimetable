@@ -124,8 +124,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = DataValueText(context).apply {
         setAppTextSize(12f)
-        tag = R.color.on_surface_muted
-        setTextColor(palette.color(R.color.on_surface_muted, fraction, fromNight, toNight))
+        tag = R.color.academic_summary
+        setTextColor(palette.color(R.color.academic_summary, fraction, fromNight, toNight))
     }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
@@ -380,7 +380,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
-        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel), cancelLabel = null) { index ->
+        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel),
+            cancelLabel = null, selectedIndex = gradeSort.ordinal) { index ->
             val choice = GradeSort.entries[index]
             if (choice == gradeSort) return@showList
             gradeSort = choice
@@ -410,7 +411,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             .filter { it.isNotBlank() }.distinct().sortedDescending()
         filterDialog = GlassDialog.showList(context as Activity, "选择学期", options.map {
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
-        }) { index ->
+        }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
             if (choice != selectedSemester) {
                 if (searchQuery.isEmpty()) positions[presentedSemester] = readingPosition()
@@ -954,7 +955,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
             if (showCountdown) requireNotNull(arrangement).heroCaption else if (postponed) "" else if (pending) "成绩状态" else "总评成绩", color,
             resultFields,
-            footer, agendaDate = row.date, tags = tags)
+            footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE)
     }
 
     private fun examCard(row: Row): AcademicCardContent {
@@ -988,7 +989,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags)
+            tags = row.tags, active = state.phase == ExamPresentation.Phase.ACTIVE)
     }
 
     private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)

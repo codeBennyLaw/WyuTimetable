@@ -70,6 +70,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         REAL("跟随真实课表"), FORCE_CLASS_END("距离这次下课"),
         FORCE_NEXT_START("距离下一次上课"), FORCE_HOLIDAY("恭喜放假啦！")
     }
+    private enum class SectionSurface(val fill: Int, val outline: Int) {
+        COMPLETED(R.color.agenda_completed_panel, R.color.agenda_completed_outline),
+        ACTIVE(R.color.agenda_active_panel, R.color.agenda_active_outline),
+        UPCOMING(R.color.agenda_upcoming_panel, R.color.agenda_upcoming_outline)
+    }
 
     private val zone = ZoneId.of("Asia/Shanghai")
     private val theme = ThemePalette(context)
@@ -709,7 +714,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         countdown.contentDescription = value.replace('\n', '，')
         countdown.tag = when {
             countdownMode == CountdownMode.FORCE_HOLIDAY -> R.color.countdown_holiday
-            selection?.active == true -> R.color.countdown_live
+            selection == null -> R.color.agenda_idle_countdown
+            selection.active -> R.color.countdown_live
             else -> R.color.countdown_next
         }
         countdown.setTextColor(theme.color(countdown.tag as Int, toneFraction, toneFromNight, toneNight))
@@ -827,16 +833,26 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         clipChildren = false
         clipToPadding = false
         transitionName = "agenda:section:$phase"
-        val tone = sectionTone(phase)
-        tag = tone
-        val backgroundColor = theme.color(tone, toneFraction, toneFromNight, toneNight)
+        tag = when (phase) {
+            AgendaTimeline.COMPLETED -> SectionSurface.COMPLETED
+            AgendaTimeline.ACTIVE -> SectionSurface.ACTIVE
+            else -> SectionSurface.UPCOMING
+        }
         background = GradientDrawable().apply {
             cornerRadius = Glass.dp(context, 8).toFloat()
-            setColor((backgroundColor and 0x00ffffff) or 0x16000000)
         }
+        colorSection(this)
         setPadding(Glass.dp(context, 16), Glass.dp(context, 12), Glass.dp(context, 16), Glass.dp(context, 12))
         layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             setMargins(Glass.dp(context, 20), Glass.dp(context, 8), Glass.dp(context, 20), Glass.dp(context, 8))
+        }
+    }
+
+    private fun colorSection(view: View) {
+        val surface = view.tag as SectionSurface
+        (view.background as GradientDrawable).apply {
+            setColor(theme.color(surface.fill, toneFraction, toneFromNight, toneNight))
+            setStroke(Glass.dp(context, 1), theme.color(surface.outline, toneFraction, toneFromNight, toneNight))
         }
     }
 
@@ -924,10 +940,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                     }
                 }
             }
-            if (view is LinearLayout && view.tag is Int) {
-                val color = theme.color(view.tag as Int, fraction, fromNight, toNight)
-                (view.background as? GradientDrawable)?.setColor((color and 0x00ffffff) or 0x16000000)
-            }
+            if (view.tag is SectionSurface) colorSection(view)
             if (view is android.view.ViewGroup) (0 until view.childCount).forEach { recolor(view.getChildAt(it)) }
         }
         recolor(this)

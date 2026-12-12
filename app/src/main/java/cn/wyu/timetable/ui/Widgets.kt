@@ -40,9 +40,11 @@ object Widgets {
 
     fun styleField(field: EditText) {
         val context = field.context
-        field.background = ContextCompat.getDrawable(context, R.drawable.glass_field)
+        field.background = (ContextCompat.getDrawable(context, R.drawable.glass_field) as GradientDrawable).mutate()
         field.backgroundTintList = null
         androidx.core.view.ViewCompat.setBackgroundTintList(field, null)
+        styleFieldOutline(field.background as GradientDrawable, Glass.dp(context, 1),
+            context.getColor(R.color.field_outline), context.getColor(R.color.field_focus_outline))
         field.setPadding(
             Glass.dp(context, 14), Glass.dp(context, 11),
             Glass.dp(context, 14), Glass.dp(context, 11)
@@ -51,6 +53,15 @@ object Widgets {
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         field.setAppTextSize(15f)
         FieldTouchFeedback.install(field)
+    }
+
+    private fun styleFieldOutline(background: GradientDrawable, width: Int, normal: Int, focused: Int) {
+        if (normal == android.graphics.Color.TRANSPARENT && focused == android.graphics.Color.TRANSPARENT) {
+            background.setStroke(0, normal)
+        } else {
+            background.setStroke(width, ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focused, normal)))
+        }
     }
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
@@ -110,14 +121,14 @@ object Widgets {
     fun styleSlider(slider: GlassSeekBar) {
         slider.setGlassColors(
             ContextCompat.getColor(slider.context, R.color.accent),
-            ContextCompat.getColor(slider.context, R.color.grid_line)
+            ContextCompat.getColor(slider.context, R.color.control_track)
         )
     }
 
     fun styleSwitch(toggle: GlassSwitch) {
         toggle.setGlassColors(
             ContextCompat.getColor(toggle.context, R.color.accent),
-            ContextCompat.getColor(toggle.context, R.color.grid_line),
+            ContextCompat.getColor(toggle.context, R.color.control_track),
             ContextCompat.getColor(toggle.context, R.color.on_surface)
         )
     }
@@ -133,9 +144,9 @@ object Widgets {
                     child.setTextColor(color(R.color.on_surface))
                 }
                 is GlassSwitch -> child.setGlassColors(
-                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface), night
+                    color(R.color.accent), color(R.color.control_track), color(R.color.on_surface), night
                 )
-                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line), night)
+                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.control_track), night)
                 is SeekBar -> {
                     val accent = ColorStateList.valueOf(color(R.color.accent))
                     child.progressTintList = accent
@@ -157,6 +168,8 @@ object Widgets {
                         child.background = it
                     }
                     background.setColor(color(R.color.field_fill))
+                    styleFieldOutline(background, Glass.dp(root.context, 1),
+                        color(R.color.field_outline), color(R.color.field_focus_outline))
                     child.setTextColor(color(R.color.on_surface))
                     child.setHintTextColor(color(R.color.on_surface_muted))
                 }

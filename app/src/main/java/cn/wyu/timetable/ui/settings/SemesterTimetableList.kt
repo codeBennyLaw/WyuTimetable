@@ -95,7 +95,7 @@ internal class SemesterTimetableList(
         Widgets.glassButtons(row)
         rethemeNewRow(row)
         val divider = View(context).apply {
-            setBackgroundColor(color(R.color.grid_line))
+            setBackgroundColor(color(R.color.card_divider))
             layoutParams = LinearLayout.LayoutParams(-1, 1)
         }
         return SemesterRow(row, divider, title, action, summary)
@@ -104,7 +104,7 @@ internal class SemesterTimetableList(
     fun retheme() {
         emptySemesters.setTextColor(color(R.color.on_surface_muted))
         semesterRows.values.forEach { row ->
-            row.divider.setBackgroundColor(color(R.color.grid_line))
+            row.divider.setBackgroundColor(color(R.color.card_divider))
             row.title.setTextColor(color(R.color.on_surface))
             row.summary.setTextColor(color(R.color.on_surface_muted))
         }

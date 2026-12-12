@@ -104,6 +104,7 @@ class GlassSeekBar @JvmOverloads constructor(
     fun setGlassColors(accent: Int, track: Int, nightFraction: Float = GlassMaterial.controlNightFraction(context)) {
         trackView.accentColor = accent
         trackView.trackColor = track
+        trackView.daylight = 1f - nightFraction
         trackView.invalidate()
         (droplet as? LiquidGlassView)?.let { view ->
             GlassMaterial.applyControlDroplet(view, context, THUMB_HEIGHT_DP)
@@ -173,8 +174,10 @@ class GlassSeekBar @JvmOverloads constructor(
         private val progressPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val bounds = RectF()
+        private val filled = RectF()
         var accentColor = ContextCompat.getColor(context, R.color.accent)
-        var trackColor = ContextCompat.getColor(context, R.color.grid_line)
+        var trackColor = ContextCompat.getColor(context, R.color.control_track)
+        var daylight = 1f - GlassMaterial.controlNightFraction(context)
         var fraction = 0f
             set(value) { field = value; invalidate() }
         init { setWillNotDraw(false) }
@@ -189,17 +192,19 @@ class GlassSeekBar @JvmOverloads constructor(
             bounds.set(inset, centerY - halfHeight, width - inset, centerY + halfHeight)
             val radius = bounds.height() / 2f
             trackPaint.shader = LinearGradient(0f, bounds.top, 0f, bounds.bottom,
-                withAlpha(Color.WHITE, 0.055f), withAlpha(trackColor, 0.72f), Shader.TileMode.CLAMP)
+                ThemePalette.blend(withAlpha(Color.WHITE, .055f), withAlpha(trackColor, .56f), daylight),
+                withAlpha(trackColor, .72f + .14f * daylight), Shader.TileMode.CLAMP)
             canvas.drawRoundRect(bounds, radius, radius, trackPaint)
             edgePaint.style = Paint.Style.STROKE
             edgePaint.strokeWidth = density
-            edgePaint.color = withAlpha(Color.WHITE, 0.10f)
+            edgePaint.color = ThemePalette.blend(withAlpha(Color.WHITE, .10f), withAlpha(trackColor, .70f), daylight)
             canvas.drawRoundRect(bounds, radius, radius, edgePaint)
             val progressRight = bounds.left + bounds.width() * fraction.coerceIn(0f, 1f)
             if (progressRight > bounds.left) {
-                val filled = RectF(bounds.left, bounds.top, progressRight, bounds.bottom)
+                filled.set(bounds.left, bounds.top, progressRight, bounds.bottom)
                 progressPaint.shader = LinearGradient(0f, filled.top, 0f, filled.bottom,
-                    withAlpha(accentColor, 0.68f), withAlpha(accentColor, 0.46f), Shader.TileMode.CLAMP)
+                    withAlpha(accentColor, .68f + .14f * daylight),
+                    withAlpha(accentColor, .46f + .18f * daylight), Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(filled, radius, radius, progressPaint)
                 edgePaint.color = withAlpha(Color.WHITE, 0.16f)
                 canvas.drawRoundRect(filled, radius, radius, edgePaint)

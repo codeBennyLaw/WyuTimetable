@@ -364,7 +364,7 @@ object GlassDialog {
                 }
             }
             buttons.addView(button)
-            GlassActionFrame.wrap(button, textColor = actionColor)?.let { frame ->
+            GlassActionFrame.wrap(button, textColor = actionColor, prominent = primary && colorOverride == null)?.let { frame ->
                 frame.bindDialogSurface(actionSource)
             }
         }
@@ -568,19 +568,23 @@ object GlassDialog {
         items: List<String>,
         origin: DialogOrigin? = DialogOrigin.current,
         cancelLabel: String? = "取消",
+        selectedIndex: Int? = null,
         onPick: (Int) -> Unit
     ): Dialog {
         val context = activity
         val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         var dialog: Dialog? = null
         var picked = false
+        val light = GlassMaterial.controlNightFraction(context) < .5f
         items.forEachIndexed { index, label ->
             column.addView(TextView(context).apply {
                 text = label
                 setAppTextSize(15f)
                 setPadding(Glass.dp(context, 14), Glass.dp(context, 12), Glass.dp(context, 14), Glass.dp(context, 12))
-                setTextColor(ContextCompat.getColor(context, R.color.on_surface))
-                background = ContextCompat.getDrawable(context, R.drawable.glass_row)
+                isSelected = index == selectedIndex
+                val highlight = light && isSelected
+                setTextColor(ContextCompat.getColor(context, if (highlight) R.color.dialog_selection_text else R.color.on_surface))
+                background = ContextCompat.getDrawable(context, if (highlight) R.drawable.selected_dialog_row else R.drawable.glass_row)
                 setOnDialogClickListener {
                     if (picked) return@setOnDialogClickListener
                     picked = true

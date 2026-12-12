@@ -193,7 +193,11 @@ object GlassMaterial {
 
     /** 提高折射层的占比，避免背景原图把折射稀释；着色仍保持清透。 */
     fun rethemeDockDroplet(view: LiquidGlassView, nightFraction: Float) {
-        view.setTintAlpha(0.035f + 0.025f * nightFraction)
+        val daylight = 1f - nightFraction
+        view.setTintColorRed(1f - 0.29f * daylight)
+        view.setTintColorGreen(1f - 0.18f * daylight)
+        view.setTintColorBlue(1f - 0.10f * daylight)
+        view.setTintAlpha(0.11f - 0.05f * nightFraction)
         view.setSurfaceAlpha(0.78f + 0.06f * nightFraction)
         (view.foreground as? LensReflection)?.setNightFraction(nightFraction)
     }
@@ -201,10 +205,16 @@ object GlassMaterial {
     fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
         fraction: Float, startNight: Boolean, endNight: Boolean) {
         val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
-        view.setTintColorRed(0.82f - 0.20f * night)
-        view.setTintColorGreen(0.86f - 0.19f * night)
-        view.setTintColorBlue(0.92f - 0.16f * night)
-        view.setTintAlpha(0.035f + 0.065f * night)
+        rethemeDockButton(view, backgroundColor, night)
+    }
+
+    internal fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
+        night: Float, emphasized: Boolean = false) {
+        val daylightEmphasis = if (emphasized) 1f - night else 0f
+        view.setTintColorRed(0.82f - 0.20f * night - 0.22f * daylightEmphasis)
+        view.setTintColorGreen(0.86f - 0.19f * night - 0.12f * daylightEmphasis)
+        view.setTintColorBlue(0.92f - 0.16f * night - 0.055f * daylightEmphasis)
+        view.setTintAlpha(0.035f + 0.065f * night + 0.14f * daylightEmphasis)
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
         updateControlContrast(view, night)

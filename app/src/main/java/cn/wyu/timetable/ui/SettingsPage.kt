@@ -155,6 +155,11 @@ class SettingsPage internal constructor(context: Context,
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
+    private val githubLabel = TextView(context).apply {
+        text = "GitHub 仓库 ↗"
+        setAppTextSize(13f)
+        setTextColor(ContextCompat.getColor(context, R.color.settings_secondary))
+    }
     private val checkUpdatesButton = footerAction("检查更新") { updateActions.checkUpdates(it) }
     private val releaseNotesButton = footerAction("更新日志") { updateActions.showReleaseNotes(it) }
     private val githubMark = ImageView(context).apply {
@@ -706,16 +711,21 @@ class SettingsPage internal constructor(context: Context,
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
         val cardSurface = color(R.color.surface)
-        val cardBorder = color(R.color.grid_line)
+        val cardBorder = color(R.color.card_outline)
         cards.forEach { SettingsCards.retheme(it, cardSurface, cardBorder) }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
         themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
-        appearanceDivider.setBackgroundColor(color(R.color.grid_line))
+        appearanceDivider.setBackgroundColor(color(R.color.card_divider))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText) {
-                view.setTextColor(color(if (view === loginHint || view === status ||
-                    view === liveCapability || view.textSize <= 13.5f) R.color.on_surface_muted
-                else R.color.on_surface))
+                val tone = when {
+                    view === loginHint || view === status || view === liveCapability || view.textSize <= 13.5f ->
+                        R.color.on_surface_muted
+                    view === fontSizeLabel || view === animationSpeedLabel || view === versionFooter || view === githubLabel ->
+                        R.color.settings_secondary
+                    else -> R.color.on_surface
+                }
+                view.setTextColor(color(tone))
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
@@ -763,11 +773,7 @@ class SettingsPage internal constructor(context: Context,
             }
         }
         link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
-        link.addView(TextView(context).apply {
-            text = "GitHub 仓库 ↗"
-            setAppTextSize(13f)
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+        link.addView(githubLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
         box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             Glass.dp(context, 48)))
