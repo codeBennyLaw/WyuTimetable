@@ -1,6 +1,8 @@
 package cn.wyu.timetable.ui.academic
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -44,10 +46,13 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
     private val clear = ImageButton(context).apply {
         setImageResource(R.drawable.ic_clear)
         scaleType = ImageView.ScaleType.CENTER
-        background = null
+        background = context.getDrawable(R.drawable.glass_row)
         contentDescription = "清空搜索"
         visibility = INVISIBLE
-        setOnClickListener { clearQuery() }
+        setOnClickListener {
+            if (hasFocus()) field.requestFocus()
+            clearQuery()
+        }
     }
 
     init {
@@ -75,5 +80,7 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         Widgets.retheme(this, palette, fraction, from, to)
         icon.setTint(palette.color(R.color.on_surface_muted, fraction, from, to))
         clear.setColorFilter(palette.color(R.color.accent, fraction, from, to))
+        (clear.background as RippleDrawable).setColor(
+            ColorStateList.valueOf(palette.color(R.color.row_ripple, fraction, from, to)))
     }
 }

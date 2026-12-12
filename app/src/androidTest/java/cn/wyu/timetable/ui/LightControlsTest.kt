@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import cn.wyu.timetable.TimetableApplication
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 import org.junit.Assert.*
@@ -43,6 +44,23 @@ class LightControlsTest {
             assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(chip.currentTextColor, background) >= 4.5)
             assertSame(shape, chip.background)
             assertEquals(fill, requireNotNull(shape.color).defaultColor)
+        }
+    }
+
+    @Test fun editingSelectionUsesTheCurrentPaletteWithoutResettingTheTextSelection() = main {
+        val context = instrumentation.targetContext
+        val palette = ThemePalette(context)
+        val input = android.widget.EditText(context)
+        val root = android.widget.FrameLayout(context).apply { addView(input) }
+        Widgets.styleField(input)
+        input.setText("搜索课程")
+        input.setSelection(1, 3)
+        for (night in listOf(false, true, false)) {
+            Widgets.retheme(root, palette, 1f, night, night)
+            val accent = palette.color(R.color.accent, 1f, night, night)
+            assertEquals(androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 66), input.highlightColor)
+            assertEquals(1, input.selectionStart)
+            assertEquals(3, input.selectionEnd)
         }
     }
 
