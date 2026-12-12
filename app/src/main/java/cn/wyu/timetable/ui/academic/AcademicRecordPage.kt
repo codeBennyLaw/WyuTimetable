@@ -19,6 +19,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordLoader
 import cn.wyu.timetable.data.AcademicRecordRow as Row
+import cn.wyu.timetable.data.CreditOrdering
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.ExamResultOrdering
 import cn.wyu.timetable.data.FitnessGraduation
@@ -66,6 +67,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var selectedSemester: String? = null
     private var gradeSort = GradeSort.SCORE_DESC
     private var appliedGradeSort = gradeSort
+    private val supportsSort = tab == MoreTab.EXAMS || tab == MoreTab.CREDITS
     private var readingScroll = false
     private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
     private var pendingProjection: PendingProjection? = null
@@ -230,7 +232,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         addView(bodyScene, LayoutParams(-1, -1))
         addView(refresh, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(14); rightMargin = dp(12) })
         refresh.bind(bodyScene)
-        if (tab == MoreTab.EXAMS) {
+        if (supportsSort) {
             addView(sort, LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = dp(86); rightMargin = dp(12) })
             sort.bind(bodyScene)
         }
@@ -328,7 +330,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         sort.takeIf { it.parent != null }?.alignWithDock(placement, 1)
         val side = listSidePadding()
         list.setPadding(side, systemTopInset + dp(if (tab == MoreTab.EXAMS) 64 else 72), side,
-            placement.contentBottomPadding(if (tab == MoreTab.EXAMS) 2 else 1, dp(72), dp(14)))
+            placement.contentBottomPadding(if (supportsSort) 2 else 1, dp(72), dp(14)))
     }
 
     fun applyTopInset(inset: Int) {
@@ -346,23 +348,27 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         render(false)
     }
 
+    private fun sortLabel(mode: GradeSort): String =
+        if (tab == MoreTab.CREDITS) mode.label.replace("成绩", "学分") else mode.label
+
     private fun chooseSort() {
         if (filterDialog?.isShowing == true) return
-        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map { it.label }, cancelLabel = null) { index ->
+        filterDialog = GlassDialog.showList(context as Activity, "排序", GradeSort.entries.map(::sortLabel), cancelLabel = null) { index ->
             val choice = GradeSort.entries[index]
             if (choice == gradeSort) return@showList
             gradeSort = choice
-            sort.describe("排序：${gradeSort.label}")
-            if (!readingScroll) applyCompletedSort()
+            sort.describe("排序：${sortLabel(gradeSort)}")
+            if (!readingScroll) applySort()
         }
     }
 
-    private fun applyCompletedSort() {
+    private fun applySort() {
         if (gradeSort == appliedGradeSort) return
-        val ordered = ExamResultOrdering.sorted(completedRows, gradeSort)
+        val credits = tab == MoreTab.CREDITS
+        val ordered = if (credits) CreditOrdering.sorted(rows, gradeSort) else ExamResultOrdering.sorted(completedRows, gradeSort)
         appliedGradeSort = gradeSort
         if (visibleRows.takeLast(ordered.size) == ordered) return
-        val previous = if (hostActive) rowMotion.capture(endedStartPosition) else emptyMap()
+        val previous = if (hostActive) rowMotion.capture(if (credits) 0 else endedStartPosition) else emptyMap()
         val first = list.firstVisiblePosition
         val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
         visibleRows = visibleRows.dropLast(ordered.size) + ordered
@@ -436,7 +442,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val pending = pendingProjection
         pendingProjection = null
         if (pending != null) render(pending.restore, pending.animate && hostActive, pending.preserve)
-        else applyCompletedSort()
+        else applySort()
     }
 
     private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false) {
@@ -493,6 +499,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             completedRows = results
             appliedGradeSort = gradeSort
             heading + ordered
+        } else if (tab == MoreTab.CREDITS) {
+            appliedGradeSort = gradeSort
+            CreditOrdering.sorted(filtered, gradeSort)
         } else filtered
         val changed = previousRows != projectedRows
         val previousIds = if (animateRows && changed) previousRows.mapTo(hashSetOf(), ::stableId) else emptySet()
@@ -500,7 +509,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val removed = if (animateUpdate && !scopeChanged) rowMotion.captureRemoved(previousIds - nextIds) else emptyList()
         visibleRows = projectedRows
         endedStartPosition = if (completedRows.isEmpty()) Int.MAX_VALUE else visibleRows.size - completedRows.size - 1
-        sort.describe("排序：${gradeSort.label}")
+        sort.describe("排序：${sortLabel(gradeSort)}")
         val nextSummary = when (tab) {
             MoreTab.EXAMS -> {
                 filter.updateText(filterCaption(semester), animate = hostActive && isShown)
