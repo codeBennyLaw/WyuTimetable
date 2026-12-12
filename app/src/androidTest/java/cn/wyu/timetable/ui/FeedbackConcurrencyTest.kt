@@ -63,6 +63,80 @@ class FeedbackConcurrencyTest {
         cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
     }
 
+    @Test fun queuedNotificationsKeepTheOpenFormAndItsNestedDialog() {
+        lateinit var form: android.app.Dialog
+        lateinit var nested: android.app.Dialog
+        lateinit var input: android.widget.EditText
+        var dismissed = 0
+        main {
+            input = android.widget.EditText(activity).apply { setText("尚未保存的内容") }
+            form = GlassDialog.show(activity, "编辑内容", content = input, onDismissed = { dismissed++ })
+            nested = GlassDialog.show(activity, "选择日期", message = "当前选择", onDismissed = { dismissed++ })
+            feedback.show("正在更新课表", true)
+        }
+        await { feedback.isShown && feedback.alpha == 1f }
+        main { feedback.show("更新失败", false, success = false, autoDismissMillis = 600) }
+        await { feedback.contentDescription == "更新失败" }
+        await { !feedback.isShown }
+        main {
+            assertTrue(form.isShowing)
+            assertTrue(nested.isShowing)
+            assertEquals(0, dismissed)
+            assertEquals("尚未保存的内容", input.text.toString())
+            assertSame(nested, GlassDialog.backTarget(activity))
+            GlassDialog.dismiss(nested)
+        }
+        await { !nested.isShowing }
+        main {
+            assertTrue(form.isShowing)
+            assertSame(form, GlassDialog.backTarget(activity))
+            GlassDialog.dismiss(form)
+        }
+    }
+
+    @Test fun refreshResultKeepsTheCancellationConfirmationAndItsChildOpen() {
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
+        lateinit var confirmation: android.app.Dialog
+        lateinit var child: android.app.Dialog
+        main { feedback.show("正在更新课表", true, cancelRefresh = cancellation) }
+        await { feedback.isShown && feedback.alpha == 1f }
+        main {
+            (field(feedback, "action") as View).performClick()
+            confirmation = field(feedback, "confirmation") as android.app.Dialog
+            child = GlassDialog.show(activity, "查看相关内容", message = "不应被通知关闭")
+            cancellation.seal()
+            feedback.show("课表已更新", false, autoDismissMillis = 600)
+        }
+        await { feedback.contentDescription == "课表已更新" }
+        await { !feedback.isShown }
+        main {
+            assertTrue("刷新结果不能关闭确认窗口", confirmation.isShowing)
+            assertTrue("通知不能级联关闭后来打开的窗口", child.isShowing)
+            GlassDialog.dismissAll(activity)
+        }
+    }
+
+    @Test fun removingTheNotificationKeepsItsConfirmationUsable() {
+        val cancellation = cn.wyu.timetable.sync.RefreshCancellation()
+        lateinit var confirmation: android.app.Dialog
+        main { feedback.show("正在更新课表", true, cancelRefresh = cancellation) }
+        await { feedback.isShown && feedback.alpha == 1f }
+        main {
+            (field(feedback, "action") as View).performClick()
+            confirmation = field(feedback, "confirmation") as android.app.Dialog
+            (feedback.parent as ViewGroup).removeView(feedback)
+        }
+        await { confirmation.window!!.decorView.hasWindowFocus() }
+        main {
+            assertTrue("通知移出宿主不能关闭已打开的确认窗口", confirmation.isShowing)
+            descendants(confirmation.window!!.decorView).filterIsInstance<TextView>()
+                .single { it.text.toString() == "确认" }.performClick()
+            assertTrue("确认仍然只取消原来的刷新任务", cancellation.isCancelled)
+        }
+        await { !confirmation.isShowing }
+        main { assertNull(field(feedback, "confirmation")) }
+    }
+
     @Test fun updateCheckShowsProgressOnlyWhenSlowAndClearsItBeforeTheUpdateDialog() {
         main { (field(activity, "pill") as BottomPillBar).onTab!!(BottomPillBar.Tab.SETTINGS) }
         val settings = field(activity, "settingsPage") as SettingsPage
