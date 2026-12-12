@@ -19,7 +19,7 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.text.Layout
+import android.graphics.text.LineBreaker
 import android.transition.ChangeBounds
 import android.transition.Fade
 import android.transition.TransitionManager
@@ -116,7 +116,7 @@ class SettingsPage internal constructor(context: Context,
     private val fontSizePreview = TextView(context).apply {
         text = "课表与日程，按自己的习惯阅读"
         setAppTextSize(16f)
-        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+        breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
     }
     private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
@@ -418,7 +418,7 @@ class SettingsPage internal constructor(context: Context,
                 "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
                 row.addView(Button(context).apply {
                     text = label
-                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
+                    breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
                     themeButtons[mode] = this
                     compoundDrawablePadding = Glass.dp(context, 3)
                     setOnClickListener {

@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -93,7 +94,10 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
             return
         }
         val source = backdrop?.get()
-        if (source == null || !source.isAttachedToWindow) { canvas.drawColor(sourceColor); return }
+        if (source == null || !source.isAttachedToWindow || Build.VERSION.SDK_INT < 29) {
+            canvas.drawColor(sourceColor)
+            return
+        }
         val save = canvas.save()
         sourceMatrix.reset(); transformMatrixToGlobal(sourceMatrix)
         if (sourceMatrix.invert(inverseMatrix)) {
