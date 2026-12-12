@@ -14,11 +14,12 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
-import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
+import androidx.core.widget.TextViewCompat
 import androidx.core.view.doOnPreDraw
 
 /** 交叠变化的文字，尺寸、点击范围和读屏文本以新值为准。 */
-internal open class DataValueText(context: Context) : TextView(context) {
+internal open class DataValueText(context: Context) : AppCompatTextView(context) {
     private var animation: ValueAnimator? = null
     private data class Glyphs(val layout: Layout, val alpha: Float)
     private var outgoing = emptyList<Glyphs>()
@@ -109,7 +110,7 @@ internal open class DataValueText(context: Context) : TextView(context) {
             .setLineSpacing(lineSpacingExtra, lineSpacingMultiplier)
             .setMaxLines(maxLines.takeIf { it > 0 } ?: Int.MAX_VALUE)
             .setEllipsize(ellipsize)
-            .setTextDirection(textDirectionHeuristic)
+            .setTextDirection(TextViewCompat.getTextMetricsParams(this).textDirection)
             .build()
 
     override fun onDraw(canvas: Canvas) {
