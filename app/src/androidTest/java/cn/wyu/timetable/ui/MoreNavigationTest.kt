@@ -1923,11 +1923,20 @@ class MoreNavigationTest {
             select(MoreTab.EXAMS)
             val exams = records(MoreTab.EXAMS)
             await { settled(exams) && field(exams, "loading") == false }
+            fun upcomingCards(): List<AcademicCardContent> {
+                val render = exams.javaClass.getDeclaredMethod("richCard", cn.wyu.timetable.data.AcademicRecordRow::class.java)
+                    .apply { isAccessible = true }
+                return (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                    .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED }
+                    .filter { it.section == null }.map { render.invoke(exams, it) as AcademicCardContent }
+            }
+            lateinit var initialUpcomingCards: List<AcademicCardContent>
             val initialSummary = (field(exams, "summary") as TextView).text.toString()
             val initialUpcoming = (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
                 .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED }
             val search = cn.wyu.timetable.ui.academic.AcademicListItem.Search
             main {
+                initialUpcomingCards = upcomingCards()
                 val entries = field(exams, "visibleItems") as List<*>
                 assertTrue(entries.indexOf(search) > entries.indexOfFirst {
                     (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.title == "待考不受检索影响"
@@ -1975,6 +1984,7 @@ class MoreNavigationTest {
             await { field(exams, "searchAcrossSemesters") == true && (field(exams, "completedRows") as List<*>).isNotEmpty() }
             main {
                 assertEquals("跨学期检索不改写顶部统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
+                assertEquals("待考卡片标题、学期等全部文案保持不变", initialUpcomingCards, upcomingCards())
                 assertEquals("待考等非检索区域的文本与内容保持不变", initialUpcoming,
                     (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
                         .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED })
