@@ -11,6 +11,13 @@
     <color name="countdown_live">#6AD7A1</color>
     <color name="countdown_next">#FF7B81</color>
     <color name="countdown_holiday">#F3C969</color>
+    <color name="agenda_idle_countdown">@color/countdown_next</color>
+    <color name="agenda_completed_panel">#169AA7B0</color>
+    <color name="agenda_completed_outline">@android:color/transparent</color>
+    <color name="agenda_active_panel">#166AD7A1</color>
+    <color name="agenda_active_outline">@android:color/transparent</color>
+    <color name="agenda_upcoming_panel">#164FC3E8</color>
+    <color name="agenda_upcoming_outline">@android:color/transparent</color>
     <color name="grid_line">#2A333A</color>
     <color name="timetable_header_surface">@color/app_bg</color>
     <color name="timetable_boundary">@color/grid_line</color>
