@@ -539,7 +539,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun currentSemester(now: Long = currentTime()): String = WeekMath.defaultSemesterCode(examDate(now))
 
     private fun effectiveSemester(now: Long = currentTime()): String =
-        if (searchAcrossSemesters) "" else selectedSemester ?: currentSemester(now)
+        selectedSemester ?: currentSemester(now)
 
     /** 槽位只随窗口和字号调整，切换不同学期的文本及统计时保持宽度稳定。 */
     private fun semesterSlotWidth(available: Int): Int {
@@ -595,7 +595,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             index.find(searchKeywords)
         }
         val filtered = if (tab != MoreTab.EXAMS || semester.isEmpty()) matches else matches.filter { it.semester == semester }
-        val exams = if (tab == MoreTab.EXAMS) ExamListProjection.create(rows, matches, semester, now, today) else null
+        val exams = if (tab == MoreTab.EXAMS) ExamListProjection.create(rows, matches, semester, now, today,
+            completedSemester = if (searchAcrossSemesters) "" else semester) else null
         val groups = exams?.groups.orEmpty()
         val projectedRows = if (exams != null) {
             val results = exams.completed
@@ -618,7 +619,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         hasMatchesInOtherSemesters = searching && exams?.hasMatchesInOtherSemesters == true
         if (tab == MoreTab.EXAMS) searchBar?.showResult(when {
             !searching -> ""
-            matchCount > 0 -> "匹配 $matchCount 条"
+            matchCount > 0 -> if (searchAcrossSemesters) "全部学期 · 匹配 $matchCount 条" else "匹配 $matchCount 条"
             hasMatchesInOtherSemesters -> "本学期无匹配 · 搜索全部学期"
             else -> "无匹配考试"
         }, if (hasMatchesInOtherSemesters && matchCount == 0) ({

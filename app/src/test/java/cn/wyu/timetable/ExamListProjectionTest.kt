@@ -41,4 +41,21 @@ class ExamListProjectionTest {
         assertEquals(listOf(grade), all.completed)
         assertFalse(all.hasMatchesInOtherSemesters)
     }
+
+    @Test fun expandingCompletedSearchKeepsUpcomingTextAndOtherSections() {
+        val upcoming = exam("待考课程", "202701", "2026-12-14")
+        val scheduled = exam("本学期待定", "202601", "")
+        val other = exam("旧学期待定", "202501", "")
+        val ended = exam("旧学期已结束", "202501", "2026-12-01")
+        val rows = listOf(upcoming, scheduled, other, ended)
+        val current = ExamListProjection.create(rows, listOf(ended), "202601", now, today)
+        val expanded = ExamListProjection.create(rows, listOf(ended), "202601", now, today, completedSemester = "")
+        fun prefix(projection: ExamListProjection) = projection.rows(projection.completed)
+            .takeWhile { it.section != ExamPresentation.Phase.COMPLETED }
+        assertEquals(prefix(current), prefix(expanded))
+        assertEquals("待考", prefix(expanded).first().title)
+        assertEquals("1 场", prefix(expanded).first().value)
+        assertEquals(listOf(ended), expanded.completed)
+        assertFalse(prefix(expanded).contains(other))
+    }
 }

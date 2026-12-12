@@ -1821,6 +1821,9 @@ class MoreNavigationTest {
         val search = field(page, "searchBar") as View
         val input = descendants(search).filterIsInstance<EditText>().single()
         main {
+            val control = field(search, "searchControl") as View
+            assertTrue("圆形检索入口能直接开始输入", control.performClick())
+            assertTrue(input.hasFocus())
             input.setText("跨学年")
             input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
         }
@@ -1921,6 +1924,8 @@ class MoreNavigationTest {
             val exams = records(MoreTab.EXAMS)
             await { settled(exams) && field(exams, "loading") == false }
             val initialSummary = (field(exams, "summary") as TextView).text.toString()
+            val initialUpcoming = (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED }
             val search = cn.wyu.timetable.ui.academic.AcademicListItem.Search
             main {
                 val entries = field(exams, "visibleItems") as List<*>
@@ -1962,6 +1967,22 @@ class MoreNavigationTest {
             main {
                 assertTrue((field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
                     .any { it.title == "待考不受检索影响" })
+                query.setText("软件工程")
+            }
+            val expandLabel = "本学期无匹配 · 搜索全部学期"
+            await { expandLabel in texts(exams) }
+            main { descendants(exams).filterIsInstance<TextView>().single { it.text.toString() == expandLabel }.performClick() }
+            await { field(exams, "searchAcrossSemesters") == true && (field(exams, "completedRows") as List<*>).isNotEmpty() }
+            main {
+                assertEquals("跨学期检索不改写顶部统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
+                assertEquals("待考等非检索区域的文本与内容保持不变", initialUpcoming,
+                    (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                        .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED })
+                query.setText("")
+            }
+            await { field(exams, "searchAcrossSemesters") == false }
+            main {
+                assertEquals("清空检索不改写待考统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
                 query.setText("实验楼３０５")
                 query.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
             }
