@@ -2,6 +2,7 @@ package cn.wyu.timetable.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.LocalTime
 import org.json.JSONArray
@@ -23,6 +24,13 @@ data class ManualAgenda(
         runCatching { LocalTime.parse(endTime) }.isFailure -> "结束时间无效"
         LocalTime.parse(endTime) <= LocalTime.parse(startTime) -> "结束须晚于开始"
         else -> null
+    }
+
+    /** 考试页和考试胶囊共用自建考试的身份与时间。 */
+    internal fun asExam(): Exam? {
+        if ("考试" !in tags || validationError() != null) return null
+        return Exam("manual:$id", WeekMath.defaultSemesterCode(LocalDate.parse(date)), title,
+            tags.firstOrNull { it in AgendaTags.examStates }.orEmpty(), date, startTime, endTime, location)
     }
 }
 
