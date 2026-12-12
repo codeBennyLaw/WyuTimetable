@@ -785,7 +785,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                         else { refresh(recenter = false, animateUpdate = true); onDataChanged?.invoke(false) }
                     }
                 }
-            }, maxHeightRatio = 0.92f, dismissOnBack = true))
+            }, maxHeightRatio = 0.92f))
     }
 
     private fun applySnapshot(snapshot: TimetableWeekSnapshot, recenter: Boolean, animateConflict: Boolean,
