@@ -277,7 +277,7 @@ class CourseCardTransitionTest {
     }
 
     @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
-    fun nativeBackDiscardsOnlyThePendingDateAndKeepsTheProtectedEditor() {
+    fun nativeBackDiscardsOneLayerAtATimeWithoutSavingTheEditor() {
         org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
         lateinit var course: Course
         main { course = courses().first { it.dayOfWeek == 1 } }
@@ -286,12 +286,19 @@ class CourseCardTransitionTest {
         main { text(trace.dialog.window!!.decorView, "编辑")!!.performClick() }
         await { dialogs().size == 2 }
         val editor = dialogPanel(1, "编辑课程")
-        assertFalse("编辑表单保持展开", edgeBack(commit = true) { !resting(editor) })
+        lateinit var name: android.widget.EditText
+        main {
+            name = descendants(dialogs().last().window!!.decorView).filterIsInstance<android.widget.EditText>()
+                .single { it.contentDescription == "课程名称" }
+            name.setText("未保存的课程")
+        }
+        assertTrue("受保护的编辑表单也随手势收回", edgeBack(commit = false) { !resting(editor) })
         await { dialogs().size == 2 && resting(editor) }
         lateinit var date: TextView
         lateinit var initialDate: String
         main {
             val root = dialogs().last().window!!.decorView
+            assertEquals("未保存的课程", name.text.toString())
             date = descendants(root).filterIsInstance<TextView>().single { it.contentDescription == "选择日期" }
             initialDate = date.text.toString()
             date.performClick()
@@ -305,6 +312,35 @@ class CourseCardTransitionTest {
         assertTrue("只预览最上层日期弹窗", edgeBack(commit = true) { !resting(calendar) && resting(editor) })
         await { dialogs().size == 2 && resting(editor) }
         main { assertEquals(initialDate, date.text.toString()) }
+        assertTrue("返回编辑表单也有跟手预览", edgeBack(commit = true, fromRight = true) { !resting(editor) })
+        await { dialogs().size == 1 && resting(trace.panel) }
+        main {
+            assertTrue(trace.dialog.isShowing)
+            assertNull(text(trace.dialog.window!!.decorView, "未保存的课程"))
+            assertTrue(courses().any { it.name == course.name })
+        }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun nativeBackMovesAnUnanchoredDialogWithEitherEdge() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        main {
+            GlassDialog.show(activity, "删除确认", message = "保留当前内容", positive = "删除",
+                onPositive = { fail("返回不可确认删除") }, dismissOnOutside = false, origin = null)
+        }
+        await { dialogs().size == 1 }
+        val panel = dialogPanel(0, "删除确认")
+        assertTrue(edgeBack(commit = false) { panel.translationX > panel.width * .02f && panel.scaleX < .95f })
+        await { resting(panel) }
+        var translation = 0f
+        var scale = 1f
+        val previewed = edgeBack(commit = true, fromRight = true) {
+            translation = minOf(translation, panel.translationX / panel.width)
+            scale = minOf(scale, panel.scaleX)
+            translation < -.02f && scale < .95f
+        }
+        assertTrue("右侧手势预览，横移比例=$translation，缩放=$scale", previewed)
+        await { dialogs().isEmpty() }
     }
 
     private fun dialogPanel(index: Int, title: String): View {
@@ -340,17 +376,21 @@ class CourseCardTransitionTest {
             }
         }
         touch(MotionEvent.ACTION_DOWN, 1f)
-        for (step in 1..8) {
+        val steps = 11
+        for (step in 1..steps) {
             touch(MotionEvent.ACTION_MOVE, width * .035f * step)
             Thread.sleep(20)
         }
-        Thread.sleep(80)
+        val previewDeadline = SystemClock.uptimeMillis() + 900
         var previewed = false
-        main { previewed = hasPreview() }
+        do {
+            main { previewed = hasPreview() }
+            if (!previewed) Thread.sleep(20)
+        } while (!previewed && SystemClock.uptimeMillis() < previewDeadline)
         if (commit) {
-            touch(MotionEvent.ACTION_UP, width * .28f)
+            touch(MotionEvent.ACTION_UP, width * .035f * steps)
         } else {
-            for (step in 7 downTo 0) {
+            for (step in (steps - 1) downTo 0) {
                 touch(MotionEvent.ACTION_MOVE, maxOf(1f, width * .035f * step))
                 Thread.sleep(20)
             }
