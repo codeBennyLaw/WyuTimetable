@@ -7,8 +7,12 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -1787,6 +1791,74 @@ class MoreNavigationTest {
         main { assertTrue(descendants(exams).any { it.contentDescription == "排序：名称倒序" }) }
         select(MoreTab.CREDITS); await { settled(page) }
         main { assertEquals(listOf("B 项目", "C 项目", "D 项目", "A 项目"), titles()) }
+    }
+
+    @Test fun academicSearchUsesVisibleFieldsAndKeepsEachTabQueryAndSort() {
+        seedReadCache()
+        val history = "202502"
+        lateinit var previous: List<cn.wyu.timetable.data.Exam>
+        main {
+            previous = AppCore.exams.forSemester(history)
+            val upcoming = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(3)
+            AppCore.exams.replace(history, previous + cn.wyu.timetable.data.Exam("search-fixture", history,
+                "SQL 数据库考试", "", upcoming.toString(), "09:00", "10:00", "实验楼 305"))
+        }
+        try {
+            select(MoreTab.EXAMS)
+            val exams = records(MoreTab.EXAMS)
+            await { settled(exams) && field(exams, "loading") == false }
+            chooseGradeSemester(exams, "202601")
+            val examQuery = descendants(exams).filterIsInstance<EditText>().single()
+            val fieldBounds = android.graphics.Rect()
+            main { assertTrue(examQuery.getGlobalVisibleRect(fieldBounds)) }
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    fieldBounds.exactCenterX(), fieldBounds.exactCenterY(), 0)
+                instrumentation.sendPointerSync(event)
+                event.recycle()
+            }
+            fun keyboardVisible() = ViewCompat.getRootWindowInsets(examQuery)
+                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            await { examQuery.hasFocus() && keyboardVisible() }
+            main { examQuery.setText("sql   实验楼") }
+            await { "SQL 数据库考试" in texts(exams) && examQuery.hasFocus() && keyboardVisible() }
+            main {
+                assertEquals(2, dataAdapter(exams).count)
+                examQuery.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            }
+            await { !keyboardVisible() }
+            main {
+                examQuery.setText("软件工程")
+            }
+            await { "没有匹配的记录" in texts(exams) }
+            chooseGradeSemester(exams, "")
+            await { "软件工程" in texts(exams) && dataAdapter(exams).count == 2 }
+
+            select(MoreTab.CREDITS)
+            val credits = records(MoreTab.CREDITS)
+            await { settled(credits) && dataAdapter(credits).count == 2 }
+            val creditQuery = descendants(credits).filterIsInstance<EditText>().single()
+            main {
+                assertTrue(creditQuery.text.isEmpty())
+                creditQuery.setText("跨学年 社会")
+            }
+            await { dataAdapter(credits).count == 1 && texts(credits).any { it.startsWith("跨学年综合实践") } }
+            chooseSort(credits, "学分从低到高")
+            main {
+                assertEquals(1, dataAdapter(credits).count)
+                assertEquals("累计学分  1.25", (field(credits, "summary") as TextView).text.toString())
+                descendants(credits).single { it.contentDescription == "清空搜索" }.performClick()
+            }
+            await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
+            select(MoreTab.EXAMS)
+            await { settled(exams) && "软件工程" in texts(exams) }
+            main { assertEquals("软件工程", examQuery.text.toString()) }
+            select(MoreTab.FITNESS)
+            val fitness = records(MoreTab.FITNESS)
+            await { settled(fitness) }
+            main { assertTrue(descendants(fitness).none { it is EditText }) }
+        } finally { main { AppCore.exams.replace(history, previous) } }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
