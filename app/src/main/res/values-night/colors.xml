@@ -55,7 +55,6 @@
     <color name="glass_scrim">#661B2126</color>
     <color name="row_ripple">#334FC3E8</color>
     <color name="glass_indicator">#38FFFFFF</color>
-    <color name="glass_indicator_stroke">#59FFFFFF</color>
     <color name="field_fill">#33FFFFFF</color>
     <color name="field_outline">@android:color/transparent</color>
     <color name="field_focus_outline">@android:color/transparent</color>
