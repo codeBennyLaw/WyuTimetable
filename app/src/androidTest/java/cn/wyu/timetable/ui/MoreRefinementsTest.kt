@@ -192,6 +192,24 @@ class MoreRefinementsTest {
             val surface = ColorUtils.compositeColors(context.getColor(R.color.surface), bg)
             for (id in listOf(R.color.on_surface, R.color.on_surface_muted, R.color.accent))
                 assertTrue("正文和控件文字对比", ColorUtils.calculateContrast(context.getColor(id), surface) >= 4.5)
+            val field = context.getColor(R.color.field_fill)
+            assertTrue("浅色输入提示清晰", ColorUtils.calculateContrast(context.getColor(R.color.on_surface_muted), field) >= 4.5)
+            assertTrue("日期和列表当前选项清晰", ColorUtils.calculateContrast(
+                context.getColor(R.color.dialog_selection_text), context.getColor(R.color.dialog_selection_fill)) >= 4.5)
+            assertTrue("卡片外沿比正文分隔线更清楚",
+                ColorUtils.calculateContrast(context.getColor(R.color.card_outline), bg) >
+                    ColorUtils.calculateContrast(context.getColor(R.color.card_divider), surface))
+            val states = listOf(R.color.countdown_live to R.color.agenda_active_panel,
+                R.color.accent to R.color.agenda_upcoming_panel, R.color.on_surface_muted to R.color.agenda_completed_panel)
+            states.forEach { (foreground, fill) ->
+                assertTrue("日程状态保留正文对比", ColorUtils.calculateContrast(
+                    context.getColor(foreground), context.getColor(fill)) >= 4.5)
+            }
+            for (id in listOf(R.color.countdown_live, R.color.countdown_next, R.color.countdown_holiday)) {
+                val color = context.getColor(id)
+                val tag = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(color, 44), surface)
+                assertTrue("教务状态在标签底色上清晰", ColorUtils.calculateContrast(color, tag) >= 4.5)
+            }
             val colors = listOf(R.color.course_1, R.color.course_2, R.color.course_3, R.color.course_4, R.color.course_5,
                 R.color.course_6, R.color.course_7, R.color.course_8, R.color.course_9, R.color.course_10, R.color.course_11, R.color.course_12)
             colors.forEach { id ->

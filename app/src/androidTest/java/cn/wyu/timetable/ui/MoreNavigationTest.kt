@@ -1766,8 +1766,11 @@ class MoreNavigationTest {
         }
         await { dialogs().isNotEmpty() && dialogs().last().window!!.decorView.hasWindowFocus() }
         main {
+            val decor = dialogs().last().window!!.decorView
             assertEquals(listOf("排序", "时间从早到晚", "时间从晚到早", "学分从高到低",
-                "学分从低到高", "名称正序", "名称倒序"), texts(dialogs().last().window!!.decorView))
+                "学分从低到高", "名称正序", "名称倒序"), texts(decor))
+            val selected = descendants(decor).filterIsInstance<TextView>().single { it.isSelected }
+            assertEquals("学分从高到低", selected.text.toString())
         }
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await { dialogs().isEmpty() }

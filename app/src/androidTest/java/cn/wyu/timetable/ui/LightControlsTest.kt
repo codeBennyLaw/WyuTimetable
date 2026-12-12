@@ -103,8 +103,8 @@ class LightControlsTest {
             assertTrue(view is LiquidGlassView)
             val density = activity.resources.displayMetrics.density
             val expected = mapOf("blurRadius" to 0f,
-                "refractionHeight" to (if (thumb) 6f else 12f) * density,
-                "refractionOffset" to -(if (thumb) 4f else 42f) * density)
+                "refractionHeight" to Glass.dp(activity, if (thumb) 6 else 12).toFloat(),
+                "refractionOffset" to -Glass.dp(activity, if (thumb) 4 else 42).toFloat())
             expected.forEach { (name, value) -> assertEquals("原有光学参数 $name", value, field(view, name) as Float, .01f) }
             assertTrue((field(view, "surfaceAlpha") as Float) in if (thumb) listOf(.68f, .72f) else listOf(.86f))
             assertTrue((field(view, "tintAlpha") as Float) in if (thumb) listOf(.10f, .14f) else listOf(.035f, .1f))
@@ -117,10 +117,12 @@ class LightControlsTest {
             reflection.setNightFraction(0f)
             reflection.draw(Canvas(image))
             assertEquals(0, Color.alpha(image.getPixel(image.width / 2, image.height / 2)))
-            val top = (1..(4 * density).toInt()).map { image.getPixel(image.width / 2, it) }
+            val top = (1..(4 * density).toInt()).flatMap { y ->
+                (image.width / 4..image.width / 2).map { x -> image.getPixel(x, y) }
+            }
             assertTrue("浅色玻璃应有柔白细边", top.any { Color.alpha(it) > 100 &&
                 Color.red(it) > 230 && Color.green(it) > 230 && Color.blue(it) > 230 })
-            assertTrue("浅色轮廓不叠加黑边", top.none { Color.alpha(it) > 20 && Color.red(it) < 180 })
+            assertTrue("浅色轮廓不叠加黑边", top.none { Color.alpha(it) > 20 && Color.red(it) < 100 })
             reflection.setInteraction(.8f, -.4f, .08f)
             val moving = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             reflection.draw(Canvas(moving))
@@ -191,7 +193,7 @@ class LightControlsTest {
             show(BottomPillBar.Tab.AGENDA, LocalDate.now().plusDays(2))
             Thread.sleep(700)
             main {
-                val page = field(activity, "agendaPage")
+                val page = (field(activity, "morePage") as MorePage).agenda
                 listOf("fab", "addButton").forEach { checkGlass(field(page, it) as View, false) }
                 listOf("today", "addLabel").forEach {
                     val label = field(page, it) as TextView

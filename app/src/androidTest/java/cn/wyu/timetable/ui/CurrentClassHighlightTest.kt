@@ -46,6 +46,7 @@ class CurrentClassHighlightTest {
                 val grid = TimetableGridView(context).apply {
                     setBackgroundColor(context.getColor(R.color.app_bg))
                     setWeekDates(mapOf(1 to current.date, 2 to anotherDay.date))
+                    setTodayHighlight(1)
                     setCourses(listOf(current, anotherDay, sparse))
                     measure(View.MeasureSpec.makeMeasureSpec(Glass.dp(context, 400), View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(Glass.dp(context, 690), View.MeasureSpec.EXACTLY))
@@ -62,7 +63,12 @@ class CurrentClassHighlightTest {
                 val neighbour = requireNotNull(grid.courseCardBounds(anotherDay))
                 val before = at("08:15")
                 preview = at("08:16")
+                val todayX = card.centerX().toInt()
+                val headerTone = preview.getPixel(todayX, Glass.dp(context, 2))
+                val bodyTone = preview.getPixel(todayX, preview.height - Glass.dp(context, 12))
                 if (mode == Configuration.UI_MODE_NIGHT_NO) {
+                    assertTrue("浅色今日表头深于今日栏背景",
+                        ColorUtils.calculateLuminance(headerTone) < ColorUtils.calculateLuminance(bodyTone))
                     val bottomStroke = card.bottom - .75f * context.resources.displayMetrics.density
                     fun lowerEdge(bitmap: Bitmap) = bitmap.getPixel(card.centerX().toInt(), bottomStroke.toInt())
                     val lightEdge = lowerEdge(preview)
@@ -73,7 +79,7 @@ class CurrentClassHighlightTest {
                     assertNotEquals(lightEdge, lowerEdge(render()))
                     grid.retheme { palette.color(it, 1f, true, false) }
                     assertEquals(lightEdge, lowerEdge(render()))
-                }
+                } else assertEquals("深色今日表头和表体沿用同一底色", headerTone, bodyTone)
                 val betweenPeriods = at("09:02")
                 val after = at("09:48")
                 assertNotEquals(edge(before, card), edge(preview, card))
