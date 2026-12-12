@@ -8,7 +8,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -49,6 +48,13 @@ object GlassDialog {
         var scene: DialogPanelLayout? = null
         var agendaSampling = false
         private val completions = mutableListOf<() -> Unit>()
+
+        fun canNavigateBack() = !closing && top(ownerActivity) === this
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // Android 12 及以下的系统返回键。
+        override fun onBackPressed() {
+            if (canNavigateBack()) requestClose()
+        }
 
         fun afterDismiss(action: () -> Unit) {
             if (finished) ownerActivity?.window?.decorView?.post(action) else completions += action
@@ -151,7 +157,6 @@ object GlassDialog {
         neutralColor: Int? = null,
         maxHeightRatio: Float = MAX_HEIGHT_RATIO,
         dismissOnPositive: Boolean = true,
-        dismissOnBack: Boolean = negative != "取消",
         positiveColor: Int? = null,
         dismissOnNeutral: Boolean = true,
         onDismissed: (() -> Unit)? = null,
@@ -161,7 +166,7 @@ object GlassDialog {
     ): Dialog {
         val context = activity
         origin?.prepare()
-        // 有明确“取消”入口时，点击外部仍由原有规则决定。
+        // 防误触只拦截点空白，系统返回始终能退出当前层。
         val allowOutsideDismiss = dismissOnOutside && negative != "取消"
         val dialog = ManagedDialog(activity)
         dialog.setOwnerActivity(activity)
@@ -335,14 +340,6 @@ object GlassDialog {
         dialog.setContentView(outer)
         dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setCancelable(dismissOnBack)
-        dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode != KeyEvent.KEYCODE_BACK) false
-            else {
-                if (dismissOnBack && top(activity) === dialog && event.action == KeyEvent.ACTION_UP && !event.isCanceled) closeDialog()
-                true
-            }
-        }
         onDismissed?.let(dialog::afterDismiss)
         var covered = false
         val accessibility = column.importantForAccessibility
@@ -420,18 +417,23 @@ object GlassDialog {
             // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
             val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(event: android.window.BackEvent) {
-                    if (dismissOnBack && !dialog.closing && top(activity) === dialog) originMotion.beginBack()
+                    if (dialog.canNavigateBack()) {
+                        val direction = when (event.swipeEdge) {
+                            android.window.BackEvent.EDGE_LEFT -> 1
+                            android.window.BackEvent.EDGE_RIGHT -> -1
+                            else -> 0
+                        }
+                        if (originMotion.beginBack(direction)) backdrop.beginExit()
+                    }
                 }
                 override fun onBackProgressed(event: android.window.BackEvent) {
-                    if (dismissOnBack && !dialog.closing && top(activity) === dialog) originMotion.updateBack(event.progress)
+                    if (dialog.canNavigateBack()) originMotion.updateBack(event.progress)
                 }
                 override fun onBackCancelled() {
-                    if (!dialog.closing && top(activity) === dialog) originMotion.cancelBack()
+                    if (dialog.canNavigateBack()) originMotion.cancelBack()
                 }
-                override fun onBackInvoked() { if (dismissOnBack && top(activity) === dialog) closeDialog() }
-            } else android.window.OnBackInvokedCallback {
-                if (dismissOnBack && top(activity) === dialog) closeDialog()
-            }
+                override fun onBackInvoked() = dialog.onBackPressed()
+            } else android.window.OnBackInvokedCallback(dialog::onBackPressed)
             dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
             glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -528,7 +530,7 @@ object GlassDialog {
                 topMargin = Glass.dp(context, 2)
             })
         }
-        dialog = show(activity, title, content = column, negative = cancelLabel, origin = origin, dismissOnBack = true)
+        dialog = show(activity, title, content = column, negative = cancelLabel, origin = origin)
         return dialog
     }
 }

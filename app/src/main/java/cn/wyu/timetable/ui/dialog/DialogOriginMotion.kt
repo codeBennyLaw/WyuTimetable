@@ -28,6 +28,7 @@ internal class DialogOriginMotion(
     private val opaque = floatArrayOf(1f)
     private val transparent = floatArrayOf(0f)
     private var backOpacity = 1f
+    private var backDirection = 0
     private val expanded = FloatArray(5)
     private val collapsed = FloatArray(5)
     private val backStart = FloatArray(5)
@@ -107,15 +108,17 @@ internal class DialogOriginMotion(
         return true
     }
 
-    fun beginBack() {
-        if (!ready || closing || !ValueAnimator.areAnimatorsEnabled()) return
+    fun beginBack(direction: Int = 0): Boolean {
+        if (!ready || closing || !ValueAnimator.areAnimatorsEnabled()) return false
         stopFrames()
+        backDirection = direction
         geometry()
         spring.position.copyInto(backStart)
         backOpacity = opacitySpring.position[0]
         tracking = true
         sampledAt = SystemClock.uptimeMillis()
         // 取消回弹尚未结束时再次拖动，保留当下速度，不重置到展开终点。
+        return true
     }
 
     fun updateBack(fraction: Float) {
@@ -143,6 +146,7 @@ internal class DialogOriginMotion(
     fun cancelBack() {
         if (!tracking) return
         tracking = false
+        backDirection = 0
         expireGestureVelocity()
         geometry()
         animate(expanded)
@@ -166,10 +170,12 @@ internal class DialogOriginMotion(
         expanded[4] = 1f
         val source = sourceBounds.takeIf { origin?.boundsIn(parent, it) == true }
         viewport.originRoundness = if (source != null) origin?.roundness() else null
-        collapsed[0] = source?.centerX() ?: expanded[0]
+        // 没有触发控件时，随手势朝滑动方向移开，给下层画面留出预览空间。
+        val fallbackScale = if (backDirection == 0) .93f else .82f
+        collapsed[0] = source?.centerX() ?: (expanded[0] + panel.width * .08f * backDirection)
         collapsed[1] = source?.centerY() ?: expanded[1]
-        collapsed[2] = source?.width() ?: expanded[2] * .93f
-        collapsed[3] = source?.height() ?: expanded[3] * .93f
+        collapsed[2] = source?.width() ?: expanded[2] * fallbackScale
+        collapsed[3] = source?.height() ?: expanded[3] * fallbackScale
         collapsed[4] = 0f
         return true
     }
@@ -242,6 +248,7 @@ internal class DialogOriginMotion(
     fun cancel() {
         stopFrames()
         tracking = false
+        backDirection = 0
         onComplete = null
     }
 }
