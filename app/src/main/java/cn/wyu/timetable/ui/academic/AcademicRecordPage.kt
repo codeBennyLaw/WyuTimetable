@@ -126,8 +126,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var keyboardBottom = 0
     private var dockBottomPadding = dp(184)
     private val searchBar = when (tab) {
-        MoreTab.EXAMS -> AcademicSearchBar(context, "搜索已结束考试名、考场", ::updateSearchQuery)
-        MoreTab.CREDITS -> AcademicSearchBar(context, "搜索项目名称、类型", ::updateSearchQuery)
+        MoreTab.EXAMS -> AcademicSearchBar(context, "搜索考试名或考场", ::updateSearchQuery)
+        MoreTab.CREDITS -> AcademicSearchBar(context, "搜索项目名或类型", ::updateSearchQuery)
         else -> null
     }
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
@@ -611,8 +611,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 else statistics("待考 $upcoming 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             }
             MoreTab.CREDITS -> {
-                creditMatchCount.visibility = if (searching) VISIBLE else GONE
-                if (searching) creditMatchCount.text = "匹配 $matchCount 条"
+                creditMatchCount.visibility = GONE
+                searchBar?.showResult(when {
+                    !searching -> ""
+                    matchCount == 0 -> "没有匹配的记录"
+                    else -> "匹配 $matchCount 条"
+                })
                 creditTotal()
             }
             MoreTab.FITNESS -> fitnessTotal()
@@ -698,8 +702,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val next = when {
             !noRows -> ""
             offerAllSemesters -> "所选学期无匹配 · 搜索全部学期"
-            noMatch && tab == MoreTab.EXAMS -> ""
-            noMatch -> "没有匹配的记录"
+            noMatch -> ""
             loading -> "正在读取${tab.label}…"
             showError && readErrorNeedsLogin -> "${shortFailureMessage(readError.orEmpty(), "请先登录")} · 前往设置"
             showError -> "${recordFailureLabel(readError.orEmpty())} · 重试"

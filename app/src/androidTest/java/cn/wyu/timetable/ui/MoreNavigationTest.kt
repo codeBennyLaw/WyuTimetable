@@ -1844,8 +1844,15 @@ class MoreNavigationTest {
                 query.setText("实验楼３０５")
             }
             await { (field(exams, "completedRows") as List<*>).size == 1 }
-            main { query.onEditorAction(EditorInfo.IME_ACTION_SEARCH) }
-            await { !keyboardVisible() }
+            main { query.setText("不会匹配的考试") }
+            await { "没有匹配的已结束考试" in texts(exams) }
+            main {
+                assertTrue((field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                    .any { it.title == "待考不受检索影响" })
+                query.setText("实验楼３０５")
+                query.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            }
+            await { !keyboardVisible() && (field(exams, "completedRows") as List<*>).size == 1 }
             select(MoreTab.CREDITS)
             val credits = records(MoreTab.CREDITS)
             await { settled(credits) && dataAdapter(credits).count == 2 }
@@ -1863,6 +1870,18 @@ class MoreNavigationTest {
             await { "没有匹配的记录" in texts(credits) }
             main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
             await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
+            var reorderFrames = 0
+            val observe = android.view.ViewTreeObserver.OnPreDrawListener {
+                val rows = list(credits)
+                if ((0 until rows.childCount).any { kotlin.math.abs(rows.getChildAt(it).translationY) > .5f || rows.getChildAt(it).alpha < .99f }) reorderFrames++
+                true
+            }
+            main { list(credits).viewTreeObserver.addOnPreDrawListener(observe) }
+            try {
+                chooseSort(credits, "时间从晚到早")
+                await { (dataAdapter(credits).getItem(0) as cn.wyu.timetable.data.AcademicRecordRow).credit?.createdDate == "2031-03-08" }
+                main { assertTrue("排序应有中间过渡帧", reorderFrames > 0) }
+            } finally { main { list(credits).viewTreeObserver.removeOnPreDrawListener(observe) } }
             select(MoreTab.EXAMS)
             await { settled(exams) }
             main { assertEquals("实验楼３０５", query.text.toString()) }
