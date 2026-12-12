@@ -34,98 +34,91 @@ object GlassMaterial {
             else -> 0
         }
 
-        private fun isPowerSave(context: Context): Boolean = runCatching {
-            (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
-        }.getOrDefault(false)
+        private fun isPowerSave(context: Context): Boolean =
+            context.getSystemService(PowerManager::class.java).isPowerSaveMode
     }
 
     fun apply(view: LiquidGlassView, tier: Tier, context: Context, cornerDp: Int? = null) {
         val budget = Budget.level(context)
         val night = isNight(context)
-        runCatching {
-            when (tier) {
-                Tier.OVERLAY -> {
-                    view.setCornerRadius(Glass.dp(context, cornerDp ?: 28).toFloat())
-                    view.setRefractionHeight(Glass.dp(context, 18).toFloat())
-                    view.setRefractionOffset(Glass.dp(context, 34).toFloat())
-                    view.setBlurRadius(if (budget == 0) 12f else 7f)
-                    view.setDispersion(if (budget == 0) 0.85f else 0.45f)
-                    view.setTintAlpha(if (night) 0.16f else 0.08f)
-                }
-                // 底部栏使用窄边折射。
-                Tier.BASE -> {
-                    view.setCornerRadius(Glass.dp(context, cornerDp ?: 32).toFloat())
-                    view.setRefractionHeight(Glass.dp(context, 20).toFloat())
-                    view.setRefractionOffset(Glass.dp(context, 40).toFloat())
-                    view.setBlurRadius(if (budget == 0) 9f else 5f)
-                    view.setDispersion(if (budget == 0) 0.7f else 0.4f)
-                    view.setTintAlpha(if (night) 0.12f else 0.05f)
-                }
-                // 胶囊和按钮使用细折射边。
-                Tier.ACCENT -> {
-                    view.setCornerRadius(Glass.dp(context, cornerDp ?: 24).toFloat())
-                    view.setRefractionHeight(Glass.dp(context, 9).toFloat())
-                    view.setRefractionOffset(Glass.dp(context, 22).toFloat())
-                    view.setBlurRadius(if (budget == 0) 7f else 4f)
-                    view.setDispersion(if (budget == 0) 0.55f else 0.3f)
-                }
+        when (tier) {
+            Tier.OVERLAY -> {
+                view.setCornerRadius(Glass.dp(context, cornerDp ?: 28).toFloat())
+                view.setRefractionHeight(Glass.dp(context, 18).toFloat())
+                view.setRefractionOffset(Glass.dp(context, 34).toFloat())
+                view.setBlurRadius(if (budget == 0) 12f else 7f)
+                view.setDispersion(if (budget == 0) 0.85f else 0.45f)
+                view.setTintAlpha(if (night) 0.16f else 0.08f)
             }
-            // 胶囊和按钮保持明亮通透。
-            if (tier == Tier.ACCENT) {
-                // 表面和颜色透明度分开控制。
-                view.setSurfaceAlpha(if (night) 0.68f else 0.62f)
-                // 避免液滴变成灰色实心块。
-                view.setTintAlpha(if (night) 0.20f else 0.30f)
-                view.setTintColorRed(1f); view.setTintColorGreen(1f); view.setTintColorBlue(1f)
-            } else if (night) {
-                view.setSurfaceAlpha(if (tier == Tier.OVERLAY) 0.76f else 0.70f)
-                view.setTintAlpha(0.17f)
-                view.setTintColorRed(0.62f); view.setTintColorGreen(0.67f); view.setTintColorBlue(0.76f)
-            } else {
-                view.setSurfaceAlpha(if (tier == Tier.OVERLAY) 0.78f else 0.72f)
-                // 浅色背景增加少量灰度，避免玻璃消失。
-                view.setTintAlpha(0.22f)
-                view.setTintColorRed(0.82f); view.setTintColorGreen(0.86f); view.setTintColorBlue(0.92f)
+            // 底部栏使用窄边折射。
+            Tier.BASE -> {
+                view.setCornerRadius(Glass.dp(context, cornerDp ?: 32).toFloat())
+                view.setRefractionHeight(Glass.dp(context, 20).toFloat())
+                view.setRefractionOffset(Glass.dp(context, 40).toFloat())
+                view.setBlurRadius(if (budget == 0) 9f else 5f)
+                view.setDispersion(if (budget == 0) 0.7f else 0.4f)
+                view.setTintAlpha(if (night) 0.12f else 0.05f)
             }
-            if (budget == 2) {
-                view.setBlurRadius(6f)
-                view.setDispersion(0.15f)
+            // 胶囊和按钮使用细折射边。
+            Tier.ACCENT -> {
+                view.setCornerRadius(Glass.dp(context, cornerDp ?: 24).toFloat())
+                view.setRefractionHeight(Glass.dp(context, 9).toFloat())
+                view.setRefractionOffset(Glass.dp(context, 22).toFloat())
+                view.setBlurRadius(if (budget == 0) 7f else 4f)
+                view.setDispersion(if (budget == 0) 0.55f else 0.3f)
             }
-            view.setTouchEffectEnabled(budget < 2)
         }
+        // 胶囊和按钮保持明亮通透。
+        if (tier == Tier.ACCENT) {
+            // 表面和颜色透明度分开控制。
+            view.setSurfaceAlpha(if (night) 0.68f else 0.62f)
+            // 避免液滴变成灰色实心块。
+            view.setTintAlpha(if (night) 0.20f else 0.30f)
+            view.setTintColorRed(1f); view.setTintColorGreen(1f); view.setTintColorBlue(1f)
+        } else if (night) {
+            view.setSurfaceAlpha(if (tier == Tier.OVERLAY) 0.76f else 0.70f)
+            view.setTintAlpha(0.17f)
+            view.setTintColorRed(0.62f); view.setTintColorGreen(0.67f); view.setTintColorBlue(0.76f)
+        } else {
+            view.setSurfaceAlpha(if (tier == Tier.OVERLAY) 0.78f else 0.72f)
+            // 浅色背景增加少量灰度，避免玻璃消失。
+            view.setTintAlpha(0.22f)
+            view.setTintColorRed(0.82f); view.setTintColorGreen(0.86f); view.setTintColorBlue(0.92f)
+        }
+        if (budget == 2) {
+            view.setBlurRadius(6f)
+            view.setDispersion(0.15f)
+        }
+        view.setTouchEffectEnabled(budget < 2)
     }
 
     /** 弹窗使用更强的半透明材质。 */
     fun applyDialog(view: LiquidGlassView, context: Context, cornerDp: Int = 28) {
         apply(view, Tier.OVERLAY, context, cornerDp)
         val budget = Budget.level(context)
-        runCatching {
-            view.setBlurRadius(if (budget == 0) 20f else 12f)
-            view.setRefractionHeight(Glass.dp(context, 22).toFloat())
-            view.setRefractionOffset(Glass.dp(context, 38).toFloat())
-            view.setSurfaceAlpha(if (isNight(context)) 0.82f else 0.84f)
-            view.setTintAlpha(if (isNight(context)) 0.22f else 0.16f)
-            view.setTouchEffectEnabled(false)
-        }
+        view.setBlurRadius(if (budget == 0) 20f else 12f)
+        view.setRefractionHeight(Glass.dp(context, 22).toFloat())
+        view.setRefractionOffset(Glass.dp(context, 38).toFloat())
+        view.setSurfaceAlpha(if (isNight(context)) 0.82f else 0.84f)
+        view.setTintAlpha(if (isNight(context)) 0.22f else 0.16f)
+        view.setTouchEffectEnabled(false)
     }
 
     /** 底栏、液滴和按钮使用清晰折射。 */
     fun applyInteractive(view: LiquidGlassView, tier: Tier, context: Context, cornerDp: Int) {
         apply(view, tier, context, cornerDp)
         val budget = Budget.level(context)
-        runCatching {
-            // 细折射边，保持主体清晰。
-            view.setRefractionHeight(Glass.dp(context, if (tier == Tier.BASE) 12 else 9).toFloat())
-            view.setBlurRadius(if (budget == 0) 1.6f else 3f)
-            view.setTintAlpha(if (tier == Tier.BASE) 0.055f else 0.025f)
-            // 根据主题设置颜色和透明度。
-            if (tier == Tier.BASE) {
-                view.setSurfaceAlpha(if (budget == 0) 0.86f else 0.74f)
-                view.setTintAlpha(if (isNight(context)) 0.10f else 0.035f)
-            } else {
-                view.setSurfaceAlpha(if (isNight(context)) 0.72f else 0.68f)
-                view.setTintAlpha(if (isNight(context)) 0.14f else 0.10f)
-            }
+        // 细折射边，保持主体清晰。
+        view.setRefractionHeight(Glass.dp(context, if (tier == Tier.BASE) 12 else 9).toFloat())
+        view.setBlurRadius(if (budget == 0) 1.6f else 3f)
+        view.setTintAlpha(if (tier == Tier.BASE) 0.055f else 0.025f)
+        // 根据主题设置颜色和透明度。
+        if (tier == Tier.BASE) {
+            view.setSurfaceAlpha(if (budget == 0) 0.86f else 0.74f)
+            view.setTintAlpha(if (isNight(context)) 0.10f else 0.035f)
+        } else {
+            view.setSurfaceAlpha(if (isNight(context)) 0.72f else 0.68f)
+            view.setTintAlpha(if (isNight(context)) 0.14f else 0.10f)
         }
         view.setDraggableEnabled(false)
         view.setElasticEnabled(false)
@@ -226,10 +219,8 @@ object GlassMaterial {
         if (budget == 2) return
         val boost = (speedDpPerSecond / 2600f).coerceIn(0f, 1f)
         val baseOffset = if (tier == Tier.BASE) 38 else 34
-        runCatching {
-            view.setRefractionOffset(Glass.dp(context, baseOffset + 4) + boost * Glass.dp(context, 16))
-            view.setDispersion(if (budget == 0) (0.34f + boost * 0.16f) else 0.22f)
-        }
+        view.setRefractionOffset(Glass.dp(context, baseOffset + 4) + boost * Glass.dp(context, 16))
+        view.setDispersion(if (budget == 0) (0.34f + boost * 0.16f) else 0.22f)
     }
 
     /** 同一浮动平面内的位移和形变，可交给多层组件共同应用。 */
