@@ -1824,19 +1824,22 @@ class MoreNavigationTest {
             fun keyboardVisible() = ViewCompat.getRootWindowInsets(examQuery)
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
             await { examQuery.hasFocus() && keyboardVisible() }
-            main { examQuery.setText("sql   实验楼") }
+            main { examQuery.setText("ｓｑｌ　实验楼３０５") }
             await { "SQL 数据库考试" in texts(exams) && examQuery.hasFocus() && keyboardVisible() }
             main {
                 assertEquals(2, dataAdapter(exams).count)
+                assertTrue("匹配 1 条" in (field(exams, "summary") as TextView).text)
                 examQuery.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
             }
             await { !keyboardVisible() }
             main {
                 examQuery.setText("软件工程")
             }
-            await { "没有匹配的记录" in texts(exams) }
-            chooseGradeSemester(exams, "")
-            await { "软件工程" in texts(exams) && dataAdapter(exams).count == 2 }
+            val expandSearch = "所选学期无匹配 · 搜索全部学期"
+            await { expandSearch in texts(exams) }
+            main { descendants(exams).filterIsInstance<TextView>().single { it.text == expandSearch }.performClick() }
+            await { "软件工程" in texts(exams) && dataAdapter(exams).count == 2 &&
+                descendants(exams).any { it.contentDescription == "考试学期筛选：全部学期" } }
 
             select(MoreTab.CREDITS)
             val credits = records(MoreTab.CREDITS)
@@ -1844,19 +1847,34 @@ class MoreNavigationTest {
             val creditQuery = descendants(credits).filterIsInstance<EditText>().single()
             main {
                 assertTrue(creditQuery.text.isEmpty())
-                creditQuery.setText("跨学年 社会")
+                creditQuery.setText("跨学年 社会 待认定")
             }
             await { dataAdapter(credits).count == 1 && texts(credits).any { it.startsWith("跨学年综合实践") } }
             chooseSort(credits, "学分从低到高")
             main {
                 assertEquals(1, dataAdapter(credits).count)
                 assertEquals("累计学分  1.25", (field(credits, "summary") as TextView).text.toString())
+                assertTrue("匹配 1 条" in texts(credits))
+                AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":2,"rows":[
+                    {"sbxfdm":"approved","xmmc":"科研实践","rdxf":1.25,"shztmc":"审核通过"},
+                    {"sbxfdm":"pending","xmmc":"跨学年协作更新","xmflmc":"社会实践","shztmc":"审核中"}]}""")
+                credits.invalidateData()
+            }
+            await { "跨学年协作更新" in texts(credits) && dataAdapter(credits).count == 1 }
+            main {
                 descendants(credits).single { it.contentDescription == "清空搜索" }.performClick()
             }
             await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
             select(MoreTab.EXAMS)
             await { settled(exams) && "软件工程" in texts(exams) }
-            main { assertEquals("软件工程", examQuery.text.toString()) }
+            main {
+                assertEquals("软件工程", examQuery.text.toString())
+                descendants(exams).single { it.contentDescription == "清空搜索" }.performClick()
+            }
+            await { descendants(exams).any { it.contentDescription == "考试学期筛选：${SemesterDiscovery.synthesizeLabel("202601")}" } &&
+                examQuery.text.isEmpty() && texts(exams).none { it == "软件工程" } }
+            main { examQuery.setText("无匹配样例") }
+            await { "没有匹配的记录" in texts(exams) }
             select(MoreTab.FITNESS)
             val fitness = records(MoreTab.FITNESS)
             await { settled(fitness) }
