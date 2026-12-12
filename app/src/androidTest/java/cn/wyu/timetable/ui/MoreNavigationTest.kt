@@ -1814,6 +1814,10 @@ class MoreNavigationTest {
 
     @Test fun longPressOnlyScoreEditsAndRestoresLocalResult() {
         seedReadCache()
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES",
+                """{"total":1,"rows":[{"kcmc":"数据结构","xnxqdm":"202601","zcj":"","xf":"3"}]}""")
+        }
         select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
         await { settled(page) && field(page, "loading") == false }
@@ -1836,6 +1840,8 @@ class MoreNavigationTest {
         try {
             val card = revealCard()
             main {
+                assertEquals("—", card.boundContent!!.hero)
+                assertEquals("暂无成绩", card.boundContent!!.heroCaption)
                 assertFalse("标题文字不触发编辑", (field(card, "heroCaption") as View).performLongClick())
                 assertTrue((field(card, "hero") as View).performLongClick())
             }
@@ -1851,14 +1857,18 @@ class MoreNavigationTest {
             await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
                 .any { it.title == "数据结构" && it.grade?.score == "95" } }
             val editedCard = revealCard()
-            main { (field(editedCard, "hero") as View).performLongClick() }
+            main {
+                assertEquals("总评成绩", editedCard.boundContent!!.heroCaption)
+                assertFalse((field(editedCard, "heroCaption") as View).performLongClick())
+                (field(editedCard, "hero") as View).performLongClick()
+            }
             await { dialogs().isNotEmpty() }
             main {
                 descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>()
                     .single { it.text == "恢复教务成绩" }.performClick()
             }
             await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
-                .any { it.title == "数据结构" && it.grade?.score == "0" && !it.localScore } }
+                .any { it.title == "数据结构" && it.grade?.score == "" && !it.localScore } }
         } finally { main { edits.restore(fixtureOwner, original) } }
     }
 
@@ -2094,7 +2104,7 @@ class MoreNavigationTest {
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
             page.invalidateData()
         }
-        await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分记录") }
+        await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分") }
         main { assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString()) }
         main {
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"sbxfdm":"last-credit","xmmc":"退出前记录","rdxf":1}]}""")
@@ -2173,7 +2183,7 @@ class MoreNavigationTest {
                 AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
                 AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("CREDITS")))
             }
-            await { field(page, "loading") == false && "暂无学分记录" in texts(page) }
+            await { field(page, "loading") == false && "暂无学分" in texts(page) }
             main {
                 assertEquals(0, dataAdapter(page).count)
                 assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString())

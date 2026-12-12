@@ -1027,12 +1027,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
                 post {
                     saving = false
-                    if (!dialog.isShowing) return@post
                     result.onSuccess {
                         GlassDialog.dismiss(dialog)
                         refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
                         if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
-                    }.onFailure { input.error = "保存失败" }
+                    }.onFailure { if (dialog.isShowing) input.error = "保存失败" }
                 }
             }
         }
