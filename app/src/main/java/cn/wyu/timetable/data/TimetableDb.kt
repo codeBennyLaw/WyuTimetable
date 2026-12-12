@@ -27,7 +27,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     companion object {
         const val DATABASE_NAME = "wyu_timetable.db"
-        const val DATABASE_VERSION = 13
+        const val DATABASE_VERSION = 14
         internal const val CURRENT_OWNER = "COALESCE((SELECT username FROM account WHERE id = 1 AND active = 1), '')"
     }
 
@@ -131,6 +131,7 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         if (oldVersion < 11) migrateCookieOwners(db)
         if (oldVersion < 12) createExamReadIndexes(db)
         if (oldVersion < 13) db.execSQL("ALTER TABLE account ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1))")
+        if (oldVersion < 14) db.execSQL("ALTER TABLE http_cookies ADD COLUMN host_only INTEGER NOT NULL DEFAULT 0")
     }
 
     private fun createExamReadIndexes(db: SQLiteDatabase) {
@@ -153,14 +154,14 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         course_count INTEGER NOT NULL DEFAULT 0, last_sync_at INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner, code))""")
 
-    private fun createCookies(db: SQLiteDatabase) = db.execSQL("""CREATE TABLE http_cookies(
+    private fun createCookies(db: SQLiteDatabase, hostOnly: Boolean = true) = db.execSQL("""CREATE TABLE http_cookies(
         id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL,
         path TEXT NOT NULL DEFAULT '/', expires_at INTEGER NOT NULL DEFAULT 0, secure INTEGER NOT NULL DEFAULT 0,
-        owner TEXT, UNIQUE(owner, domain, name, path))""")
+        owner TEXT${if (hostOnly) ", host_only INTEGER NOT NULL DEFAULT 0" else ""}, UNIQUE(owner, domain, name, path))""")
 
     private fun migrateCookieOwners(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE http_cookies RENAME TO http_cookies_legacy")
-        createCookies(db)
+        createCookies(db, hostOnly = false)
         db.execSQL("""INSERT INTO http_cookies(id,domain,name,value,path,expires_at,secure)
             SELECT id,domain,name,value,path,expires_at,secure FROM http_cookies_legacy""")
         db.execSQL("DROP TABLE http_cookies_legacy")
