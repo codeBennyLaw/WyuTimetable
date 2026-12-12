@@ -120,6 +120,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         // 添加方向高光和阴影。
         liftAsGlass((appearance.dockHeightDp / 2).toFloat(), appearance.elevationDp, resources.displayMetrics.density)
         initCapsule()
+        val shadowColor = context.getColor(R.color.floating_shadow)
+        tintGlassShadow(shadowColor)
+        capsule.tintGlassShadow(shadowColor)
         appearance.labels.forEachIndexed { index, title ->
             val label = TextView(context).apply {
                 text = title
@@ -327,6 +330,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
 
     /** 主题过渡时保持底栏和液滴位置不变。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        val shadowColor = themePalette.color(R.color.floating_shadow, fraction, startNight, endNight)
+        tintGlassShadow(shadowColor)
+        capsule.tintGlassShadow(shadowColor)
         tabs.forEach { (tab, label) ->
             label.setTextColor(themePalette.color(
                 if (tab == selectedIndex) R.color.dock_selected_foreground else R.color.on_surface_muted,

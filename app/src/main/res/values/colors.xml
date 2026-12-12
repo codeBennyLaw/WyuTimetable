@@ -22,6 +22,7 @@
     <color name="floating_control_foreground">#12556E</color>
     <color name="floating_control_foreground_dark">#4FC3E8</color>
     <color name="dock_selected_foreground">@color/floating_control_foreground</color>
+    <color name="floating_shadow">#677E91</color>
     <color name="control_track">#A2B7C8</color>
     <color name="countdown_live">#176643</color>
     <color name="countdown_next">#A32E3B</color>

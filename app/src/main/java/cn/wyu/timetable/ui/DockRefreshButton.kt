@@ -99,7 +99,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     }
 
     private fun updateIconOpacity() {
-        icon.alpha = if (button.isEnabled) 1f else .35f + .16f * (1f - nightFraction)
+        icon.alpha = if (button.isEnabled) 1f else .35f + .11f * (1f - nightFraction)
     }
 
     fun alignWithDock(placement: DockPlacement, level: Int = 0) {
