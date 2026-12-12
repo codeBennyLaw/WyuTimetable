@@ -190,7 +190,7 @@ class SettingsPage internal constructor(context: Context,
     }
     private val studentProfile = StudentProfileView(context)
     private val loginHint = TextView(context).apply {
-        text = "请使用“统一认证登录”的账号与密码"
+        text = "使用统一认证账号登录"
         setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -1099,7 +1099,7 @@ class SettingsPage internal constructor(context: Context,
                             renderLoginState(LoginState.VALID)
                         }
                         if (row?.hasPassword == false) {
-                            loginFeedback.show("登录成功，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
+                            loginFeedback.show("已登录，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
                         } else {
                             loginFeedback.show("登录成功", busy = false)
                         }

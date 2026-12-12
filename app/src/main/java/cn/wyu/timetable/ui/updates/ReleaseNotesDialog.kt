@@ -79,10 +79,10 @@ internal object ReleaseNotesDialog {
             addView(ProgressBar(activity).apply {
                 isIndeterminate = true
                 indeterminateTintList = ColorStateList.valueOf(activity.getColor(R.color.accent))
-                contentDescription = "正在加载更新日志"
+                contentDescription = "加载日志中"
             }, LinearLayout.LayoutParams(Glass.dp(activity, 36), Glass.dp(activity, 36)))
             addView(TextView(activity).apply {
-                text = "正在加载更新日志…"; setAppTextSize(13f)
+                text = "加载日志…"; setAppTextSize(13f)
                 setTextColor(activity.getColor(R.color.on_surface_muted))
                 accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = Glass.dp(activity, 14) })
@@ -168,16 +168,16 @@ internal object ReleaseNotesDialog {
             if (rows.childCount > seen.size) rows.removeViews(seen.size, rows.childCount - seen.size)
             status.text = when {
                 page.offline -> page.failure?.let { "${failureLabel(it)} · 旧日志" } ?: "离线日志"
-                nextPage != null -> "正在加载全部版本…（已加载 ${seen.size} 个）"
+                nextPage != null -> "加载中 · ${seen.size} 个版本"
                 seen.isEmpty() -> "暂无更新日志"
-                else -> "共 ${seen.size} 个版本 · 点选查看更新说明"
+                else -> "${seen.size} 个版本 · 点击查看"
             }
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
         }
 
         fun showLoadFailure(error: Throwable) {
             val label = failureLabel(ReleaseUpdates.checkFailure(error))
-            status.text = if (seen.isEmpty()) label else "$label · 已有日志"
+            status.text = if (seen.isEmpty()) label else "$label · 显示缓存"
             status.setTextColor(activity.getColor(R.color.countdown_next))
         }
 
@@ -186,7 +186,7 @@ internal object ReleaseNotesDialog {
             if (busy || closed.get()) return
             busy = true
             refresh.setBusy(true)
-            status.text = if (refreshFirstPage) "正在刷新更新日志…" else "正在加载全部版本…（已加载 ${seen.size} 个）"
+            status.text = if (refreshFirstPage) "刷新日志…" else "加载中 · ${seen.size} 个版本"
             status.setTextColor(activity.getColor(R.color.on_surface_muted))
             io.execute {
                 if (closed.get()) return@execute

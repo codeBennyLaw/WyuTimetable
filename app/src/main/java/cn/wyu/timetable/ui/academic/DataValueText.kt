@@ -64,6 +64,7 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 startDelay = delay
                 this.duration = duration
+                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
                 addUpdateListener {
                     progress = it.animatedFraction
                     onFrame?.invoke(progress)
