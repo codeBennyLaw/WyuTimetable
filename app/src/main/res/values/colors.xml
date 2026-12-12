@@ -59,7 +59,6 @@
     <color name="glass_scrim">#59FFFFFF</color>
     <color name="row_ripple">#1F176B87</color>
     <color name="glass_indicator">#688DAFC3</color>
-    <color name="glass_indicator_stroke">#66FFFFFF</color>
     <color name="field_fill">#D8E4ED</color>
     <color name="field_outline">#B0C3D2</color>
     <color name="field_focus_outline">#59869E</color>
