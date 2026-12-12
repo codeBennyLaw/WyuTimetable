@@ -30,7 +30,7 @@ internal class ExamListProjection private constructor(
 
     companion object {
         fun create(rows: List<AcademicRecordRow>, matches: List<AcademicRecordRow>, semester: String,
-                   now: Long, today: LocalDate): ExamListProjection {
+                   now: Long, today: LocalDate, completedSemester: String = semester): ExamListProjection {
             val matched = matches.toHashSet()
             val groups = mutableMapOf<ExamPresentation.Phase, MutableList<AcademicRecordRow>>()
             val completedExams = mutableListOf<AcademicRecordRow>()
@@ -44,7 +44,7 @@ internal class ExamListProjection private constructor(
                     groups.getOrPut(phase) { mutableListOf() }.add(row)
                 }
                 if (phase == ExamPresentation.Phase.COMPLETED && row in matched) {
-                    if (!inSemester) otherMatches = true
+                    if (completedSemester.isNotEmpty() && row.semester != completedSemester) otherMatches = true
                     else if (row.exam == null) gradeOnly.add(row) else completedExams.add(row)
                 }
             }
