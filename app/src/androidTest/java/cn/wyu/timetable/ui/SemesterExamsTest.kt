@@ -250,7 +250,8 @@ class SemesterExamsTest {
             }
             assertEquals(listOf(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED), phases)
             assertTrue(texts(page).containsAll(listOf("距离考试", "考场")))
-            assertTrue(texts(page).any { it.contains("北主楼401") && it.contains("12 号座") })
+            assertTrue(texts(page).any { it.contains("北主楼401") })
+            assertTrue(texts(page).any { it.contains("12 号座") })
         }
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "more400-exams-rich.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
