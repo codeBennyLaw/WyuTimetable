@@ -2,9 +2,11 @@ package cn.wyu.timetable.ui.academic
 
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AcademicRecordRow as Row
+import cn.wyu.timetable.data.Exam
 import cn.wyu.timetable.data.ExamPresentation
 import cn.wyu.timetable.data.GradePresentation
 import cn.wyu.timetable.net.CreditRecord
+import cn.wyu.timetable.net.GradeRecord
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -18,10 +20,11 @@ internal data class AcademicCardContent(val title: String, val badge: String, va
 internal object AcademicCardPresentation {
     private val examDateFormat = DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA)
 
-    fun create(row: Row, state: ExamPresentation?, semesterLabel: (String) -> String?): AcademicCardContent = when {
-        row.credit != null -> creditCard(row.credit)
-        row.grade != null -> gradeCard(row, state, semesterLabel)
-        else -> examCard(row, requireNotNull(state), semesterLabel)
+    fun create(row: Row, state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
+        row.credit?.let { return creditCard(it) }
+        val arrangement = row.exam?.let { examCard(row, it, state, semesterLabel) }
+        val grade = row.grade ?: return requireNotNull(arrangement)
+        return gradeCard(row, grade, arrangement, state, semesterLabel)
     }
 
     private fun creditCard(credit: CreditRecord): AcademicCardContent {
@@ -47,8 +50,8 @@ internal object AcademicCardPresentation {
             hero, if (amount != null) "学分" else "", color, fields, notes)
     }
 
-    private fun gradeCard(row: Row, state: ExamPresentation?, semesterLabel: (String) -> String?): AcademicCardContent {
-        val grade = requireNotNull(row.grade)
+    private fun gradeCard(row: Row, grade: GradeRecord, arrangement: AcademicCardContent?,
+        state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
         val score = GradePresentation.score(grade)
         // 原考试已改期时，门户的低分占位不能作为该场考试的结果。
         val postponed = row.examTag == "已缓考" && score != null && score < 60
@@ -58,12 +61,16 @@ internal object AcademicCardPresentation {
             score != null -> R.color.countdown_live; else -> R.color.accent }
         val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
             failed -> "未通过"; else -> "已出成绩" }
-        val arrangement = state?.let { examCard(row, it, semesterLabel) }
         if (postponed && arrangement != null) return arrangement
-        val phase = state?.phase
-        val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
+        val phase = if (arrangement == null) null else state.phase
         val footer = listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() }).joinToString(" · ")
-        val pendingHero = when { postponed -> ""; pending -> status; else -> grade.score }
+        val (hero, caption) = when {
+            pending && arrangement != null && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE) ->
+                arrangement.hero to arrangement.heroCaption
+            postponed -> "" to ""
+            pending -> status to "成绩状态"
+            else -> grade.score to "总评成绩"
+        }
         val metrics = listOf("绩点" to grade.points.takeUnless { pending }.orEmpty(), "学分" to grade.credits)
         val resultFields = if (arrangement == null) metrics.map { (label, value) -> label to value.ifBlank { "—" } }
             else arrangement.fields + metrics.filter { it.second.isNotBlank() }
@@ -72,15 +79,12 @@ internal object AcademicCardPresentation {
         val tags = (arrangement?.tags ?: row.tags) + listOfNotNull(
             "已出成绩".takeIf { published && badge != it },
             status.takeIf { arrangement != null && failed })
-        return AcademicCardContent(grade.name, badge,
-            if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
-            if (showCountdown) requireNotNull(arrangement).heroCaption else if (postponed) "" else if (pending) "成绩状态" else "总评成绩", color,
-            resultFields,
+        return AcademicCardContent(grade.name, badge, hero, caption, color, resultFields,
             footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE)
     }
 
-    private fun examCard(row: Row, state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
-        val exam = requireNotNull(row.exam)
+    private fun examCard(row: Row, exam: Exam, state: ExamPresentation,
+        semesterLabel: (String) -> String?): AcademicCardContent {
         val assessment = row.assessment
         val hero = when (state.phase) {
             ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
