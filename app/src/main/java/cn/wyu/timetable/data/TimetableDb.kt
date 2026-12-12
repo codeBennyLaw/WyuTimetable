@@ -11,13 +11,12 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
 
     internal val courseRevision = AtomicLong()
     internal val eventRevision = AtomicLong()
-    private val courseWritePending = ThreadLocal<Boolean>()
-    private class TransactionChanges { var prefsChanged = false; var eventsChanged = false; var committing = false }
+    private class TransactionChanges { var prefsChanged = false; var eventsChanged = false; var coursesChanged = false; var committing = false }
     private val transactionChanges = ThreadLocal<TransactionChanges>()
 
     internal fun coursesChanged() {
-        if (writableDatabase.inTransaction()) courseWritePending.set(true)
-        else courseRevision.incrementAndGet()
+        val transaction = transactionChanges.get()
+        if (transaction != null) transaction.coursesChanged = true else courseRevision.incrementAndGet()
     }
 
     internal fun eventsChanged() {
@@ -220,9 +219,9 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
         val db = writableDatabase
         val outermost = !db.inTransaction()
         val changes = if (outermost) TransactionChanges() else null
-        if (changes == null) db.beginTransaction()
+        if (changes == null) db.beginTransactionNonExclusive()
         else {
-            db.beginTransactionWithListener(object : SQLiteTransactionListener {
+            db.beginTransactionWithListenerNonExclusive(object : SQLiteTransactionListener {
                 override fun onBegin() = Unit
                 override fun onCommit() { changes.committing = true }
                 override fun onRollback() = Unit
@@ -239,13 +238,11 @@ class TimetableDb(context: Context, name: String = DATABASE_NAME) : SQLiteOpenHe
                 if (changes?.committing == true) {
                     if (changes.prefsChanged) preferenceCache.invalidate()
                     if (changes.eventsChanged) eventRevision.incrementAndGet()
+                    if (changes.coursesChanged) courseRevision.incrementAndGet()
                 }
             } finally {
                 if (outermost) transactionChanges.remove()
-                if (outermost && courseWritePending.get() == true) {
-                    courseWritePending.remove()
-                    courseRevision.incrementAndGet()
-                }
+
             }
         }
     }
