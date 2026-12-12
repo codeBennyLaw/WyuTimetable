@@ -64,12 +64,8 @@ object Widgets {
     }
 
     private fun styleFieldOutline(background: GradientDrawable, width: Int, normal: Int, focused: Int) {
-        if (normal == android.graphics.Color.TRANSPARENT && focused == android.graphics.Color.TRANSPARENT) {
-            background.setStroke(0, normal)
-        } else {
-            background.setStroke(width, ColorStateList(
-                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focused, normal)))
-        }
+        background.setStroke(width, ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focused, normal)))
     }
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
@@ -96,17 +92,17 @@ object Widgets {
         AnchoredTouch.install(button, cornerDp = 24)
     }
 
-    internal fun glassButtons(root: ViewGroup, source: ViewGroup? = null, dialogSurface: ViewGroup? = null) {
+    internal fun glassButtons(root: ViewGroup, dialogSurface: ViewGroup? = null) {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
-                is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface) ?: Unit
+                is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface)
                 // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
                 is GlassSwitch -> Unit
                 is CompoundButton -> Unit
                 is Button -> GlassActionFrame.wrap(child)?.let { frame ->
-                    if (dialogSurface != null) frame.bindDialogSurface(dialogSurface) else source?.let(frame::bindBackground)
+                    dialogSurface?.let(frame::bindDialogSurface)
                 }
-                is ViewGroup -> glassButtons(child, source, dialogSurface)
+                is ViewGroup -> glassButtons(child, dialogSurface)
             }
         }
     }

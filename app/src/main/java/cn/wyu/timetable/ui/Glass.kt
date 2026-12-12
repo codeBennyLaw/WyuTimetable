@@ -89,8 +89,7 @@ object Glass {
 
     /** 绑定玻璃采样内容。 */
     fun bind(surface: ViewGroup, target: ViewGroup) {
-        if (!canGlass()) return
-        runCatching { (surface as? LiquidGlassView)?.bind(target) }
+        (surface as? LiquidGlassView)?.bind(target)
     }
 
     /** 绑定到应用页面背景。 */
@@ -99,14 +98,8 @@ object Glass {
     }
 
     private fun create(context: Context, configure: (LiquidGlassView) -> Unit): ViewGroup {
-        if (canGlass()) {
-            runCatching {
-                val view = LiquidGlassView(context)
-                configure(view)
-                return view
-            }
-        }
-        return fallback(context)
+        if (!canGlass()) return fallback(context)
+        return LiquidGlassView(context).also(configure)
     }
 
     private fun fallback(context: Context): ViewGroup =
