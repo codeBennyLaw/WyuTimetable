@@ -1699,12 +1699,12 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun creditsShowAllTermsWithoutFiltersAndReflectCachedEdits() {
+    @Test fun creditsShowAllTermsWithoutSemesterFilterAndReflectCachedEdits() {
         seedReadCache(); select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
         await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 2 }
         main {
-            assertTrue("学分页没有学期或排序筛选入口", descendants(page).none { it is AcademicFilterChip })
+            assertTrue("学分页没有学期筛选入口", descendants(page).none { it is AcademicFilterChip })
             assertTrue(texts(page).none { "学期" in it || "最近刷新" in it })
             assertTrue(texts(page).contains("科研实践"))
             assertTrue(texts(page).contains("1.25"))
@@ -1734,6 +1734,59 @@ class MoreNavigationTest {
             assertTrue(texts(page).contains("0.5")); assertFalse(texts(page).contains("科研实践"))
             assertEquals("累计学分  0.5", (field(page, "summary") as TextView).text.toString())
         }
+    }
+
+    @Test fun creditSortUsesTheExamMenuLayoutAndOrdersByCreditDateAndName() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val exams = records(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loading") == false }
+        chooseSort(exams, "名称倒序")
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":4,"rows":[
+                {"sbxfdm":"c","xmmc":"C 项目","rdxf":2.5,"shztmc":"审核通过","cjsj":"2031-03-08"},
+                {"sbxfdm":"a","xmmc":"A 项目","rdxf":99,"shztmc":"审核中","cjsj":"2030-09-06"},
+                {"sbxfdm":"d","xmmc":"D 项目","rdxf":10,"shztmc":"审核通过","cjsj":"2030-10-08"},
+                {"sbxfdm":"b","xmmc":"B 项目","rdxf":0,"shztmc":"审核通过"}]}""")
+        }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 4 }
+        fun titles() = (0 until dataAdapter(page).count).map { field(dataAdapter(page).getItem(it)!!, "title") }
+        main {
+            assertEquals(listOf("D 项目", "C 项目", "B 项目", "A 项目"), titles())
+            assertEquals("累计学分  12.5", (field(page, "summary") as TextView).text.toString())
+            val sort = android.graphics.Rect()
+            val refresh = android.graphics.Rect()
+            assertTrue((field(page, "sort") as View).getGlobalVisibleRect(sort))
+            assertTrue((field(page, "refresh") as View).getGlobalVisibleRect(refresh))
+            assertTrue(sort.bottom < refresh.top)
+            assertEquals(refresh.right, sort.right)
+            assertEquals(refresh.width(), sort.width())
+            descendants(page).single { it.contentDescription == "排序：学分从高到低" }.performClick()
+        }
+        await { dialogs().isNotEmpty() && dialogs().last().window!!.decorView.hasWindowFocus() }
+        main {
+            assertEquals(listOf("排序", "时间从早到晚", "时间从晚到早", "学分从高到低",
+                "学分从低到高", "名称正序", "名称倒序"), texts(dialogs().last().window!!.decorView))
+        }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { dialogs().isEmpty() }
+        for ((label, names) in listOf(
+            "学分从低到高" to listOf("B", "C", "D", "A"),
+            "时间从早到晚" to listOf("A", "D", "C", "B"),
+            "时间从晚到早" to listOf("C", "D", "A", "B"),
+            "名称正序" to listOf("A", "B", "C", "D"),
+            "名称倒序" to listOf("D", "C", "B", "A"),
+            "学分从高到低" to listOf("D", "C", "B", "A")
+        )) {
+            chooseSort(page, label)
+            main { assertEquals(names.map { "$it 项目" }, titles()) }
+        }
+        chooseSort(page, "学分从低到高")
+        select(MoreTab.EXAMS); await { settled(exams) }
+        main { assertTrue(descendants(exams).any { it.contentDescription == "排序：名称倒序" }) }
+        select(MoreTab.CREDITS); await { settled(page) }
+        main { assertEquals(listOf("B 项目", "C 项目", "D 项目", "A 项目"), titles()) }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
