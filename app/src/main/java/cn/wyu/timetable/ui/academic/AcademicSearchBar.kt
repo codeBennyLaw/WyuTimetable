@@ -29,7 +29,6 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         Widgets.styleField(this)
-        background = background.mutate()
         setAppTextSize(14f)
         minimumHeight = Glass.dp(context, 48)
         setPaddingRelative(Glass.dp(context, 14), Glass.dp(context, 8),
