@@ -1812,6 +1812,39 @@ class MoreNavigationTest {
         main { assertEquals(listOf("B 项目", "C 项目", "D 项目", "A 项目"), titles()) }
     }
 
+    @Test fun searchGlassSupportsBothThemesAndLargeText() {
+        seedReadCache()
+        main { AppCore.prefs.appFontPercent = 130 }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false }
+        val search = field(page, "searchBar") as View
+        val input = descendants(search).filterIsInstance<EditText>().single()
+        main {
+            input.setText("跨学年")
+            input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+        }
+        await { dataAdapter(page).count == 1 }
+        for (night in listOf(false, true)) {
+            main {
+                AppCore.prefs.themeMode = if (night) "dark" else "light"
+                activity.applyThemeInPlace(night)
+            }
+            await { field(activity, "themeAnimator") == null && !search.isLayoutRequested }
+            main {
+                assertTrue("使用实际液态玻璃材质", field(search, "material") is com.qmdeve.liquidglass.widget.LiquidGlassView)
+                assertTrue("大字号仍有足够输入区域", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(72))
+                val clear = descendants(search).single { it.contentDescription == "清空搜索" }
+                assertTrue(clear.isShown)
+                assertTrue(clear.height >= dp(48))
+            }
+            if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+                instrumentation.sendStatus(0, android.os.Bundle().apply { putString("preview", if (night) "dark" else "light") })
+                SystemClock.sleep(4000)
+            }
+        }
+    }
+
     @Test fun longPressOnlyScoreEditsAndRestoresLocalResult() {
         seedReadCache()
         main {
