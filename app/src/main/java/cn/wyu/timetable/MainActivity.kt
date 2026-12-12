@@ -225,8 +225,7 @@ class MainActivity : AppCompatActivity() {
     private var syncCallback: ((String) -> Unit)? = null
     private var batchCallback: ((List<String>) -> Unit)? = null
 
-    private fun discardAccountViews() {
-        val owner = AppCore.account.get()?.username
+    internal fun refreshAccountViews(owner: String?) {
         // 同账号续登只更换会话，退出或换号才清理旧账号页面及其窗口。
         if (accountViewOwner == owner) return
         accountViewOwner = owner
@@ -751,7 +750,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = ::refreshSystemSurfaces
                     it.onThemeChanged = { mode -> requestTheme(mode) }
-                    it.onAccountChanged = ::discardAccountViews
+                    it.onAccountChanged = { refreshAccountViews(AppCore.account.get()?.username) }
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
