@@ -36,25 +36,47 @@ object GlassDialog {
     private val layers = mutableListOf<ManagedDialog>()
     private val idleWaiters = java.util.WeakHashMap<Activity, MutableList<() -> Unit>>()
 
+    internal interface BackTarget {
+        fun startBack(direction: Int)
+        fun progressBack(progress: Float)
+        fun cancelBack()
+        fun commitBack()
+    }
+
     /** 生命周期不依赖可被调用方覆盖的 OnDismissListener。 */
-    private class ManagedDialog(activity: Activity) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar) {
+    private class ManagedDialog(activity: Activity) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar),
+        BackTarget {
         var parent: ManagedDialog? = null
         var closing = false
         var finished = false
         var requestClose: () -> Unit = { dismiss() }
         var cover: (Boolean) -> Unit = {}
-        var cancelMotion: () -> Unit = {}
-        var releaseBackdrop: () -> Unit = {}
+        var motion: DialogOriginMotion? = null
+        var backdrop: BackdropTransition? = null
         var scene: DialogPanelLayout? = null
         var agendaSampling = false
         private val completions = mutableListOf<() -> Unit>()
 
-        fun canNavigateBack() = !closing && top(ownerActivity) === this
+        private fun canNavigateBack() = !closing && top(ownerActivity) === this
 
-        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // Android 12 及以下的系统返回键。
-        override fun onBackPressed() {
+        override fun startBack(direction: Int) {
+            if (canNavigateBack() && motion?.beginBack(direction) == true) backdrop?.beginExit()
+        }
+
+        override fun progressBack(progress: Float) {
+            if (canNavigateBack()) motion?.updateBack(progress)
+        }
+
+        override fun cancelBack() {
+            if (canNavigateBack()) motion?.cancelBack()
+        }
+
+        override fun commitBack() {
             if (canNavigateBack()) requestClose()
         }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // Android 12 及以下的系统返回键。
+        override fun onBackPressed() = commitBack()
 
         fun afterDismiss(action: () -> Unit) {
             if (finished) ownerActivity?.window?.decorView?.post(action) else completions += action
@@ -69,7 +91,7 @@ object GlassDialog {
             closing = true
             // Activity 销毁、调用方直接 dismiss 时，同步清理后代，不能留下孤立窗口。
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
-            cancelMotion()
+            motion?.cancel()
             scene?.retire()
             super.dismiss()
             finish()
@@ -80,15 +102,15 @@ object GlassDialog {
             finished = true
             closing = true
             layers.filter { it.parent === this }.asReversed().toList().forEach { it.dismiss() }
-            cancelMotion()
+            motion?.cancel()
             scene?.retire()
-            releaseBackdrop()
+            backdrop?.release()
             scene = null
             parent = null
             requestClose = {}
             cover = {}
-            cancelMotion = {}
-            releaseBackdrop = {}
+            motion = null
+            backdrop = null
             layers.remove(this)
             ownerActivity?.let(::clearInactiveBackdrop)
             openDialogs.removeAll { it.get() == null || it.get() === this }
@@ -111,6 +133,8 @@ object GlassDialog {
     }
 
     internal fun hasOpenDialogs(activity: Activity): Boolean = top(activity) != null
+
+    internal fun backTarget(activity: Activity): BackTarget? = top(activity)
 
     internal fun clearInactiveBackdrop(activity: Activity) {
         // 包括正在建立及正在退场的窗口，防止切页或子层关闭时清掉仍在使用的背景。
@@ -179,7 +203,7 @@ object GlassDialog {
         dialog.agendaSampling = agendaSource != null || dialog.parent?.agendaSampling == true
         val backdrop = BackdropTransition(dialog,
             dialog.parent?.scene ?: activity.window.decorView, previous != null && dialog.parent == null)
-        dialog.releaseBackdrop = backdrop::release
+        dialog.backdrop = backdrop
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
@@ -254,6 +278,7 @@ object GlassDialog {
         }
 
         val originMotion = DialogOriginMotion(glass, origin, backdrop::follow)
+        dialog.motion = originMotion
         fun closePanel() {
             if (!dialog.isShowing || dialog.finished) return
             val child = layers.lastOrNull { it.parent === dialog && !it.finished }
@@ -272,9 +297,6 @@ object GlassDialog {
             closePanel()
         }
         dialog.requestClose = ::closeDialog
-        dialog.cancelMotion = {
-            originMotion.cancel()
-        }
 
         val buttons = WrappingRow(context, gapDp = 8, alignment = Gravity.END, fillWidth = false).apply {
             // 圆形操作需要给偏移和拉伸留空间，完整轮廓留在面板圆角内。
@@ -417,23 +439,17 @@ object GlassDialog {
             // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
             val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
                 override fun onBackStarted(event: android.window.BackEvent) {
-                    if (dialog.canNavigateBack()) {
-                        val direction = when (event.swipeEdge) {
-                            android.window.BackEvent.EDGE_LEFT -> 1
-                            android.window.BackEvent.EDGE_RIGHT -> -1
-                            else -> 0
-                        }
-                        if (originMotion.beginBack(direction)) backdrop.beginExit()
+                    val direction = when (event.swipeEdge) {
+                        android.window.BackEvent.EDGE_LEFT -> 1
+                        android.window.BackEvent.EDGE_RIGHT -> -1
+                        else -> 0
                     }
+                    dialog.startBack(direction)
                 }
-                override fun onBackProgressed(event: android.window.BackEvent) {
-                    if (dialog.canNavigateBack()) originMotion.updateBack(event.progress)
-                }
-                override fun onBackCancelled() {
-                    if (dialog.canNavigateBack()) originMotion.cancelBack()
-                }
-                override fun onBackInvoked() = dialog.onBackPressed()
-            } else android.window.OnBackInvokedCallback(dialog::onBackPressed)
+                override fun onBackProgressed(event: android.window.BackEvent) = dialog.progressBack(event.progress)
+                override fun onBackCancelled() = dialog.cancelBack()
+                override fun onBackInvoked() = dialog.commitBack()
+            } else android.window.OnBackInvokedCallback(dialog::commitBack)
             dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
             glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
