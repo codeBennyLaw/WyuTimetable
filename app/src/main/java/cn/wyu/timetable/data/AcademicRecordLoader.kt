@@ -4,21 +4,10 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.AcademicReadClient
-import cn.wyu.timetable.net.CreditRecord
-import cn.wyu.timetable.net.FitnessRecord
-import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
 import org.json.JSONObject
 import java.time.LocalDate
-
-internal data class AcademicRecordRow(
-    override val title: String, val value: String = "", val details: String = "", override val semester: String = "",
-    val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
-    val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-    val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null,
-    val timing: ExamPresentation.Timing? = null, val assessment: ExamAssessment = ExamAssessment.UNKNOWN
-) : ExamResultOrdering.Item
 
 internal class AcademicRecordLoader(private val owner: String?, private val force: Boolean,
                                     private val tryNetwork: () -> Boolean) {
