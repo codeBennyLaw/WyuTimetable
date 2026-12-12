@@ -488,6 +488,6 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         action.setTextColor(color(R.color.accent))
         (action.background as? GradientDrawable)?.setColor(color(R.color.button_fill))
         progress.progressTintList = ColorStateList.valueOf(color(R.color.accent))
-        progress.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
+        progress.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.control_track))
     }
 }

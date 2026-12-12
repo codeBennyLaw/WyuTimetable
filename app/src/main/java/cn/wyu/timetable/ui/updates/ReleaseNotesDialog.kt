@@ -23,6 +23,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
@@ -118,8 +119,10 @@ internal object ReleaseNotesDialog {
                 val key = if (release.id > 0) "id:${release.id}" else "tag:${release.version}"
                 if (!seen.add(key)) return@forEach
                 val index = seen.size - 1
+                val installed = release.version.removePrefix("v") == BuildConfig.VERSION_NAME
+                val highlight = installed && GlassMaterial.controlNightFraction(activity) < .5f
                 val badge = when {
-                    release.version.removePrefix("v") == BuildConfig.VERSION_NAME -> " · 当前版本"
+                    installed -> " · 当前版本"
                     index == 0 && !page.offline -> " · 最新发布"
                     else -> ""
                 }
@@ -132,7 +135,7 @@ internal object ReleaseNotesDialog {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(Glass.dp(activity, 14), Glass.dp(activity, 6), Glass.dp(activity, 14), Glass.dp(activity, 6))
-                    setBackgroundResource(R.drawable.glass_row)
+                    setBackgroundResource(if (highlight) R.drawable.selected_dialog_row else R.drawable.glass_row)
                     minimumHeight = Glass.dp(activity, 48)
                     isClickable = true
                     isFocusable = true
