@@ -69,7 +69,7 @@ object GlassDialog {
         private fun canNavigateBack() = !closing && top(ownerActivity) === this
 
         override fun startBack(direction: Int) {
-            if (canNavigateBack() && motion?.beginBack(direction) == true) backdrop?.beginExit()
+            if (canNavigateBack() && motion?.beginBack(direction) == true) backdrop?.beginBackPreview()
         }
 
         override fun progressBack(progress: Float) {
@@ -493,7 +493,7 @@ object GlassDialog {
         }
     }
 
-/** 背景暗度和模糊半径同步过渡；窗口被外部关闭后不再更新。 */
+/** 背景暗度跟随窗口，手势预览期间保持模糊强度。 */
     private class BackdropTransition(private val dialog: ManagedDialog, target: View,
         inherited: Boolean) {
         private val effect = DialogBackdrop.acquire(target)
@@ -501,13 +501,25 @@ object GlassDialog {
         private var fraction = entranceFloor
         private var entering = true
         private var covered = false
+        private var blur = entranceFloor
+        private var previewBlur: Float? = null
+        private var exitBlur: Pair<Float, Float>? = null
         init { effect.follow(entranceFloor) }
 
         fun follow(value: Float) {
             if (dialog.isShowing) apply(value.coerceIn(0f, 1f))
         }
 
-        fun beginExit() { entering = false }
+        fun beginBackPreview() {
+            entering = false
+            previewBlur = blur
+        }
+
+        fun beginExit() {
+            entering = false
+            if (previewBlur != null) exitBlur = fraction to blur
+            previewBlur = null
+        }
 
         fun setCovered(covered: Boolean) {
             // 子层可能在父层首次绘制或入场完成前出现。此时父层必须先拥有
@@ -521,8 +533,15 @@ object GlassDialog {
 
         private fun apply(value: Float) {
             fraction = value
-            effect.follow(if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value)
-            if (value >= 1f) entering = false
+            val dim = if (covered) 1f else if (entering) maxOf(entranceFloor, value) else value
+            blur = if (covered) 1f else exitBlur?.let { (fromFraction, fromBlur) ->
+                if (fromFraction > 0f) fromBlur * (dim / fromFraction).coerceIn(0f, 1f) else 0f
+            } ?: maxOf(dim, previewBlur ?: 0f)
+            effect.follow(dim, blur)
+            if (value >= 1f) {
+                entering = false
+                previewBlur = null
+            }
         }
     }
 

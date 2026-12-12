@@ -17,14 +17,14 @@ internal class DialogBackdrop private constructor(private val host: Host) {
 
         fun acquire(target: View): DialogBackdrop {
             val host = hosts.getOrPut(target) { Host(target) }
-            return DialogBackdrop(host).also { host.levels[it] = 0f }
+            return DialogBackdrop(host).also { host.levels.add(it) }
         }
 
         /** 没有窗口持有背景时，撤销遗留租约；旧回调也不能再把暗层加回来。 */
         fun clear(target: View) {
             val host = hosts.remove(target)
             if (host != null) {
-                host.levels.keys.forEach { it.released = true }
+                host.levels.forEach { it.released = true }
                 host.levels.clear()
                 host.dispose()
             } else {
@@ -35,10 +35,13 @@ internal class DialogBackdrop private constructor(private val host: Host) {
     }
 
     private var released = false
+    private var dim = 0f
+    private var blur = 0f
 
-    fun follow(fraction: Float) {
+    fun follow(fraction: Float, blurFraction: Float = fraction) {
         if (released) return
-        host.levels[this] = fraction.coerceIn(0f, 1f)
+        dim = fraction.coerceIn(0f, 1f)
+        blur = blurFraction.coerceIn(0f, 1f)
         host.update()
     }
 
@@ -53,7 +56,7 @@ internal class DialogBackdrop private constructor(private val host: Host) {
     }
 
     private class Host(val target: View) {
-        val levels = mutableMapOf<DialogBackdrop, Float>()
+        val levels = mutableSetOf<DialogBackdrop>()
         private val scrim = ColorDrawable(android.graphics.Color.BLACK).apply { alpha = 0 }
         private val maxRadius = Glass.dp(target.context, 28)
         private var lastRadius = 0
@@ -69,13 +72,12 @@ internal class DialogBackdrop private constructor(private val host: Host) {
 
         fun update() {
             // 替换弹窗可能短暂共用同一背景。取较强的一层，交接时不会叠黑或清空。
-            val fraction = levels.values.maxOrNull() ?: 0f
-            val radius = (maxRadius * fraction).toInt()
+            val radius = (maxRadius * (levels.maxOfOrNull { it.blur } ?: 0f)).toInt()
             if (radius != lastRadius && Build.VERSION.SDK_INT >= 31) {
                 lastRadius = radius
                 Blur.apply(target, radius)
             }
-            val alpha = (.32f * 255f * fraction).roundToInt()
+            val alpha = (.32f * 255f * (levels.maxOfOrNull { it.dim } ?: 0f)).roundToInt()
             if (scrim.alpha != alpha) scrim.color = android.graphics.Color.argb(alpha, 0, 0, 0)
         }
 
