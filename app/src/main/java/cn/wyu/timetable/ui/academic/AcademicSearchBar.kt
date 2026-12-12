@@ -34,6 +34,19 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         setBounds(0, 0, size, size)
     }
     private val material = Glass.surface(context, 24)
+    private val searchControl = Glass.dockButton(context).apply {
+        contentDescription = "开始检索"
+        addView(ImageView(context).apply {
+            setImageDrawable(icon)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val inset = Glass.dp(context, 14)
+            setPadding(inset, inset, inset, inset)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
+        setOnClickListener { startEditing() }
+        AnchoredTouch.install(this, cornerDp = 24, pull = GlassMaterial.AnchoredPull(this,
+            maxDragDp = 4f, maxStretch = .025f, pressSwell = .04f))
+    }
     private val focusRing = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
     private var focusAmount = 0f
     private var focusMotion: android.animation.ValueAnimator? = null
@@ -52,10 +65,8 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         contentDescription = label
         setAppTextSize(14f)
         minimumHeight = Glass.dp(context, 46)
-        setPaddingRelative(Glass.dp(context, 14), Glass.dp(context, 8),
+        setPaddingRelative(Glass.dp(context, 18), Glass.dp(context, 8),
             Glass.dp(context, 48), Glass.dp(context, 8))
-        compoundDrawablePadding = Glass.dp(context, 9)
-        setCompoundDrawablesRelative(icon, null, null, null)
         setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
             finishEditing()
@@ -78,7 +89,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         setAppTextSize(12f)
         minimumHeight = Glass.dp(context, 22)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        setPadding(Glass.dp(context, 4), Glass.dp(context, 6), Glass.dp(context, 4), 0)
+        setPaddingRelative(Glass.dp(context, 60), Glass.dp(context, 6), Glass.dp(context, 4), 0)
     }
     private var resultAction: (() -> Unit)? = null
 
@@ -110,8 +121,15 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
             setElasticEnabled(false)
         }
         Glass.bind(material, source)
+        Glass.bind(searchControl, source)
         AnchoredTouch.installGlow(clear, 24)
-        addView(input, LayoutParams(-1, -2))
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            clipToPadding = false
+            addView(searchControl, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+            addView(input, LayoutParams(0, -2, 1f).apply { marginStart = Glass.dp(context, 8) })
+        }, LayoutParams(-1, -2))
         addView(result, LayoutParams(-1, -2))
         field.doAfterTextChanged {
             clear.visibility = if (it.isNullOrEmpty()) INVISIBLE else VISIBLE
@@ -180,7 +198,13 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         }
         updateOutline()
         result.setTextColor(palette.color(if (resultAction == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
-        icon.setTint(palette.color(R.color.on_surface_muted, fraction, from, to))
+        (searchControl as? LiquidGlassView)?.let {
+            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, fraction, from, to), fraction, from, to)
+        }
+        icon.setTint(palette.color(R.color.accent, fraction, from, to))
+        val accent = palette.color(R.color.accent, fraction, from, to)
+        field.highlightColor = ColorUtils.setAlphaComponent(accent, 66)
+        if (android.os.Build.VERSION.SDK_INT >= 29) field.textCursorDrawable?.mutate()?.setTint(accent)
         clear.setColorFilter(palette.color(R.color.accent, fraction, from, to))
 
     }
