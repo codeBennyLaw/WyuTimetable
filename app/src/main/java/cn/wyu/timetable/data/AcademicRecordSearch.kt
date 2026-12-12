@@ -9,12 +9,8 @@ internal class AcademicRecordSearch(rows: List<AcademicRecordRow>) {
 
     private val entries = rows.map { row ->
         val fields = row.credit?.let { credit ->
-            listOf(credit.title, credit.type, credit.category, credit.award, credit.status, when {
-                credit.isApproved -> "已认定"
-                credit.isRejected -> "未通过"
-                else -> "待认定"
-            })
-        } ?: listOfNotNull(row.title, row.exam?.location, row.grade?.category)
+            listOf(credit.title, credit.type)
+        } ?: listOfNotNull(row.title, row.exam?.location)
         Entry(row, fields.filter(String::isNotBlank).map { spaces.replace(normalize(it), "") }.distinct())
     }
 
