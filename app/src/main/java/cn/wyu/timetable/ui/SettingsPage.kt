@@ -996,7 +996,7 @@ class SettingsPage internal constructor(context: Context,
         loadingProfile = null
         val owner = row.username
         localIo.execute {
-            val profile = runCatching { profileCache.studentProfile(owner) }.getOrNull() ?: return@execute
+            val profile = profileCache.studentProfile(owner) ?: return@execute
             main.post {
                 if (localIo.isShutdown || accountUsername != owner || refreshedProfile?.username == owner ||
                     AppCore.account.get()?.username != owner) return@post
@@ -1105,14 +1105,15 @@ class SettingsPage internal constructor(context: Context,
         loadingProfile = session
         profileIo.execute {
             val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
+                val profile = HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
                     readStudentProfile(session.engine).takeIf { it.studentNumber.isBlank() || it.studentNumber == owner }
                 }
+                if (profile != null && AppCore.session.engine === session.engine) {
+                    profileCache.putStudentProfile(owner, profile)
+                }
+                profile
             }
             val profile = result.getOrNull()
-            if (profile != null && AppCore.session.engine === session.engine) {
-                runCatching { profileCache.putStudentProfile(owner, profile) }
-            }
             main.post {
                 if (loadingProfile != session) return@post
                 loadingProfile = null

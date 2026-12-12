@@ -10,7 +10,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -558,33 +557,28 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         origin: DialogOrigin? = DialogOrigin.current) {
         val activity = context as? Activity ?: return
         if (agendaEditor?.isShowing == true) return
-        try {
-            agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) { saved ->
-                val dates = listOfNotNull(existing?.date, saved?.date).toSet()
-                val id = saved?.id ?: existing?.id
-                val window = loadedDays
-                if (id != null && window != null) {
-                    val visibleDates = dates.filterTo(hashSetOf()) {
-                        it in window.start.toString()..window.endInclusive.toString()
-                    }
-                    eventsByDate = AppCore.agendaEvents.applyManualEdit(eventsByDate, visibleDates, id,
-                        saved?.let(AgendaEvent::from))
-                    if (running && !pager.isMoving() && !panes[1].scrolling) renderList()
-                    else contentDirty = true
+        agendaEditor = AgendaEditDialog.show(activity, day, existing, origin = origin) { saved ->
+            val dates = listOfNotNull(existing?.date, saved?.date).toSet()
+            val id = saved?.id ?: existing?.id
+            val window = loadedDays
+            if (id != null && window != null) {
+                val visibleDates = dates.filterTo(hashSetOf()) {
+                    it in window.start.toString()..window.endInclusive.toString()
                 }
-                val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
-                onDataChanged?.invoke(dates, examsChanged)
-                refresh(dates)
-                val destination = saved?.date?.takeIf { existing != null && it != existing.date }
-                    ?.let(LocalDate::parse)
-                if (running && destination != null) {
-                    moveNotice.show("已移至 ${destination.monthValue} 月 ${destination.dayOfMonth} 日",
-                        busy = false, autoDismissMillis = 4200L, action = { if (running) jumpToDate(destination) })
-                }
+                eventsByDate = AppCore.agendaEvents.applyManualEdit(eventsByDate, visibleDates, id,
+                    saved?.let(AgendaEvent::from))
+                if (running && !pager.isMoving() && !panes[1].scrolling) renderList()
+                else contentDirty = true
             }
-        } catch (error: Throwable) {
-            Log.e("WyuTimetable", "Agenda editor failed to open", error)
-            android.widget.Toast.makeText(context, "无法打开日程", android.widget.Toast.LENGTH_SHORT).show()
+            val examsChanged = existing?.tags?.contains("考试") == true || saved?.tags?.contains("考试") == true
+            onDataChanged?.invoke(dates, examsChanged)
+            refresh(dates)
+            val destination = saved?.date?.takeIf { existing != null && it != existing.date }
+                ?.let(LocalDate::parse)
+            if (running && destination != null) {
+                moveNotice.show("已移至 ${destination.monthValue} 月 ${destination.dayOfMonth} 日",
+                    busy = false, autoDismissMillis = 4200L, action = { if (running) jumpToDate(destination) })
+            }
         }
     }
 
