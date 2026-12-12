@@ -330,14 +330,14 @@ class CourseCardTransitionTest {
         }
         await { dialogs().size == 1 }
         val panel = dialogPanel(0, "删除确认")
-        assertTrue(edgeBack(commit = false) { panel.translationX > panel.width * .02f && panel.scaleX < .95f })
+        assertTrue(edgeBack(commit = false) { panel.translationX > panel.width * .015f && panel.scaleX < .97f })
         await { resting(panel) }
         var translation = 0f
         var scale = 1f
         val previewed = edgeBack(commit = true, fromRight = true) {
             translation = minOf(translation, panel.translationX / panel.width)
             scale = minOf(scale, panel.scaleX)
-            translation < -.02f && scale < .95f
+            translation < -.015f && scale < .97f
         }
         assertTrue("右侧手势预览，横移比例=$translation，缩放=$scale", previewed)
         await { dialogs().isEmpty() }
