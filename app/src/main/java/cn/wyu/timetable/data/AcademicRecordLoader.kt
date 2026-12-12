@@ -9,7 +9,6 @@ import cn.wyu.timetable.net.FitnessRecord
 import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
-import cn.wyu.timetable.net.WeekMath
 import org.json.JSONObject
 import java.time.LocalDate
 
@@ -66,18 +65,16 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         } else null
         val grades = gradeSnapshot?.second ?: previousGrades.orEmpty()
         val exams = AppCore.exams.all()
-        val manuals = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
-        val manualExams = manuals.map {
-            Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
-                it.tags.firstOrNull { tag -> tag in examTags }.orEmpty(), it.date, it.startTime, it.endTime, it.location)
+        val manualExams = AppCore.agendaTasks.all().mapNotNull { task ->
+            task.asExam()?.let { it to task.tags }
         }
         val hints = AppCore.examCourseHints.read()
-        val mapped = ExamRecordProjection.merge(exams + manualExams, grades, ExamClassification.tags(exams, hints.names),
-            hints.hints, manuals.associate { "manual:${it.id}" to it.tags }).map { record ->
+        val mapped = ExamRecordProjection.merge(exams + manualExams.map { it.first }, grades, ExamClassification.tags(exams, hints.names),
+            hints.hints, manualExams.associate { it.first.id to it.second }).map { record ->
             val exam = record.exam
             AcademicRecordRow(record.name, semester = record.semester,
                 date = exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-                exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in examTags }.orEmpty(),
+                exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in AgendaTags.examStates }.orEmpty(),
                 tags = record.tags, timing = exam?.let(ExamPresentation::timing),
                 assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN)
         }
@@ -158,7 +155,6 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
     }
 
     private companion object {
-        val examTags = setOf("缓考", "已缓考", "补考")
         const val loginMessage = "请先在设置中登录教务系统，点击前往"
     }
 }
