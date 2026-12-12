@@ -246,8 +246,9 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         label.setTextColor(palette.color(R.color.on_surface, t, from, to))
         action.setTextColor(palette.color(R.color.accent, t, from, to))
         indicator.retheme(t, from, to)
+        val night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
         (material as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), t, from, to)
+            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), night, emphasized = true)
         }
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
