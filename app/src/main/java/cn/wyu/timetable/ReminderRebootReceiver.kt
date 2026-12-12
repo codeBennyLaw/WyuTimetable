@@ -15,11 +15,10 @@ class ReminderRebootReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED &&
-            android.os.Build.VERSION.SDK_INT >= 31 &&
-            !context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()) return
         if (intent.action != android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED &&
             intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            intent.action != ReminderScheduler.ACTION_RENEW &&
             intent.action != Intent.ACTION_TIMEZONE_CHANGED &&
             intent.action != Intent.ACTION_TIME_CHANGED
         ) return
@@ -31,7 +30,6 @@ class ReminderRebootReceiver : BroadcastReceiver() {
                 ReminderScheduler.rebuildFromLocalData(app, force = true)
                 LiveNotificationManager.refresh(app)
                 WidgetUpdater.updateAll(app)
-                WidgetUpdater.scheduleMidnight(app)
             } catch (error: Exception) {
                 Log.w("WyuTimetable", "提醒重建失败", error)
             } finally {
