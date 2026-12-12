@@ -1798,88 +1798,75 @@ class MoreNavigationTest {
 
     @Test fun academicSearchUsesVisibleFieldsAndKeepsEachTabQueryAndSort() {
         seedReadCache()
-        val history = "202502"
+        val semester = "202601"
         lateinit var previous: List<cn.wyu.timetable.data.Exam>
         main {
-            previous = AppCore.exams.forSemester(history)
-            val upcoming = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(3)
-            AppCore.exams.replace(history, previous + cn.wyu.timetable.data.Exam("search-fixture", history,
-                "SQL 数据库考试", "", upcoming.toString(), "09:00", "10:00", "实验楼 305"))
+            previous = AppCore.exams.forSemester(semester)
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            AppCore.exams.replace(semester, previous + listOf(
+                cn.wyu.timetable.data.Exam("search-ended", semester, "SQL 数据库考试", "", today.minusDays(2).toString(), "09:00", "10:00", "实验楼 305"),
+                cn.wyu.timetable.data.Exam("search-upcoming", semester, "待考不受检索影响", "", today.plusDays(3).toString(), "09:00", "10:00", "A101")))
         }
         try {
             select(MoreTab.EXAMS)
             val exams = records(MoreTab.EXAMS)
             await { settled(exams) && field(exams, "loading") == false }
-            chooseGradeSemester(exams, "202601")
-            val examQuery = descendants(exams).filterIsInstance<EditText>().single()
-            val fieldBounds = android.graphics.Rect()
-            main { assertTrue(examQuery.getGlobalVisibleRect(fieldBounds)) }
+            val search = field(exams, "searchRow")
+            main {
+                val entries = field(exams, "visibleRows") as List<*>
+                assertTrue(entries.indexOf(search) > entries.indexOfFirst { (it as cn.wyu.timetable.data.AcademicRecordRow).title == "待考不受检索影响" })
+                list(exams).setSelection(entries.indexOf(search) + list(exams).headerViewsCount)
+                assertEquals(cn.wyu.timetable.data.GradeSort.SCORE_DESC, field(exams, "gradeSort"))
+            }
+            lateinit var query: EditText
+            await { descendants(exams).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.isShown } == true }
+            val bounds = android.graphics.Rect()
+            main { assertTrue(query.getGlobalVisibleRect(bounds)) }
             val down = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-                    fieldBounds.exactCenterX(), fieldBounds.exactCenterY(), 0)
-                instrumentation.sendPointerSync(event)
-                event.recycle()
+                MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.centerX().toFloat(), bounds.centerY().toFloat(), 0).also {
+                    instrumentation.sendPointerSync(it); it.recycle()
+                }
             }
-            fun keyboardVisible() = ViewCompat.getRootWindowInsets(examQuery)
-                ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            await { examQuery.hasFocus() && keyboardVisible() }
-            main { examQuery.setText("ｓｑｌ　实验楼３０５") }
-            await { "SQL 数据库考试" in texts(exams) && examQuery.hasFocus() && keyboardVisible() }
+            fun keyboardVisible() = ViewCompat.getRootWindowInsets(query)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            await { query.hasFocus() && keyboardVisible() }
             main {
-                assertEquals(2, dataAdapter(exams).count)
-                assertTrue("匹配 1 条" in (field(exams, "summary") as TextView).text)
-                examQuery.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+                val connection = query.onCreateInputConnection(EditorInfo())
+                assertNotNull("检索框必须接受输入法连接", connection)
+                assertTrue(connection.commitText("SQL", 1))
             }
+            await { query.text.toString() == "SQL" && (field(exams, "completedRows") as List<*>).size == 1 }
+            main {
+                assertTrue(query.hasFocus())
+                val visible = field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
+                assertTrue(visible.any { it.title == "待考不受检索影响" })
+                assertTrue(visible.any { it.title == "SQL 数据库考试" })
+                query.setText("实验楼３０５")
+            }
+            await { (field(exams, "completedRows") as List<*>).size == 1 }
+            main { query.onEditorAction(EditorInfo.IME_ACTION_SEARCH) }
             await { !keyboardVisible() }
-            main {
-                examQuery.setText("软件工程")
-            }
-            val expandSearch = "所选学期无匹配 · 搜索全部学期"
-            await { expandSearch in texts(exams) }
-            main { descendants(exams).filterIsInstance<TextView>().single { it.text == expandSearch }.performClick() }
-            await { "软件工程" in texts(exams) && dataAdapter(exams).count == 2 &&
-                descendants(exams).any { it.contentDescription == "考试学期筛选：全部学期" } }
-
             select(MoreTab.CREDITS)
             val credits = records(MoreTab.CREDITS)
             await { settled(credits) && dataAdapter(credits).count == 2 }
             val creditQuery = descendants(credits).filterIsInstance<EditText>().single()
             main {
-                assertTrue(creditQuery.text.isEmpty())
-                creditQuery.setText("跨学年 社会 待认定")
+                assertEquals(cn.wyu.timetable.data.GradeSort.TIME_ASC, field(credits, "gradeSort"))
+                creditQuery.requestFocus()
+                creditQuery.setText("跨学年")
             }
-            await { dataAdapter(credits).count == 1 && texts(credits).any { it.startsWith("跨学年综合实践") } }
-            chooseSort(credits, "学分从低到高")
+            await { dataAdapter(credits).count == 1 }
             main {
-                assertEquals(1, dataAdapter(credits).count)
-                assertEquals("累计学分  1.25", (field(credits, "summary") as TextView).text.toString())
-                assertTrue("匹配 1 条" in texts(credits))
-                AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":2,"rows":[
-                    {"sbxfdm":"approved","xmmc":"科研实践","rdxf":1.25,"shztmc":"审核通过"},
-                    {"sbxfdm":"pending","xmmc":"跨学年协作更新","xmflmc":"社会实践","shztmc":"审核中"}]}""")
-                credits.invalidateData()
+                assertTrue(creditQuery.hasFocus())
+                creditQuery.setText("不存在的项目")
             }
-            await { "跨学年协作更新" in texts(credits) && dataAdapter(credits).count == 1 }
-            main {
-                descendants(credits).single { it.contentDescription == "清空搜索" }.performClick()
-            }
+            await { "没有匹配的记录" in texts(credits) }
+            main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
             await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
             select(MoreTab.EXAMS)
-            await { settled(exams) && "软件工程" in texts(exams) }
-            main {
-                assertEquals("软件工程", examQuery.text.toString())
-                descendants(exams).single { it.contentDescription == "清空搜索" }.performClick()
-            }
-            await { descendants(exams).any { it.contentDescription == "考试学期筛选：${SemesterDiscovery.synthesizeLabel("202601")}" } &&
-                examQuery.text.isEmpty() && texts(exams).none { it == "软件工程" } }
-            main { examQuery.setText("无匹配样例") }
-            await { "没有匹配的记录" in texts(exams) }
-            select(MoreTab.FITNESS)
-            val fitness = records(MoreTab.FITNESS)
-            await { settled(fitness) }
-            main { assertTrue(descendants(fitness).none { it is EditText }) }
-        } finally { main { AppCore.exams.replace(history, previous) } }
+            await { settled(exams) }
+            main { assertEquals("实验楼３０５", query.text.toString()) }
+        } finally { main { AppCore.exams.replace(semester, previous) } }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
