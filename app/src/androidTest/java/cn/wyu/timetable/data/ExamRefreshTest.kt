@@ -2,6 +2,7 @@ package cn.wyu.timetable.data
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cn.wyu.timetable.net.HttpEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,6 +54,32 @@ class ExamRefreshTest {
                 assertEquals(2, exams.all().size)
                 assertEquals("新成绩", records.get(owner, "GRADES")?.body)
                 assertTrue("已提交结果不能再被旧的停止操作清除", !next.cancel())
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
+    @Test fun expiredSessionStopsRemainingSemestersWithoutReplacingTheirCachedRows() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "exam-expiry-${UUID.randomUUID()}.db"
+        fun exam(semester: String, title: String) = Exam(semester, semester, title, "", "2026-12-03", "09:00", "11:00")
+        try {
+            TimetableDb(context, name).use { db ->
+                db.writableDatabase.execSQL("INSERT INTO account(id,username) VALUES(1,'owner-a')")
+                val exams = ExamRepository(db)
+                val semesters = listOf("202601", "202502", "202501")
+                semesters.forEach { exams.replace(it, listOf(exam(it, "缓存安排"))) }
+                val visited = mutableListOf<String>()
+                val result = exams.refreshSemesters("owner-a", semesters) { semester ->
+                    visited += semester
+                    if (semester == "202502") throw HttpEngine.SessionExpired("登录失效")
+                    listOf(exam(semester, "最新安排"))
+                }
+                assertEquals(listOf("202601", "202502"), visited)
+                assertEquals(setOf("202601"), result.changed)
+                assertTrue(result.failures.getValue("202502") is HttpEngine.SessionExpired)
+                assertEquals("最新安排", exams.forSemester("202601").single().name)
+                assertEquals("缓存安排", exams.forSemester("202502").single().name)
+                assertEquals("缓存安排", exams.forSemester("202501").single().name)
             }
         } finally { context.deleteDatabase(name) }
     }

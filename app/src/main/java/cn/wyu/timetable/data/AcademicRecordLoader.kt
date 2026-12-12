@@ -95,7 +95,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             }
         } else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
         return Snapshot(mapped, options, gradesUpdated, error,
-            fromNetwork = force && owner != null,
+            fromNetwork = (force && owner != null) || gradeAccount != null,
             needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
                 .any { it is HttpEngine.SessionExpired },
             retryOnResume = owner != null && previousGrades == null && refreshedGrades.isFailure,

@@ -2,6 +2,7 @@ package cn.wyu.timetable.data
 
 import android.content.ContentValues
 import android.database.Cursor
+import cn.wyu.timetable.net.HttpEngine
 import org.json.JSONObject
 
 data class Exam(
@@ -70,6 +71,7 @@ class ExamRepository(private val db: TimetableDb) {
                 cancellation?.checkActive()
                 db.requireOwner(owner)
                 failures[semester] = failure
+                if (failure is HttpEngine.SessionExpired) break
             }
         }
         return StagedRefresh(snapshots, failures)
