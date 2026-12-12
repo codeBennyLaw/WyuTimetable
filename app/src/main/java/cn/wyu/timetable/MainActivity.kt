@@ -231,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         dailyScanFeedback?.let(feedbackQueue::discard)
         GlassDialog.dismissAll(this)
         timetablePage?.let { pageTransition?.remove(it); it.dispose() }
-        morePage?.let { pageTransition?.remove(it); it.agenda.dispose() }
+        morePage?.let { pageTransition?.remove(it); it.dispose() }
         timetablePage = null
         morePage = null
         agendaPage = null
@@ -795,13 +795,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        themeAnimator?.apply {
+            removeAllUpdateListeners(); removeAllListeners(); cancel()
+        }
+        themeAnimator = null
         feedbackQueue.clear()
         AppCore.loginStatus.listeners.remove(onLoginStatusChanged)
         AppCore.syncEngine.removeObserver(startupSyncObserver)
         AppCore.syncEngine.detachUi(dataChangeCallback, syncCallback, batchCallback)
         if (reLoginCallback != null && AppCore.session.onReLoginNeeded === reLoginCallback) AppCore.session.onReLoginNeeded = null
         timetablePage?.dispose()
-        morePage?.agenda?.dispose()
+        morePage?.dispose()
         settingsPage?.dispose()
         reminderRefresh.close()
         liveRefresh.close()
