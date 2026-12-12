@@ -30,6 +30,7 @@ import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
 import cn.wyu.timetable.ui.timetable.WeekPager
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
+import cn.wyu.timetable.ui.dialog.DialogBackdrop
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.DialogOriginMotion
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -412,6 +413,59 @@ class CourseCardTransitionTest {
             GlassDialog.dismiss(trace.dialog)
             assertFalse(trace.dialog.isShowing)
         }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 34)
+    fun rightEdgeBackPreviewsTheCourseWithAnimatorScaleDisabled() {
+        org.junit.Assume.assumeTrue(shell("settings get secure navigation_mode").trim() == "2")
+        shell("settings put global animator_duration_scale 0")
+        await { !android.animation.ValueAnimator.areAnimatorsEnabled() }
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) && trace.dialog.window!!.decorView.hasWindowFocus() }
+        assertTrue("关闭定时动画时，右侧手势仍能驱动课程详情预览",
+            edgeBack(commit = false, fromRight = true) {
+                trace.panel.surfaceBounds().width() < trace.panel.width * .95f && trace.panel.alpha < .97f
+            })
+        await { resting(trace.panel) && trace.dialog.isShowing }
+        assertTrue("松手前预览，完成手势后关闭",
+            edgeBack(commit = true, fromRight = true) {
+                trace.panel.surfaceBounds().width() < trace.panel.width * .95f
+            })
+        await { !trace.dialog.isShowing }
+    }
+
+    @Test @androidx.test.filters.SdkSuppress(minSdkVersion = 31)
+    fun backPreviewKeepsTheTimetableBlurStableUntilCommit() {
+        lateinit var course: Course
+        main { course = courses().first { it.dayOfWeek == 1 } }
+        val trace = open(course)
+        await { resting(trace.panel) }
+        main {
+            val hosts = DialogBackdrop::class.java.getDeclaredField("hosts")
+                .apply { isAccessible = true }.get(null) as Map<*, *>
+            val host = checkNotNull(hosts[activity.window.decorView])
+            val initialBlur = field(host, "lastRadius") as Int
+            assertTrue(initialBlur > 0)
+            val back = checkNotNull(GlassDialog.backTarget(activity))
+            back.startBack(-1)
+            for (progress in listOf(0f, .25f, 1f, .65f, 0f, .9f)) {
+                back.progressBack(progress)
+                assertEquals("拖动与反向拖动都不替换背景模糊", initialBlur, field(host, "lastRadius"))
+            }
+            assertTrue(trace.panel.surfaceBounds().width() < trace.panel.width * .75f)
+            back.cancelBack()
+            assertEquals(initialBlur, field(host, "lastRadius"))
+        }
+        await { resting(trace.panel) }
+        main {
+            val back = checkNotNull(GlassDialog.backTarget(activity))
+            back.startBack(-1)
+            back.progressBack(.8f)
+            back.commitBack()
+        }
+        await { !trace.dialog.isShowing }
     }
 
     @Test fun emptyCellEditorAndLongPressedWeekdayReturnToTheirOwnCanvasRegions() {
