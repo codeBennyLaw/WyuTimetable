@@ -80,17 +80,12 @@ public class LiquidGlass extends FrameLayout {
         public boolean onPreDraw() {
             LiquidGlass liquidGlass = liquidGlassRef.get();
             if (liquidGlass != null && liquidGlass.canSample()) {
-                try {
-                    if (sourceFrame && liquidGlass.hostObserver != liquidGlass.sourceObserver) {
-                        // Across windows, a changed source schedules one host frame.
-                        // Sampling happens in the host's pre-draw, after its transforms settle.
-                        liquidGlass.invalidate();
-                    } else {
-                        liquidGlass.impl.onPreDraw();
-                    }
-                } catch (Throwable error) {
-                    // The device cannot run the AGSL effect: degrade silently.
-                    liquidGlass.failSoft();
+                if (sourceFrame && liquidGlass.hostObserver != liquidGlass.sourceObserver) {
+                    // Across windows, a changed source schedules one host frame.
+                    // Sampling happens in the host's pre-draw, after its transforms settle.
+                    liquidGlass.invalidate();
+                } else {
+                    liquidGlass.impl.onPreDraw();
                 }
             }
             return true;
@@ -140,30 +135,12 @@ public class LiquidGlass extends FrameLayout {
         this.target = target;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            try {
-                impl = new LiquidGlassimpl(this, target, config);
-                addPreDrawListener();
-                requestLayout();
-                invalidate();
-            } catch (Throwable error) {
-                impl = null;
-                removePreDrawListener();
-            }
+            impl = new LiquidGlassimpl(this, target, config);
+            addPreDrawListener();
+            requestLayout();
+            invalidate();
         } else {
             removePreDrawListener();
-        }
-    }
-
-    /** Drop the effect and fall back to the host view's own background. */
-    void failSoft() {
-        removePreDrawListener();
-        if (impl != null) {
-            try {
-                impl.dispose();
-            } catch (Throwable ignored) {
-                // nothing to release
-            }
-            impl = null;
         }
     }
 
@@ -177,19 +154,18 @@ public class LiquidGlass extends FrameLayout {
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         if (impl != null) {
+            if (clipWidth != getWidth() || clipHeight != getHeight() || clipRadius != config.CORNER_RADIUS_PX) {
+                clipWidth = getWidth(); clipHeight = getHeight(); clipRadius = config.CORNER_RADIUS_PX;
+                clipRect.set(0, 0, clipWidth, clipHeight);
+                clipPath.rewind();
+                clipPath.addRoundRect(clipRect, clipRadius, clipRadius, Path.Direction.CW);
+            }
+            int save = canvas.save();
             try {
-                if (clipWidth != getWidth() || clipHeight != getHeight() || clipRadius != config.CORNER_RADIUS_PX) {
-                    clipWidth = getWidth(); clipHeight = getHeight(); clipRadius = config.CORNER_RADIUS_PX;
-                    clipRect.set(0, 0, clipWidth, clipHeight);
-                    clipPath.rewind();
-                    clipPath.addRoundRect(clipRect, clipRadius, clipRadius, Path.Direction.CW);
-                }
-                int save = canvas.save();
                 canvas.clipPath(clipPath);
                 impl.draw(canvas);
+            } finally {
                 canvas.restoreToCount(save);
-            } catch (Throwable error) {
-                failSoft();
             }
         }
     }
@@ -217,11 +193,7 @@ public class LiquidGlass extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         if (impl != null) {
-            try {
-                impl.onSizeChanged(w, h);
-            } catch (Throwable error) {
-                failSoft();
-            }
+            impl.onSizeChanged(w, h);
         }
         outlineRadius = Float.NaN;
         updateOutlineProvider();

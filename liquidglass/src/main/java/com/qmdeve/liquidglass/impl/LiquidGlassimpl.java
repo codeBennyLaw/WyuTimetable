@@ -292,14 +292,10 @@ public final class LiquidGlassimpl implements Impl {
         if (blurLevel > 0.01f) {
             long now = System.currentTimeMillis();
             if (cachedBlurEffect == null || Math.abs(blurLevel - lastSigma) > 0.3f || now - lastBlurUpdateTime > 120) {
-                try {
-                    contentEffect = RenderEffect.createBlurEffect(blurLevel, blurLevel, Shader.TileMode.CLAMP);
-                    cachedBlurEffect = contentEffect;
-                    lastSigma = blurLevel;
-                    lastBlurUpdateTime = now;
-                } catch (Exception e) {
-                    contentEffect = cachedBlurEffect;
-                }
+                contentEffect = RenderEffect.createBlurEffect(blurLevel, blurLevel, Shader.TileMode.CLAMP);
+                cachedBlurEffect = contentEffect;
+                lastSigma = blurLevel;
+                lastBlurUpdateTime = now;
             } else {
                 contentEffect = cachedBlurEffect;
             }
