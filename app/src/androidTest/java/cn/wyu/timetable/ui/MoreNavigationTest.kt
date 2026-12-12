@@ -971,7 +971,18 @@ class MoreNavigationTest {
         }
     }
 
-    private fun dataAdapter(page: View): android.widget.ListAdapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+    private fun dataAdapter(page: View): android.widget.ListAdapter {
+        val source = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+        return object : android.widget.BaseAdapter() {
+            override fun getCount() = source.count
+            override fun getItem(position: Int): Any = when (val item = source.getItem(position)) {
+                is cn.wyu.timetable.ui.academic.AcademicListItem.Record -> item.row
+                else -> item
+            }
+            override fun getItemId(position: Int) = source.getItemId(position)
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup) = source.getView(position, recycled, parent)
+        }
+    }
 
     @Test fun sortingTransitionsOnlyCompletedRowsAndLeavesUpcomingRowsAndViewportUntouched() {
         seedReadCache()
@@ -1811,10 +1822,12 @@ class MoreNavigationTest {
             select(MoreTab.EXAMS)
             val exams = records(MoreTab.EXAMS)
             await { settled(exams) && field(exams, "loading") == false }
-            val search = field(exams, "searchRow")
+            val search = cn.wyu.timetable.ui.academic.AcademicListItem.Search
             main {
-                val entries = field(exams, "visibleRows") as List<*>
-                assertTrue(entries.indexOf(search) > entries.indexOfFirst { (it as cn.wyu.timetable.data.AcademicRecordRow).title == "待考不受检索影响" })
+                val entries = field(exams, "visibleItems") as List<*>
+                assertTrue(entries.indexOf(search) > entries.indexOfFirst {
+                    (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.title == "待考不受检索影响"
+                })
                 list(exams).setSelection(entries.indexOf(search) + list(exams).headerViewsCount)
                 assertEquals(cn.wyu.timetable.data.GradeSort.SCORE_DESC, field(exams, "gradeSort"))
             }
@@ -1886,6 +1899,69 @@ class MoreNavigationTest {
             await { settled(exams) }
             main { assertEquals("实验楼３０５", query.text.toString()) }
         } finally { main { AppCore.exams.replace(semester, previous) } }
+    }
+
+    @Test fun examSearchSurvivesScrollingCrossSemesterResultsAndActivityRecreation() {
+        seedReadCache()
+        select(MoreTab.EXAMS)
+        var page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        fun reveal() = main {
+            val items = field(page, "visibleItems") as List<*>
+            list(page).setSelection(items.indexOf(cn.wyu.timetable.ui.academic.AcademicListItem.Search) + list(page).headerViewsCount)
+        }
+        reveal()
+        lateinit var query: EditText
+        await { descendants(page).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.isShown } == true }
+        main {
+            val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+            val items = field(page, "visibleItems") as List<*>
+            val index = items.indexOf(cn.wyu.timetable.ui.academic.AcademicListItem.Search)
+            assertEquals(android.widget.Adapter.IGNORE_ITEM_VIEW_TYPE, adapter.getItemViewType(index))
+            query.requestFocus(); query.setText("课程样例")
+        }
+        await { (field(page, "completedRows") as List<*>).size == 60 }
+        repeat(3) {
+            main { list(page).setSelection(list(page).count - 1) }
+            await { !query.isAttachedToWindow || !query.getGlobalVisibleRect(android.graphics.Rect()) }
+            reveal()
+            await { query.isAttachedToWindow && query.getGlobalVisibleRect(android.graphics.Rect()) }
+            main {
+                assertEquals("课程样例", query.text.toString())
+                query.requestFocus()
+                val connection = query.onCreateInputConnection(EditorInfo())
+                assertNotNull(connection)
+                connection.commitText("", 1)
+            }
+        }
+        main { query.setText("软件工程") }
+        val expand = "所选学期无匹配 · 搜索全部学期"
+        await { expand in texts(page) }
+        main { descendants(page).filterIsInstance<TextView>().single { it.text == expand }.performClick() }
+        await { field(page, "searchAcrossSemesters") == true && (field(page, "completedRows") as List<*>).size == 1 }
+        main {
+            query.requestFocus(); query.setSelection(0, 2)
+            assertEquals("软件工程", query.text.toString())
+        }
+        val old = activity
+        main { activity.recreate() }
+        await {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== old }?.let {
+                    activity = it
+                    (field(activity, "morePage") as? MorePage)?.let { restored -> more = restored; true } == true
+                } == true
+        }
+        await { recordsOrNull(MoreTab.EXAMS)?.let { page = it; field(it, "loading") == false && settled(it) } == true }
+        await { descendants(page).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.hasFocus() } == true }
+        main {
+            assertEquals("软件工程", query.text.toString())
+            assertEquals(0, query.selectionStart); assertEquals(2, query.selectionEnd)
+            assertEquals(true, field(page, "searchAcrossSemesters"))
+            assertEquals(1, (field(page, "completedRows") as List<*>).size)
+            query.setText("课程样例")
+        }
+        await { (field(page, "completedRows") as List<*>).size == 120 }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
