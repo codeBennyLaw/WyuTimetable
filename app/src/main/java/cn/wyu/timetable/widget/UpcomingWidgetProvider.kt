@@ -10,9 +10,10 @@ class UpcomingWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) = WidgetUpdater.scheduleMidnight(context)
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        WidgetUpdater.scheduleMidnight(context)
-        update(context, manager, ids, WidgetTheme.resolve(context))
+        WidgetUpdater.refreshFromBroadcast(context, goAsync())
     }
+
+    override fun onDisabled(context: Context) = WidgetUpdater.cancelWhenUnused(context)
 
     internal fun update(context: Context, manager: AppWidgetManager, ids: IntArray, theme: WidgetTheme) {
         val items = WidgetDataSource.upcoming(context)

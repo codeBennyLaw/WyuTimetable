@@ -39,6 +39,7 @@ object WidgetUpdater {
     }
 
     @Synchronized fun updateAll(context: Context) {
+        if (!hasWidgets(context)) { cancelAlarms(context); return }
         val theme = WidgetTheme.resolve(context)
         val manager = AppWidgetManager.getInstance(context)
         val weekIds = manager.getAppWidgetIds(ComponentName(context, WeekWidgetProvider::class.java))
@@ -49,7 +50,30 @@ object WidgetUpdater {
         scheduleExamBoundary(context)
     }
 
+    private fun hasWidgets(context: Context): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        return listOf(WeekWidgetProvider::class.java, UpcomingWidgetProvider::class.java).any {
+            manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty()
+        }
+    }
+
+    /** 移除最后一个组件后撤销两个唤醒入口，检查时不创建新的 PendingIntent。 */
+    internal fun cancelWhenUnused(context: Context) {
+        if (!hasWidgets(context)) cancelAlarms(context)
+    }
+
+    private fun cancelAlarms(context: Context) {
+        for ((request, receiver) in listOf(MIDNIGHT_REQUEST to MidnightWidgetReceiver::class.java,
+            EVENT_REQUEST to ExamWidgetReceiver::class.java)) {
+            PendingIntent.getBroadcast(context, request, Intent(context, receiver),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {
+                Alarms.cancel(context, it); it.cancel()
+            }
+        }
+    }
+
     fun scheduleExamBoundary(context: Context) {
+        if (!hasWidgets(context)) { cancelAlarms(context); return }
         val pending = PendingIntent.getBroadcast(context, EVENT_REQUEST,
             Intent(context, ExamWidgetReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -63,6 +87,7 @@ object WidgetUpdater {
     }
 
     fun scheduleMidnight(context: Context) {
+        if (!hasWidgets(context)) { cancelAlarms(context); return }
         val zone = ZoneId.of("Asia/Shanghai")
         val midnight = LocalDate.now(zone).plusDays(1).atStartOfDay(zone)
         val trigger = midnight.toInstant().toEpochMilli()
