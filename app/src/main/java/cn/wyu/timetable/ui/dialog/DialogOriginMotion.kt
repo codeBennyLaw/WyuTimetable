@@ -109,7 +109,8 @@ internal class DialogOriginMotion(
     }
 
     fun beginBack(direction: Int = 0): Boolean {
-        if (!ready || closing || !ValueAnimator.areAnimatorsEnabled()) return false
+        // 手势进度直接来自系统输入。动画倍率只影响松手后的定时收尾。
+        if (!ready || closing) return false
         stopFrames()
         backDirection = direction
         geometry()
@@ -123,7 +124,6 @@ internal class DialogOriginMotion(
 
     fun updateBack(fraction: Float) {
         if (!tracking) return
-        if (!ValueAnimator.areAnimatorsEnabled()) { cancelBack(); return }
         val now = SystemClock.uptimeMillis()
         val elapsed = ((now - sampledAt).coerceAtLeast(8L)) / 1000f
         val amount = .8f * fraction.coerceIn(0f, 1f)

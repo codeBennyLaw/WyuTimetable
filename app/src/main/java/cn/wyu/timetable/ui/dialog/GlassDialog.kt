@@ -7,16 +7,20 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AppScrollView
@@ -27,6 +31,7 @@ import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** 内容自适应的液态玻璃弹窗，长内容限制高度并滚动。 */
 object GlassDialog {
@@ -44,7 +49,10 @@ object GlassDialog {
     }
 
     /** 生命周期不依赖可被调用方覆盖的 OnDismissListener。 */
-    private class ManagedDialog(activity: Activity) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar),
+    private class ManagedDialog(activity: Activity) : AlertDialog(
+        MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_WyuTimetable_GlassDialog).context,
+        R.style.ThemeOverlay_WyuTimetable_GlassDialog
+    ),
         BackTarget {
         var parent: ManagedDialog? = null
         var closing = false
@@ -54,6 +62,7 @@ object GlassDialog {
         var motion: DialogOriginMotion? = null
         var backdrop: BackdropTransition? = null
         var scene: DialogPanelLayout? = null
+        var acceptsTextInput = false
         var agendaSampling = false
         private val completions = mutableListOf<() -> Unit>()
 
@@ -75,8 +84,32 @@ object GlassDialog {
             if (canNavigateBack()) requestClose()
         }
 
-        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // Android 12 及以下的系统返回键。
-        override fun onBackPressed() = commitBack()
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            val nativePanel = requireNotNull(findViewById<View>(androidx.appcompat.R.id.parentPanel))
+            val host = nativePanel.parent as ViewGroup
+            host.removeView(nativePanel)
+            host.addView(requireNotNull(scene), ViewGroup.LayoutParams(-1, -1))
+            window?.apply {
+                if (acceptsTextInput) clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    if (acceptsTextInput) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN else 0)
+            }
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackStarted(backEvent: BackEventCompat) {
+                    val direction = when (backEvent.swipeEdge) {
+                        BackEventCompat.EDGE_LEFT -> 1
+                        BackEventCompat.EDGE_RIGHT -> -1
+                        else -> 0
+                    }
+                    startBack(direction)
+                }
+
+                override fun handleOnBackProgressed(backEvent: BackEventCompat) = progressBack(backEvent.progress)
+                override fun handleOnBackCancelled() = cancelBack()
+                override fun handleOnBackPressed() = commitBack()
+            })
+        }
 
         fun afterDismiss(action: () -> Unit) {
             if (finished) ownerActivity?.window?.decorView?.post(action) else completions += action
@@ -165,6 +198,11 @@ object GlassDialog {
     }
 
     private const val MAX_HEIGHT_RATIO = 0.62f
+
+    private fun containsTextEditor(view: View): Boolean =
+        view.onCheckIsTextEditor() || view is ViewGroup && (0 until view.childCount).any {
+            containsTextEditor(view.getChildAt(it))
+        }
 
     fun show(
         activity: Activity,
@@ -358,8 +396,8 @@ object GlassDialog {
     // 弹窗内部点击不向下传递。
         glass.isClickable = true
 
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        dialog.setContentView(outer)
+        dialog.setTitle(title)
+        dialog.acceptsTextInput = contentView?.let(::containsTextEditor) == true
         dialog.window?.decorView?.setTag(R.id.glass_dialog_dismiss, Runnable { closeDialog() })
         dialog.setCanceledOnTouchOutside(false)
         onDismissed?.let(dialog::afterDismiss)
@@ -391,6 +429,7 @@ object GlassDialog {
         dialog.window?.apply {
             setWindowAnimations(0)
             setBackgroundDrawableResource(android.R.color.transparent)
+            WindowCompat.setDecorFitsSystemWindows(this, false)
             clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             statusBarColor = Color.TRANSPARENT
@@ -411,8 +450,6 @@ object GlassDialog {
                 setBackgroundBlurRadius(0)
             }
         }
-        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         glass.alpha = 0f
         // 在采样前确定首帧变换，避免先采到居中画面、随后才缩到来源位置。
         outer.doOnPreDraw {
@@ -432,33 +469,10 @@ object GlassDialog {
             dialog.finish()
             throw error
         }
+        dialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         layers.add(dialog)
         openDialogs.add(java.lang.ref.WeakReference(dialog))
         updateLayers()
-        if (Build.VERSION.SDK_INT >= 33) {
-            // 手势返回走新的系统回调，不能只依赖 KEYCODE_BACK。
-            val callback = if (Build.VERSION.SDK_INT >= 34) object : android.window.OnBackAnimationCallback {
-                override fun onBackStarted(event: android.window.BackEvent) {
-                    val direction = when (event.swipeEdge) {
-                        android.window.BackEvent.EDGE_LEFT -> 1
-                        android.window.BackEvent.EDGE_RIGHT -> -1
-                        else -> 0
-                    }
-                    dialog.startBack(direction)
-                }
-                override fun onBackProgressed(event: android.window.BackEvent) = dialog.progressBack(event.progress)
-                override fun onBackCancelled() = dialog.cancelBack()
-                override fun onBackInvoked() = dialog.commitBack()
-            } else android.window.OnBackInvokedCallback(dialog::commitBack)
-            dialog.onBackInvokedDispatcher.registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
-            glass.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(view: View) = Unit
-                override fun onViewDetachedFromWindow(view: View) {
-                    dialog.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(callback)
-                }
-            })
-        }
         return dialog
     }
 
