@@ -133,12 +133,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var systemTopInset = 0
     private var keyboardBottom = 0
     private var dockBottomPadding = dp(184)
+    private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val searchBar = when (tab) {
-        MoreTab.EXAMS -> AcademicSearchBar(context, "搜索考试名或考场", ::updateSearchQuery, ::searchEditingChanged)
-        MoreTab.CREDITS -> AcademicSearchBar(context, "搜索项目名或类型", ::updateSearchQuery, ::searchEditingChanged)
+        MoreTab.EXAMS -> AcademicSearchBar(context, materialScene, "考试名 / 考场", ::updateSearchQuery, ::searchEditingChanged)
+        MoreTab.CREDITS -> AcademicSearchBar(context, materialScene, "项目名 / 类型", ::updateSearchQuery, ::searchEditingChanged)
         else -> null
     }
-    private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val summary = DataValueText(context).apply {
         setAppTextSize(12f)
         tag = R.color.academic_summary
@@ -616,8 +616,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (tab == MoreTab.EXAMS) searchBar?.showResult(when {
             !searching -> ""
             matchCount > 0 -> "匹配 $matchCount 条"
-            hasMatchesInOtherSemesters -> "所选学期无匹配 · 搜索全部学期"
-            else -> "没有匹配的已结束考试"
+            hasMatchesInOtherSemesters -> "本学期无匹配 · 搜索全部学期"
+            else -> "无匹配考试"
         }, if (hasMatchesInOtherSemesters && matchCount == 0) ({
             searchBar?.finishEditing()
             searchAcrossSemesters = true
@@ -632,15 +632,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val upcoming = groups[ExamPresentation.Phase.UPCOMING].orEmpty().size
                 val compactSummary = pageWidth() - listSidePadding() * 2 - semesterSlotWidth(pageWidth() - listSidePadding() * 2) <
                     android.text.Layout.getDesiredWidth("已出成绩 00 门", summary.paint)
-                val published = filtered.count { it.grade?.let(GradePresentation::isPublished) == true }
-                if (searching) statistics("匹配 $matchCount 条", "待考 $upcoming 场")
-                else statistics("待考 $upcoming 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
+                val published = rows.count { (semester.isEmpty() || it.semester == semester) &&
+                    it.grade?.let(GradePresentation::isPublished) == true }
+                statistics("待考 $upcoming 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             }
             MoreTab.CREDITS -> {
                 creditMatchCount.visibility = GONE
                 searchBar?.showResult(when {
                     !searching -> ""
-                    matchCount == 0 -> "没有匹配的记录"
+                    matchCount == 0 -> "无匹配记录"
                     else -> "匹配 $matchCount 条"
                 })
                 creditTotal()
@@ -728,15 +728,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val showError = noRows && !noMatch && !loading && readError != null
         val next = when {
             !noRows -> ""
-            offerAllSemesters -> "所选学期无匹配 · 搜索全部学期"
+            offerAllSemesters -> "本学期无匹配 · 搜索全部学期"
             noMatch -> ""
-            loading -> "正在读取${tab.label}…"
+            loading -> "读取${tab.label}…"
             showError && readErrorNeedsLogin -> "${shortFailureMessage(readError.orEmpty(), "请先登录")} · 前往设置"
             showError -> "${recordFailureLabel(readError.orEmpty())} · 重试"
             networkDeferred -> "等待读取${tab.label}…"
             !loaded -> ""
-            tab == MoreTab.EXAMS -> "当前范围暂无考试记录"
-            else -> "暂无${tab.label}记录"
+            tab == MoreTab.EXAMS -> "暂无考试"
+            else -> "暂无${tab.label}"
         }
         if (next != statusTarget) {
             val previous = statusTarget

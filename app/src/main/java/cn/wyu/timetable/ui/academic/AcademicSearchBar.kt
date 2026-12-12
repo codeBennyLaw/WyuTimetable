@@ -1,8 +1,6 @@
 package cn.wyu.timetable.ui.academic
 
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
 import android.os.Bundle
@@ -19,11 +17,15 @@ import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassMaterial
+import cn.wyu.timetable.ui.AnchoredTouch
+import androidx.core.graphics.ColorUtils
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
 
-internal class AcademicSearchBar(context: Context, label: String, onTextChanged: (String) -> Unit,
+internal class AcademicSearchBar(context: Context, source: ViewGroup, label: String, onTextChanged: (String) -> Unit,
     private val onEditingChanged: (Boolean) -> Unit = {}) :
     LinearLayout(context) {
     private var restoring = false
@@ -31,7 +33,10 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         val size = Glass.dp(context, 20)
         setBounds(0, 0, size, size)
     }
-    private val surface = GradientDrawable().apply { cornerRadius = Glass.dp(context, 16).toFloat() }
+    private val material = Glass.surface(context, 24)
+    private val focusRing = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
+    private var focusAmount = 0f
+    private var focusMotion: android.animation.ValueAnimator? = null
     private var palette = ThemePalette(context)
     private var tone = Triple(1f, Glass.isNight(context), Glass.isNight(context))
     private val field = androidx.appcompat.widget.AppCompatEditText(context).apply {
@@ -60,7 +65,7 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
     private val clear = ImageButton(context).apply {
         setImageResource(R.drawable.ic_clear)
         scaleType = ImageView.ScaleType.CENTER
-        background = context.getDrawable(R.drawable.glass_row)
+        background = null
         contentDescription = "清空搜索"
         visibility = INVISIBLE
         setOnClickListener {
@@ -69,9 +74,9 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         }
     }
 
-    private val result = TextView(context).apply {
+    private val result = DataValueText(context).apply {
         setAppTextSize(12f)
-        visibility = GONE
+        minimumHeight = Glass.dp(context, 22)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         setPadding(Glass.dp(context, 4), Glass.dp(context, 6), Glass.dp(context, 4), 0)
     }
@@ -86,17 +91,26 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setPadding(0, Glass.dp(context, 4), 0, Glass.dp(context, 6))
         field.setOnFocusChangeListener { _, focused ->
-            updateOutline()
+            animateFocus(focused)
             onEditingChanged(focused)
             removeCallbacks(revealInput)
             if (focused) post(revealInput)
         }
         val input = FrameLayout(context).apply {
-            background = surface
+            foreground = focusRing
+            addView(material, FrameLayout.LayoutParams(-1, -1))
             addView(field, FrameLayout.LayoutParams(-1, -2))
             addView(clear, FrameLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48),
                 Gravity.END or Gravity.CENTER_VERTICAL))
         }
+        (material as? LiquidGlassView)?.apply {
+            GlassMaterial.applyInteractive(this, GlassMaterial.Tier.ACCENT, context, 24)
+            setTouchEffectEnabled(false)
+            setDraggableEnabled(false)
+            setElasticEnabled(false)
+        }
+        Glass.bind(material, source)
+        AnchoredTouch.installGlow(clear, 24)
         addView(input, LayoutParams(-1, -2))
         addView(result, LayoutParams(-1, -2))
         field.doAfterTextChanged {
@@ -109,8 +123,8 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
 
     fun showResult(text: String, action: (() -> Unit)? = null) {
         resultAction = action
-        if (result.text != text) result.text = text
-        result.visibility = if (text.isEmpty()) GONE else VISIBLE
+        if (result.text != text) result.show(text, result.text.takeIf { isShown && it.isNotEmpty() },
+            numbersOnly = true, duration = 220L)
         result.setOnClickListener(if (action == null) null else OnClickListener { if (isAttachedToWindow) action() })
         result.isClickable = action != null
         val (fraction, from, to) = tone
@@ -141,6 +155,9 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
 
     override fun onDetachedFromWindow() {
         removeCallbacks(revealInput)
+        focusMotion?.cancel()
+        focusMotion = null
+        result.finish()
         super.onDetachedFromWindow()
     }
 
@@ -158,18 +175,35 @@ internal class AcademicSearchBar(context: Context, label: String, onTextChanged:
         tone = Triple(fraction, from, to)
         field.setTextColor(palette.color(R.color.on_surface, fraction, from, to))
         field.setHintTextColor(palette.color(R.color.on_surface_muted, fraction, from, to))
-        surface.setColor(palette.color(R.color.field_fill, fraction, from, to))
+        (material as? LiquidGlassView)?.let {
+            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, fraction, from, to), fraction, from, to)
+        }
         updateOutline()
         result.setTextColor(palette.color(if (resultAction == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
         icon.setTint(palette.color(R.color.on_surface_muted, fraction, from, to))
         clear.setColorFilter(palette.color(R.color.accent, fraction, from, to))
-        (clear.background as RippleDrawable).setColor(
-            ColorStateList.valueOf(palette.color(R.color.row_ripple, fraction, from, to)))
+
     }
-    private fun updateOutline() {
-        val (fraction, from, to) = tone
-        surface.setStroke(Glass.dp(context, 1), palette.color(
-            if (field.hasFocus()) R.color.field_focus_outline else R.color.field_outline, fraction, from, to))
+    private fun animateFocus(focused: Boolean) {
+        focusMotion?.cancel()
+        val target = if (focused) 1f else 0f
+        if (!isAttachedToWindow || !isLaidOut || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            focusAmount = target
+            updateOutline()
+            return
+        }
+        focusMotion = android.animation.ValueAnimator.ofFloat(focusAmount, target).apply {
+            duration = 180L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { focusAmount = it.animatedValue as Float; updateOutline() }
+            start()
+        }
     }
 
+    private fun updateOutline() {
+        val (fraction, from, to) = tone
+        val color = palette.color(R.color.field_focus_outline, fraction, from, to)
+        focusRing.setStroke(Glass.dp(context, 1), ColorUtils.setAlphaComponent(color,
+            (android.graphics.Color.alpha(color) * focusAmount).toInt()))
+    }
 }
