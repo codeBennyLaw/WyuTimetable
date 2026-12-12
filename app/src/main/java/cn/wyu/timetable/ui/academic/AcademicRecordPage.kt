@@ -934,7 +934,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     private fun richCard(row: Row): AcademicCardContent =
-        AcademicCardPresentation.create(row, row.exam?.let { examState(row) }, ::visibleSemesterLabel)
+        AcademicCardPresentation.create(row, examState(row), ::visibleSemesterLabel)
 
     private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)
 
