@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import cn.wyu.timetable.AppCore
@@ -1028,9 +1029,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 post {
                     saving = false
                     result.onSuccess {
-                        GlassDialog.dismiss(dialog)
-                        refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
-                        if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
+                        val update = {
+                            refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
+                            if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
+                        }
+                        if (dialog.isShowing) GlassDialog.dismissThen(dialog, update) else update()
                     }.onFailure { if (dialog.isShowing) input.error = "保存失败" }
                 }
             }
@@ -1039,6 +1042,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             positive = "保存", dismissOnPositive = false, onPositive = { save(false) },
             neutral = "恢复教务成绩".takeIf { row.localScore }, dismissOnNeutral = false,
             onNeutral = { save(true) })
+        input.doOnPreDraw {
+            if (dialog.isShowing) {
+                input.requestFocus()
+                androidx.core.view.SoftwareKeyboardControllerCompat(input).show()
+            }
+        }
     }
 
     private fun richCard(row: Row): AcademicCardContent =

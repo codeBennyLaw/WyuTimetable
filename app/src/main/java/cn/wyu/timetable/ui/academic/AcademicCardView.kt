@@ -24,7 +24,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val onAgenda: (LocalDate) -> Unit) : LinearLayout(context) {
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
-    private val title = label(16).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val title = DataValueText(context).apply { setAppTextSize(16f); includeFontPadding = false }.apply { setTypeface(typeface, Typeface.BOLD) }
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = WrappingRow(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
@@ -73,7 +73,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         boundContent = content
         badge.animate().cancel()
         badge.alpha = 1f
-        title.text = content.title; badge.text = content.badge
+        title.show(content.title, before?.title)
+        badge.text = content.badge
         hero.show(resultText(content.hero), before?.hero?.let(::resultText))
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
