@@ -17,11 +17,6 @@ import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 
-internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
-    val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
-    val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList(),
-    val active: Boolean = false)
-
 /** 标题完整占一行；安排、结果和课程属性分层阅读，卡片自身采用平面底色。 */
 internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val onAgenda: (LocalDate) -> Unit) : LinearLayout(context) {
