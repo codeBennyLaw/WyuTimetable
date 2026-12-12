@@ -63,6 +63,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         setPadding(dp(8), 0, dp(8), 0)
         visibility = GONE
     }
+    // 确认窗口由用户和 Activity 管理，不随通知退场或移出宿主而关闭。
     private var confirmation: Dialog? = null
     private val indicator = FeedbackIndicator(context)
     private val palette = ThemePalette(context)
@@ -105,8 +106,6 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     private fun finishHiding() {
         visibility = GONE
         indicator.clear()
-        confirmation?.let(GlassDialog::dismiss)
-        confirmation = null
         action.setOnClickListener(null)
         action.visibility = GONE
         AnchoredTouch.handoff(body)
@@ -254,8 +253,6 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
         removeCallbacks(hide); appearanceMotion.reset(); overlayLayout?.removeFeedback(this); overlayLayout = null
-        confirmation?.let(GlassDialog::dismiss)
-        confirmation = null
         AnchoredTouch.handoff(body)
         super.onDetachedFromWindow()
     }
