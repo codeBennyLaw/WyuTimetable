@@ -196,7 +196,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }).apply {
                     setPadding(dp(4), sectionTop, dp(4), dp(2))
                     text = "${row.title} · ${row.value}"
-                    setTextColor(palette.color(phaseColor(row.section!!), fraction, fromNight, toNight))
+                    setTextColor(palette.color(AcademicCardColors.phase(row.section!!), fraction, fromNight, toNight))
                 }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
                     bind(richCard(row), fraction, fromNight, toNight, priorRecordCards[binding.id])
@@ -933,106 +933,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         else -> shortFailureMessage(error, "${tab.label}读取失败")
     }
 
-    private fun phaseColor(phase: ExamPresentation.Phase): Int = when (phase) {
-        ExamPresentation.Phase.ACTIVE -> R.color.countdown_live
-        ExamPresentation.Phase.UPCOMING -> R.color.accent
-        else -> R.color.on_surface_muted
-    }
-
-    private fun richCard(row: Row): AcademicCardContent = when {
-        row.credit != null -> creditCard(row.credit)
-        row.grade != null -> gradeCard(row)
-        else -> examCard(row)
-    }
-
-    private fun creditCard(credit: CreditRecord): AcademicCardContent {
-        val color = when {
-            credit.isRejected -> R.color.countdown_next
-            credit.isApproved -> R.color.countdown_live
-            else -> R.color.countdown_holiday
-        }
-        val fields = buildList {
-            if (credit.type.isNotBlank() && credit.type != credit.title) add("项目类型" to credit.type)
-            if (credit.category.isNotBlank() && credit.category != credit.title && credit.category != credit.type) add("项目分类" to credit.category)
-            if (credit.award.isNotBlank()) add("奖励" to credit.award)
-        }
-        val notes = listOfNotNull(credit.createdDate.takeIf(String::isNotBlank)?.let { "申报日期 $it" },
-            credit.reviewedDate.takeIf(String::isNotBlank)?.let { "审核日期 $it" }, credit.notes.takeIf(String::isNotBlank)).joinToString("\n")
-        val amount = credit.countedAmount
-        val hero = amount ?: when {
-            credit.isRejected -> ""
-            credit.isApproved -> "学分未提供"
-            else -> "待认定"
-        }
-        return AcademicCardContent(credit.title, if (credit.isApproved) "" else credit.status.ifBlank { "审核状态未提供" },
-            hero, if (amount != null) "学分" else "", color, fields, notes)
-    }
-
-    private fun gradeCard(row: Row): AcademicCardContent {
-        val grade = requireNotNull(row.grade)
-        val score = GradePresentation.score(grade)
-        // 原考试已改期时，门户的低分占位不能作为该场考试的结果。
-        val postponed = row.examTag == "已缓考" && score != null && score < 60
-        val pending = postponed || !GradePresentation.isPublished(grade)
-        val failed = !pending && score != null && score < 60
-        val color = when { pending -> R.color.on_surface_muted; failed -> R.color.countdown_next
-            score != null -> R.color.countdown_live; else -> R.color.accent }
-        val status = when { grade.pendingEvaluation -> "未评教"; pending -> "待公布"
-            failed -> "未通过"; else -> "已出成绩" }
-        val arrangement = row.exam?.let { examCard(row) }
-        if (postponed && arrangement != null) return arrangement
-        val phase = if (arrangement != null) examState(row).phase else null
-        val showCountdown = pending && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE)
-        val footer = listOfNotNull(visibleSemesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() }).joinToString(" · ")
-        val pendingHero = when { postponed -> ""; pending -> status; else -> grade.score }
-        val metrics = listOf("绩点" to grade.points.takeUnless { pending }.orEmpty(), "学分" to grade.credits)
-        val resultFields = if (arrangement == null) metrics.map { (label, value) -> label to value.ifBlank { "—" } }
-            else arrangement.fields + metrics.filter { it.second.isNotBlank() }
-        val badge = arrangement?.badge ?: status.takeUnless { pending }.orEmpty()
-        val published = !pending && (phase == null || phase == ExamPresentation.Phase.COMPLETED)
-        val tags = (arrangement?.tags ?: row.tags) + listOfNotNull(
-            "已出成绩".takeIf { published && badge != it },
-            status.takeIf { arrangement != null && failed })
-        return AcademicCardContent(grade.name, badge,
-            if (showCountdown) requireNotNull(arrangement).hero else pendingHero,
-            if (showCountdown) requireNotNull(arrangement).heroCaption else if (postponed) "" else if (pending) "成绩状态" else "总评成绩", color,
-            resultFields,
-            footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE)
-    }
-
-    private fun examCard(row: Row): AcademicCardContent {
-        val exam = requireNotNull(row.exam)
-        val state = examState(row)
-        val assessment = row.assessment
-        val hero = when (state.phase) {
-            ExamPresentation.Phase.UPCOMING -> if (state.remainingDays == 0L) "今天" else "${state.remainingDays} 天"
-            ExamPresentation.Phase.COMPLETED -> "—"
-            ExamPresentation.Phase.ACTIVE, ExamPresentation.Phase.UNSCHEDULED -> ""
-        }
-        val date = row.date?.format(java.time.format.DateTimeFormatter.ofPattern("M月d日 E", java.util.Locale.CHINA)) ?: "日期待定"
-        val kind = if (exam.id.startsWith("manual:")) "自建考试" else exam.kind.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: "教务考试"
-        return AcademicCardContent(exam.name, state.phase.label, hero,
-            when (state.phase) {
-                ExamPresentation.Phase.UPCOMING -> "距离考试"
-                ExamPresentation.Phase.COMPLETED -> "暂无成绩"
-                else -> ""
-            }, phaseColor(state.phase),
-            buildList {
-                val time = listOf(exam.startTime, exam.endTime).filter(String::isNotBlank).joinToString("–")
-                add("时间" to listOf(date, time).filter(String::isNotBlank).joinToString(" · "))
-                val room = exam.location.takeIf(String::isNotBlank)
-                val seat = exam.seat.takeIf(String::isNotBlank)?.let { "$it 号座" }
-                if (room != null || seat != null || state.phase != ExamPresentation.Phase.COMPLETED)
-                    add("考场" to (room ?: "地点待定"))
-                if (seat != null) add("座位" to seat)
-            },
-            listOf(visibleSemesterLabel(exam.semester).orEmpty(), kind.takeUnless {
-                (row.examTag.isNotBlank() && it.contains(row.examTag)) || it == "${assessment.label}考试" || it == assessment.label
-            }.orEmpty())
-                .filter { it.isNotBlank() }.distinct().joinToString(" · "),
-            muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
-            tags = row.tags, active = state.phase == ExamPresentation.Phase.ACTIVE)
-    }
+    private fun richCard(row: Row): AcademicCardContent =
+        AcademicCardPresentation.create(row, row.exam?.let { examState(row) }, ::visibleSemesterLabel)
 
     private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)
 
@@ -1065,7 +967,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             when (view) {
                 is AcademicCardView -> view.retheme(t, from, to)
                 is FitnessCardView -> view.retheme(t, from, to)
-                is TextView -> binding.row.section?.let { view.setTextColor(palette.color(phaseColor(it), t, from, to)) }
+                is TextView -> binding.row.section?.let { view.setTextColor(palette.color(AcademicCardColors.phase(it), t, from, to)) }
             }
             bindings[view] = binding.copy(fraction = t, from = from, to = to)
         }

@@ -1,9 +1,16 @@
 package cn.wyu.timetable.ui.academic
 
 import cn.wyu.timetable.R
+import cn.wyu.timetable.data.ExamPresentation
 
 /** 色彩只加强文字状态，不代替状态标签。 */
 internal object AcademicCardColors {
+    fun phase(phase: ExamPresentation.Phase): Int = when (phase) {
+        ExamPresentation.Phase.ACTIVE -> R.color.countdown_live
+        ExamPresentation.Phase.UPCOMING -> R.color.accent
+        else -> R.color.on_surface_muted
+    }
+
     fun badge(text: String, fallback: Int): Int = when (text) {
         "已结束", "待定" -> R.color.on_surface_muted
         "审核中", "待审核", "待公布", "未评教" -> R.color.countdown_holiday
