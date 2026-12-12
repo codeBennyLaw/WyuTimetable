@@ -29,6 +29,23 @@ class LightControlsTest {
     private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)!!
 
+    @Test fun customBadgeKeepsItsColorAndReadableTextWhenThemeChanges() = main {
+        val context = instrumentation.targetContext
+        val palette = ThemePalette(context)
+        val color = 0xff5066a0.toInt()
+        val chip = AgendaBadge.create(context, "自建标签", color)
+        val shape = chip.background as android.graphics.drawable.GradientDrawable
+        val fill = requireNotNull(shape.color).defaultColor
+        for (night in listOf(false, true, false)) {
+            val base = palette.color(R.color.app_bg, 1f, night, night)
+            AgendaBadge.retheme(chip, color, base)
+            val background = androidx.core.graphics.ColorUtils.compositeColors(fill, base)
+            assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(chip.currentTextColor, background) >= 4.5)
+            assertSame(shape, chip.background)
+            assertEquals(fill, requireNotNull(shape.color).defaultColor)
+        }
+    }
+
     @Test fun actionButtonReflectionStaysOnOneEdgeInBothThemes() {
         val density = 3f
         for (night in listOf(0f, 1f)) {

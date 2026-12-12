@@ -6,7 +6,6 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -552,7 +551,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     private fun badge(label: String, colors: Map<String, Int>): TextView {
         val resource = AgendaBadge.resource(label)
         val color = resource?.let { theme.color(it, toneFraction, toneFromNight, toneNight) } ?: colors.getValue(label)
-        return AgendaBadge.create(context, label, color).apply { tag = BadgeTone(resource, colors.getValue(label)) }
+        val background = theme.color(R.color.app_bg, toneFraction, toneFromNight, toneNight)
+        return AgendaBadge.create(context, label, color, background).apply { tag = BadgeTone(resource, colors.getValue(label)) }
     }
     private fun showAgendaEditor(existing: cn.wyu.timetable.data.ManualAgenda? = null,
         origin: DialogOrigin? = DialogOrigin.current) {
@@ -926,6 +926,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         toneFraction = fraction
         toneFromNight = fromNight
         toneNight = toNight
+        val background = theme.color(R.color.app_bg, fraction, fromNight, toNight)
         fun recolor(view: View) {
             if (view is android.widget.ImageButton) view.imageTintList = android.content.res.ColorStateList.valueOf(
                 theme.color(R.color.accent, fraction, fromNight, toNight))
@@ -933,11 +934,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
                 is Int -> view.setTextColor(theme.color(tag, fraction, fromNight, toNight))
                 is BadgeTone -> {
                     val color = tag.resource?.let { theme.color(it, fraction, fromNight, toNight) } ?: tag.fixedColor
-                    view.setTextColor(color)
-                    (view.background as? GradientDrawable)?.apply {
-                        setColor(Color.argb(44, Color.red(color), Color.green(color), Color.blue(color)))
-                        setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
-                    }
+                    AgendaBadge.retheme(view, color, background)
                 }
             }
             if (view.tag is SectionSurface) colorSection(view)
