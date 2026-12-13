@@ -9,10 +9,10 @@ import cn.wyu.timetable.R
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-/** The glass moves under the native editor, whose touch and text coordinates stay fixed. */
+/** 液态玻璃与原生编辑器共享位移和形变。 */
 internal class GlassFieldFrame(private val field: EditText, private val dockScene: ViewGroup? = null) :
     FrameLayout(field.context), GlassSource {
-    internal val material = if (dockScene != null) Glass.dockButton(context, 24) else Glass.surface(context, 24)
+    internal val material = Glass.dockButton(context, 24)
     private val glass = material as? LiquidGlassView
     private var surfaceColor = 0
 
@@ -22,13 +22,12 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.isFocusable = false
-        if (dockScene == null) glass?.let { GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 24) }
         if (glass == null) material.background = GradientDrawable()
         Glass.bind(material, dockScene ?: this)
         field.background = null
         addView(material, LayoutParams(-1, -1))
         addView(field, LayoutParams(-1, -1))
-        FieldTouchFeedback.install(field, material, dockAction = dockScene != null)
+        FieldTouchFeedback.install(field, this, material)
         val night = Glass.isNight(context)
         retheme(ThemePalette(context), 1f, night, night)
     }
@@ -48,13 +47,8 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
         val background = color(R.color.app_bg)
         surfaceColor = ThemePalette.blend(background, color(R.color.on_surface), .065f + .02f * night)
-        glass?.let {
-            if (dockScene != null) {
-                GlassMaterial.rethemeDockButton(it, background, fraction, from, to)
-            } else {
-                GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .27f - .10f * night)
-            }
-        } ?: (material.background as GradientDrawable).setColor(surfaceColor)
+        glass?.let { GlassMaterial.rethemeDockButton(it, if (dockScene != null) background else surfaceColor, night) }
+            ?: (material.background as GradientDrawable).setColor(surfaceColor)
         Widgets.rethemeField(field, color(R.color.on_surface), color(R.color.on_surface_muted), color(R.color.accent))
     }
 
