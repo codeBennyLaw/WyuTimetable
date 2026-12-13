@@ -869,7 +869,8 @@ class MoreNavigationTest {
         }
         main { page.viewTreeObserver.addOnPreDrawListener(observer) }
         try {
-            chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
+            assertResultsTransition(page) { chooseGradeSemester(page, "") }
+            chooseSort(page, "名称倒序")
             main {
                 assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
                 assertEquals(initialWidth, chip.width)
@@ -2103,8 +2104,10 @@ class MoreNavigationTest {
             }
             val expandLabel = "本学期无匹配 · 搜索全部学期"
             await { expandLabel in texts(exams) }
-            main { descendants(exams).filterIsInstance<TextView>().single { it.text.toString() == expandLabel }.performClick() }
-            await { field(exams, "searchAcrossSemesters") == true && (field(exams, "completedRows") as List<*>).isNotEmpty() }
+            assertResultsTransition(exams) {
+                main { descendants(exams).filterIsInstance<TextView>().single { it.text.toString() == expandLabel }.performClick() }
+                await { field(exams, "searchAcrossSemesters") == true && (field(exams, "completedRows") as List<*>).isNotEmpty() }
+            }
             main {
                 assertEquals("跨学期检索不改写顶部统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
                 assertEquals("待考卡片标题、学期等全部文案保持不变", initialUpcomingCards, upcomingCards())
@@ -2136,8 +2139,10 @@ class MoreNavigationTest {
                 creditQuery.setText("不存在的项目")
             }
             await { "无匹配记录" in texts(credits) }
-            main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
-            await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
+            assertResultsTransition(credits) {
+                main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
+                await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
+            }
             var reorderFrames = 0
             val observe = android.view.ViewTreeObserver.OnPreDrawListener {
                 val rows = list(credits)
@@ -2389,6 +2394,27 @@ class MoreNavigationTest {
         await { dialogs().isEmpty() }
         await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+    }
+
+    private fun assertResultsTransition(page: View, action: () -> Unit) {
+        val motion = requireNotNull(field(page, "rowMotion"))
+        var cardMoving = false
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            val shifts = (field(motion, "active") as List<*>).filterNotNull()
+            cardMoving = cardMoving || shifts.any { shift ->
+                val card = field(shift, "view") as? AcademicCardView
+                card != null && kotlin.math.abs(card.translationY) > .5f && card.alpha in .01f.. .99f
+            }
+            assertEquals("列表背景和页头保持原位", 1f, list(page).alpha, 0f)
+            true
+        }
+        main { page.viewTreeObserver.addOnPreDrawListener(observer) }
+        try {
+            action()
+            await { cardMoving && field(motion, "running") == null }
+        } finally {
+            main { page.viewTreeObserver.removeOnPreDrawListener(observer) }
+        }
     }
     @Test fun graduationFitnessUpdatesPartialAndCompleteScoresAndClearsOnLogout() {
         seedReadCache()
