@@ -514,7 +514,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
         searchKeywords = keywords
         if (keywords.isEmpty()) searchAcrossSemesters = false
-        render(false, animateUpdate = true, preserveReading = true)
+        render(false, preserveReading = true, transitionResults = true)
     }
 
     private fun resetSearch() {
@@ -642,10 +642,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             matchCount > 0 -> if (searchAcrossSemesters) "全部学期 · 匹配 $matchCount 条" else "匹配 $matchCount 条"
             hasMatchesInOtherSemesters -> "本学期无匹配 · 搜索全部学期"
             else -> "无匹配考试"
-        }, if (hasMatchesInOtherSemesters && matchCount == 0) ({
+        }, animate = hostActive && isShown && transitionResults, action = if (hasMatchesInOtherSemesters && matchCount == 0) ({
             searchBar?.finishEditing()
             searchAcrossSemesters = true
-            render(false, animateUpdate = true, preserveReading = true)
+            render(false, preserveReading = true, transitionResults = true)
         }) else null)
         endedStartPosition = if (completedRows.isEmpty()) Int.MAX_VALUE else visibleItems.size - completedRows.size - 1
         sort.describe("排序：${sortLabel(gradeSort)}")
@@ -666,7 +666,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                     !searching -> ""
                     matchCount == 0 -> "无匹配记录"
                     else -> "匹配 $matchCount 条"
-                })
+                }, animate = hostActive && isShown && transitionResults)
                 creditTotal()
             }
             MoreTab.FITNESS -> fitnessTotal()
@@ -700,7 +700,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         else if (changed && anchor != null && !searchEditing) restoreReading(anchor)
         pruneRowIds()
         renderStatus()
-        if (animateUpdate && changed) initialReveal.finish()
+        if ((animateUpdate || transitionResults) && changed) initialReveal.finish()
         restoreSearchInput()
     }
 

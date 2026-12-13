@@ -135,15 +135,16 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    fun showResult(text: String, action: (() -> Unit)? = null) {
+    fun showResult(text: String, animate: Boolean, action: (() -> Unit)? = null) {
+        val old = result.text.takeIf { animate && isShown && text.isNotEmpty() }
+        val oldColor = result.currentTextColor
         resultAction = action
         result.visibility = if (text.isEmpty()) GONE else VISIBLE
-        if (result.text != text) result.show(text, result.text.takeIf { isShown && it.isNotEmpty() },
-            numbersOnly = true, duration = 220L)
-        result.setOnClickListener(if (action == null) null else OnClickListener { if (isAttachedToWindow) action() })
-        result.isClickable = action != null
         val (fraction, from, to) = tone
         result.setTextColor(palette.color(if (action == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
+        if (result.text != text) result.show(text, old, oldColor = oldColor, numbersOnly = true, duration = 220L)
+        result.setOnClickListener(if (action == null) null else OnClickListener { if (isAttachedToWindow) action() })
+        result.isClickable = action != null
     }
 
     fun saveState(): Bundle = Bundle().apply {
