@@ -49,7 +49,7 @@ internal class GlassFieldFrame(private val field: EditText, source: ViewGroup? =
         surfaceColor = ThemePalette.blend(background, color(R.color.on_surface), .065f + .02f * night)
         glass?.let {
             // Keep the surface readable even when it samples a flat page.
-            GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .14f + .03f * night)
+            GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .27f - .10f * night)
         } ?: (material.background as GradientDrawable).setColor(surfaceColor)
         Widgets.rethemeField(field, color(R.color.on_surface), color(R.color.on_surface_muted), color(R.color.accent))
     }

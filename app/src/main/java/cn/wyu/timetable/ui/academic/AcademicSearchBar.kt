@@ -189,7 +189,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         val accent = palette.color(R.color.accent, fraction, from, to)
         result.setTextColor(palette.color(if (resultAction == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
         (searchControl as? LiquidGlassView)?.let {
-            GlassMaterial.rethemeBorderlessControl(it, backdrop, night, tintAlpha = .16f)
+            GlassMaterial.rethemeBorderlessControl(it, backdrop, night, tintAlpha = .27f - .11f * night)
         } ?: run {
             searchControl.background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = Glass.dp(context, 24).toFloat()
