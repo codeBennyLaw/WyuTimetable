@@ -107,9 +107,8 @@ class SyncEngine internal constructor(
     internal fun scanDailyChanges(today: String, owner: String, engine: HttpEngine,
         isVerified: () -> Boolean, onProgress: (DailyScanPhase) -> Unit,
         onResult: (DailyScanResult?) -> Unit): Boolean {
-        if (hasCompletedDailyScan(today, owner)) return true
-        fun isCurrent() = session.engine === engine && isVerified()
-        if (!isCurrent()) return true
+        fun isCurrent() = prefs.dailyQueryEnabled && session.engine === engine && isVerified()
+        if (!isCurrent() || hasCompletedDailyScan(today, owner)) return true
         return enqueue(onError = { error ->
             if (error is java.util.concurrent.CancellationException || !isCurrent() || db.currentOwner() != owner) onResult(null)
             else {
