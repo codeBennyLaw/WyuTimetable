@@ -854,7 +854,7 @@ class MoreNavigationTest {
     @Test fun semesterAndSortChipsKeepTheirWidthAndPreserveListOpacity() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 62 && settled(page) && list(page).alpha == 1f }
+        await { gradeRows(page).size == 61 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
         var initialWidth = 0
@@ -870,6 +870,7 @@ class MoreNavigationTest {
         main { page.viewTreeObserver.addOnPreDrawListener(observer) }
         try {
             assertResultsTransition(page) { chooseGradeSemester(page, "") }
+            await { gradeRows(page).size == 122 }
             chooseSort(page, "名称倒序")
             main {
                 assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
