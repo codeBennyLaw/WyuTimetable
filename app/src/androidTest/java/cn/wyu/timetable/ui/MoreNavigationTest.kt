@@ -1837,7 +1837,16 @@ class MoreNavigationTest {
             await { field(activity, "themeAnimator") == null && !search.isLayoutRequested &&
                 ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
             main {
-                assertTrue("使用实际液态玻璃材质", field(search, "material") is com.qmdeve.liquidglass.widget.LiquidGlassView)
+                val material = (input.parent as GlassFieldFrame).material
+                val button = field(search, "searchControl") as View
+                assertTrue("使用实际液态玻璃材质", material is com.qmdeve.liquidglass.widget.LiquidGlassView)
+                assertNull(material.foreground)
+                assertNull(button.foreground)
+                val bounds = android.graphics.Rect()
+                val controlBounds = android.graphics.Rect()
+                assertTrue(input.getGlobalVisibleRect(bounds))
+                assertTrue(button.getGlobalVisibleRect(controlBounds))
+                assertTrue("检索按钮独立排列在右边", controlBounds.left >= bounds.right)
                 assertTrue("大字号仍有足够输入区域", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(72))
                 val clear = descendants(search).single { it.contentDescription == "清空搜索" }
                 assertTrue(clear.isShown)

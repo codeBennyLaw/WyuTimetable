@@ -205,7 +205,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (visibleItems[position] === AcademicListItem.Search) return requireNotNull(searchBar)
             val row = requireNotNull(recordAt(position))
             val binding = bindingFor(row)
-            val sectionTop = if (position == 0) 0 else dp(14)
+            val sectionTop = when {
+                position == 0 -> 0
+                visibleItems[position - 1] === AcademicListItem.Search -> dp(4)
+                else -> dp(14)
+            }
             if (recycled != null && bindings[recycled] == binding &&
                 (row.section == null || recycled.paddingTop == sectionTop)) {
                 return recycled
