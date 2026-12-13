@@ -33,7 +33,6 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     private var dialogScene: DialogScene? = null
 
     init {
-        clipChildren = false; clipToPadding = false
         addView(button, LayoutParams(-1, -1)); button.addView(icon, LayoutParams(-1, -1))
         button.contentDescription = description
         val click: (android.view.View) -> Unit = {

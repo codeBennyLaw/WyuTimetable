@@ -397,6 +397,7 @@ public class LiquidGlassView extends ViewGroup {
      */
     public void setClipChildrenToShape(boolean clip) {
         this.clipChildrenToShape = clip;
+        setClipToOutline(clip);
         invalidate();
     }
 

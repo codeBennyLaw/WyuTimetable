@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.animation.ValueAnimator
 import android.content.res.Configuration
+import android.graphics.RectF
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -326,6 +327,8 @@ object GlassMaterial {
         private var fingerY = 0f
         private var velocityX = 0f
         private var velocityY = 0f
+        private val windowSpace = if (windowDrag) RectF() else null
+        private val screenPosition = IntArray(2)
         private val xSpring = makeSpring(damping, .006f) { x = it }
         private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
@@ -390,6 +393,7 @@ object GlassMaterial {
             pickupY = y
             widthStretch?.press()
             heightStretch?.press()
+            measureWindowSpace()
             tracking = true
             inputAt = eventTime
             fingerX = 0f; fingerY = 0f
@@ -512,7 +516,21 @@ object GlassMaterial {
             tracking = false
             fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
+            windowSpace?.setEmpty()
             render()
+        }
+
+        private fun measureWindowSpace() {
+            val space = windowSpace ?: return
+            val window = view.rootView
+            if (window === view) { space.setEmpty(); return }
+            window.getLocationOnScreen(screenPosition)
+            space.set(screenPosition[0].toFloat(), screenPosition[1].toFloat(),
+                (screenPosition[0] + window.width).toFloat(), (screenPosition[1] + window.height).toFloat())
+            view.getLocationOnScreen(screenPosition)
+            val centerX = screenPosition[0] + view.width / 2f + view.pivotX * (view.scaleX - 1f) - view.translationX
+            val centerY = screenPosition[1] + view.height / 2f + view.pivotY * (view.scaleY - 1f) - view.translationY
+            space.offset(-centerX, -centerY)
         }
 
         private fun render() {
@@ -531,12 +549,18 @@ object GlassMaterial {
             val conserveArea = 1f / sqrt(alongX * alongY)
             val widthScale = widthStretch?.let { 1f + it.amount } ?: (alongX * conserveArea)
             val heightScale = heightStretch?.let { 1f + it.amount } ?: (alongY * conserveArea)
-            val frame = PullFrame(
-                nx * bounded * maxHorizontalDragDp * density,
-                ny * bounded * maxDragDp * density,
-                base * widthScale,
-                base * heightScale
-            )
+            val scaleX = base * widthScale
+            val scaleY = base * heightScale
+            var offsetX = nx * bounded * maxHorizontalDragDp * density
+            var offsetY = ny * bounded * maxDragDp * density
+            windowSpace?.takeUnless { it.isEmpty }?.let { space ->
+                // 靠近窗口边沿时给完整轮廓留出空间，拉伸仍随手指变化。
+                val halfWidth = minOf(view.width * scaleX / 2f + 1f, space.width() / 2f)
+                val halfHeight = minOf(view.height * scaleY / 2f + 1f, space.height() / 2f)
+                offsetX = offsetX.coerceIn(space.left + halfWidth, space.right - halfWidth)
+                offsetY = offsetY.coerceIn(space.top + halfHeight, space.bottom - halfHeight)
+            }
+            val frame = PullFrame(offsetX, offsetY, scaleX, scaleY)
             val deformation = maxOf(abs(stretch), abs(widthStretch?.amount ?: 0f), abs(heightStretch?.amount ?: 0f))
             (reflectionView.foreground as? LensReflection)?.setInteraction(
                 nx * bounded, ny * bounded, deformation + abs(swell) + abs(travel))
