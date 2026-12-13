@@ -93,6 +93,7 @@ class SettingsPage internal constructor(context: Context,
 /** 配置切换和过渡动画由 MainActivity 统一处理。 */
     var onThemeChanged: ((String) -> Unit)? = null
     var onFontSizeChanged: (() -> Unit)? = null
+    internal var onDailyQueryChanged: (() -> Unit)? = null
     @Volatile private var syncDialogOrigin: DialogOrigin? = null
     private var pendingLoginSync: Pair<String, DialogOrigin?>? = null
 
@@ -107,7 +108,7 @@ class SettingsPage internal constructor(context: Context,
     }
     private val themePalette = ThemePalette(context)
     private val appearance = AppearanceSettings(context, AppCore.prefs,
-        { mode -> onThemeChanged?.invoke(mode) }, { onFontSizeChanged?.invoke() })
+        { mode -> onThemeChanged?.invoke(mode) }, { onFontSizeChanged?.invoke() }, { onDailyQueryChanged?.invoke() })
     private val cards = mutableListOf<LinearLayout>()
     private val expandedSections = restoredState?.getBundle("sections") ?: android.os.Bundle()
     private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
