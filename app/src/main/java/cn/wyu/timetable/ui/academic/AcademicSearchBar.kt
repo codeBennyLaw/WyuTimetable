@@ -29,10 +29,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     private val onEditingChanged: (Boolean) -> Unit = {}) :
     LinearLayout(context) {
     private var restoring = false
-    private val icon = requireNotNull(context.getDrawable(R.drawable.ic_search)).mutate().apply {
-        val size = Glass.dp(context, 20)
-        setBounds(0, 0, size, size)
-    }
+    private val icon = requireNotNull(context.getDrawable(R.drawable.ic_search)).mutate()
     private val searchControl = Glass.dockButton(context).apply {
         contentDescription = "开始检索"
         addView(ImageView(context).apply {
@@ -107,7 +104,9 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         clipChildren = false
         clipToPadding = false
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        setPadding(0, Glass.dp(context, 12), 0, Glass.dp(context, 2))
+        // 检索作为考试列表的一项绘制，两侧留出玻璃拖拽和回弹的空间。
+        val gutter = Glass.dp(context, 18)
+        setPaddingRelative(gutter, Glass.dp(context, 12), gutter, Glass.dp(context, 2))
         field.setOnFocusChangeListener { _, focused ->
             onEditingChanged(focused)
             removeCallbacks(revealInput)
@@ -126,7 +125,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
-            addView(input, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+            addView(input, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 14) })
             addView(searchControl, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
         }, LayoutParams(-1, -2))
         addView(result, LayoutParams(-1, -2))
