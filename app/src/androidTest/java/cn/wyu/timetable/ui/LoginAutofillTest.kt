@@ -2,7 +2,6 @@ package cn.wyu.timetable.ui
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
@@ -77,11 +76,16 @@ class LoginAutofillTest {
                 username = field(settings, "username") as EditText
                 password = field(settings, "password") as EditText
             }
-            await { host.hasWindowFocus() && settings.alpha == 1f && (field(settings, "column") as View).alpha == 1f }
+            await {
+                host.hasWindowFocus() && settings.isShown && settings.alpha == 1f &&
+                    (field(settings, "column") as View).alpha == 1f && username.width > 0 &&
+                    (field(host, "pageTransition") as PageTransitions).isTransitioning.not() &&
+                    (field(host, "timetablePage") as View?)?.isShown != true
+            }
             val manager = host.getSystemService(AutofillManager::class.java)
             await { manager.isEnabled }
             val originalBackgrounds = listOf(username.background, password.background)
-            val before = pixels(listOf(username, password), "411-autofill-$mode-before")
+            val before = pixels(listOf(username, password))
             main { username.requestFocus(); manager.requestAutofill(username) }
             chooseDataset()
             await { username.text.toString() == FixtureAutofillService.USERNAME && password.text.toString() == FixtureAutofillService.PASSWORD }
@@ -93,7 +97,7 @@ class LoginAutofillTest {
                 assertTrue("保留密码遮挡", password.transformationMethod is android.text.method.PasswordTransformationMethod)
             }
             instrumentation.waitForIdleSync(); SystemClock.sleep(200)
-            val after = pixels(listOf(username, password), "411-autofill-$mode-after")
+            val after = pixels(listOf(username, password))
             before.zip(after).forEachIndexed { index, (old, current) ->
                 val difference = maxOf(kotlin.math.abs(Color.red(old) - Color.red(current)),
                     kotlin.math.abs(Color.green(old) - Color.green(current)), kotlin.math.abs(Color.blue(old) - Color.blue(current)))
@@ -120,7 +124,7 @@ class LoginAutofillTest {
         }
         fail("系统自动填充选项未出现")
     }
-    private fun pixels(fields: List<EditText>, name: String): List<Int> {
+    private fun pixels(fields: List<EditText>): List<Int> {
         instrumentation.waitForIdleSync()
         val bitmap = automation.takeScreenshot()!!
         val result = fields.flatMap { view ->
@@ -129,9 +133,6 @@ class LoginAutofillTest {
                 view.width - 12 to view.height / 2, view.width / 2 to view.height - 6).map { (x, y) ->
                 bitmap.getPixel(position[0] + x, position[1] + y)
             }
-        }
-        java.io.File(activity!!.getExternalFilesDir(null), "$name.png").outputStream().use {
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         bitmap.recycle()
         return result
