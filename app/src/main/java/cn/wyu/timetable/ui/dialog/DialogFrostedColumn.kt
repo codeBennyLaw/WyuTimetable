@@ -127,7 +127,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
         val edgeTop = (viewport.top - (edgeOverhang * topProgress).toInt()).coerceAtLeast(0)
         val edgeBottom = (viewport.bottom + (edgeOverhang * bottomProgress).toInt()).coerceAtMost(height)
-        frost.draw(canvas, width, height, clearTop, clearBottom, edgeTop, edgeBottom,
+        frost.draw(canvas, width, height, clearTop, clearBottom, edgeTop, edgeBottom, viewport.top, viewport.bottom,
             outline, scrollY, bodyRevision) { recording ->
             liveBodyFrame.invalidate()
             bodyNeedsFrame = super.drawChild(recording, liveBodyFrame, drawingTime)
@@ -220,6 +220,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
 
         fun draw(canvas: Canvas, width: Int, height: Int,
             clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
+            viewportTop: Int, viewportBottom: Int,
             outline: Path, scrollY: Int, revision: Long, drawBody: (Canvas) -> Unit) {
             // 仅移动、缩放整个弹窗不会改变正文的局部画面；输入和滚动失效才重录。
             if (recordedRevision != revision || recordedScrollY != scrollY || recordedWidth != width ||
@@ -240,9 +241,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 recording.clipRect(0, clearTop, width, clearBottom)
                 recording.drawRenderNode(source)
                 recording.restoreToCount(save)
-                top.draw(recording, source, width, edgeTop, clearTop,
+                top.draw(recording, source, width, edgeTop, clearTop, viewportTop,
                     0, min(height, clearTop + overscan), reverse = true)
-                bottom.draw(recording, source, width, clearBottom, edgeBottom,
+                bottom.draw(recording, source, width, clearBottom, edgeBottom, viewportBottom,
                     (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
             } finally { composed.endRecording() }
             sample(canvas)
@@ -258,15 +259,16 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             private var geometry: List<Int> = emptyList()
 
             fun draw(canvas: Canvas, source: RenderNode, width: Int,
-                start: Int, end: Int, sourceTop: Int, sourceBottom: Int,
+                start: Int, end: Int, viewportEdge: Int, sourceTop: Int, sourceBottom: Int,
                 reverse: Boolean) {
                 if (end <= start || width <= 0) return
                 val sourceHeight = sourceBottom - sourceTop
-                val next = listOf(width, start, end, sourceTop, sourceBottom)
+                val next = listOf(width, start, end, viewportEdge, sourceTop, sourceBottom)
                 if (geometry != next || !node.hasDisplayList()) {
                     geometry = next
                     node.setPosition(0, sourceTop, width, sourceBottom)
-                    node.setRenderEffect(effect(start - sourceTop, end - sourceTop, sourceHeight, reverse))
+                    node.setRenderEffect(effect(start - sourceTop, end - sourceTop,
+                        viewportEdge - sourceTop, sourceHeight, reverse))
                     // 节点持有实时 source 的引用，内容改变不需要重录固定的边缘结构。
                     val recording = node.beginRecording(width, sourceHeight)
                     try {
@@ -280,7 +282,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 canvas.restoreToCount(save)
             }
 
-            private fun effect(start: Int, end: Int, height: Int, reverse: Boolean): RenderEffect {
+            private fun effect(start: Int, end: Int, viewportEdge: Int, height: Int, reverse: Boolean): RenderEffect {
                 val span = (end - start).toFloat()
                 // 从无遮罩的边界开始，连贯混合四档模糊半径。
                 val levels = floatArrayOf(0f, 0.25f, 7f / 12f, 1f)
@@ -299,15 +301,17 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                     val masked = RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
                     result = result?.let { RenderEffect.createBlendModeEffect(it, masked, BlendMode.PLUS) } ?: masked
                 }
-                // 跨过视口边界再渐隐，用两端斜率较缓的曲线消除外沿横线。
-                val fade = span * .65f
-                val fadeStart = if (reverse) start.toFloat() else end - fade
-                val fadeEnd = fadeStart + fade
+                // 视口内只增加模糊，透明度从真实滚动边界向外消退。
+                // 宽而不透明的输入框因此也能穿过边界，再与相邻留白融合。
+                val fadeStart = if (reverse) start else viewportEdge
+                val fadeEnd = if (reverse) viewportEdge else end
+                if (fadeEnd <= fadeStart) return checkNotNull(result)
                 val alphaStops = if (reverse) intArrayOf(0, 40, 128, 215, 255)
                     else intArrayOf(255, 215, 128, 40, 0)
                 val colors = alphaStops.map { Color.argb(it, 255, 255, 255) }.toIntArray()
-                val edgeFade = LinearGradient(0f, fadeStart, 0f, fadeEnd, colors, null, Shader.TileMode.CLAMP)
-                return RenderEffect.createBlendModeEffect(result!!, RenderEffect.createShaderEffect(edgeFade), BlendMode.DST_IN)
+                val edgeFade = LinearGradient(0f, fadeStart.toFloat(), 0f, fadeEnd.toFloat(),
+                    colors, null, Shader.TileMode.CLAMP)
+                return RenderEffect.createBlendModeEffect(checkNotNull(result), RenderEffect.createShaderEffect(edgeFade), BlendMode.DST_IN)
             }
 
             fun release() { node.discardDisplayList(); geometry = emptyList() }
