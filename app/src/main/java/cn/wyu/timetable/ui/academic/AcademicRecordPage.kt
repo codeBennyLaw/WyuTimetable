@@ -136,8 +136,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var dockBottomPadding = dp(184)
     private val materialScene = GlassSceneLayout(context).apply { setBackgroundColor(context.getColor(R.color.app_bg)) }
     private val searchBar = when (tab) {
-        MoreTab.EXAMS -> AcademicSearchBar(context, materialScene, "考试名 / 考场", ::updateSearchQuery, ::searchEditingChanged)
-        MoreTab.CREDITS -> AcademicSearchBar(context, materialScene, "项目名 / 类型", ::updateSearchQuery, ::searchEditingChanged)
+        MoreTab.EXAMS -> AcademicSearchBar(context, materialScene, "考试名/考场", ::updateSearchQuery, ::searchEditingChanged)
+        MoreTab.CREDITS -> AcademicSearchBar(context, materialScene, "项目名/类型", ::updateSearchQuery, ::searchEditingChanged)
         else -> null
     }
     private val summary = DataValueText(context).apply {
@@ -164,6 +164,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
         val side = listSidePadding()
+        if (searchBar != null) clipChildren = false
         clipToPadding = false; setPadding(side, controlsTop(), side, dockBottomPadding)
         itemsCanFocus = true
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -238,7 +239,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     init {
-        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            if (tab == MoreTab.CREDITS) clipChildren = false
+        }
         val semesterSlot = filterSlot(filter)
         val heading = object : LinearLayout(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
