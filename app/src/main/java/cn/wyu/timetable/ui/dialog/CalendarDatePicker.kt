@@ -10,7 +10,9 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -65,7 +67,15 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
     }
     private val monthHeading = CalendarSlidePane(monthLabel, travelDp = 12)
     private val monthRows = LinearLayout(context).apply { orientation = VERTICAL }
-    private val monthGrid = CalendarSlidePane(monthRows, travelDp = 24)
+    private val monthGrid = CalendarSlidePane(monthRows, travelDp = 24).apply {
+        // 空日期格也能起手翻月，读屏仍直接遍历有日期的子项。
+        isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var maySwipe = false
+    private var swipeX = 0f
+    private var swipeY = 0f
     private val monthMotion = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 220L
         interpolator = DecelerateInterpolator(1.4f)
@@ -167,6 +177,42 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
             monthGrid.slide(0f)
             monthMotion.start()
         }
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeX = event.x
+                swipeY = event.y
+                maySwipe = event.y >= monthGrid.top && event.y < monthGrid.bottom
+            }
+            MotionEvent.ACTION_MOVE -> if (maySwipe) {
+                val dx = abs(event.x - swipeX)
+                val dy = abs(event.y - swipeY)
+                if (dx > touchSlop && dx > dy * 1.35f) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                if (dy > touchSlop) maySwipe = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> maySwipe = false
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_UP -> {
+                val dx = event.x - swipeX
+                if (maySwipe && abs(dx) >= Glass.dp(context, 40)) {
+                    val next = (dx < 0) == (layoutDirection != LAYOUT_DIRECTION_RTL)
+                    changeMonth(if (next) 1 else -1)
+                }
+                maySwipe = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> maySwipe = false
+        }
+        return true
     }
 
     override fun onDetachedFromWindow() {

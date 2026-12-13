@@ -506,6 +506,46 @@ class DialogFrostTest {
         }
     }
 
+    @Test fun calendarHorizontalSwipesTurnOneMonthWithoutPickingTheDayUnderTheFinger() {
+        val initial = LocalDate.of(2026, 12, 15)
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, initial)
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        Thread.sleep(450)
+        fun swipe(from: String, delta: Int) {
+            val position = IntArray(2)
+            var x = 0f
+            var y = 0f
+            main {
+                val cell = descendants(picker).single { it.contentDescription == from }
+                cell.getLocationOnScreen(position)
+                x = position[0] + cell.width / 2f
+                y = position[1] + cell.height / 2f
+            }
+            val start = SystemClock.uptimeMillis()
+            val move = delta * activity.resources.displayMetrics.density
+            listOf(MotionEvent.ACTION_DOWN to 0f, MotionEvent.ACTION_MOVE to move * .45f,
+                MotionEvent.ACTION_MOVE to move, MotionEvent.ACTION_UP to move).forEach { (action, dx) ->
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x + dx, y, 0)
+                instrumentation.sendPointerSync(event)
+                event.recycle()
+            }
+            Thread.sleep(260)
+        }
+        swipe("2026年12月18日", -85)
+        main {
+            assertTrue(descendants(picker).any { it.contentDescription == "2027年1月15日" })
+            assertEquals(initial, picker.selectedDate)
+        }
+        swipe("2027年1月12日", 85)
+        main {
+            assertTrue(descendants(picker).any { it.contentDescription == "2026年12月15日" && it.isSelected })
+            assertEquals(initial, picker.selectedDate)
+        }
+    }
+
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
         var accepted = false
         main {
