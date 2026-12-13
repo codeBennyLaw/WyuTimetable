@@ -1887,7 +1887,8 @@ class MoreNavigationTest {
         await { settled(page) && field(page, "loading") == false }
         val search = field(page, "searchBar") as View
         val input = descendants(search).filterIsInstance<EditText>().single()
-        val material = (input.parent as GlassFieldFrame).material
+        val inputFrame = input.parent as GlassFieldFrame
+        val material = inputFrame.material
         val control = field(search, "searchControl") as DockRefreshButton
         val button = descendants(control).single { it.contentDescription == "开始检索" }
         val controls = field(search, "controls") as View
@@ -1928,7 +1929,7 @@ class MoreNavigationTest {
             }
         }
         main { input.showSoftInputOnFocus = false }
-        for ((touchTarget, moving, direction) in listOf(Triple(input, material, -1), Triple(button, button, 1))) {
+        for ((touchTarget, moving, direction) in listOf(Triple(input, inputFrame, -1), Triple(button, button, 1))) {
             val searchBounds = android.graphics.Rect()
             val bounds = android.graphics.Rect()
             main {
