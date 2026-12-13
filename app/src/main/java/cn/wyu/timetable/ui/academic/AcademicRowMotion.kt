@@ -27,19 +27,19 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
         val fadeOut: Boolean = false
     )
 
-    fun capture(firstRow: Int = 0): Map<Long, Float> {
+    fun capture(includePadding: Boolean = false): Map<Long, Float> {
         if (!list.isShown || !list.isLaidOut || !ValueAnimator.areAnimatorsEnabled()) return emptyMap()
         return buildMap {
-            eachVisible { position, view ->
-                if (position >= firstRow) itemId(position)?.let { put(it, view.y) }
+            eachVisible(includePadding) { position, view ->
+                itemId(position)?.let { put(it, view.y) }
             }
         }
     }
 
-    fun captureRemoved(ids: Set<Long>): List<Outgoing> {
+    fun captureRemoved(ids: Set<Long>, includePadding: Boolean = false): List<Outgoing> {
         if (ids.isEmpty() || !list.isShown || !ValueAnimator.areAnimatorsEnabled()) return emptyList()
         return buildList {
-            eachVisible { position, view ->
+            eachVisible(includePadding) { position, view ->
                 if (itemId(position) !in ids) return@eachVisible
                 add(copyRow(position, view))
             }
@@ -105,21 +105,24 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
         }
     }
 
-    fun play(previous: Map<Long, Float>, inserted: Set<Long> = emptySet(), outgoing: List<Outgoing> = emptyList()) {
+    fun play(previous: Map<Long, Float>, inserted: Set<Long> = emptySet(), outgoing: List<Outgoing> = emptyList(),
+        resultsTop: (() -> Int)? = null) {
         finish()
         if (previous.isEmpty() && inserted.isEmpty() && outgoing.isEmpty()) return
         nextLayout {
+            val travel = if (resultsTop == null) 0f else cn.wyu.timetable.ui.Glass.dp(list.context, 12).toFloat()
             val shifts = buildList {
-                eachVisible { position, view ->
+                eachVisible(includePadding = resultsTop != null) { position, view ->
                     val id = itemId(position) ?: return@eachVisible
-                    val offset = (previous[id] ?: view.top.toFloat()) - view.top
-                    if (kotlin.math.abs(offset) > .5f || id in inserted) {
-                        add(Shift(view, from = offset, id = id, fadeIn = id in inserted))
+                    val entering = id in inserted
+                    val offset = previous[id]?.minus(view.top) ?: if (entering) travel else 0f
+                    if (kotlin.math.abs(offset) > .5f || entering) {
+                        add(Shift(view, from = offset, id = id, fadeIn = entering))
                     }
                 }
-                outgoing.forEach { add(Shift(it.view, outgoing = it, fadeOut = true)) }
+                outgoing.forEach { add(Shift(it.view, to = -travel, outgoing = it, fadeOut = true)) }
             }
-            animate(shifts)
+            animate(shifts, resultsTop?.let { it() until list.height })
         }
     }
 
