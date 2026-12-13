@@ -3,14 +3,16 @@ package cn.wyu.timetable.ui.academic
 import android.content.Context
 import android.graphics.Rect
 import android.os.Bundle
-import android.view.ViewGroup
 import android.text.InputType
 import android.view.Gravity
+import android.view.ViewGroup
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.R
@@ -46,9 +48,15 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     }
     private var palette = ThemePalette(context)
     private var tone = Triple(1f, Glass.isNight(context), Glass.isNight(context))
-    private val field = androidx.appcompat.widget.AppCompatEditText(context).apply {
+    private val field = object : AppCompatEditText(context) {
+        // 显式请求也不提供检索词，或接受服务传入的文本。
+        override fun getAutofillType() = AUTOFILL_TYPE_NONE
+        override fun getAutofillValue(): AutofillValue? = null
+        override fun autofill(value: AutofillValue) = Unit
+    }.apply {
         hint = label
         isSaveEnabled = false
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         inputType = InputType.TYPE_CLASS_TEXT
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

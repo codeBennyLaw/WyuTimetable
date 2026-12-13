@@ -1922,6 +1922,13 @@ class MoreNavigationTest {
     @Test fun academicSearchUsesVisibleFieldsAndKeepsEachTabQueryAndSort() {
         seedReadCache()
         val semester = "202601"
+        fun verifyManualQuery(input: EditText, expected: String) {
+            assertFalse(input.isImportantForAutofill)
+            assertEquals(View.AUTOFILL_TYPE_NONE, input.autofillType)
+            assertNull(input.autofillValue)
+            input.autofill(android.view.autofill.AutofillValue.forText("自动填充样例"))
+            assertEquals(expected, input.text.toString())
+        }
         lateinit var previous: List<cn.wyu.timetable.data.Exam>
         main {
             previous = AppCore.exams.forSemester(semester)
@@ -1974,6 +1981,7 @@ class MoreNavigationTest {
             }
             await { query.text.toString() == "SQL" && (field(exams, "completedRows") as List<*>).size == 1 }
             main {
+                verifyManualQuery(query, "SQL")
                 assertTrue(query.hasFocus())
                 assertEquals("检索不改变顶部待考与成绩统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
                 val visible = field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
@@ -2019,6 +2027,7 @@ class MoreNavigationTest {
             }
             await { dataAdapter(credits).count == 1 }
             main {
+                verifyManualQuery(creditQuery, "跨学年")
                 assertTrue(creditQuery.hasFocus())
                 creditQuery.setText("不存在的项目")
             }
