@@ -4,15 +4,20 @@ import android.graphics.Matrix
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
+import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 只观察手势，原生编辑器负责光标、选区和放大镜。 */
-internal class FieldTouchFeedback private constructor(private val field: EditText, private val material: View) :
+internal class FieldTouchFeedback private constructor(private val field: EditText, private val material: View,
+    dockAction: Boolean) :
     View.OnTouchListener, View.OnAttachStateChangeListener {
     private val glow = TouchGlow(material, cornerDp = null)
     private val editorToMaterial = Matrix()
     private val touchPoint = FloatArray(2)
-    private val pull = GlassMaterial.AnchoredPull(material,
-        maxStretch = .025f, pressSwell = .026f, damping = .58f, maxDragDp = 5f)
+    private val pull = if (dockAction) GlassMaterial.dockActionPull(material) else
+        GlassMaterial.AnchoredPull(material, maxStretch = .025f, pressSwell = .026f, damping = .58f, maxDragDp = 5f)
+    private val motion = if (dockAction && material is LiquidGlassView) {
+        GlassMaterial.MotionEnergy { GlassMaterial.applyInteractiveMotion(material, GlassMaterial.Tier.BASE, field.context, it) }
+    } else null
     private var pressing = false
     private var downX = 0f
     private var downY = 0f
@@ -35,6 +40,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
                 downX = event.rawX
                 downY = event.rawY
                 grabX = event.x
+                motion?.beginTouch(event)
                 pull.press(event.eventTime)
                 positionGlow(event)
                 glow.show(touchPoint[0], touchPoint[1])
@@ -43,11 +49,13 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
                 pull.pullFromAnchor(event.rawX - downX, event.rawY - downY, grabX, field.width, event.eventTime)
                 positionGlow(event)
                 glow.move(touchPoint[0], touchPoint[1])
+                motion?.trackTouch(event, field.resources.displayMetrics.density)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> if (pressing) {
                 pressing = false
                 pull.release(event.eventTime, cancelled = event.actionMasked != MotionEvent.ACTION_UP)
                 glow.hide()
+                motion?.release()
             }
         }
         return false
@@ -65,6 +73,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
         pressing = false
         pull.reset()
         glow.reset()
+        motion?.reset()
     }
 
     override fun onViewAttachedToWindow(view: View) { material.overlay.add(glow) }
@@ -75,6 +84,6 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
     }
 
     companion object {
-        fun install(field: EditText, material: View) { FieldTouchFeedback(field, material) }
+        fun install(field: EditText, material: View, dockAction: Boolean) { FieldTouchFeedback(field, material, dockAction) }
     }
 }

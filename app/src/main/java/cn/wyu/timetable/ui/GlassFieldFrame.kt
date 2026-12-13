@@ -10,9 +10,9 @@ import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** The glass moves under the native editor, whose touch and text coordinates stay fixed. */
-internal class GlassFieldFrame(private val field: EditText, source: ViewGroup? = null) :
+internal class GlassFieldFrame(private val field: EditText, private val dockScene: ViewGroup? = null) :
     FrameLayout(field.context), GlassSource {
-    internal val material = Glass.surface(context, 24)
+    internal val material = if (dockScene != null) Glass.dockButton(context, 24) else Glass.surface(context, 24)
     private val glass = material as? LiquidGlassView
     private var surfaceColor = 0
 
@@ -21,13 +21,14 @@ internal class GlassFieldFrame(private val field: EditText, source: ViewGroup? =
         clipToPadding = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        glass?.let { GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 24) }
+        material.isFocusable = false
+        if (dockScene == null) glass?.let { GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 24) }
         if (glass == null) material.background = GradientDrawable()
-        Glass.bind(material, source ?: this)
+        Glass.bind(material, dockScene ?: this)
         field.background = null
         addView(material, LayoutParams(-1, -1))
         addView(field, LayoutParams(-1, -1))
-        FieldTouchFeedback.install(field, material)
+        FieldTouchFeedback.install(field, material, dockAction = dockScene != null)
         val night = Glass.isNight(context)
         retheme(ThemePalette(context), 1f, night, night)
     }
@@ -48,8 +49,11 @@ internal class GlassFieldFrame(private val field: EditText, source: ViewGroup? =
         val background = color(R.color.app_bg)
         surfaceColor = ThemePalette.blend(background, color(R.color.on_surface), .065f + .02f * night)
         glass?.let {
-            // Keep the surface readable even when it samples a flat page.
-            GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .27f - .10f * night)
+            if (dockScene != null) {
+                GlassMaterial.rethemeDockButton(it, background, fraction, from, to)
+            } else {
+                GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .27f - .10f * night)
+            }
         } ?: (material.background as GradientDrawable).setColor(surfaceColor)
         Widgets.rethemeField(field, color(R.color.on_surface), color(R.color.on_surface_muted), color(R.color.accent))
     }

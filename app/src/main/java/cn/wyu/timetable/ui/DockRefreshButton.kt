@@ -19,8 +19,8 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
 internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,
     dialogAction: Boolean = false, private val refreshControl: Boolean = false, compact: Boolean = false,
-    action: () -> Unit) : DockActionHost(context), GlassSource {
-    private val button = Glass.dockButton(context)
+    floating: Boolean = true, action: () -> Unit) : DockActionHost(context, floating), GlassSource {
+    private val button = Glass.dockButton(context, cornerDp = if (compact) 24 else 30)
     private val icon = ImageView(context).apply {
         setImageResource(iconResource); scaleType = ImageView.ScaleType.CENTER_INSIDE
         val inset = Glass.dp(context, if (compact) 13 else 17); setPadding(inset, inset, inset, inset)
