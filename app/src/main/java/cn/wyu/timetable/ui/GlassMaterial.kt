@@ -127,8 +127,8 @@ object GlassMaterial {
     }
 
     /** 与 Dock 共用颜色和透明度，按钮采样空白处使用主题底色。 */
-    fun applyDockButton(view: LiquidGlassView, context: Context) {
-        applyInteractive(view, Tier.BASE, context, cornerDp = 30)
+    fun applyDockButton(view: LiquidGlassView, context: Context, cornerDp: Int = 30) {
+        applyInteractive(view, Tier.BASE, context, cornerDp)
         view.setBlurRadius(0f)
         view.background = null
         view.elevation = 0f
@@ -243,10 +243,32 @@ object GlassMaterial {
 
     /** 光学响应保留少量惯性，跟随速度变化并平滑消退，避免松手时折射突然切回。 */
     internal class MotionEnergy(private val onSpeed: (Float) -> Unit) {
+        private var lastX = 0f
+        private var lastY = 0f
+        private var lastAt = 0L
+        private var motionAt = 0L
         private val spring = SpringAnimation(FloatValueHolder(0f)).apply {
             this.spring = SpringForce(0f).apply { stiffness = 260f; dampingRatio = .90f }
             setMinimumVisibleChange(8f)
             addUpdateListener { _, speed, _ -> onSpeed(speed.coerceIn(0f, 3200f)) }
+        }
+
+        fun beginTouch(event: android.view.MotionEvent) {
+            lastX = event.rawX
+            lastY = event.rawY
+            lastAt = event.eventTime
+            motionAt = 0L
+        }
+
+        fun trackTouch(event: android.view.MotionEvent, density: Float) {
+            if (event.eventTime - motionAt >= 48L) {
+                val elapsed = (event.eventTime - lastAt).coerceAtLeast(1L)
+                setSpeed(hypot(event.rawX - lastX, event.rawY - lastY) * 1000f / elapsed / density)
+                motionAt = event.eventTime
+            }
+            lastX = event.rawX
+            lastY = event.rawY
+            lastAt = event.eventTime
         }
 
         fun setSpeed(speed: Float) {
