@@ -25,7 +25,7 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
     private val themeButtons = linkedMapOf<String, Button>()
     val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
     val fontSizePreview = TextView(context).apply {
-        text = "课表与日程，按自己的习惯阅读"
+        text = "生活就像海洋，只有意志坚强的人，才能到达彼岸"
         setAppTextSize(16f)
         breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
     }
