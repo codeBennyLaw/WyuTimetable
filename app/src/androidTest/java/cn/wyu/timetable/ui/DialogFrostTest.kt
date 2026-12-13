@@ -181,6 +181,7 @@ class DialogFrostTest {
             }
             listOf(true, false).forEach { topEdge ->
                 val field = if (topEdge) fields.first() else fields.last()
+                val completeField = field.parent as GlassFieldFrame
                 val fieldBounds = Rect()
                 val columnPosition = IntArray(2)
                 var edge = 0
@@ -206,7 +207,7 @@ class DialogFrostTest {
                 File(context.getExternalFilesDir(null), "course-field-continuity-$mode-$edgeName.png").outputStream().use {
                     visible.compress(Bitmap.CompressFormat.PNG, 100, it)
                 }
-                main { field.visibility = View.INVISIBLE }
+                main { completeField.visibility = View.INVISIBLE }
                 Thread.sleep(1600)
                 val hidden = screenshot()
                 // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
@@ -223,7 +224,7 @@ class DialogFrostTest {
                 assertTrue("$mode/$edgeName 输入框的像素在过渡区延续，并在外侧淡出: $inside / $outside",
                     inside > outside + 4 && outside < 3)
                 visible.recycle(); hidden.recycle()
-                main { field.visibility = View.VISIBLE }
+                main { completeField.visibility = View.VISIBLE }
             }
             main { dialogs().forEach { it.dismiss() } }
         }
