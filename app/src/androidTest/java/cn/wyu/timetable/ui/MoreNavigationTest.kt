@@ -7,8 +7,12 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -850,7 +854,7 @@ class MoreNavigationTest {
     @Test fun semesterAndSortChipsKeepTheirWidthAndPreserveListOpacity() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 62 && settled(page) && list(page).alpha == 1f }
+        await { gradeRows(page).size == 61 && settled(page) && list(page).alpha == 1f }
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
         var initialWidth = 0
@@ -865,7 +869,9 @@ class MoreNavigationTest {
         }
         main { page.viewTreeObserver.addOnPreDrawListener(observer) }
         try {
-            chooseGradeSemester(page, ""); chooseSort(page, "名称倒序")
+            assertResultsTransition(page) { chooseGradeSemester(page, "") }
+            await { gradeRows(page).size == 122 }
+            chooseSort(page, "名称倒序")
             main {
                 assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
                 assertEquals(initialWidth, chip.width)
@@ -967,7 +973,23 @@ class MoreNavigationTest {
         }
     }
 
-    private fun dataAdapter(page: View): android.widget.ListAdapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+    private fun dataAdapter(page: View): android.widget.ListAdapter {
+        val source = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+        return object : android.widget.BaseAdapter() {
+            override fun getCount() = source.count
+            override fun hasStableIds() = source.hasStableIds()
+            override fun getViewTypeCount() = source.viewTypeCount
+            override fun getItemViewType(position: Int) = source.getItemViewType(position)
+            override fun areAllItemsEnabled() = source.areAllItemsEnabled()
+            override fun isEnabled(position: Int) = source.isEnabled(position)
+            override fun getItem(position: Int): Any = when (val item = source.getItem(position)) {
+                is cn.wyu.timetable.ui.academic.AcademicListItem.Record -> item.row
+                else -> item
+            }
+            override fun getItemId(position: Int) = source.getItemId(position)
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup) = source.getView(position, recycled, parent)
+        }
+    }
 
     @Test fun sortingTransitionsOnlyCompletedRowsAndLeavesUpcomingRowsAndViewportUntouched() {
         seedReadCache()
@@ -1056,6 +1078,71 @@ class MoreNavigationTest {
         await { dialogs().isEmpty() }
         open(); instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await { dialogs().isEmpty() }
+    }
+
+    @Test fun creditSortSlidesRecordsAcrossBothViewportEdges() {
+        seedReadCache()
+        main {
+            val credits = JSONArray()
+            for (day in 1..28) credits.put(JSONObject()
+                .put("sbxfdm", "sort-credit-$day")
+                .put("xmmc", "学分排序样例 $day")
+                .put("rdxf", 1)
+                .put("shztmc", "审核通过")
+                .put("cjsj", "2030-09-${day.toString().padStart(2, '0')} 12:00:00"))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS",
+                JSONObject().put("total", credits.length()).put("rows", credits).toString())
+        }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        val list = list(page)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 28 }
+        for ((anchor, label, direction) in listOf(
+            Triple(1, "时间从晚到早", 1),
+            Triple(20, "时间从早到晚", -1)
+        )) {
+            fun titles() = (0 until list.childCount).mapNotNull {
+                (list.getChildAt(it) as? AcademicCardView)?.boundContent?.title
+            }.toSet()
+            val target = anchor + list.headerViewsCount
+            main { list.setSelectionFromTop(target, 0) }
+            await { !list.isLayoutRequested && target in list.firstVisiblePosition..list.lastVisiblePosition }
+            var firstVisible = 0
+            var previous = emptySet<String>()
+            var entered = false
+            var left = false
+            val motion = requireNotNull(field(page, "rowMotion"))
+            val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                if (field(motion, "running") != null) {
+                    val active = field(motion, "active") as List<*>
+                    active.filterNotNull().forEach { shift ->
+                        val card = field(shift, "view") as AcademicCardView
+                        val title = card.boundContent?.title
+                        if (field(shift, "outgoing") != null && title in previous) {
+                            left = left || card.translationY * direction > 1f
+                        } else if (title !in previous && card.translationY * direction > 1f) {
+                            assertEquals("屏外移入保留完整不透明度", 1f, card.alpha, 0f)
+                            entered = true
+                        }
+                    }
+                }
+                true
+            }
+            main {
+                firstVisible = list.firstVisiblePosition
+                previous = titles()
+                page.viewTreeObserver.addOnPreDrawListener(observer)
+            }
+            try {
+                chooseSort(page, label)
+                main {
+                    assertTrue("视口外的内容按来源方向移入，排序 $label", entered)
+                    assertTrue("离开画面的内容继续滑出，排序 $label", left)
+                    assertEquals(firstVisible, list.firstVisiblePosition)
+                    assertTrue((field(motion, "active") as List<*>).isEmpty())
+                }
+            } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
+        }
     }
 
     @Test fun fitnessUsesCachedPersonalGenderForBothRunningAndStrengthProjects() {
@@ -1462,8 +1549,8 @@ class MoreNavigationTest {
                 assertEquals("已结束", cards.getValue("no-score").badge)
                 assertEquals("—", cards.getValue("no-score").hero)
                 assertEquals("暂无成绩", cards.getValue("no-score").heroCaption)
-                assertEquals("待公布", cards.getValue("pending-score").hero)
-                assertEquals("成绩状态", cards.getValue("pending-score").heroCaption)
+                assertEquals("—", cards.getValue("pending-score").hero)
+                assertEquals("暂无成绩", cards.getValue("pending-score").heroCaption)
             }
             for (night in listOf(false, true)) {
                 main {
@@ -1699,12 +1786,12 @@ class MoreNavigationTest {
         }
     }
 
-    @Test fun creditsShowAllTermsWithoutFiltersAndReflectCachedEdits() {
+    @Test fun creditsShowAllTermsWithoutSemesterFilterAndReflectCachedEdits() {
         seedReadCache(); select(MoreTab.CREDITS)
         val page = records(MoreTab.CREDITS)
         await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 2 }
         main {
-            assertTrue("学分页没有学期或排序筛选入口", descendants(page).none { it is AcademicFilterChip })
+            assertTrue("学分页没有学期筛选入口", descendants(page).none { it is AcademicFilterChip })
             assertTrue(texts(page).none { "学期" in it || "最近刷新" in it })
             assertTrue(texts(page).contains("科研实践"))
             assertTrue(texts(page).contains("1.25"))
@@ -1734,6 +1821,408 @@ class MoreNavigationTest {
             assertTrue(texts(page).contains("0.5")); assertFalse(texts(page).contains("科研实践"))
             assertEquals("累计学分  0.5", (field(page, "summary") as TextView).text.toString())
         }
+    }
+
+    @Test fun creditSortUsesTheExamMenuLayoutAndOrdersByCreditDateAndName() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val exams = records(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loading") == false }
+        chooseSort(exams, "名称倒序")
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":4,"rows":[
+                {"sbxfdm":"c","xmmc":"C 项目","rdxf":2.5,"shztmc":"审核通过","cjsj":"2031-03-08"},
+                {"sbxfdm":"a","xmmc":"A 项目","rdxf":99,"shztmc":"审核中","cjsj":"2030-09-06"},
+                {"sbxfdm":"d","xmmc":"D 项目","rdxf":10,"shztmc":"审核通过","cjsj":"2030-10-08"},
+                {"sbxfdm":"b","xmmc":"B 项目","rdxf":0,"shztmc":"审核通过"}]}""")
+        }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 4 }
+        fun titles() = (0 until dataAdapter(page).count).map { field(dataAdapter(page).getItem(it)!!, "title") }
+        main {
+            assertEquals(listOf("D 项目", "C 项目", "B 项目", "A 项目"), titles())
+            assertEquals("累计学分  12.5", (field(page, "summary") as TextView).text.toString())
+            val sort = android.graphics.Rect()
+            val refresh = android.graphics.Rect()
+            assertTrue((field(page, "sort") as View).getGlobalVisibleRect(sort))
+            assertTrue((field(page, "refresh") as View).getGlobalVisibleRect(refresh))
+            assertTrue(sort.bottom < refresh.top)
+            assertEquals(refresh.right, sort.right)
+            assertEquals(refresh.width(), sort.width())
+            descendants(page).single { it.contentDescription == "排序：学分从高到低" }.performClick()
+        }
+        await { dialogs().isNotEmpty() && dialogs().last().window!!.decorView.hasWindowFocus() }
+        main {
+            val decor = dialogs().last().window!!.decorView
+            assertEquals(listOf("排序", "时间从早到晚", "时间从晚到早", "学分从高到低",
+                "学分从低到高", "名称正序", "名称倒序"), texts(decor))
+            val selected = descendants(decor).filterIsInstance<TextView>().single { it.isSelected }
+            assertEquals("学分从高到低", selected.text.toString())
+        }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        await { dialogs().isEmpty() }
+        for ((label, names) in listOf(
+            "学分从低到高" to listOf("B", "C", "D", "A"),
+            "时间从早到晚" to listOf("A", "D", "C", "B"),
+            "时间从晚到早" to listOf("C", "D", "A", "B"),
+            "名称正序" to listOf("A", "B", "C", "D"),
+            "名称倒序" to listOf("D", "C", "B", "A"),
+            "学分从高到低" to listOf("D", "C", "B", "A")
+        )) {
+            chooseSort(page, label)
+            main { assertEquals(names.map { "$it 项目" }, titles()) }
+        }
+        chooseSort(page, "学分从低到高")
+        select(MoreTab.EXAMS); await { settled(exams) }
+        main { assertTrue(descendants(exams).any { it.contentDescription == "排序：名称倒序" }) }
+        select(MoreTab.CREDITS); await { settled(page) }
+        main { assertEquals(listOf("B 项目", "C 项目", "D 项目", "A 项目"), titles()) }
+    }
+
+    @Test fun searchGlassSupportsBothThemesAndLargeText() {
+        seedReadCache()
+        main { AppCore.prefs.appFontPercent = 130 }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        await { settled(page) && field(page, "loading") == false }
+        val search = field(page, "searchBar") as View
+        val input = descendants(search).filterIsInstance<EditText>().single()
+        val material = (input.parent as GlassFieldFrame).material
+        val control = field(search, "searchControl") as DockRefreshButton
+        val button = descendants(control).single { it.contentDescription == "开始检索" }
+        val controls = field(search, "controls") as View
+        main {
+            assertTrue("圆形检索入口能直接开始输入", button.performClick())
+            assertTrue(input.hasFocus())
+            input.setText("跨学年")
+            input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+        }
+        await { dataAdapter(page).count == 1 &&
+            ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
+        for (night in listOf(false, true)) {
+            main {
+                AppCore.prefs.themeMode = if (night) "dark" else "light"
+                activity.applyThemeInPlace(night)
+            }
+            await { field(activity, "themeAnimator") == null && !search.isLayoutRequested &&
+                ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
+            main {
+                assertTrue("使用实际液态玻璃材质", material is com.qmdeve.liquidglass.widget.LiquidGlassView)
+                assertTrue(material.foreground is LensReflection)
+                assertTrue(button.foreground is LensReflection)
+                assertEquals("输入框和按钮合计占一半", search.width / 2, controls.width)
+                assertTrue("检索控件整体居中", kotlin.math.abs(controls.left - (search.width - controls.right)) <= 1)
+                val bounds = android.graphics.Rect()
+                val controlBounds = android.graphics.Rect()
+                assertTrue(input.getGlobalVisibleRect(bounds))
+                assertTrue(button.getGlobalVisibleRect(controlBounds))
+                assertTrue("检索按钮独立排列在右边", controlBounds.left >= bounds.right)
+                assertTrue("半宽仍留有文本编辑区", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(42))
+                val clear = descendants(search).single { it.contentDescription == "清空搜索" }
+                assertTrue(clear.isShown)
+                assertTrue(clear.height >= dp(48))
+            }
+            if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+                instrumentation.sendStatus(0, android.os.Bundle().apply { putString("preview", if (night) "dark" else "light") })
+                SystemClock.sleep(4000)
+            }
+        }
+        main { input.showSoftInputOnFocus = false }
+        for ((touchTarget, moving, direction) in listOf(Triple(input, material, -1), Triple(button, button, 1))) {
+            val searchBounds = android.graphics.Rect()
+            val bounds = android.graphics.Rect()
+            main {
+                assertTrue(search.getGlobalVisibleRect(searchBounds))
+                assertTrue(touchTarget.getGlobalVisibleRect(bounds))
+            }
+            val down = SystemClock.uptimeMillis()
+            val endX = bounds.exactCenterX() + direction * dp(42)
+            fun touch(action: Int, x: Float) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, bounds.exactCenterY(), 0)
+                instrumentation.sendPointerSync(event)
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN, bounds.exactCenterX())
+            try {
+                touch(MotionEvent.ACTION_MOVE, endX)
+                await { moving.translationX * direction > dp(1) }
+                main {
+                    val origin = IntArray(2)
+                    moving.getLocationOnScreen(origin)
+                    val left = origin[0]
+                    val right = left + moving.width * moving.scaleX
+                    assertTrue("拉到外侧时玻璃仍有完整绘制空间", left > searchBounds.left && right < searchBounds.right)
+                }
+                if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+                    val label = if (direction < 0) "drag-field" else "drag-button"
+                    instrumentation.sendStatus(0, android.os.Bundle().apply { putString("preview", label) })
+                    SystemClock.sleep(1800)
+                }
+            } finally {
+                touch(MotionEvent.ACTION_CANCEL, endX)
+            }
+            await { kotlin.math.abs(moving.translationX) < .2f && kotlin.math.abs(moving.scaleX - 1f) < .001f }
+        }
+    }
+
+    @Test fun longPressOnlyScoreEditsAndRestoresLocalResult() {
+        seedReadCache()
+        main {
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES",
+                """{"total":1,"rows":[{"kcmc":"数据结构","xnxqdm":"202601","zcj":"","xf":"3"}]}""")
+        }
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        val rows = field(page, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
+        val original = rows.first { it.title == "数据结构" }
+        val edits = cn.wyu.timetable.data.GradeScoreEdits(AppCore.prefs)
+        fun revealCard(): AcademicCardView {
+            main {
+                val position = (field(page, "visibleItems") as List<*>).indexOfFirst {
+                    (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.title == "数据结构"
+                }
+                list(page).setSelectionFromTop(position + list(page).headerViewsCount, dp(70))
+            }
+            lateinit var card: AcademicCardView
+            await { descendants(page).filterIsInstance<AcademicCardView>().firstOrNull {
+                it.boundContent?.title == "数据结构"
+            }?.also { card = it } != null }
+            return card
+        }
+        try {
+            val card = revealCard()
+            main {
+                assertEquals("—", card.boundContent!!.hero)
+                assertEquals("暂无成绩", card.boundContent!!.heroCaption)
+                assertFalse("标题文字不触发编辑", (field(card, "heroCaption") as View).performLongClick())
+                assertTrue((field(card, "hero") as View).performLongClick())
+            }
+            await { dialogs().lastOrNull()?.let { "编辑分数" in texts(it.window!!.decorView) } == true }
+            main {
+                val decor = dialogs().last().window!!.decorView
+                descendants(decor).filterIsInstance<EditText>().single().setText("105")
+                descendants(decor).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
+                assertTrue(dialogs().isNotEmpty())
+                descendants(decor).filterIsInstance<EditText>().single().setText("95")
+                descendants(decor).filterIsInstance<TextView>().single { it.text == "保存" }.performClick()
+            }
+            await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .any { it.title == "数据结构" && it.grade?.score == "95" } }
+            val editedCard = revealCard()
+            main {
+                assertEquals("总评成绩", editedCard.boundContent!!.heroCaption)
+                assertFalse((field(editedCard, "heroCaption") as View).performLongClick())
+                (field(editedCard, "hero") as View).performLongClick()
+            }
+            await { dialogs().isNotEmpty() }
+            main {
+                descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>()
+                    .single { it.text == "恢复教务成绩" }.performClick()
+            }
+            await { dialogs().isEmpty() && (field(page, "rows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .any { it.title == "数据结构" && it.grade?.score == "" && !it.localScore } }
+        } finally { main { edits.restore(fixtureOwner, original) } }
+    }
+
+    @Test fun academicSearchUsesVisibleFieldsAndKeepsEachTabQueryAndSort() {
+        seedReadCache()
+        val semester = "202601"
+        fun verifyManualQuery(input: EditText, expected: String) {
+            assertFalse(input.isImportantForAutofill)
+            assertEquals(View.AUTOFILL_TYPE_NONE, input.autofillType)
+            assertNull(input.autofillValue)
+            input.autofill(android.view.autofill.AutofillValue.forText("自动填充样例"))
+            assertEquals(expected, input.text.toString())
+        }
+        lateinit var previous: List<cn.wyu.timetable.data.Exam>
+        main {
+            previous = AppCore.exams.forSemester(semester)
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            AppCore.exams.replace(semester, previous + listOf(
+                cn.wyu.timetable.data.Exam("search-ended", semester, "SQL 数据库考试", "", today.minusDays(2).toString(), "09:00", "10:00", "实验楼 305"),
+                cn.wyu.timetable.data.Exam("search-upcoming", semester, "待考不受检索影响", "", today.plusDays(3).toString(), "09:00", "10:00", "A101")))
+        }
+        try {
+            select(MoreTab.EXAMS)
+            val exams = records(MoreTab.EXAMS)
+            await { settled(exams) && field(exams, "loading") == false }
+            fun upcomingCards(): List<AcademicCardContent> {
+                val render = exams.javaClass.getDeclaredMethod("richCard", cn.wyu.timetable.data.AcademicRecordRow::class.java)
+                    .apply { isAccessible = true }
+                return (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                    .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED }
+                    .filter { it.section == null }.map { render.invoke(exams, it) as AcademicCardContent }
+            }
+            lateinit var initialUpcomingCards: List<AcademicCardContent>
+            val initialSummary = (field(exams, "summary") as TextView).text.toString()
+            val initialUpcoming = (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED }
+            val search = cn.wyu.timetable.ui.academic.AcademicListItem.Search
+            main {
+                initialUpcomingCards = upcomingCards()
+                val entries = field(exams, "visibleItems") as List<*>
+                assertTrue(entries.indexOf(search) > entries.indexOfFirst {
+                    (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.title == "待考不受检索影响"
+                })
+                list(exams).setSelection(entries.indexOf(search) + list(exams).headerViewsCount)
+                assertEquals(cn.wyu.timetable.data.GradeSort.SCORE_DESC, field(exams, "gradeSort"))
+            }
+            lateinit var query: EditText
+            await { descendants(exams).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.isShown } == true }
+            val bounds = android.graphics.Rect()
+            main { assertTrue(query.getGlobalVisibleRect(bounds)) }
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, bounds.centerX().toFloat(), bounds.centerY().toFloat(), 0).also {
+                    instrumentation.sendPointerSync(it); it.recycle()
+                }
+            }
+            fun keyboardVisible() = ViewCompat.getRootWindowInsets(query)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            await { query.hasFocus() && keyboardVisible() }
+            main {
+                val connection = query.onCreateInputConnection(EditorInfo())
+                assertNotNull("检索框必须接受输入法连接", connection)
+                assertTrue(connection.commitText("SQL", 1))
+            }
+            await { query.text.toString() == "SQL" && (field(exams, "completedRows") as List<*>).size == 1 }
+            main {
+                verifyManualQuery(query, "SQL")
+                assertTrue(query.hasFocus())
+                assertEquals("检索不改变顶部待考与成绩统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
+                val visible = field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>
+                assertTrue(visible.any { it.title == "待考不受检索影响" })
+                assertTrue(visible.any { it.title == "SQL 数据库考试" })
+                query.setText("实验楼３０５")
+            }
+            await { (field(exams, "completedRows") as List<*>).size == 1 }
+            main { query.setText("不会匹配的考试") }
+            await { "无匹配考试" in texts(exams) }
+            main {
+                assertTrue((field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                    .any { it.title == "待考不受检索影响" })
+                query.setText("软件工程")
+            }
+            val expandLabel = "本学期无匹配 · 搜索全部学期"
+            await { expandLabel in texts(exams) }
+            assertResultsTransition(exams) {
+                main { descendants(exams).filterIsInstance<TextView>().single { it.text.toString() == expandLabel }.performClick() }
+                await { field(exams, "searchAcrossSemesters") == true && (field(exams, "completedRows") as List<*>).isNotEmpty() }
+            }
+            main {
+                assertEquals("跨学期检索不改写顶部统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
+                assertEquals("待考卡片标题、学期等全部文案保持不变", initialUpcomingCards, upcomingCards())
+                assertEquals("待考等非检索区域的文本与内容保持不变", initialUpcoming,
+                    (field(exams, "visibleRows") as List<cn.wyu.timetable.data.AcademicRecordRow>)
+                        .takeWhile { it.section != cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED })
+                query.setText("")
+            }
+            await { field(exams, "searchAcrossSemesters") == false }
+            main {
+                assertEquals("清空检索不改写待考统计", initialSummary, (field(exams, "summary") as TextView).text.toString())
+                query.setText("实验楼３０５")
+                query.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
+            }
+            await { !keyboardVisible() && (field(exams, "completedRows") as List<*>).size == 1 }
+            select(MoreTab.CREDITS)
+            val credits = records(MoreTab.CREDITS)
+            await { settled(credits) && dataAdapter(credits).count == 2 }
+            val creditQuery = descendants(credits).filterIsInstance<EditText>().single()
+            main {
+                assertEquals(cn.wyu.timetable.data.GradeSort.TIME_ASC, field(credits, "gradeSort"))
+                creditQuery.requestFocus()
+                creditQuery.setText("跨学年")
+            }
+            await { dataAdapter(credits).count == 1 }
+            main {
+                verifyManualQuery(creditQuery, "跨学年")
+                assertTrue(creditQuery.hasFocus())
+                creditQuery.setText("不存在的项目")
+            }
+            await { "无匹配记录" in texts(credits) }
+            assertResultsTransition(credits) {
+                main { descendants(credits).single { it.contentDescription == "清空搜索" }.performClick() }
+                await { dataAdapter(credits).count == 2 && creditQuery.text.isEmpty() }
+            }
+            var reorderFrames = 0
+            val observe = android.view.ViewTreeObserver.OnPreDrawListener {
+                val rows = list(credits)
+                if ((0 until rows.childCount).any { kotlin.math.abs(rows.getChildAt(it).translationY) > .5f || rows.getChildAt(it).alpha < .99f }) reorderFrames++
+                true
+            }
+            main { list(credits).viewTreeObserver.addOnPreDrawListener(observe) }
+            try {
+                chooseSort(credits, "时间从晚到早")
+                await { (dataAdapter(credits).getItem(0) as cn.wyu.timetable.data.AcademicRecordRow).credit?.createdDate == "2031-03-08" }
+                main { assertTrue("排序应有中间过渡帧", reorderFrames > 0) }
+            } finally { main { list(credits).viewTreeObserver.removeOnPreDrawListener(observe) } }
+            select(MoreTab.EXAMS)
+            await { settled(exams) }
+            main { assertEquals("实验楼３０５", query.text.toString()) }
+        } finally { main { AppCore.exams.replace(semester, previous) } }
+    }
+
+    @Test fun examSearchSurvivesScrollingCrossSemesterResultsAndActivityRecreation() {
+        seedReadCache()
+        select(MoreTab.EXAMS)
+        var page = records(MoreTab.EXAMS)
+        await { settled(page) && field(page, "loading") == false }
+        fun reveal() = main {
+            val items = field(page, "visibleItems") as List<*>
+            list(page).setSelection(items.indexOf(cn.wyu.timetable.ui.academic.AcademicListItem.Search) + list(page).headerViewsCount)
+        }
+        reveal()
+        lateinit var query: EditText
+        await { descendants(page).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.isShown } == true }
+        main {
+            val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
+            val items = field(page, "visibleItems") as List<*>
+            val index = items.indexOf(cn.wyu.timetable.ui.academic.AcademicListItem.Search)
+            assertEquals(android.widget.Adapter.IGNORE_ITEM_VIEW_TYPE, adapter.getItemViewType(index))
+            query.requestFocus(); query.setText("课程样例")
+        }
+        await { (field(page, "completedRows") as List<*>).size == 60 }
+        repeat(3) {
+            main { list(page).setSelection(list(page).count - 1) }
+            await { !query.isAttachedToWindow || !query.getGlobalVisibleRect(android.graphics.Rect()) }
+            reveal()
+            await { query.isAttachedToWindow && query.getGlobalVisibleRect(android.graphics.Rect()) }
+            main {
+                assertEquals("课程样例", query.text.toString())
+                query.requestFocus()
+                val connection = query.onCreateInputConnection(EditorInfo())
+                assertNotNull(connection)
+                connection.commitText("", 1)
+            }
+        }
+        main { query.setText("软件工程") }
+        val expand = "本学期无匹配 · 搜索全部学期"
+        await { expand in texts(page) }
+        main { descendants(page).filterIsInstance<TextView>().single { it.text == expand }.performClick() }
+        await { field(page, "searchAcrossSemesters") == true && (field(page, "completedRows") as List<*>).size == 1 }
+        main {
+            query.requestFocus(); query.setSelection(0, 2)
+            assertEquals("软件工程", query.text.toString())
+        }
+        val old = activity
+        main { activity.recreate() }
+        await {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().firstOrNull { it !== old }?.let {
+                    activity = it
+                    (field(activity, "morePage") as? MorePage)?.let { restored -> more = restored; true } == true
+                } == true
+        }
+        await { recordsOrNull(MoreTab.EXAMS)?.let { page = it; field(it, "loading") == false && settled(it) } == true }
+        await { descendants(page).filterIsInstance<EditText>().singleOrNull()?.let { query = it; it.hasFocus() } == true }
+        main {
+            assertEquals("软件工程", query.text.toString())
+            assertEquals(0, query.selectionStart); assertEquals(2, query.selectionEnd)
+            assertEquals(true, field(page, "searchAcrossSemesters"))
+            assertEquals(1, (field(page, "completedRows") as List<*>).size)
+            query.setText("课程样例")
+        }
+        await { (field(page, "completedRows") as List<*>).size == 120 }
     }
 
     @Test fun creditCardsSupportThemesMissingRecognitionAndScrollingUnderTheDock() {
@@ -1809,7 +2298,7 @@ class MoreNavigationTest {
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
             page.invalidateData()
         }
-        await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分记录") }
+        await { dataAdapter(page).count == 0 && texts(page).contains("暂无学分") }
         main { assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString()) }
         main {
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":1,"rows":[{"sbxfdm":"last-credit","xmmc":"退出前记录","rdxf":1}]}""")
@@ -1888,7 +2377,7 @@ class MoreNavigationTest {
                 AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS", """{"total":0,"rows":[]}""")
                 AppCore.syncEngine.afterDataChange?.invoke(cn.wyu.timetable.sync.AcademicDataChange(recordKinds = setOf("CREDITS")))
             }
-            await { field(page, "loading") == false && "暂无学分记录" in texts(page) }
+            await { field(page, "loading") == false && "暂无学分" in texts(page) }
             main {
                 assertEquals(0, dataAdapter(page).count)
                 assertEquals("累计学分  0", (field(page, "summary") as TextView).text.toString())
@@ -1906,6 +2395,27 @@ class MoreNavigationTest {
         await { dialogs().isEmpty() }
         await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+    }
+
+    private fun assertResultsTransition(page: View, action: () -> Unit) {
+        val motion = requireNotNull(field(page, "rowMotion"))
+        var cardMoving = false
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            val shifts = (field(motion, "active") as List<*>).filterNotNull()
+            cardMoving = cardMoving || shifts.any { shift ->
+                val card = field(shift, "view") as? AcademicCardView
+                card != null && kotlin.math.abs(card.translationY) > .5f && card.alpha in .01f.. .99f
+            }
+            assertEquals("列表背景和页头保持原位", 1f, list(page).alpha, 0f)
+            true
+        }
+        main { page.viewTreeObserver.addOnPreDrawListener(observer) }
+        try {
+            action()
+            await { cardMoving && field(motion, "running") == null }
+        } finally {
+            main { page.viewTreeObserver.removeOnPreDrawListener(observer) }
+        }
     }
     @Test fun graduationFitnessUpdatesPartialAndCompleteScoresAndClearsOnLogout() {
         seedReadCache()

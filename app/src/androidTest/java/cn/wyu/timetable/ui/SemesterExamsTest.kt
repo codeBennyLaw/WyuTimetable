@@ -93,7 +93,7 @@ class SemesterExamsTest {
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>()
                 .single { it.text == "时间从晚到早" }.performClick()
         }
-        await { dialogs().isEmpty() && field(requireNotNull(field(page, "endedTransition")), "animator") == null }
+        await { dialogs().isEmpty() && field(requireNotNull(field(page, "rowMotion")), "running") == null }
         main {
             assertEquals(pending + historical, records(page))
             assertTrue((field(page, "summary") as TextView).text.startsWith("待考 2 场"))
@@ -245,10 +245,13 @@ class SemesterExamsTest {
         await { settled(page) && texts(page).contains("1 天") }
         main {
             val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
-            val phases = (0 until adapter.count).mapNotNull { field(adapter.getItem(it), "section") as? cn.wyu.timetable.data.ExamPresentation.Phase }
+            val phases = (0 until adapter.count).mapNotNull {
+                (adapter.getItem(it) as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row?.section
+            }
             assertEquals(listOf(cn.wyu.timetable.data.ExamPresentation.Phase.UPCOMING, cn.wyu.timetable.data.ExamPresentation.Phase.COMPLETED), phases)
             assertTrue(texts(page).containsAll(listOf("距离考试", "考场")))
-            assertTrue(texts(page).any { it.contains("北主楼401") && it.contains("12 号座") })
+            assertTrue(texts(page).any { it.contains("北主楼401") })
+            assertTrue(texts(page).any { it.contains("12 号座") })
         }
         val image = instrumentation.uiAutomation.takeScreenshot()!!
         java.io.File(activity.getExternalFilesDir(null), "more400-exams-rich.png").outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -264,13 +267,14 @@ class SemesterExamsTest {
         main { val label = if (code.isEmpty()) "全部学期" else SemesterDiscovery.synthesizeLabel(code)
             descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
-        await { field(requireNotNull(field(page, "contentTransition")), "animator") == null && list(page).alpha == 1f }
+        await { field(requireNotNull(field(page, "rowMotion")), "running") == null && !list(page).isLayoutRequested }
     }
     private fun list(page: View) = descendants(page).filterIsInstance<ListView>().single()
     private fun records(page: View): List<String> {
         val adapter = (list(page).adapter as android.widget.HeaderViewListAdapter).wrappedAdapter
-        return (0 until adapter.count).map { adapter.getItem(it) }.filter { field(it, "section") == null }
-            .map { field(it, "title") as String }
+        return (0 until adapter.count).mapNotNull {
+            (adapter.getItem(it) as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row
+        }.filter { it.section == null }.map { it.title }
     }
     private fun selected() = field(more, "selected") as MoreTab
     private fun dialogs(): List<Dialog> {

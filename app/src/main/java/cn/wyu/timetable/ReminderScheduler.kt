@@ -16,6 +16,8 @@ object ReminderScheduler {
     const val EXTRA_EXAM = "examName"
     const val EXTRA_EXAM_TIME = "examTime"
     const val EXTRA_SEAT = "seat"
+    internal const val ACTION_RENEW = "cn.wyu.timetable.RENEW_REMINDER_WINDOW"
+    private const val WINDOW_REQUEST = 9205
     internal const val EXTRA_OWNER = "reminderOwner"
 
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -51,8 +53,24 @@ object ReminderScheduler {
                 EXTRA_EXAM_TIME to "${exam.startTime}-${exam.endTime}", EXTRA_LOCATION to exam.location, EXTRA_SEAT to exam.seat))
         }.toMap()
         if (AppCore.db.currentOwner() != owner) return
-        reconcile(context, "scheduled_course_alarms", CourseReminderReceiver::class.java, courses, force)
-        reconcile(context, "scheduled_exam_alarms", ExamReminderReceiver::class.java, exams, force)
+        val window = cn.wyu.timetable.reminder.ReminderWindow.select(
+            courses.mapKeys { "course/${it.key}" }.mapValues { it.value.trigger } +
+                exams.mapKeys { "exam/${it.key}" }.mapValues { it.value.trigger }, now)
+        reconcile(context, "scheduled_course_alarms", CourseReminderReceiver::class.java,
+            courses.filterKeys { "course/$it" in window.keys }, force)
+        reconcile(context, "scheduled_exam_alarms", ExamReminderReceiver::class.java,
+            exams.filterKeys { "exam/$it" in window.keys }, force)
+        val renewal = Intent(context, ReminderRebootReceiver::class.java).setAction(ACTION_RENEW)
+        if (prefs.reminderEnabled || prefs.examReminderEnabled) {
+            val pending = PendingIntent.getBroadcast(context, WINDOW_REQUEST, renewal,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            Alarms.setRecovery(context, window.renewAt, pending)
+        } else {
+            PendingIntent.getBroadcast(context, WINDOW_REQUEST, renewal,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {
+                Alarms.cancel(context, it); it.cancel()
+            }
+        }
     }
 
     private fun trigger(date: String, time: String, minutes: Int, now: Long): Long? {

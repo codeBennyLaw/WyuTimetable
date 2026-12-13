@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
+import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
@@ -57,7 +58,7 @@ internal class DialogBackdrop private constructor(private val host: Host) {
 
     private class Host(val target: View) {
         val levels = mutableSetOf<DialogBackdrop>()
-        private val scrim = ColorDrawable(android.graphics.Color.BLACK).apply { alpha = 0 }
+        private val scrim = ColorDrawable(target.context.getColor(R.color.dialog_backdrop_tint)).apply { alpha = 0 }
         private val maxRadius = Glass.dp(target.context, 28)
         private var lastRadius = 0
         private val layout = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> resize() }
@@ -78,7 +79,7 @@ internal class DialogBackdrop private constructor(private val host: Host) {
                 Blur.apply(target, radius)
             }
             val alpha = (.32f * 255f * (levels.maxOfOrNull { it.dim } ?: 0f)).roundToInt()
-            if (scrim.alpha != alpha) scrim.color = android.graphics.Color.argb(alpha, 0, 0, 0)
+            if (scrim.alpha != alpha) scrim.alpha = alpha
         }
 
         fun dispose() {

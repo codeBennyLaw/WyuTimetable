@@ -19,8 +19,8 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 与日程“今天”共用尺寸、材质、按压和底栏定位的图标操作按钮。 */
 internal class DockRefreshButton(context: Context, description: String, iconResource: Int = R.drawable.ic_refresh,
     dialogAction: Boolean = false, private val refreshControl: Boolean = false, compact: Boolean = false,
-    action: () -> Unit) : DockActionHost(context), GlassSource {
-    private val button = Glass.dockButton(context)
+    floating: Boolean = true, action: () -> Unit) : DockActionHost(context, floating), GlassSource {
+    private val button = Glass.dockButton(context, cornerDp = if (compact) 24 else 30)
     private val icon = ImageView(context).apply {
         setImageResource(iconResource); scaleType = ImageView.ScaleType.CENTER_INSIDE
         val inset = Glass.dp(context, if (compact) 13 else 17); setPadding(inset, inset, inset, inset)
@@ -29,6 +29,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     }
     private val pull = GlassMaterial.dockActionPull(button)
     private val palette = ThemePalette(context)
+    private var nightFraction = GlassMaterial.controlNightFraction(context)
     private var dialogScene: DialogScene? = null
 
     init {
@@ -93,8 +94,12 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     fun setBusy(busy: Boolean) {
         if (button.isEnabled == !busy) return
         button.isEnabled = !busy
-        icon.alpha = if (busy) .35f else 1f
+        updateIconOpacity()
         if (busy) AnchoredTouch.handoff(button)
+    }
+
+    private fun updateIconOpacity() {
+        icon.alpha = if (button.isEnabled) 1f else .35f + .11f * (1f - nightFraction)
     }
 
     fun alignWithDock(placement: DockPlacement, level: Int = 0) {
@@ -107,8 +112,9 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     }
 
     fun retheme(fraction: Float, from: Boolean, to: Boolean) {
-        val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
-        icon.imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context, night))
+        nightFraction = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
+        icon.imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context, nightFraction))
+        updateIconOpacity()
         (button as? LiquidGlassView)?.let {
             GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, fraction, from, to), fraction, from, to)
         }

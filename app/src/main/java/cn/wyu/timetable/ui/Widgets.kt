@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -12,6 +13,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 
@@ -40,17 +42,35 @@ object Widgets {
 
     fun styleField(field: EditText) {
         val context = field.context
-        field.background = ContextCompat.getDrawable(context, R.drawable.glass_field)
+        field.background = (ContextCompat.getDrawable(context, R.drawable.glass_field) as GradientDrawable).mutate()
         field.backgroundTintList = null
         androidx.core.view.ViewCompat.setBackgroundTintList(field, null)
+        styleFieldOutline(field.background as GradientDrawable, Glass.dp(context, 1),
+            context.getColor(R.color.field_outline), context.getColor(R.color.field_focus_outline))
         field.setPadding(
             Glass.dp(context, 14), Glass.dp(context, 11),
             Glass.dp(context, 14), Glass.dp(context, 11)
         )
         field.setTextColor(ContextCompat.getColor(context, R.color.on_surface))
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+        styleFieldSelection(field, context.getColor(R.color.accent))
         field.setAppTextSize(15f)
-        FieldTouchFeedback.install(field)
+    }
+
+    internal fun rethemeField(field: EditText, text: Int, hint: Int, accent: Int) {
+        field.setTextColor(text)
+        field.setHintTextColor(hint)
+        styleFieldSelection(field, accent)
+    }
+
+    private fun styleFieldSelection(field: EditText, accent: Int) {
+        field.highlightColor = ColorUtils.setAlphaComponent(accent, 66)
+        if (Build.VERSION.SDK_INT >= 29) field.textCursorDrawable?.mutate()?.setTint(accent)
+    }
+
+    private fun styleFieldOutline(background: GradientDrawable, width: Int, normal: Int, focused: Int) {
+        background.setStroke(width, ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focused, normal)))
     }
 
     /** 常规按钮共用点击高度、圆角和跟手反馈。 */
@@ -77,17 +97,20 @@ object Widgets {
         AnchoredTouch.install(button, cornerDp = 24)
     }
 
-    internal fun glassButtons(root: ViewGroup, source: ViewGroup? = null, dialogSurface: ViewGroup? = null) {
+    internal fun glassButtons(root: ViewGroup, dialogSurface: ViewGroup? = null) {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
-                is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface) ?: Unit
+                is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface)
+                is GlassFieldFrame -> Unit
+                is EditText -> GlassFieldFrame.wrap(child)
+                is android.widget.TimePicker, is android.widget.DatePicker -> Unit
                 // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
                 is GlassSwitch -> Unit
                 is CompoundButton -> Unit
                 is Button -> GlassActionFrame.wrap(child)?.let { frame ->
-                    if (dialogSurface != null) frame.bindDialogSurface(dialogSurface) else source?.let(frame::bindBackground)
+                    dialogSurface?.let(frame::bindDialogSurface)
                 }
-                is ViewGroup -> glassButtons(child, source, dialogSurface)
+                is ViewGroup -> glassButtons(child, dialogSurface)
             }
         }
     }
@@ -110,14 +133,14 @@ object Widgets {
     fun styleSlider(slider: GlassSeekBar) {
         slider.setGlassColors(
             ContextCompat.getColor(slider.context, R.color.accent),
-            ContextCompat.getColor(slider.context, R.color.grid_line)
+            ContextCompat.getColor(slider.context, R.color.control_track)
         )
     }
 
     fun styleSwitch(toggle: GlassSwitch) {
         toggle.setGlassColors(
             ContextCompat.getColor(toggle.context, R.color.accent),
-            ContextCompat.getColor(toggle.context, R.color.grid_line),
+            ContextCompat.getColor(toggle.context, R.color.control_track),
             ContextCompat.getColor(toggle.context, R.color.on_surface)
         )
     }
@@ -133,9 +156,9 @@ object Widgets {
                     child.setTextColor(color(R.color.on_surface))
                 }
                 is GlassSwitch -> child.setGlassColors(
-                    color(R.color.accent), color(R.color.grid_line), color(R.color.on_surface), night
+                    color(R.color.accent), color(R.color.control_track), color(R.color.on_surface), night
                 )
-                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.grid_line), night)
+                is GlassSeekBar -> child.setGlassColors(color(R.color.accent), color(R.color.control_track), night)
                 is SeekBar -> {
                     val accent = ColorStateList.valueOf(color(R.color.accent))
                     child.progressTintList = accent
@@ -143,6 +166,7 @@ object Widgets {
                     child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
                 }
                 is GlassActionFrame -> child.retheme(fraction, startNight, endNight)
+                is GlassFieldFrame -> child.retheme(palette, fraction, startNight, endNight)
                 is Button -> {
                     val background = child.background as? GradientDrawable ?: GradientDrawable().also {
                         it.cornerRadius = root.resources.getDimension(R.dimen.glass_button_radius)
@@ -157,8 +181,11 @@ object Widgets {
                         child.background = it
                     }
                     background.setColor(color(R.color.field_fill))
+                    styleFieldOutline(background, Glass.dp(root.context, 1),
+                        color(R.color.field_outline), color(R.color.field_focus_outline))
                     child.setTextColor(color(R.color.on_surface))
                     child.setHintTextColor(color(R.color.on_surface_muted))
+                    styleFieldSelection(child, color(R.color.accent))
                 }
                 is ViewGroup -> retheme(child, palette, fraction, startNight, endNight)
             }

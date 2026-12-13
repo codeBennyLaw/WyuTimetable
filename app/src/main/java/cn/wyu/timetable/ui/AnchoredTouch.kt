@@ -40,10 +40,6 @@ internal class AnchoredTouch private constructor(
     private var downX = 0f
     private var downY = 0f
     private var grabX = 0f
-    private var lastX = 0f
-    private var lastY = 0f
-    private var lastAt = 0L
-    private var motionAt = 0L
     private val hold = Runnable {
         if (pressing && !dragged && view.isEnabled && view.isAttachedToWindow) {
             held = true
@@ -84,10 +80,7 @@ internal class AnchoredTouch private constructor(
                 downX = event.rawX
                 downY = event.rawY
                 grabX = event.x
-                lastX = downX
-                lastY = downY
-                lastAt = event.eventTime
-                motionAt = 0L
+                motion?.beginTouch(event)
                 view.isPressed = true
                 pull?.press(event.eventTime)
                 glow.show(event.x, event.y)
@@ -104,16 +97,7 @@ internal class AnchoredTouch private constructor(
                 }
                 pull?.pullFromAnchor(dx, dy, grabX, view.width, event.eventTime)
                 glow.move(event.x, event.y)
-                val dt = (event.eventTime - lastAt).coerceAtLeast(1L)
-                val speed = hypot(event.rawX - lastX, event.rawY - lastY) *
-                    1000f / dt / view.resources.displayMetrics.density
-                if (event.eventTime - motionAt >= 48L) {
-                    motionAt = event.eventTime
-                    motion?.setSpeed(speed)
-                }
-                lastX = event.rawX
-                lastY = event.rawY
-                lastAt = event.eventTime
+                motion?.trackTouch(event, view.resources.displayMetrics.density)
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL ->
                 finish(eventTime = event.eventTime, cancelled = true)

@@ -27,6 +27,6 @@ class CourseReminderReceiver : BroadcastReceiver() {
             .setContentText(location.ifBlank { "请准备上课" })
             .setContentIntent(openApp).setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT).build()
-        manager.notify(course.hashCode(), notification)
+        manager.notify(CHANNEL, course.hashCode(), notification)
     }
 }

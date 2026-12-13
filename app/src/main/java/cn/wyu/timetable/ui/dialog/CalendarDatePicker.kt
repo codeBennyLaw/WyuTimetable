@@ -6,21 +6,30 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Typeface
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.ViewCompat
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -32,27 +41,44 @@ internal fun monthDays(month: YearMonth): List<LocalDate?> {
         ?.let(month::atDay) }
 }
 
-/** Fixed-size calendar with explicit navigation; never contains a scrollable month view. */
-internal class CalendarDatePicker(context: Context, initial: LocalDate) : LinearLayout(context) {
+/** 日期选择和月份浏览相互独立，确认时由调用方读取已选日期。 */
+internal class CalendarDatePicker(context: Context, initial: LocalDate,
+    private val today: LocalDate = LocalDate.now(ZoneId.of("Asia/Shanghai"))) : LinearLayout(context) {
     var selectedDate: LocalDate = initial
         private set
     private var visibleMonth = YearMonth.from(initial)
-    private val dates = mutableListOf<TextView>()
+    private val dates = mutableListOf<CalendarDay>()
     private val weeks = mutableListOf<LinearLayout>()
     private var gridHeight = 0
     private val datePaint = Paint()
     private val preferredDateSize = AppFontScale.textSizePx(context, 15f)
-    private val selectedLabel = label(17, R.color.on_surface).apply {
+    private val weekdays = listOf("一", "二", "三", "四", "五", "六", "日")
+    private val selectedLabel = DataValueText(context).apply {
+        setAppTextSize(16f)
+        setTextColor(context.getColor(R.color.on_surface))
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER_VERTICAL
+        setSingleLine(true)
+        ellipsize = TextUtils.TruncateAt.END
+        ViewCompat.setAccessibilityLiveRegion(this, ACCESSIBILITY_LIVE_REGION_POLITE)
     }
-    private val monthLabel = label(15, R.color.on_surface).apply {
+    private val monthLabel = label(16, R.color.on_surface).apply {
         gravity = Gravity.CENTER
         setSingleLine(true)
+        setTypeface(typeface, Typeface.BOLD)
+        ViewCompat.setAccessibilityHeading(this, true)
     }
     private val monthHeading = CalendarSlidePane(monthLabel, travelDp = 12)
-    private val monthRows = LinearLayout(context).apply { orientation = VERTICAL }
-    private val monthGrid = CalendarSlidePane(monthRows, travelDp = 24)
+    private val monthRows = CalendarDayGrid(context)
+    private val monthGrid = CalendarSlidePane(monthRows, travelDp = 24).apply {
+        // 空日期格也能起手翻月，读屏仍直接遍历有日期的子项。
+        isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var maySwipe = false
+    private var swipeX = 0f
+    private var swipeY = 0f
     private val monthMotion = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 220L
         interpolator = DecelerateInterpolator(1.4f)
@@ -70,46 +96,64 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         val availableDp = metrics.heightPixels * 0.92f / metrics.density
         val cellHeight = ((availableDp - 225) / 6).toInt().coerceIn(24, 44)
         gridHeight = Glass.dp(context, cellHeight) * 6
-        selectedLabel.minHeight = Glass.dp(context, 42)
-        addView(selectedLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        val navigation = CalendarNavigation(context, monthHeading, monthLabel)
-        fun nav(symbol: String, description: String, months: Long) {
-            navigation.addView(label(24, R.color.accent).apply {
-                text = symbol
-                contentDescription = description
+        addView(LinearLayout(context).apply {
+            isBaselineAligned = false
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+            addView(selectedLabel, LayoutParams(0, Glass.dp(context, 48), 1f))
+            addView(label(14, R.color.accent).apply {
+                text = "今天"
+                contentDescription = "选择今天"
                 gravity = Gravity.CENTER
-                isClickable = true
+                setPadding(Glass.dp(context, 10), 0, Glass.dp(context, 10), 0)
+                minWidth = Glass.dp(context, 48)
+                isFocusable = true
+                setOnClickListener {
+                    val target = YearMonth.from(today)
+                    val distance = java.time.temporal.ChronoUnit.MONTHS.between(visibleMonth, target)
+                    selectedDate = today
+                    if (distance == 0L) updateSelection(animateLabel = true, animateIndicator = true) else changeMonth(distance)
+                }
+                AnchoredTouch.installGlow(this, 24)
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, Glass.dp(context, 48)))
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        val navigation = CalendarNavigation(context, monthHeading, monthLabel)
+        fun nav(description: String, months: Long) {
+            navigation.addView(CalendarArrow(context, months).apply {
+                contentDescription = description
                 isFocusable = true
                 setOnClickListener { changeMonth(months) }
+                AnchoredTouch.installGlow(this, 22)
             })
         }
-        nav("«", "上一年", -12)
-        nav("‹", "上个月", -1)
+        nav("上一年", -12)
+        nav("上个月", -1)
         navigation.addView(monthHeading)
-        nav("›", "下个月", 1)
-        nav("»", "下一年", 12)
+        nav("下个月", 1)
+        nav("下一年", 12)
         addView(navigation)
-        val weekdays = LinearLayout(context).apply { isBaselineAligned = false }
-        listOf("一", "二", "三", "四", "五", "六", "日").forEach { weekday ->
-            weekdays.addView(label(12, R.color.on_surface_muted).apply {
-                text = weekday; gravity = Gravity.CENTER
-            }, LayoutParams(0, Glass.dp(context, 24), 1f))
+        val weekdayRow = LinearLayout(context).apply { isBaselineAligned = false }
+        weekdays.forEachIndexed { index, weekday ->
+            weekdayRow.addView(label(12, if (index >= 5) R.color.accent else R.color.on_surface_muted).apply {
+                text = weekday
+                gravity = Gravity.CENTER
+                contentDescription = "星期$weekday"
+            }, LayoutParams(0, Glass.dp(context, 28), 1f))
         }
-        addView(weekdays)
-        repeat(6) { row ->
+        addView(weekdayRow)
+        repeat(6) {
             // 不让换行或选中态的文字基线参与整行的布局。
             val line = LinearLayout(context).apply { isBaselineAligned = false }
-            repeat(7) { column ->
-                val cell = label(15, R.color.on_surface).apply {
+            repeat(7) {
+                val cell = CalendarDay(context).apply {
                     gravity = Gravity.CENTER
+                    setAppTextSize(15f)
                     setSingleLine(true)
                     setHorizontallyScrolling(false)
                     includeFontPadding = false
-                    setBackgroundResource(R.drawable.calendar_date_background)
                     setPadding(0, 0, 0, 0)
                     minimumWidth = 0
                     minimumHeight = 0
-                    isFocusable = true
                 }
                 dates += cell
                 line.addView(cell, LayoutParams(0, Glass.dp(context, cellHeight), 1f))
@@ -130,7 +174,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
             monthGrid.capture(direction)
         } else if (monthMotion.isStarted) monthMotion.end()
         visibleMonth = visibleMonth.plusMonths(months)
-        updateMonth()
+        updateMonth(animateLabel = animate)
         if (animate) {
             monthHeading.slide(0f)
             monthGrid.slide(0f)
@@ -138,8 +182,45 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         }
     }
 
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeX = event.x
+                swipeY = event.y
+                maySwipe = event.y >= monthGrid.top && event.y < monthGrid.bottom
+            }
+            MotionEvent.ACTION_MOVE -> if (maySwipe) {
+                val dx = abs(event.x - swipeX)
+                val dy = abs(event.y - swipeY)
+                if (dx > touchSlop && dx > dy * 1.35f) {
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+                if (dy > touchSlop) maySwipe = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> maySwipe = false
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_UP -> {
+                val dx = event.x - swipeX
+                if (maySwipe && abs(dx) >= Glass.dp(context, 40)) {
+                    val next = (dx < 0) == (layoutDirection != LAYOUT_DIRECTION_RTL)
+                    changeMonth(if (next) 1 else -1)
+                }
+                maySwipe = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> maySwipe = false
+        }
+        return true
+    }
+
     override fun onDetachedFromWindow() {
         if (monthMotion.isStarted) monthMotion.end()
+        monthRows.finishSelection()
         super.onDetachedFromWindow()
     }
 
@@ -170,9 +251,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
         setTextColor(ContextCompat.getColor(context, color))
     }
 
-    private fun updateMonth() {
-        selectedLabel.text = "${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
-        monthLabel.text = "${visibleMonth.year}/${visibleMonth.monthValue}"
+    private fun updateMonth(animateLabel: Boolean = false) {
+        monthLabel.text = "${visibleMonth.year}年${visibleMonth.monthValue}月"
         val days = monthDays(visibleMonth)
         val rowCount = days.indexOfLast { it != null } / 7 + 1
         // 月历总高度不变，将空间均匀分给实际周数，底部不再保留整行空白。
@@ -190,18 +270,166 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate) : Linear
             dates[index].apply {
                 text = date?.dayOfMonth?.toString().orEmpty()
                 contentDescription = date?.let { "${it.year}年${it.monthValue}月${it.dayOfMonth}日" }
-                isClickable = date != null
-                // 背景保持挂载，只切换状态，避免重置 TextView 的内边距和测量尺寸。
-                isSelected = date == selectedDate
-                setTextColor(ContextCompat.getColor(context,
-                    if (date == selectedDate) R.color.accent else R.color.on_surface))
+                isFocusable = date != null
+                isToday = date == today
+                ViewCompat.setStateDescription(this, if (isToday) "今天" else null)
                 setOnClickListener(if (date == null) null else View.OnClickListener {
-                    selectedDate = date
-                    updateMonth()
+                    if (selectedDate != date) {
+                        selectedDate = date
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        updateSelection(animateLabel = true, animateIndicator = true)
+                    }
                 })
+                isClickable = date != null
             }
         }
+        updateSelection(animateLabel = animateLabel)
     }
+
+    private fun updateSelection(animateLabel: Boolean = false, animateIndicator: Boolean = false) {
+        val year = if (selectedDate.year == visibleMonth.year) "" else "${selectedDate.year}年"
+        val day = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
+        val caption = "$year$day 周${weekdays[selectedDate.dayOfWeek.value - 1]}"
+        if (selectedLabel.text != caption) {
+            selectedLabel.show(caption, selectedLabel.text.takeIf { animateLabel && it.isNotEmpty() }, duration = 220L)
+        }
+        val position = monthDays(visibleMonth).indexOf(selectedDate)
+        monthRows.select(dates.getOrNull(position), dates, animateIndicator)
+    }
+}
+
+/** 选中底色由网格统一绘制，日期格的触摸范围、文字和布局保持各自原位。 */
+private class CalendarDayGrid(context: Context) : LinearLayout(context) {
+    private data class Marker(val x: Float, val y: Float, val radius: Float)
+    private data class TextTone(val day: CalendarDay, val from: Int, val to: Int)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = calendarSelectionColor(context) }
+    private var selected: CalendarDay? = null
+    private var origin: Marker? = null
+    private var selectionProgress = 1f
+    private var textTones = emptyList<TextTone>()
+    private val selectionMotion = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 220L
+        interpolator = DecelerateInterpolator(1.4f)
+        addUpdateListener {
+            selectionProgress = it.animatedValue as Float
+            textTones.forEach { tone ->
+                tone.day.setTextColor(ColorUtils.blendARGB(tone.from, tone.to, selectionProgress))
+            }
+            invalidate()
+        }
+    }
+
+    init { orientation = VERTICAL }
+
+    fun select(target: CalendarDay?, dates: List<CalendarDay>, animate: Boolean) {
+        if (animate && selected === target) return
+        val start = marker()
+        selectionMotion.cancel()
+        selected = target
+        val moving = animate && isAttachedToWindow && isLaidOut && target != null && ValueAnimator.areAnimatorsEnabled()
+        textTones = buildList {
+            dates.forEach { day ->
+                day.isSelected = day === target
+                val color = day.restingTextColor()
+                if (day.currentTextColor != color) {
+                    if (moving) add(TextTone(day, day.currentTextColor, color))
+                    else day.setTextColor(color)
+                }
+            }
+        }
+        origin = if (moving) start ?: target?.let { spot(it).copy(radius = 0f) } else null
+        selectionProgress = if (moving) 0f else 1f
+        if (moving) selectionMotion.start()
+        invalidate()
+    }
+
+    fun finishSelection() {
+        if (selectionMotion.isStarted) selectionMotion.end()
+    }
+
+    private fun spot(day: CalendarDay): Marker {
+        val row = day.parent as View
+        return Marker(row.left + day.left + day.width / 2f, row.top + day.top + day.height / 2f, day.markerRadius)
+    }
+
+    private fun marker(): Marker? {
+        val target = selected?.let(::spot) ?: return null
+        val from = origin?.takeIf { selectionProgress < 1f } ?: return target
+        fun position(start: Float, end: Float) = start + (end - start) * selectionProgress
+        return Marker(position(from.x, target.x), position(from.y, target.y), position(from.radius, target.radius))
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        marker()?.let { canvas.drawCircle(it.x, it.y, it.radius, paint) }
+        super.dispatchDraw(canvas)
+    }
+}
+
+private fun calendarSelectionColor(context: Context): Int =
+    ColorUtils.setAlphaComponent(context.getColor(R.color.accent), if (Glass.isNight(context)) 56 else 36)
+
+private class CalendarDay(context: Context) : TextView(context) {
+    var isToday = false
+    private val marker = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val accent = context.getColor(R.color.accent)
+    private val selection = calendarSelectionColor(context)
+    private val normalText = context.getColor(R.color.on_surface)
+    private val selectedText = context.getColor(R.color.dialog_selection_text)
+    val markerRadius: Float
+        get() = minOf(Glass.dp(context, 17).toFloat(), min(width, height) / 2f - Glass.dp(context, 2)).coerceAtLeast(0f)
+
+    fun restingTextColor(): Int = when {
+        isSelected -> selectedText
+        isToday -> accent
+        else -> normalText
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val x = width / 2f
+        val y = height / 2f
+        if (!isSelected && (isPressed || isFocused)) {
+            marker.color = selection
+            canvas.drawCircle(x, y, markerRadius, marker)
+        }
+        super.onDraw(canvas)
+        if (isToday) {
+            marker.color = accent
+            val dotY = minOf(height - Glass.dp(context, 3).toFloat(), baseline + Glass.dp(context, 5).toFloat())
+            canvas.drawCircle(x, dotY, Glass.dp(context, 2).toFloat(), marker)
+        }
+    }
+}
+
+private class CalendarArrow(context: Context, private val months: Long) : View(context) {
+    private val unit = resources.displayMetrics.density
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(if (abs(months) == 1L) R.color.accent else R.color.on_surface_muted)
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * unit
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val arrow = android.graphics.Path().apply {
+        moveTo(-2.5f * unit, -4.5f * unit)
+        lineTo(2f * unit, 0f)
+        lineTo(-2.5f * unit, 4.5f * unit)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val save = canvas.save()
+        canvas.translate(width / 2f, height / 2f)
+        val forward = (months > 0) == (layoutDirection != LAYOUT_DIRECTION_RTL)
+        if (!forward) canvas.scale(-1f, 1f)
+        if (abs(months) == 1L) canvas.drawPath(arrow, ink) else {
+            canvas.translate(-3f * unit, 0f)
+            canvas.drawPath(arrow, ink)
+            canvas.translate(6f * unit, 0f)
+            canvas.drawPath(arrow, ink)
+        }
+        canvas.restoreToCount(save)
+    }
+
+    override fun getAccessibilityClassName() = android.widget.Button::class.java.name
 }
 
 /** 只有当前月份参与布局和触摸，滑出的月份只保留一份绘制记录。 */
@@ -257,9 +485,9 @@ private class CalendarNavigation(context: Context, private val heading: View, pr
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val year = month.text.toString().substringBefore('/')
+        val year = month.text.toString().substringBefore('年')
         val monthWidth = (1..12).maxOf { number ->
-            ceil(month.paint.measureText("$year/${number.toString().padStart(2, '0')}")).toInt()
+            ceil(month.paint.measureText("${year}年${number}月")).toInt()
         } + Glass.dp(context, 8)
         val preferredWidth = actionWidth * 4 + monthWidth
         val width = resolveSize(preferredWidth, widthMeasureSpec)

@@ -2,12 +2,12 @@ package cn.wyu.timetable.ui.feedback
 
 /** 普通提示按到达顺序展示；只合并同一来源尚未展示的进度，下载浮窗独立。 */
 internal class FeedbackQueue {
-    private data class Entry(val view: RefreshFeedback, val message: RefreshFeedback.Message)
+    private data class Entry(val view: RefreshFeedback, val message: FeedbackMessage)
     private var active: Entry? = null
     private val pending = mutableListOf<Entry>()
     private var leaving = false
 
-    fun show(view: RefreshFeedback, message: RefreshFeedback.Message) {
+    fun show(view: RefreshFeedback, message: FeedbackMessage) {
         val current = active
         if (current == null) { present(Entry(view, message)); return }
         val progress = pending.indexOfFirst { it.view === view && it.message.busy }

@@ -81,7 +81,8 @@ class AccountRepository(private val db: TimetableDb) {
                 value = cursor.getString(cursor.getColumnIndexOrThrow("value")),
                 path = cursor.getString(cursor.getColumnIndexOrThrow("path")),
                 expiresAt = cursor.getLong(cursor.getColumnIndexOrThrow("expires_at")),
-                secure = cursor.getInt(cursor.getColumnIndexOrThrow("secure")) == 1
+                secure = cursor.getInt(cursor.getColumnIndexOrThrow("secure")) == 1,
+                hostOnly = cursor.getInt(cursor.getColumnIndexOrThrow("host_only")) == 1
             )
             out
         }
@@ -97,6 +98,7 @@ class AccountRepository(private val db: TimetableDb) {
                     put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
                     put("path", entry.path); put("expires_at", entry.expiresAt)
                     put("secure", if (entry.secure) 1 else 0)
+                    put("host_only", if (entry.hostOnly) 1 else 0)
                 })
             }
         }

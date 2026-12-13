@@ -483,10 +483,10 @@ class DialogFrostTest {
 
         main {
             press("下个月")
-            assertTrue(heading("2027/1").translationX > 0f)
+            assertTrue(heading("2027年1月").translationX > 0f)
             assertTrue(rows("2027年1月1日").translationX > 0f)
             press("上一年")
-            assertTrue(heading("2026/1").translationX < 0f)
+            assertTrue(heading("2026年1月").translationX < 0f)
             assertTrue(rows("2026年1月1日").translationX < 0f)
             press("下个月")
         }
@@ -498,11 +498,95 @@ class DialogFrostTest {
         }
         main {
             assertTrue(settled)
-            assertEquals(0f, heading("2026/2").translationX, 0f)
+            assertEquals(0f, heading("2026年2月").translationX, 0f)
             assertEquals(0f, rows("2026年2月1日").translationX, 0f)
             assertEquals(initial, picker.selectedDate)
             press("2026年2月28日")
             assertEquals(LocalDate.of(2026, 2, 28), picker.selectedDate)
+        }
+    }
+
+    @Test fun calendarHorizontalSwipesTurnOneMonthWithoutPickingTheDayUnderTheFinger() {
+        val initial = LocalDate.of(2026, 12, 15)
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, initial)
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        Thread.sleep(450)
+        fun swipe(from: String, delta: Int) {
+            val position = IntArray(2)
+            var x = 0f
+            var y = 0f
+            main {
+                val cell = descendants(picker).single { it.contentDescription == from }
+                cell.getLocationOnScreen(position)
+                x = position[0] + cell.width / 2f
+                y = position[1] + cell.height / 2f
+            }
+            val start = SystemClock.uptimeMillis()
+            val move = delta * activity.resources.displayMetrics.density
+            listOf(MotionEvent.ACTION_DOWN to 0f, MotionEvent.ACTION_MOVE to move * .45f,
+                MotionEvent.ACTION_MOVE to move, MotionEvent.ACTION_UP to move).forEach { (action, dx) ->
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x + dx, y, 0)
+                instrumentation.sendPointerSync(event)
+                event.recycle()
+            }
+            Thread.sleep(260)
+        }
+        swipe("2026年12月18日", -85)
+        main {
+            assertTrue(descendants(picker).any { it.contentDescription == "2027年1月15日" })
+            assertEquals(initial, picker.selectedDate)
+        }
+        swipe("2027年1月12日", 85)
+        main {
+            assertTrue(descendants(picker).any { it.contentDescription == "2026年12月15日" && it.isSelected })
+            assertEquals(initial, picker.selectedDate)
+        }
+    }
+
+    @Test fun calendarSelectionMovesTheMarkerAndTransitionsTheCaptionThroughRapidPicks() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 13))
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        awaitSettled { picker.isLaidOut && picker.hasWindowFocus() }
+        fun cell(day: Int) = descendants(picker).single { it.contentDescription == "2026年12月${day}日" }
+        val grid = (cell(7).parent as View).parent as View
+        val progress = grid.javaClass.getDeclaredField("selectionProgress").apply { isAccessible = true }
+        val spot = grid.javaClass.getDeclaredMethod("marker").apply { isAccessible = true }
+        fun markerX(): Float {
+            val marker = spot.invoke(grid)!!
+            return marker.javaClass.getDeclaredField("x").apply { isAccessible = true }.getFloat(marker)
+        }
+        val caption = descendants(picker).filterIsInstance<cn.wyu.timetable.ui.academic.DataValueText>().single()
+        var start = 0f
+        var target = 0f
+        main {
+            start = markerX()
+            val targetCell = cell(9)
+            target = (targetCell.parent as View).left + targetCell.left + targetCell.width / 2f
+            targetCell.performClick()
+            assertTrue(targetCell.isSelected)
+            assertEquals(start, markerX(), 1f)
+        }
+        awaitSettled {
+            progress.getFloat(grid) in .02f.. .98f && caption.isTransitioning && markerX() > start && markerX() < target
+        }
+        main {
+            cell(11).performClick()
+            descendants(picker).single { it.contentDescription == "选择今天" }.performClick()
+            assertTrue(cell(13).isSelected)
+            assertEquals(LocalDate.of(2026, 12, 13), picker.selectedDate)
+        }
+        awaitSettled { progress.getFloat(grid) == 1f && !caption.isTransitioning }
+        main {
+            val today = cell(13)
+            assertEquals((today.parent as View).left + today.left + today.width / 2f, markerX(), .1f)
+            assertEquals("12月13日 周日", caption.text.toString())
         }
     }
 

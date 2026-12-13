@@ -9,24 +9,22 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.ThemePalette
+import cn.wyu.timetable.ui.dialog.setOnDialogLongClickListener
 import cn.wyu.timetable.ui.setAppTextSize
 import java.time.LocalDate
-
-internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
-    val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
-    val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList())
 
 /** 标题完整占一行；安排、结果和课程属性分层阅读，卡片自身采用平面底色。 */
 internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val onAgenda: (LocalDate) -> Unit) : LinearLayout(context) {
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
-    private val title = label(16).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val title = DataValueText(context).apply { setAppTextSize(16f); includeFontPadding = false }.apply { setTypeface(typeface, Typeface.BOLD) }
     private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
     private val badges = WrappingRow(context).apply { addView(badge) }
     private val stateTags = mutableListOf<TextView>()
@@ -75,7 +73,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         boundContent = content
         badge.animate().cancel()
         badge.alpha = 1f
-        title.text = content.title; badge.text = content.badge
+        title.show(content.title, before?.title)
+        badge.text = content.badge
         hero.show(resultText(content.hero), before?.hero?.let(::resultText))
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
@@ -140,27 +139,45 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         }
     }
 
+    fun setScoreEditor(edit: (() -> Unit)?) {
+        hero.setOnLongClickListener(null)
+        hero.isLongClickable = edit != null
+        if (edit != null) hero.setOnDialogLongClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            edit()
+            true
+        }
+        hero.contentDescription = if (edit == null) null else "${hero.text}，长按编辑分数"
+    }
+
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         val content = boundContent ?: return
         val text = palette.color(R.color.on_surface, t, from, to)
         val muted = palette.color(R.color.on_surface_muted, t, from, to)
-        val grid = palette.color(R.color.grid_line, t, from, to)
+        val surface = when {
+            content.active -> R.color.academic_active_surface
+            content.muted -> R.color.academic_archived_surface
+            else -> R.color.surface
+        }
+        val surfaceColor = palette.color(surface, t, from, to)
+        val background = ColorUtils.compositeColors(surfaceColor, palette.color(R.color.app_bg, t, from, to))
+        val outline = if (content.active) R.color.academic_active_outline else R.color.card_outline
         title.setTextColor(text)
         hero.setTextColor(palette.color(content.color, t, from, to))
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
         if (badge.visibility == VISIBLE)
-            AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to))
+            AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to), background)
         content.tags.forEachIndexed { index, tag ->
             val color = AgendaBadge.resource(tag) ?: AcademicCardColors.badge(tag, R.color.accent)
-            AgendaBadge.retheme(stateTags[index], palette.color(color, t, from, to))
+            AgendaBadge.retheme(stateTags[index], palette.color(color, t, from, to), background)
         }
         for (index in content.fields.indices.take(fieldRows.size)) {
             fieldLabels[index].setTextColor(muted)
             fieldValues[index].setTextColor(text)
         }
-        fill.setColor(palette.color(R.color.surface, t, from, to))
-        fill.setStroke(dp(1), grid)
-        divider.setBackgroundColor(grid)
+        fill.setColor(surfaceColor)
+        fill.setStroke(dp(1), palette.color(outline, t, from, to))
+        divider.setBackgroundColor(palette.color(R.color.card_divider, t, from, to))
         if (agendaDate != null) agendaButton?.retheme(t, from, to)
     }
 

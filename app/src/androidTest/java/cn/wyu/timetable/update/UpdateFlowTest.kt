@@ -166,7 +166,7 @@ class UpdateFlowTest {
             assertEquals(0.44f, config.DISPERSION, 0f)
             assertTrue(config.SURFACE_ALPHA >= 0.78f)
             show(BottomPillBar.Tab.TIMETABLE)
-            assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
+            assertNotNull(text(activity.window.decorView, "下载 ${UpdateDownloads.state.progress}%"))
             activity.moveTaskToBack(true)
         }
         val previous = UpdateDownloads.state.progress
@@ -510,7 +510,7 @@ class UpdateFlowTest {
         }
         main {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
-            assertNotNull(text(activity.window.decorView, "更新下载 ${UpdateDownloads.state.progress}%"))
+            assertNotNull(text(activity.window.decorView, "下载 ${UpdateDownloads.state.progress}%"))
         }
     }
 

@@ -44,7 +44,7 @@ internal object AgendaTagPicker {
             hint = "搜索标签"; contentDescription = "搜索标签"
         }
         content.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 10) })
-        content.addView(text("调课、重修、免听、实验关联课程，考试状态关联考试。自建标签长按删除。").apply {
+        content.addView(text("课程标签用于课程，考试状态用于考试。长按删除自建标签。").apply {
             setPadding(0, Glass.dp(activity, 8), 0, Glass.dp(activity, 4))
         })
         val selectionError = text("", color = R.color.countdown_next).apply {
@@ -92,7 +92,7 @@ internal object AgendaTagPicker {
             if (!loaded || busy || deleting?.isShowing == true) return
             if (!AgendaTags.canDelete(tag, usage, pendingTags, formTags)) {
                 val reason = when {
-                    usage.getOrDefault(tag, 0) > 0 -> "有 ${usage.getValue(tag)} 项日程在用，请先移除。"
+                    usage.getOrDefault(tag, 0) > 0 -> "仍有 ${usage.getValue(tag)} 项日程使用，请先移除。"
                     tag in formTags -> "当前日程在用，请先移除并保存。"
                     else -> "请先取消选择「$tag」。"
                 }
@@ -100,7 +100,7 @@ internal object AgendaTagPicker {
                     positive = "知道了", negative = null)
                 return
             }
-            deleting = GlassDialog.show(activity, "删除标签？", message = "确认从标签库删除“$tag”？删除后需要重新创建。",
+            deleting = GlassDialog.show(activity, "删除标签？", message = "删除“$tag”？删除后需重新创建。",
                 positive = "删除标签", positiveColor = R.color.countdown_next, dismissOnOutside = false, onPositive = {
                     if (!busy) {
                         busy = true
@@ -139,7 +139,7 @@ internal object AgendaTagPicker {
         })
 
         render = {
-            summary.text = "已选 ${pendingTags.size} 个 · 点选标签切换选择"
+            summary.text = "已选 ${pendingTags.size} 个 · 点击切换"
             val conflict = AgendaTags.validationError(pendingTags)
             selectionError.text = conflict.orEmpty()
             selectionError.visibility = if (conflict == null) View.GONE else View.VISIBLE

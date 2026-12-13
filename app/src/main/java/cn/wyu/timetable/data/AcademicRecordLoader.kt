@@ -4,22 +4,10 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.net.AcademicApiClient
 import cn.wyu.timetable.net.AcademicContent
 import cn.wyu.timetable.net.AcademicReadClient
-import cn.wyu.timetable.net.CreditRecord
-import cn.wyu.timetable.net.FitnessRecord
-import cn.wyu.timetable.net.GradeRecord
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
-import cn.wyu.timetable.net.WeekMath
 import org.json.JSONObject
 import java.time.LocalDate
-
-internal data class AcademicRecordRow(
-    override val title: String, val value: String = "", val details: String = "", override val semester: String = "",
-    val date: LocalDate? = null, override val exam: Exam? = null, val examTag: String = "",
-    val section: ExamPresentation.Phase? = null, override val grade: GradeRecord? = null, val fitness: FitnessCardContent? = null,
-    val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null,
-    val timing: ExamPresentation.Timing? = null, val assessment: ExamAssessment = ExamAssessment.UNKNOWN
-) : ExamResultOrdering.Item
 
 internal class AcademicRecordLoader(private val owner: String?, private val force: Boolean,
                                     private val tryNetwork: () -> Boolean) {
@@ -66,20 +54,19 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
         } else null
         val grades = gradeSnapshot?.second ?: previousGrades.orEmpty()
         val exams = AppCore.exams.all()
-        val manuals = AppCore.agendaTasks.all().filter { "考试" in it.tags && it.validationError() == null }
-        val manualExams = manuals.map {
-            Exam("manual:${it.id}", WeekMath.defaultSemesterCode(LocalDate.parse(it.date)), it.title,
-                it.tags.firstOrNull { tag -> tag in examTags }.orEmpty(), it.date, it.startTime, it.endTime, it.location)
+        val manualExams = AppCore.agendaTasks.all().mapNotNull { task ->
+            task.asExam()?.let { it to task.tags }
         }
         val hints = AppCore.examCourseHints.read()
-        val mapped = ExamRecordProjection.merge(exams + manualExams, grades, ExamClassification.tags(exams, hints.names),
-            hints.hints, manuals.associate { "manual:${it.id}" to it.tags }).map { record ->
+        val scoreEdits = GradeScoreEdits(AppCore.prefs)
+        val mapped = ExamRecordProjection.merge(exams + manualExams.map { it.first }, grades, ExamClassification.tags(exams, hints.names),
+            hints.hints, manualExams.associate { it.first.id to it.second }).map { record ->
             val exam = record.exam
-            AcademicRecordRow(record.name, semester = record.semester,
+            scoreEdits.apply(owner, AcademicRecordRow(record.name, semester = record.semester,
                 date = exam?.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-                exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in examTags }.orEmpty(),
+                exam = exam, grade = record.grade, examTag = record.tags.firstOrNull { it in AgendaTags.examStates }.orEmpty(),
                 tags = record.tags, timing = exam?.let(ExamPresentation::timing),
-                assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN)
+                assessment = exam?.let(ExamAssessment::of) ?: ExamAssessment.UNKNOWN))
         }
         val options = (mapped.map { it.semester } + courseSemesters).filter(String::isNotBlank).distinct().sortedDescending()
         val failures = refreshed?.failures.orEmpty()
@@ -98,7 +85,7 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
             }
         } else loginMessage.takeIf { owner == null && (force || mapped.isEmpty()) }
         return Snapshot(mapped, options, gradesUpdated, error,
-            fromNetwork = force && owner != null,
+            fromNetwork = (force && owner != null) || gradeAccount != null,
             needsLogin = owner == null || (failures.values + examRefresh.exceptionOrNull() + refreshedGrades.exceptionOrNull())
                 .any { it is HttpEngine.SessionExpired },
             retryOnResume = owner != null && previousGrades == null && refreshedGrades.isFailure,
@@ -158,7 +145,6 @@ internal class AcademicRecordLoader(private val owner: String?, private val forc
     }
 
     private companion object {
-        val examTags = setOf("缓考", "已缓考", "补考")
         const val loginMessage = "请先在设置中登录教务系统，点击前往"
     }
 }

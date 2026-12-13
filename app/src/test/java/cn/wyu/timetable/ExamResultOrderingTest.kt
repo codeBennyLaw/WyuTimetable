@@ -32,11 +32,20 @@ class ExamResultOrderingTest {
         assertEquals(dated, ExamResultOrdering.sorted(listOf(invalid, dated), GradeSort.TIME_ASC).first())
     }
 
-    @Test fun scoreZeroIsKnownAndUnpublishedScoresRemainLastInBothDirections() {
+    @Test fun scoreZeroIsKnownAndUnpublishedScoresRemainFirstInBothDirections() {
         fun item(name: String, score: String) = Item(name,
             grade = GradeRecord(name, "202601", name, score, "", "", "", false))
         val zero = item("零分", "0"); val high = item("高分", "90"); val unknown = item("待公布", "")
-        assertEquals(listOf(zero, high, unknown), ExamResultOrdering.sorted(listOf(unknown, high, zero), GradeSort.SCORE_ASC))
-        assertEquals(listOf(high, zero, unknown), ExamResultOrdering.sorted(listOf(unknown, high, zero), GradeSort.SCORE_DESC))
+        assertEquals(listOf(unknown, zero, high), ExamResultOrdering.sorted(listOf(unknown, high, zero), GradeSort.SCORE_ASC))
+        assertEquals(listOf(unknown, high, zero), ExamResultOrdering.sorted(listOf(unknown, high, zero), GradeSort.SCORE_DESC))
     }
+    @Test fun unpublishedResultsStayFirstForEverySortMode() {
+        val pending = dated("未出分", "2027-01-01")
+        val published = dated("已出分", "2026-01-01").copy(
+            grade = GradeRecord("g", "202601", "已出分", "90", "", "", "", false))
+        GradeSort.entries.forEach { mode ->
+            assertEquals(mode.name, pending, ExamResultOrdering.sorted(listOf(published, pending), mode).first())
+        }
+    }
+
 }

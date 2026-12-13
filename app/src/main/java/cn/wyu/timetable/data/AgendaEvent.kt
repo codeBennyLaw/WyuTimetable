@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeParseException
 
 data class AgendaEvent(
     val date: String, val title: String, val location: String, val start: Long, val end: Long,
@@ -39,10 +40,12 @@ data class AgendaEvent(
             return courses.mapNotNull(::from) + exams.mapNotNull { from(it, tags[it.id]) } + tasks.mapNotNull(::from)
         }
 
-        internal fun millis(date: String, time: String): Long? = runCatching {
+        internal fun millis(date: String, time: String): Long? = try {
             LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(time.take(5)))
                 .atZone(zone).toInstant().toEpochMilli()
-        }.getOrNull()
+        } catch (_: DateTimeParseException) {
+            null
+        }
 
         fun from(course: StoredCourse): AgendaEvent? {
             val start = millis(course.date, course.startTime) ?: return null

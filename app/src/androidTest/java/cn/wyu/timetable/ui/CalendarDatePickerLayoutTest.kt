@@ -60,7 +60,7 @@ class CalendarDatePickerLayoutTest {
             val month = heading.getChildAt(0) as TextView
             month.textScaleX = 1.4f
             layout(picker, 220)
-            assertEquals("2027/11", month.text)
+            assertEquals("2027年11月", month.text)
             assertTrue(heading.bottom <= navigation.getChildAt(0).top)
             assertTrue(month.layout.getLineWidth(0) <= month.width)
             cells(picker).filter { it.text.isNotEmpty() }.forEach { cell ->
@@ -90,6 +90,26 @@ class CalendarDatePickerLayoutTest {
         val next = cells(picker).single { it.text == "28" }
         next.performClick()
         assertEquals(LocalDate.of(2024, 2, 28), picker.selectedDate)
+    }
+
+    @Test fun todayIsDistinctFromSelectedDateAndItsShortcutReturnsToTheCurrentMonth() = main {
+        val today = LocalDate.of(2026, 12, 13)
+        val initial = today.plusDays(2)
+        val picker = CalendarDatePicker(base, initial, today)
+        layout(picker, 284)
+        val todayCell = cells(picker).single { it.text == "13" }
+        assertEquals("今天", androidx.core.view.ViewCompat.getStateDescription(todayCell))
+        assertFalse(todayCell.isSelected)
+        assertTrue(cells(picker).single { it.text == "15" }.isSelected)
+        val nav = picker.getChildAt(1) as ViewGroup
+        nav.getChildAt(3).performClick()
+        assertEquals(initial, picker.selectedDate)
+        val selection = row(picker, 0)
+        selection.getChildAt(1).performClick()
+        layout(picker, 284)
+        assertEquals(today, picker.selectedDate)
+        assertTrue(cells(picker).single { it.text == "13" }.isSelected)
+        assertEquals("12月13日 周日", (selection.getChildAt(0) as TextView).text)
     }
 
     private fun row(picker: CalendarDatePicker, index: Int) = picker.getChildAt(index) as LinearLayout
