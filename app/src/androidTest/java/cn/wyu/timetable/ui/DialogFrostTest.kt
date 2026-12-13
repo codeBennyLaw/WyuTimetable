@@ -483,10 +483,10 @@ class DialogFrostTest {
 
         main {
             press("下个月")
-            assertTrue(heading("2027/1").translationX > 0f)
+            assertTrue(heading("2027年1月").translationX > 0f)
             assertTrue(rows("2027年1月1日").translationX > 0f)
             press("上一年")
-            assertTrue(heading("2026/1").translationX < 0f)
+            assertTrue(heading("2026年1月").translationX < 0f)
             assertTrue(rows("2026年1月1日").translationX < 0f)
             press("下个月")
         }
@@ -498,7 +498,7 @@ class DialogFrostTest {
         }
         main {
             assertTrue(settled)
-            assertEquals(0f, heading("2026/2").translationX, 0f)
+            assertEquals(0f, heading("2026年2月").translationX, 0f)
             assertEquals(0f, rows("2026年2月1日").translationX, 0f)
             assertEquals(initial, picker.selectedDate)
             press("2026年2月28日")
