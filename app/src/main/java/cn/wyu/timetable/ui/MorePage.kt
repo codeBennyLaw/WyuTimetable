@@ -10,7 +10,7 @@ import androidx.core.view.doOnPreDraw
 import cn.wyu.timetable.R
 import java.time.LocalDate
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.academic.AcademicRecordPage
 import cn.wyu.timetable.ui.dialog.DialogOriginMotion
@@ -92,7 +92,7 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         val entry = entries.getOrPut(tab) {
             val page: View = when (tab) {
                 MoreTab.AGENDA -> agenda
-                else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { Executors.newSingleThreadExecutor() },
+                else -> AcademicRecordPage(context, tab, recordExecutors.getOrPut(tab) { AppExecutors.single("record-${tab.name.lowercase(java.util.Locale.ROOT)}") },
                     { date -> openAgenda(date) },
                     { semesters, dates -> onExamsChanged?.invoke(semesters, dates) }, { onOpenSettings?.invoke() })
             }
@@ -149,9 +149,13 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         if (selected == MoreTab.AGENDA) agenda.onHostResume()
         (entries[selected]?.view as? AcademicRecordPage)?.resume()
     }
-    fun onHostPause() { active = false; agenda.onHostPause(); entries.values.forEach {
-        (it.view as? AcademicRecordPage)?.pause()
-    } }
+    fun onHostPause(preserveSearch: Boolean = false) {
+        active = false
+        agenda.onHostPause()
+        entries.forEach { (tab, entry) ->
+            (entry.view as? AcademicRecordPage)?.pause(preserveSearch && tab == selected && isShown)
+        }
+    }
     fun onHostHidden() {
         onHostPause(); agenda.onHostHidden()
         entries.forEach { (tab, entry) ->
@@ -169,6 +173,8 @@ internal class MorePage(context: Context) : FrameLayout(context) {
                     val key = "$prefix:${tab.name}"
                     if (previous.containsKey(key)) state.putString(key, previous.getString(key))
                 }
+                val searchKey = "moreSearch:${tab.name}"
+                previous.getBundle(searchKey)?.let { state.putBundle(searchKey, Bundle(it)) }
             }
         }
         state.putString("moreTab", selected.name)
@@ -201,10 +207,18 @@ internal class MorePage(context: Context) : FrameLayout(context) {
         }
     }
 
-    override fun onDetachedFromWindow() {
+    /** 只在宿主销毁或换号丢弃页面时释放执行器，临时 detach 后仍可挂回。 */
+    internal fun dispose() {
         onHostPause()
         entries.values.forEach { it.motion.cancel() }
         recordExecutors.values.forEach { it.shutdownNow() }
+        recordExecutors.clear()
+        agenda.dispose()
+    }
+
+    override fun onDetachedFromWindow() {
+        onHostPause()
+        entries.values.forEach { it.motion.cancel() }
         super.onDetachedFromWindow()
     }
 }

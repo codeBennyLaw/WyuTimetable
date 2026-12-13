@@ -16,7 +16,6 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.view.MotionEvent
 import android.view.View
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -27,6 +26,7 @@ import cn.wyu.timetable.net.TimetableParser
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AppFontScale
+import cn.wyu.timetable.ui.ThemePalette
 import java.time.ZonedDateTime
 
 /** 一周课表网格，每两节课组成一张课程卡片。 */
@@ -42,9 +42,11 @@ class TimetableGridView(context: Context) : View(context) {
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = density
     }
+    private val boundaryPaint = Paint(gridPaint)
     /** 同一课程两节之间使用粗分隔线。 */
     private val pairPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeWidth = 2f * density
     }
     /** 午间、晚间用细线与文字区分，避免整行高亮遮住课程。 */
     private val sessionBoundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -77,6 +79,8 @@ class TimetableGridView(context: Context) : View(context) {
     private val blockPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val classHighlight = CurrentClassHighlight(density, ::invalidate)
     private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val headerHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var todayDateColor = 0
     private val switchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.argb(85, 0, 0, 0)
     }
@@ -299,40 +303,12 @@ class TimetableGridView(context: Context) : View(context) {
     }
 
     /** 切换主题后重新读取颜色。 */
-    fun reloadColors() {
-        gridPaint.color = ContextCompat.getColor(context, R.color.grid_line)
-        pairPaint.color = ContextCompat.getColor(context, R.color.grid_line)
-        pairPaint.strokeWidth = 2f * density
-        sessionBoundaryPaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
-        sessionBoundaryPaint.alpha = 128
-        sessionLabelPaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
-        slotPaint.color = ContextCompat.getColor(context, R.color.on_surface)
-        slotTimePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
-        headerPaint.color = ContextCompat.getColor(context, R.color.accent)
-        datePaint.color = ContextCompat.getColor(context, R.color.on_surface_muted)
-        updateAgendaMarkerColors(context::getColor)
-        classHighlight.retheme(context::getColor)
-        highlightPaint.color = ContextCompat.getColor(context, R.color.today_highlight)
-        palette = intArrayOf(
-            ContextCompat.getColor(context, R.color.course_1),
-            ContextCompat.getColor(context, R.color.course_2),
-            ContextCompat.getColor(context, R.color.course_3),
-            ContextCompat.getColor(context, R.color.course_4),
-            ContextCompat.getColor(context, R.color.course_5),
-            ContextCompat.getColor(context, R.color.course_6),
-            ContextCompat.getColor(context, R.color.course_7),
-            ContextCompat.getColor(context, R.color.course_8),
-            ContextCompat.getColor(context, R.color.course_9),
-            ContextCompat.getColor(context, R.color.course_10),
-            ContextCompat.getColor(context, R.color.course_11),
-            ContextCompat.getColor(context, R.color.course_12)
-        )
-        invalidate()
-    }
+    fun reloadColors() = retheme(context::getColor)
 
     fun retheme(color: (Int) -> Int) {
         gridPaint.color = color(R.color.grid_line)
-        pairPaint.color = color(R.color.grid_line)
+        boundaryPaint.color = color(R.color.timetable_boundary)
+        pairPaint.color = color(R.color.timetable_period_pair)
         sessionBoundaryPaint.color = color(R.color.on_surface_muted)
         sessionBoundaryPaint.alpha = 128
         sessionLabelPaint.color = color(R.color.on_surface_muted)
@@ -343,6 +319,8 @@ class TimetableGridView(context: Context) : View(context) {
         updateAgendaMarkerColors(color)
         classHighlight.retheme(color)
         highlightPaint.color = color(R.color.today_highlight)
+        headerHighlightPaint.color = color(R.color.timetable_today_header)
+        todayDateColor = color(R.color.timetable_today_date)
         palette = intArrayOf(
             color(R.color.course_1), color(R.color.course_2), color(R.color.course_3),
             color(R.color.course_4), color(R.color.course_5), color(R.color.course_6),
@@ -702,19 +680,29 @@ class TimetableGridView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val dayAlpha = highlightPaint.alpha
+        val headerBottom = when {
+            headerOnly -> height.toFloat()
+            showWeekHeader -> headerHeight
+            else -> 0f
+        }
         fun drawTodayColumn(day: Int, fraction: Float) {
             if (day !in 1..7 || fraction <= 0f) return
             val left = labelWidth + (day - 1) * dayWidth
-            highlightPaint.alpha = (dayAlpha * fraction).toInt()
-            canvas.drawRect(left, 0f, left + dayWidth, height.toFloat(), highlightPaint)
+            fun drawBand(top: Float, bottom: Float, paint: Paint) {
+                val baseAlpha = paint.alpha
+                paint.alpha = (baseAlpha * fraction).toInt()
+                canvas.drawRect(left, top, left + dayWidth, bottom, paint)
+                paint.alpha = baseAlpha
+            }
+            if (headerBottom > 0f) drawBand(0f, headerBottom, headerHighlightPaint)
+            if (!headerOnly) drawBand(headerBottom, height.toFloat(), highlightPaint)
         }
         drawTodayColumn(previousTodayColumn, 1f - todayProgress)
         drawTodayColumn(todayColumn, todayProgress)
-        highlightPaint.alpha = dayAlpha
         if (showWeekHeader || headerOnly) {
             val titleSize = headerPaint.textSize
             val dateSize = datePaint.textSize
+            val dateColor = datePaint.color
             val spacing = 6f * density
             val titleWidth = (minOf(labelWidth, dayWidth) - spacing).coerceAtLeast(1f)
             val dateWidth = (dayWidth - spacing).coerceAtLeast(1f)
@@ -735,20 +723,28 @@ class TimetableGridView(context: Context) : View(context) {
                             centerX + dayWidth * 0.4f, headerHeight * 0.91f,
                             7f * density, 7f * density, destinationPaint)
                     }
+                    val dateEmphasis = when (index + 1) {
+                        todayColumn -> todayProgress
+                        previousTodayColumn -> 1f - todayProgress
+                        else -> 0f
+                    }
+                    datePaint.color = if (dateEmphasis > 0f && dateColor != todayDateColor)
+                        ThemePalette.blend(dateColor, todayDateColor, dateEmphasis) else dateColor
                     drawCentered(canvas, dateLabels.getValue(index + 1), centerX, headerHeight * 0.74f, datePaint)
                     drawDateMarkers(canvas, date, centerX)
                 }
             }
             headerPaint.textSize = titleSize
             datePaint.textSize = dateSize
+            datePaint.color = dateColor
         }
         if (headerOnly) {
             for (day in 0..7) {
                 val x = labelWidth + day * dayWidth
                 canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
             }
-            val dividerY = height - gridPaint.strokeWidth / 2f
-            canvas.drawLine(0f, dividerY, width.toFloat(), dividerY, gridPaint)
+            val dividerY = height - boundaryPaint.strokeWidth / 2f
+            canvas.drawLine(0f, dividerY, width.toFloat(), dividerY, boundaryPaint)
             return
         }
         for (section in 1..SECTION_COUNT) {
@@ -772,9 +768,9 @@ class TimetableGridView(context: Context) : View(context) {
             val x = labelWidth + day * dayWidth
             canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
         }
-        if (showWeekHeader) canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, gridPaint)
+        if (showWeekHeader) canvas.drawLine(0f, headerHeight, width.toFloat(), headerHeight, boundaryPaint)
         val lastSectionBottom = headerHeight + SECTION_COUNT * rowHeight
-        canvas.drawLine(0f, lastSectionBottom, width.toFloat(), lastSectionBottom, gridPaint)
+        canvas.drawLine(0f, lastSectionBottom, width.toFloat(), lastSectionBottom, boundaryPaint)
         if (cardProgress < 0.5f) {
             val outgoingRotation = (cardProgress * 180f).coerceAtMost(89.5f)
             outgoingHits.forEach { drawCard(canvas, it, rotationY = outgoingRotation) }

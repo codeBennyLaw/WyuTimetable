@@ -54,9 +54,9 @@ object Glass {
             view.liftAsGlass(sizeDp / 2f, 8, context.resources.displayMetrics.density)
         }
 
-    /** 圆形操作按钮沿用 Dock 的基础材质，不叠加黑色渐变阴影。 */
-    fun dockButton(context: Context): ViewGroup = create(context) { view ->
-        GlassMaterial.applyDockButton(view, context)
+    /** 操作按钮沿用 Dock 的基础材质。 */
+    fun dockButton(context: Context, cornerDp: Int = 30): ViewGroup = create(context) { view ->
+        GlassMaterial.applyDockButton(view, context, cornerDp)
         view.isFocusable = true
         view.accessibilityDelegate = object : android.view.View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: android.view.View,
@@ -89,8 +89,7 @@ object Glass {
 
     /** 绑定玻璃采样内容。 */
     fun bind(surface: ViewGroup, target: ViewGroup) {
-        if (!canGlass()) return
-        runCatching { (surface as? LiquidGlassView)?.bind(target) }
+        (surface as? LiquidGlassView)?.bind(target)
     }
 
     /** 绑定到应用页面背景。 */
@@ -99,14 +98,8 @@ object Glass {
     }
 
     private fun create(context: Context, configure: (LiquidGlassView) -> Unit): ViewGroup {
-        if (canGlass()) {
-            runCatching {
-                val view = LiquidGlassView(context)
-                configure(view)
-                return view
-            }
-        }
-        return fallback(context)
+        if (!canGlass()) return fallback(context)
+        return LiquidGlassView(context).also(configure)
     }
 
     private fun fallback(context: Context): ViewGroup =

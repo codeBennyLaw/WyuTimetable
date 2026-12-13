@@ -561,7 +561,7 @@ class ReleaseNotesDialogTest {
             assertEquals(height, descendants(root()).filterIsInstance<DialogFrostedColumn>().single().height)
             assertEquals("自动追加版本不跳动浏览位置", anchor, scroll.scrollY)
             assertTrue(refresh(directory).isEnabled)
-            assertNotNull(text(root(), "共 12 个版本 · 点选查看更新说明"))
+            assertNotNull(text(root(), "12 个版本 · 点击查看"))
         }
     }
 
@@ -581,7 +581,7 @@ class ReleaseNotesDialogTest {
             refresh(directory).performClick()
         }
         pending.single().run()
-        await { text(root(), "共 39 个版本 · 点选查看更新说明") != null }
+        await { text(root(), "39 个版本 · 点击查看") != null }
         main {
             updated.forEachIndexed { index, release ->
                 if (index != 1) assertSame(previous[index], described(directory, "查看 ${release.version} 更新日志"))

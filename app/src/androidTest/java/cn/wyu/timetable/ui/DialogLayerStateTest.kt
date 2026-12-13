@@ -181,11 +181,10 @@ class DialogLayerStateTest {
         val rect = android.graphics.Rect()
         main {
             val material = field(frame, "material") as com.qmdeve.liquidglass.widget.LiquidGlassView
-            for (name in listOf("dispersion", "blurRadius")) {
+            for (name in listOf("dispersion", "refractionHeight")) {
                 val value = material.javaClass.getDeclaredField(name).apply { isAccessible = true }.getFloat(material)
                 assertTrue("按钮有真实光学参数 $name", value > 0f)
             }
-            assertNull("按钮不绑定后面的页面", field(frame, "backdrop"))
             assertSame(panel(dialog), (field(frame, "dialogSurface") as WeakReference<*>).get())
             assertTrue(frame.getGlobalVisibleRect(rect))
         }

@@ -193,6 +193,7 @@ class SessionIsolationTest {
             TimetableDb(context, name).use { db ->
                 AccountRepository(db).save("fixture", "样例", sealed.cipher, sealed.iv)
                 useLegacyAccountSchema(db.writableDatabase)
+                db.writableDatabase.useLegacyCookieSchema()
                 db.writableDatabase.version = 12
             }
             TimetableDb(context, name).use { db ->

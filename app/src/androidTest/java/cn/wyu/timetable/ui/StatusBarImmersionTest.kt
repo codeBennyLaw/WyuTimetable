@@ -79,7 +79,7 @@ class StatusBarImmersionTest {
                 !(field(activity, "pageTransition") as PageTransitions).isTransitioning
         }
         main {
-            val slider = field(settings, "fontSizeSlider") as View
+            val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as View
             ((slider.parent as View).parent as ViewGroup).getChildAt(0).performClick()
         }
         Thread.sleep(350)

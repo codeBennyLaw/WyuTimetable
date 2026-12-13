@@ -40,6 +40,9 @@ import cn.wyu.timetable.ui.DockLayout
 import cn.wyu.timetable.ui.DockPlacement
 import cn.wyu.timetable.ui.PageTransitions
 import cn.wyu.timetable.ui.PageTransitionHost
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.feedback.FeedbackQueue
+import cn.wyu.timetable.ui.feedback.FeedbackMessage
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSceneLayout
 import cn.wyu.timetable.ui.dialog.GlassDialog
@@ -52,7 +55,7 @@ import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.widget.WidgetUpdater
 import cn.wyu.timetable.ui.setAppTextSize
 import java.util.PriorityQueue
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** 三页外壳：课表、更多和设置；更多拥有独立的子导航。 */
@@ -104,6 +107,7 @@ class MainActivity : AppCompatActivity() {
     private var moreState: Bundle? = null
     private var settingsState: Bundle? = null
     private var settingsPage: SettingsPage? = null
+    private var accountViewOwner: String? = null
     private var tab = BottomPillBar.Tab.TIMETABLE
     private var pageTransition: PageTransitions? = null
     private lateinit var fontTransition: AppFontTransition
@@ -128,13 +132,13 @@ class MainActivity : AppCompatActivity() {
         settingsPage?.refreshLiveCapability()
     }
 
-    private val reminderRefresh = CoalescedRefresh {
-        runCatching { ReminderScheduler.rebuildFromLocalData(this) }
-        runCatching { WidgetUpdater.scheduleMidnight(this) }
+    private val reminderRefresh = CoalescedRefresh("reminder-sync") {
+        ReminderScheduler.rebuildFromLocalData(this)
+        WidgetUpdater.scheduleMidnight(this)
     }
     // 实时通知有独立线程，不必等待普通提醒或桌面组件。
-    private val liveRefresh = CoalescedRefresh {
-        runCatching { LiveNotificationManager.refresh(this) }
+    private val liveRefresh = CoalescedRefresh("live-notification") {
+        LiveNotificationManager.refresh(this)
         runOnUiThread {
             // 发布后再读取系统中的通知状态。
             settingsPage?.postDelayed({
@@ -142,15 +146,15 @@ class MainActivity : AppCompatActivity() {
             }, 250L)
         }
     }
-    private val widgetRefresh = CoalescedRefresh {
-        runCatching { WidgetUpdater.updateAll(this) }
+    private val widgetRefresh = CoalescedRefresh("widget-sync") {
+        WidgetUpdater.updateAll(this)
     }
     private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
-    private var academicFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
-    private var dailyScanFeedback: cn.wyu.timetable.ui.feedback.RefreshFeedback? = null
-    private val globalRefreshFeedbacks = linkedSetOf<cn.wyu.timetable.ui.feedback.RefreshFeedback>()
-    private val feedbackQueue = cn.wyu.timetable.ui.feedback.FeedbackQueue()
-    private val downloadingFeedback by lazy { cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene) }
+    private var academicFeedback: RefreshFeedback? = null
+    private var dailyScanFeedback: RefreshFeedback? = null
+    private val globalRefreshFeedbacks = linkedSetOf<RefreshFeedback>()
+    private val feedbackQueue = FeedbackQueue()
+    private val downloadingFeedback by lazy { RefreshFeedback(this, scene) }
     private var updatingStartupInformation = false
     internal val hasOwnedSyncFeedback: Boolean get() = updatingStartupInformation || timetablePage?.hasManualRefreshFeedback == true
     private val startupSyncObserver = object : cn.wyu.timetable.sync.SyncEngine.Listener {
@@ -170,7 +174,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAcademicFeedback(message: String, busy: Boolean, success: Boolean = true) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
-        val feedback = academicFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene).also {
+        val feedback = academicFeedback ?: RefreshFeedback(this, scene).also {
             academicFeedback = it
         }
         feedback.show(message, busy, success, shortMessage = if (!busy && !success)
@@ -184,16 +188,16 @@ class MainActivity : AppCompatActivity() {
         downloadingFeedback.show("正在下载", busy = true, autoDismissMillis = 1800L)
     }
 
-    internal fun showRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, message: cn.wyu.timetable.ui.feedback.RefreshFeedback.Message) {
+    internal fun showRefreshFeedback(feedback: RefreshFeedback, message: FeedbackMessage) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         hostRefreshFeedback(feedback)
         feedbackQueue.show(feedback, message)
     }
 
-    internal fun dismissRefreshProgress(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback, after: () -> Unit) =
+    internal fun dismissRefreshProgress(feedback: RefreshFeedback, after: () -> Unit) =
         feedbackQueue.dismissProgress(feedback, after)
 
-    internal fun hostRefreshFeedback(feedback: cn.wyu.timetable.ui.feedback.RefreshFeedback) {
+    internal fun hostRefreshFeedback(feedback: RefreshFeedback) {
         if (!::rootView.isInitialized || isFinishing || isDestroyed) return
         if (feedback.parent !== rootView) {
             (feedback.parent as? ViewGroup)?.removeView(feedback)
@@ -224,14 +228,17 @@ class MainActivity : AppCompatActivity() {
     private var syncCallback: ((String) -> Unit)? = null
     private var batchCallback: ((List<String>) -> Unit)? = null
 
-    private fun discardAccountViews() {
+    internal fun refreshAccountViews(owner: String?) {
+        // 同账号续登只更换会话，退出或换号才清理旧账号页面及其窗口。
+        if (accountViewOwner == owner) return
+        accountViewOwner = owner
         AgendaPage.discardPrewarm()
         TimetablePage.discardPrewarm()
         startupPrompts.clear()
         dailyScanFeedback?.let(feedbackQueue::discard)
         GlassDialog.dismissAll(this)
         timetablePage?.let { pageTransition?.remove(it); it.dispose() }
-        morePage?.let { pageTransition?.remove(it); it.agenda.dispose() }
+        morePage?.let { pageTransition?.remove(it); it.dispose() }
         timetablePage = null
         morePage = null
         agendaPage = null
@@ -405,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         }, onResult = { result -> finishStartupChanges(result, today, owner) })
     }
 
-    private fun dailyFeedback() = dailyScanFeedback ?: cn.wyu.timetable.ui.feedback.RefreshFeedback(this, scene)
+    private fun dailyFeedback() = dailyScanFeedback ?: RefreshFeedback(this, scene)
         .also { dailyScanFeedback = it }
 
     private fun finishStartupChanges(result: DailyScanResult?, checkedDate: String, owner: String) {
@@ -483,7 +490,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
         timetablePage?.onHostPause()
-        morePage?.onHostPause()
+        morePage?.onHostPause(preserveSearch = true)
         super.onPause()
     }
 
@@ -534,6 +541,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildUi() {
         AppCore.init(this)
+        accountViewOwner = AppCore.account.get()?.username
         palette = ThemePalette(this)
         displayedNight = isNight(resources.configuration)
         configureSystemBars()
@@ -604,18 +612,16 @@ class MainActivity : AppCompatActivity() {
         pill.onTab = { show(it) }
         AppCore.session.onReLoginNeeded = { name ->
             runOnUiThread {
-                runCatching {
-                    AppCore.loginStatus.record(name, valid = false)
-                    show(BottomPillBar.Tab.SETTINGS)
-                    settingsPage?.prefill(name)
-                }
+                AppCore.loginStatus.record(name, valid = false)
+                show(BottomPillBar.Tab.SETTINGS)
+                settingsPage?.prefill(name)
             }
         }
         AppCore.syncEngine.afterDataChange = ::applyAcademicDataChange
         AppCore.syncEngine.afterSync = { semester ->
             val origin = settingsPage?.takeSyncDialogOrigin()
         // 冲突计算在同步线程执行，弹窗回到主线程显示。
-            val hasConflicts = runCatching { AppCore.courses.hasSemesterConflicts(semester) }.getOrDefault(false)
+            val hasConflicts = AppCore.courses.hasSemesterConflicts(semester)
             if (hasConflicts) runOnUiThread {
                 if (!isFinishing && !isDestroyed) enqueueStartupPrompt(60) {
                     GlassDialog.show(this, "该学期有课程冲突", origin = origin,
@@ -625,7 +631,7 @@ class MainActivity : AppCompatActivity() {
         }
         AppCore.syncEngine.afterBatchSync = { semesters ->
             val origin = settingsPage?.takeSyncDialogOrigin()
-            val conflicts = semesters.filter { runCatching { AppCore.courses.hasSemesterConflicts(it) }.getOrDefault(false) }
+            val conflicts = semesters.filter(AppCore.courses::hasSemesterConflicts)
             if (conflicts.isNotEmpty()) {
                 val labels = AppCore.courses.semesters().associate { it.code to it.label.ifBlank { it.code } }
                 runOnUiThread {
@@ -747,7 +753,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     it.onDataChanged = ::refreshSystemSurfaces
                     it.onThemeChanged = { mode -> requestTheme(mode) }
-                    it.onAccountChanged = ::discardAccountViews
+                    it.onAccountChanged = { refreshAccountViews(AppCore.account.get()?.username) }
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
@@ -797,13 +803,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        themeAnimator?.apply {
+            removeAllUpdateListeners(); removeAllListeners(); cancel()
+        }
+        themeAnimator = null
         feedbackQueue.clear()
         AppCore.loginStatus.listeners.remove(onLoginStatusChanged)
         AppCore.syncEngine.removeObserver(startupSyncObserver)
         AppCore.syncEngine.detachUi(dataChangeCallback, syncCallback, batchCallback)
         if (reLoginCallback != null && AppCore.session.onReLoginNeeded === reLoginCallback) AppCore.session.onReLoginNeeded = null
         timetablePage?.dispose()
-        morePage?.agenda?.dispose()
+        morePage?.dispose()
         settingsPage?.dispose()
         reminderRefresh.close()
         liveRefresh.close()
@@ -856,19 +866,17 @@ class MainActivity : AppCompatActivity() {
             interpolator = android.view.animation.AccelerateDecelerateInterpolator()
             addUpdateListener { frame ->
                 val fraction = frame.animatedValue as Float
-                runCatching {
-                    val background = themeColor(R.color.app_bg, fraction, startNight, targetNight)
-                    rootView.setBackgroundColor(background)
-                    scene.setBackgroundColor(background)
-                    content.setBackgroundColor(background)
-                    scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
-                    timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
-                    pill.retheme(fraction, startNight, targetNight)
-                    updateProgress.retheme(fraction, startNight, targetNight)
-                    globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
-                }.onFailure { Log.e("WyuTimetable", "retheme failed", it) }
+                val background = themeColor(R.color.app_bg, fraction, startNight, targetNight)
+                rootView.setBackgroundColor(background)
+                scene.setBackgroundColor(background)
+                content.setBackgroundColor(background)
+                scene.getChildAt(0)?.let { ThemePalette.backdrop(it, fraction, startNight, targetNight) }
+                timetablePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                morePage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                settingsPage?.takeIf { it.visibility == View.VISIBLE }?.retheme(fraction, startNight, targetNight)
+                pill.retheme(fraction, startNight, targetNight)
+                updateProgress.retheme(fraction, startNight, targetNight)
+                globalRefreshFeedbacks.forEach { it.retheme(fraction, startNight, targetNight) }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
@@ -987,8 +995,8 @@ class MainActivity : AppCompatActivity() {
 }
 
 /** 每类工作独立串行执行，合并等待中的重复请求。 */
-private class CoalescedRefresh(private val refresh: () -> Unit) {
-    private val executor = Executors.newSingleThreadExecutor()
+private class CoalescedRefresh(name: String, private val refresh: () -> Unit) {
+    private val executor = AppExecutors.single("$name")
     private val running = AtomicBoolean(false)
     private val pending = AtomicBoolean(false)
 

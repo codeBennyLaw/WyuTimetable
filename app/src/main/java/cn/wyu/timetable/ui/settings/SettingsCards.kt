@@ -34,7 +34,7 @@ internal object SettingsCards {
         val context = host.context
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.glass_fallback)
+            background = requireNotNull(ContextCompat.getDrawable(context, R.drawable.glass_fallback)).mutate()
             setPadding(Glass.dp(context, 16), Glass.dp(context, if (expanded == null) 12 else 8),
                 Glass.dp(context, 16), Glass.dp(context, 12))
         }

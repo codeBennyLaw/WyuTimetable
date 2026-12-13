@@ -55,7 +55,7 @@ import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -89,7 +89,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private data class BootSnapshot(val semester: String, val snapshot: TimetableWeekSnapshot, val capturedDate: LocalDate)
 
     companion object {
-        private val warmExecutor = Executors.newSingleThreadExecutor()
+        private val warmExecutor = AppExecutors.single("timetable-prewarm")
         @Volatile private var prewarmed: java.util.concurrent.Future<BootSnapshot>? = null
 
         fun discardPrewarm() { prewarmed?.cancel(false); prewarmed = null }
@@ -123,8 +123,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var needsInitialWeek = false
     private var openDialog: Dialog? = null
     private val editorTapGate = EditorTapGate()
-    private val refreshExecutor = Executors.newSingleThreadExecutor()
-    private val conflictExecutor = Executors.newSingleThreadExecutor()
+    private val refreshExecutor = AppExecutors.single("timetable-refresh")
+    private val conflictExecutor = AppExecutors.single("course-conflicts")
     private val refreshGeneration = AtomicLong()
     private val conflictPending = AtomicBoolean(false)
     private val themePalette = ThemePalette(context)
@@ -147,7 +147,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     private var headerTapDate: LocalDate? = null
     private val weekdayHost = FrameLayout(context).apply {
         clipChildren = true
-        setBackgroundColor(ContextCompat.getColor(context, R.color.app_bg))
+        setBackgroundColor(ContextCompat.getColor(context, R.color.timetable_header_surface))
     }
     private val weekdayHint = TextView(context).apply {
         text = "点日期看日程 · 长按日期调换课表"
@@ -487,7 +487,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             themePalette.color(resId, fraction, startNight, endNight)
         }
         fixedHeader.setBackgroundColor(color(R.color.app_bg))
-        weekdayHost.setBackgroundColor(color(R.color.app_bg))
+        weekdayHost.setBackgroundColor(color(R.color.timetable_header_surface))
         pager.retheme(color)
         weekdayHeaders.forEach { it.retheme(color) }
         weekLine.setTextColor(color(R.color.on_surface))
@@ -1208,7 +1208,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         // 未同步或空周仍需允许添加课程。
         val options = (1..WeekMath.MAX_WEEK).toList()
         showDialog(
-            GlassDialog.showList(context as Activity, "选择周次", options.map { "第 $it 周" }) { index ->
+            GlassDialog.showList(context as Activity, "选择周次", options.map { "第 $it 周" },
+                selectedIndex = options.indexOf(viewedWeek)) { index ->
                 setViewed(options[index], animateSelection = true)
             }
         )
@@ -1232,7 +1233,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 showDialog(
                     GlassDialog.showList(
                         context as Activity, "选择学期",
-                        list.map { it.label.ifBlank { it.code } }, origin = origin
+                        list.map { it.label.ifBlank { it.code } }, origin = origin,
+                        selectedIndex = list.indexOfFirst { it.code == semester }
                     ) { index ->
                         val info = list[index]
                         selectSemester(info.code)

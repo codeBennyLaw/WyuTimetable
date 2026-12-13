@@ -19,7 +19,6 @@ import android.graphics.Typeface
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.InputType
-import android.text.Layout
 import android.transition.ChangeBounds
 import android.transition.Fade
 import android.transition.TransitionManager
@@ -59,7 +58,7 @@ import cn.wyu.timetable.sync.SyncEngine
 import cn.wyu.timetable.sync.SemesterSyncSummary
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import cn.wyu.timetable.ui.dialog.DialogOrigin
 import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.academic.DataValueText
@@ -68,6 +67,7 @@ import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
 import cn.wyu.timetable.ui.feedback.shortFailureMessage
 import cn.wyu.timetable.ui.settings.SemesterTimetableList
+import cn.wyu.timetable.ui.settings.AppearanceSettings
 import cn.wyu.timetable.ui.settings.SettingsCards
 import cn.wyu.timetable.ui.settings.StudentProfileView
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
@@ -106,54 +106,33 @@ class SettingsPage internal constructor(context: Context,
         return false
     }
     private val themePalette = ThemePalette(context)
-    private val themeButtons = linkedMapOf<String, Button>()
+    private val appearance = AppearanceSettings(context, AppCore.prefs,
+        { mode -> onThemeChanged?.invoke(mode) }, { onFontSizeChanged?.invoke() })
     private val cards = mutableListOf<LinearLayout>()
     private val expandedSections = restoredState?.getBundle("sections") ?: android.os.Bundle()
     private var pendingScrollAnchor = restoredState?.takeIf { it.containsKey("anchor") }
         ?.let { it.getInt("anchor") to it.getInt("offset") }
     private var themeFrame: Triple<Float, Boolean, Boolean>? = null
-    private val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
-    private val fontSizePreview = TextView(context).apply {
-        text = "课表与日程，按自己的习惯阅读"
-        setAppTextSize(16f)
-        breakStrategy = Layout.BREAK_STRATEGY_BALANCED
-    }
-    private var fontPreviewAnimator: ValueAnimator? = null
     private var fontResizeAnchor: Int? = null
     private var fontResizeGeneration = 0
     private var systemTopInset = 0
     private val fontSliderLocation = IntArray(2)
-    private val appearanceDivider = View(context).apply {
-        setBackgroundColor(ContextCompat.getColor(context, R.color.grid_line))
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-    private val fontSizeSlider = GlassSeekBar(context).apply {
-        max = (PrefsRepository.MAX_FONT_PERCENT - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
-        contentDescription = "应用字号"
-        progress = (AppCore.prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
-    }
-    private val animationSpeedLabel = TextView(context).apply { setAppTextSize(13f) }
-    private val animationSpeedSlider = GlassSeekBar(context).apply {
-        max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
-            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
-        progress = (AppCore.prefs.animationDurationMillis - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
-            PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
-        showSteps = true
-        minimumHeight = Glass.dp(context, 48)
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    private val authIo = Executors.newSingleThreadExecutor()
-    private val localIo = Executors.newSingleThreadExecutor()
-    private val profileIo = Executors.newSingleThreadExecutor()
+    private val authIo = AppExecutors.single("settings-auth")
+    private val localIo = AppExecutors.single("settings-local")
+    private val profileIo = AppExecutors.single("student-profile")
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private val releaseIo = Executors.newFixedThreadPool(2)
+    private val releaseIo = AppExecutors.fixed("release-fetch", 2)
     private val updateActions by lazy { SettingsUpdateActions(this, releaseIo, { updateFeedback }, readReleaseNotes) }
     private val versionFooter = TextView(context).apply {
         text = "版本 ${BuildConfig.VERSION_NAME}"
         setAppTextSize(13f)
         gravity = Gravity.CENTER
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
+    }
+    private val githubLabel = TextView(context).apply {
+        text = "GitHub 仓库 ↗"
+        setAppTextSize(13f)
+        setTextColor(ContextCompat.getColor(context, R.color.settings_secondary))
     }
     private val checkUpdatesButton = footerAction("检查更新") { updateActions.checkUpdates(it) }
     private val releaseNotesButton = footerAction("更新日志") { updateActions.showReleaseNotes(it) }
@@ -211,7 +190,7 @@ class SettingsPage internal constructor(context: Context,
     }
     private val studentProfile = StudentProfileView(context)
     private val loginHint = TextView(context).apply {
-        text = "请使用“统一认证登录”的账号与密码"
+        text = "使用统一认证账号登录"
         setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -394,68 +373,7 @@ class SettingsPage internal constructor(context: Context,
             it.topMargin = Glass.dp(context, 20)
             examEnabled.layoutParams = it
         }
-        collapsibleCard("appearance", "个性化", expandedByDefault = false) { card ->
-            card.addView(fontSizeLabel)
-            card.addView(fontSizeSlider)
-            card.addView(fontSizePreview)
-            card.addView(appearanceDivider, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Glass.dp(context, 1)).apply {
-                topMargin = Glass.dp(context, 16)
-                bottomMargin = Glass.dp(context, 6)
-            })
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                isBaselineAligned = false
-                clipChildren = false
-                clipToPadding = false
-            }
-            listOf("浅色" to PrefsRepository.THEME_LIGHT, "深色" to PrefsRepository.THEME_DARK,
-                "跟随系统" to PrefsRepository.THEME_SYSTEM).forEachIndexed { index, (label, mode) ->
-                row.addView(Button(context).apply {
-                    text = label
-                    breakStrategy = Layout.BREAK_STRATEGY_BALANCED
-                    themeButtons[mode] = this
-                    compoundDrawablePadding = Glass.dp(context, 3)
-                    setOnClickListener {
-                        if (AppCore.prefs.themeMode != mode) {
-                            AppCore.prefs.themeMode = mode
-                            updateThemeSelection(mode)
-                            onThemeChanged?.invoke(mode)
-                        }
-                    }
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    if (index > 0) marginStart = Glass.dp(context, 8)
-                })
-            }
-            updateThemeSelection(AppCore.prefs.themeMode)
-            card.addView(row, LinearLayout.LayoutParams(-1, -2))
-            card.addView(animationSpeedLabel, LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = Glass.dp(context, 16)
-            })
-            card.addView(animationSpeedSlider)
-        }
-        val themePadding = Glass.dp(context, 6)
-        themeButtons.values.forEach { button ->
-            button.setPaddingRelative(themePadding, button.paddingTop, themePadding, button.paddingBottom)
-        }
-        updateAnimationSpeedLabel()
-        bindSlider(animationSpeedSlider, preview = { updateAnimationSpeedLabel() }) {
-            AppCore.prefs.animationDurationMillis = selectedAnimationDuration()
-        }
-        updateFontSizePreview()
-        fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            private var tracking = false
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateFontSizePreview(animate = fromUser)
-                // 键盘和无障碍操作无需等候触摸松手。
-                if (fromUser && !tracking) applyFontSize()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) { tracking = true }
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                tracking = false
-                applyFontSize()
-            }
-        })
+        collapsibleCard("appearance", "个性化", expandedByDefault = false) { it.addView(appearance) }
         addFooter()
         loginButton.setOnDialogClickListener { startLogin() }
         checkSessionButton.setOnClickListener { refreshLoginStatus() }
@@ -565,58 +483,9 @@ class SettingsPage internal constructor(context: Context,
         showSyncFeedback("请重新登录", false, false)
     }
 
-    private fun selectedAnimationDuration(): Int = PrefsRepository.MIN_ANIMATION_DURATION_MILLIS +
-        animationSpeedSlider.progress * PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
-
-    private fun updateThemeSelection(mode: String) {
-        val selectedMode = mode.takeIf(themeButtons::containsKey) ?: PrefsRepository.THEME_SYSTEM
-        val size = Glass.dp(context, 12)
-        themeButtons.forEach { (key, button) ->
-            val selected = key == selectedMode
-            button.isSelected = selected
-            androidx.core.view.ViewCompat.setStateDescription(button, if (selected) "当前主题" else null)
-            val indicator = if (selected) requireNotNull(ContextCompat.getDrawable(context, R.drawable.ic_theme_selected))
-                else android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-            indicator.setBounds(0, 0, size, size)
-            button.setCompoundDrawablesRelative(indicator, null, null, null)
-        }
-    }
-
-    private fun updateAnimationSpeedLabel() {
-        val description = "动画速度：${selectedAnimationDuration()}ms"
-        animationSpeedLabel.text = description
-        animationSpeedSlider.setValueDescription(description)
-    }
-
-    private fun selectedFontPercent() = PrefsRepository.MIN_FONT_PERCENT +
-        fontSizeSlider.progress * PrefsRepository.FONT_PERCENT_STEP
-
-    private fun updateFontSizePreview(animate: Boolean = false) {
-        val percent = selectedFontPercent()
-        fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
-        val target = AppFontScale.textSizePx(context, 16f, percent)
-        fontPreviewAnimator?.cancel()
-        fontPreviewAnimator = null
-        if (!animate || !ValueAnimator.areAnimatorsEnabled()) {
-            fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, target)
-            return
-        }
-        // 连续拖动从当前显示的字号接续，不回到上一档，也不累积未完成的动画。
-        fontPreviewAnimator = ValueAnimator.ofFloat(fontSizePreview.textSize, target).apply {
-            duration = 160L
-            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-            addUpdateListener {
-                fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, it.animatedValue as Float)
-            }
-            start()
-        }
-    }
-
     override fun onDetachedFromWindow() {
         sessionStatus.listeners.remove(sessionStatusListener)
         applyStatusLightColor(status.currentTextColor)
-        fontPreviewAnimator?.cancel()
-        fontPreviewAnimator = null
         if (AppCore.syncEngine.listener === syncListener) AppCore.syncEngine.listener = null
         super.onDetachedFromWindow()
     }
@@ -642,19 +511,12 @@ class SettingsPage internal constructor(context: Context,
         releaseIo.shutdownNow()
     }
 
-    private fun applyFontSize() {
-        val percent = selectedFontPercent()
-        if (AppCore.prefs.appFontPercent == percent) return
-        AppCore.prefs.appFontPercent = percent
-        onFontSizeChanged?.invoke()
-    }
-
-    fun isFontSizePreview(view: TextView): Boolean = view === fontSizePreview
+    fun isFontSizePreview(view: TextView): Boolean = view === appearance.fontSizePreview
 
     fun beginFontResize() {
         fontResizeGeneration++
         if (fontResizeAnchor == null && isShown) {
-            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            appearance.fontSizeSlider.getLocationOnScreen(fontSliderLocation)
             fontResizeAnchor = fontSliderLocation[1]
         }
     }
@@ -667,7 +529,7 @@ class SettingsPage internal constructor(context: Context,
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         fontResizeAnchor?.let { anchor ->
-            fontSizeSlider.getLocationOnScreen(fontSliderLocation)
+            appearance.fontSizeSlider.getLocationOnScreen(fontSliderLocation)
             // 抵消上方文字重排造成的位移，让用户操作的滑条留在屏幕原处。
             scrollBy(0, fontSliderLocation[1] - anchor)
         }
@@ -706,20 +568,24 @@ class SettingsPage internal constructor(context: Context,
         themeFrame = Triple(fraction, startNight, endNight)
         fun color(id: Int) = themePalette.color(id, fraction, startNight, endNight)
         val cardSurface = color(R.color.surface)
-        val cardBorder = color(R.color.grid_line)
+        val cardBorder = color(R.color.card_outline)
         cards.forEach { SettingsCards.retheme(it, cardSurface, cardBorder) }
         Widgets.retheme(column, themePalette, fraction, startNight, endNight)
-        themeButtons.values.forEach { it.compoundDrawableTintList = ColorStateList.valueOf(color(R.color.accent)) }
-        appearanceDivider.setBackgroundColor(color(R.color.grid_line))
         fun colorText(view: View) {
             if (view is TextView && view !is Button && view !is EditText) {
-                view.setTextColor(color(if (view === loginHint || view === status ||
-                    view === liveCapability || view.textSize <= 13.5f) R.color.on_surface_muted
-                else R.color.on_surface))
+                val tone = when {
+                    view === loginHint || view === status || view === liveCapability || view.textSize <= 13.5f ->
+                        R.color.on_surface_muted
+                    view === appearance.fontSizeLabel || view === appearance.animationSpeedLabel || view === versionFooter || view === githubLabel ->
+                        R.color.settings_secondary
+                    else -> R.color.on_surface
+                }
+                view.setTextColor(color(tone))
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) colorText(view.getChildAt(i))
         }
         colorText(column)
+        appearance.retheme(color(R.color.accent), color(R.color.card_divider))
         colorLoginStatus(animate = false)
         checkUpdatesButton.setTextColor(color(R.color.accent))
         releaseNotesButton.setTextColor(color(R.color.accent))
@@ -763,11 +629,7 @@ class SettingsPage internal constructor(context: Context,
             }
         }
         link.addView(githubMark, LinearLayout.LayoutParams(Glass.dp(context, 20), Glass.dp(context, 20)))
-        link.addView(TextView(context).apply {
-            text = "GitHub 仓库 ↗"
-            setAppTextSize(13f)
-            setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+        link.addView(githubLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = Glass.dp(context, 8) })
         box.addView(link, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
             Glass.dp(context, 48)))
@@ -990,7 +852,7 @@ class SettingsPage internal constructor(context: Context,
         loadingProfile = null
         val owner = row.username
         localIo.execute {
-            val profile = runCatching { profileCache.studentProfile(owner) }.getOrNull() ?: return@execute
+            val profile = profileCache.studentProfile(owner) ?: return@execute
             main.post {
                 if (localIo.isShutdown || accountUsername != owner || refreshedProfile?.username == owner ||
                     AppCore.account.get()?.username != owner) return@post
@@ -1099,14 +961,15 @@ class SettingsPage internal constructor(context: Context,
         loadingProfile = session
         profileIo.execute {
             val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
+                val profile = HttpEngine.withRequestDeadline(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8)) {
                     readStudentProfile(session.engine).takeIf { it.studentNumber.isBlank() || it.studentNumber == owner }
                 }
+                if (profile != null && AppCore.session.engine === session.engine) {
+                    profileCache.putStudentProfile(owner, profile)
+                }
+                profile
             }
             val profile = result.getOrNull()
-            if (profile != null && AppCore.session.engine === session.engine) {
-                runCatching { profileCache.putStudentProfile(owner, profile) }
-            }
             main.post {
                 if (loadingProfile != session) return@post
                 loadingProfile = null
@@ -1236,7 +1099,7 @@ class SettingsPage internal constructor(context: Context,
                             renderLoginState(LoginState.VALID)
                         }
                         if (row?.hasPassword == false) {
-                            loginFeedback.show("登录成功，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
+                            loginFeedback.show("已登录，密码未保存", busy = false, warning = true, shortMessage = "密码未保存")
                         } else {
                             loginFeedback.show("登录成功", busy = false)
                         }

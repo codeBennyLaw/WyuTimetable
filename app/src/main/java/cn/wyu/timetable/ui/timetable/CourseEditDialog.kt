@@ -27,13 +27,13 @@ import cn.wyu.timetable.ui.setAppTextSize
 import cn.wyu.timetable.ui.feedback.localWriteFailure
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** 查看课程与编辑安排分开，只有确认进入编辑后才接受输入。 */
 object CourseEditDialog {
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("course-write")
 
     fun create(activity: Activity, semester: String, existing: StoredCourse?, presetDay: Int = 0,
         presetPeriod: Int = 0, defaultWeek: Int = 1, displayedDate: LocalDate? = null,
@@ -95,6 +95,7 @@ object CourseEditDialog {
                                         AppCore.courses.deleteCourse(existing.id)
                                     } }
                                     activity.runOnUiThread {
+                                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                                         deleting = false
                                         if (result.isSuccess) {
                                             confirmation?.let(GlassDialog::dismiss)
@@ -157,15 +158,11 @@ object CourseEditDialog {
         val name = field("课程名称", existing?.name.orEmpty())
         val teacher = field("教师", existing?.teacher.orEmpty())
         val location = field("地点", existing?.location.orEmpty())
-        if (existing != null) label(activity, form, "课程名称、教师和地点的修改会同步到本学期这门课的所有课次。")
-        val sourceDate = existing?.date?.let(WeekMath::parseDate) ?: WeekMath.parseDate(repo.dateForWeekDay(
-            semester, existing?.week?.takeIf { it > 0 } ?: defaultWeek, existing?.dayOfWeek ?: presetDay))
-        var date = displayedDate ?: sourceDate?.let { source ->
-            AppCore.daySwaps.load().partner(source.toString())?.let(LocalDate::parse) ?: source
-        } ?: LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        if (existing != null) label(activity, form, "修改将应用于本学期同课的全部课次。")
+        var date = displayedDate
         label(activity, form, "日期")
         val dateButton = TextView(activity).apply {
-            text = date.toString(); setAppTextSize(15f); gravity = Gravity.CENTER_VERTICAL
+            text = date?.toString() ?: "—"; isEnabled = date != null; setAppTextSize(15f); gravity = Gravity.CENTER_VERTICAL
             minHeight = Glass.dp(activity, 48)
             setTextColor(activity.getColor(R.color.accent))
             setPadding(Glass.dp(activity, 14), Glass.dp(activity, 10), Glass.dp(activity, 14), Glass.dp(activity, 10))
@@ -175,7 +172,7 @@ object CourseEditDialog {
         }
         form.addView(dateButton)
         dateButton.setOnDialogClickListener {
-            val picker = CalendarDatePicker(activity, date)
+            val picker = CalendarDatePicker(activity, checkNotNull(date))
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {
                 date = picker.selectedDate
                 dateButton.text = date.toString()
@@ -207,9 +204,9 @@ object CourseEditDialog {
             origin = origin,
             positive = "保存", negative = "取消", dismissOnOutside = false,
             dismissOnPositive = false, onPositive = {
-                if (!saving) {
+                if (!saving && date != null) {
                     val values = CourseEditValues(name.text.toString().trim(), teacher.text.toString().trim(),
-                        location.text.toString().trim(), date, start.text.toString().toIntOrNull() ?: 0,
+                        location.text.toString().trim(), checkNotNull(date), start.text.toString().toIntOrNull() ?: 0,
                         end.text.toString().toIntOrNull() ?: 0, assessment.text.toString().trim())
                     val invalid = values.validationError()
                     if (invalid != null) showError(invalid)
@@ -221,6 +218,7 @@ object CourseEditDialog {
                                 else repo.editCourse(existing.id, values, defaultWeek)
                             } }
                             activity.runOnUiThread {
+                                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                                 saving = false
                                 if (result.isSuccess) {
                                     dialog?.let(GlassDialog::dismiss)
@@ -231,6 +229,19 @@ object CourseEditDialog {
                     }
                 }
             })
+        if (date == null) io.execute {
+            val resolved = runCatching {
+                val source = existing?.date?.let(WeekMath::parseDate) ?: WeekMath.parseDate(repo.dateForWeekDay(
+                    semester, existing?.week?.takeIf { it > 0 } ?: defaultWeek, existing?.dayOfWeek ?: presetDay))
+                source?.let { AppCore.daySwaps.load().partner(it.toString())?.let(LocalDate::parse) ?: it }
+                    ?: LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed || !dialog.isShowing) return@runOnUiThread
+                resolved.onSuccess { date = it; dateButton.text = it.toString(); dateButton.isEnabled = true }
+                    .onFailure { showError(localWriteFailure(it, "日期读取失败")) }
+            }
+        }
         return dialog
     }
 }

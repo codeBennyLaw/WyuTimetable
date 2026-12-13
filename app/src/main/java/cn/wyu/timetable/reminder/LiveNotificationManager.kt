@@ -12,14 +12,12 @@ import cn.wyu.timetable.MainActivityLaunch
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
-import cn.wyu.timetable.data.StoredCourse
-import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.reminder.LiveNotificationPlan.Entry
+import cn.wyu.timetable.reminder.LiveNotificationPlan.Phase
 import cn.wyu.timetable.reminder.vendor.VendorCompatibility
 import cn.wyu.timetable.reminder.vendor.VendorDetector
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** 使用标准 Android API 的课程倒计时通知。 */
 object LiveNotificationManager {
@@ -29,43 +27,9 @@ object LiveNotificationManager {
     private const val TEST_CHANNEL = "notification_test"
     private val appIcon = R.drawable.ic_notification
     private val zone = ZoneId.of("Asia/Shanghai")
-    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-    private val courseTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     private val lastPublished = mutableMapOf<Int, Pair<String?, String?>>()
 
-    private enum class Phase(val label: String, val action: String) {
-        START("距离上课", "上课"), END("距离下课", "下课"), EXAM("距离考试", "考试")
-    }
-
-    private data class LiveEntry(
-        val event: String, val title: String, val location: String, val time: String,
-        val start: Long, val target: Long, val phase: Phase, val window: LiveNotificationWindow.Window
-    ) {
-        val exam: Boolean get() = phase == Phase.EXAM
-        val identity: String get() = "$event:${phase.name}"
-    }
-
-    private data class ReminderTiming(val lead: Int, val duration: Int) {
-        fun window(start: Long) = LiveNotificationWindow.forClass(start, lead, duration)
-    }
-
-    private data class LiveSettings(
-        val classStart: ReminderTiming?, val classEndEnabled: Boolean, val exam: ReminderTiming?
-    )
-
-    private data class LivePlan(
-        val settings: LiveSettings, val createdAt: Long, val nextDay: Long, val entries: List<LiveEntry>, val owner: String
-    )
-
-    private var countdownPlan: LivePlan? = null
-
-    internal fun courseEvent(course: StoredCourse): String = "course:${course.id}:${startEpochMillis(course)}"
-    internal fun examEvent(exam: Exam): String = "exam:${exam.id}:${examStart(exam)}"
-
-    private fun examStart(exam: Exam): Long? = runCatching {
-        LocalDateTime.parse("${exam.date} ${exam.startTime.take(5)}", courseTimeFormatter)
-            .atZone(zone).toInstant().toEpochMilli()
-    }.getOrNull()
+    private var countdownPlan: LiveNotificationPlan? = null
 
     fun compatibility(context: Context): VendorCompatibility = VendorDetector.detect()
 
@@ -159,10 +123,10 @@ object LiveNotificationManager {
     private fun refresh(context: Context, reusePlan: Boolean) {
         AppCore.init(context)
         val prefs = AppCore.prefs
-        val settings = LiveSettings(
-            classStart = if (prefs.liveNotificationEnabled) ReminderTiming(prefs.liveLeadMinutes, prefs.liveDurationMinutes) else null,
+        val settings = LiveNotificationPlan.Settings(
+            classStart = if (prefs.liveNotificationEnabled) LiveNotificationPlan.Timing(prefs.liveLeadMinutes, prefs.liveDurationMinutes) else null,
             classEndEnabled = prefs.liveEndNotificationEnabled,
-            exam = if (prefs.liveExamNotificationEnabled) ReminderTiming(prefs.liveExamLeadMinutes, prefs.liveExamDurationMinutes) else null
+            exam = if (prefs.liveExamNotificationEnabled) LiveNotificationPlan.Timing(prefs.liveExamLeadMinutes, prefs.liveExamDurationMinutes) else null
         )
         if ((settings.classStart == null && !settings.classEndEnabled && settings.exam == null) ||
             !context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
@@ -175,51 +139,21 @@ object LiveNotificationManager {
             reusePlan && it.owner == owner && it.settings == settings && now >= it.createdAt && now < it.nextDay
         } ?: run {
             ensureChannel(context)
-            val latest = loadPlan(settings, now, owner) ?: run { cancel(context); return }
-            latest.also { countdownPlan = it }
+            val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            val snapshot = AppCore.backgroundEvents.read(today)
+            if (snapshot.owner != owner) { cancel(context); return }
+            val nextDay = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            LiveNotificationPlan.build(snapshot, settings, now, nextDay).also { countdownPlan = it }
         }
         if (plan.owner != AppCore.session.activeOwner) { cancel(context); return }
         publishCountdowns(context, plan, System.currentTimeMillis())
     }
 
-    private fun loadPlan(settings: LiveSettings, now: Long, owner: String): LivePlan? {
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val snapshot = AppCore.backgroundEvents.read(today)
-        if (snapshot.owner != owner) return null
-        val entries = buildList {
-            val courses = if (settings.classStart != null || settings.classEndEnabled)
-                snapshot.courses else emptyList()
-            courses.forEach { course ->
-                val start = startEpochMillis(course) ?: return@forEach
-                val event = courseEvent(course)
-                settings.classStart?.let { timing ->
-                    val window = timing.window(start)
-                    if (window.closesAt > now) add(LiveEntry(event, course.name, course.location,
-                        course.startTime.take(5), start, start, Phase.START, window))
-                }
-                if (settings.classEndEnabled) {
-                    val end = endEpochMillis(course) ?: return@forEach
-                    if (end > start && end > now) add(LiveEntry(event, course.name, course.location,
-                        course.endTime.take(5), start, end, Phase.END, LiveNotificationWindow.Window(start, end)))
-                }
-            }
-            settings.exam?.let { timing ->
-                snapshot.exams.forEach { exam ->
-                    val start = examStart(exam) ?: return@forEach
-                    val window = timing.window(start)
-                    if (window.closesAt > now) add(LiveEntry(examEvent(exam), exam.name, exam.location,
-                        exam.startTime.take(5), start, start, Phase.EXAM, window))
-                }
-            }
-        }
-        return LivePlan(settings, now, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), entries, owner)
-    }
-
-    private fun publishCountdowns(context: Context, plan: LivePlan, now: Long) {
+    private fun publishCountdowns(context: Context, plan: LiveNotificationPlan, now: Long) {
         val previous = LiveNotificationSession.all(context)
         val sessions = mutableListOf<LiveNotificationSession.Session>()
         val foreground = mutableListOf<Pair<Int, Notification>>()
-        val visible = mutableListOf<LiveEntry>()
+        val visible = mutableListOf<Entry>()
         val boundaries = mutableListOf<Long>()
         plan.entries.forEach { entry ->
             if (entry.window.closesAt <= now) return@forEach
@@ -268,7 +202,7 @@ object LiveNotificationManager {
         }
     }
 
-    private fun postEntry(context: Context, entry: LiveEntry, session: LiveNotificationSession.Session): Notification? {
+    private fun postEntry(context: Context, entry: Entry, session: LiveNotificationSession.Session): Notification? {
         val dismiss = PendingIntent.getBroadcast(
             context, session.notificationId,
             Intent(context, LiveDismissReceiver::class.java)
@@ -469,16 +403,4 @@ object LiveNotificationManager {
         // 仅按已退出窗口的完整键清理；不发送共享 ID 或整组的兜底撤销。
         obsolete.distinct().filter { it !in keepKeys }.forEach { (tag, id) -> manager.cancel(tag, id) }
     }
-
-    fun startEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.startTime)
-
-    fun endEpochMillis(course: StoredCourse): Long? = epochMillis(course, course.endTime)
-
-    private fun epochMillis(course: StoredCourse, time: String): Long? = runCatching {
-        LocalDateTime.parse("${course.date} ${time.take(5)}", courseTimeFormatter)
-            .atZone(zone).toInstant().toEpochMilli()
-    }.getOrNull()
-
-    fun formatTime(millis: Long): String =
-        LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), zone).format(timeFormatter)
 }

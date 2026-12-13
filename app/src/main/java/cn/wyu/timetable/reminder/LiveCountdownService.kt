@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 
 /** 只在实际显示倒计时时维持后台执行，复用其中一条通知，不添加额外通知。 */
 class LiveCountdownService : Service() {
@@ -21,6 +22,16 @@ class LiveCountdownService : Service() {
         synchronized(Companion) {
             instance = this
             requested = false
+            // 启动请求和通知取消可以交错；先兑现该次启动请求的前台契约，再撤销通知。
+            val launch = intent?.let { request ->
+                IntentCompat.getParcelableExtra(request, "notification", Notification::class.java)?.let {
+                    request.getIntExtra("notificationId", 0) to it
+                }
+            }
+            if (foregroundId == 0) (desired ?: launch)?.let {
+                applyNotification(it)
+                if (foregroundId == 0) return START_NOT_STICKY
+            }
             applyNotification(desired)
         }
         return START_NOT_STICKY
@@ -39,6 +50,23 @@ class LiveCountdownService : Service() {
             stopSelf()
             return
         }
+        try {
+            promote(next)
+        } catch (error: SecurityException) {
+            promotionFailed(error)
+        } catch (error: IllegalStateException) {
+            promotionFailed(error)
+        }
+    }
+
+    private fun promotionFailed(error: RuntimeException) {
+        Log.w("WyuLiveUpdate", "当前不能维持倒计时前台任务", error)
+        retryAt = SystemClock.elapsedRealtime() + 5_000L
+        if (instance === this) instance = null
+        stopSelf()
+    }
+
+    private fun promote(next: Pair<Int, Notification>) {
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(next.first, next.second, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else if (Build.VERSION.SDK_INT >= 29) {
@@ -65,13 +93,15 @@ class LiveCountdownService : Service() {
             val previousId = instance?.foregroundId ?: desired?.first
             desired = notifications.firstOrNull { it.first == previousId } ?: notifications.firstOrNull()
             val service = instance
+            val next = desired
             if (service != null) {
-                service.applyNotification(desired)
-            } else if (desired != null && !requested && SystemClock.elapsedRealtime() >= retryAt) {
+                service.applyNotification(next)
+            } else if (next != null && !requested && SystemClock.elapsedRealtime() >= retryAt) {
                 requested = true
                 runCatching {
                     ContextCompat.startForegroundService(context.applicationContext,
-                        Intent(context, LiveCountdownService::class.java))
+                        Intent(context, LiveCountdownService::class.java)
+                            .putExtra("notificationId", next.first).putExtra("notification", next.second))
                 }.onFailure {
                     requested = false
                     retryAt = SystemClock.elapsedRealtime() + 5_000L

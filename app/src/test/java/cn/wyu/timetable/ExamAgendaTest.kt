@@ -32,6 +32,23 @@ class ExamAgendaTest {
         assertTrue(AgendaEvent.from(exam)?.deferred == true)
     }
 
+    @Test fun ignoresUnrelatedKeysAndFreeTextWhenClassifyingDeferredExams() {
+        val row = org.json.JSONObject("""{"kcmc":"缓考流程讲解","zc":"2","xq":"3","kssj":"15:00--17:00","kslbmc":"期末考试","otherHkId":"1","remark":"不参加缓考","sfhk":"否"}""")
+        fun decode() = ExamParser.decode(org.json.JSONObject().put("total", 1)
+            .put("rows", org.json.JSONArray().put(row)).toString(), "202502", monday).single()
+        assertFalse(decode().deferred)
+        for (value in listOf("null", "否", "0", "false", "待审批", "2")) {
+            row.put("sfhk", value)
+            assertFalse(value, decode().deferred)
+        }
+        for (key in listOf("sfhk", "is_Hk", "hk", "deferred", "是否缓考")) {
+            row.remove("sfhk")
+            row.put(key, true)
+            assertTrue(key, decode().deferred)
+            row.remove(key)
+        }
+    }
+
     @Test fun classifiesDeferredAndMakeupExamsAcrossSemesters() {
         val deferred = Exam("deferred", "202502", "软件工程", "期末考试",
             "2026-06-06", "08:00", "10:00")

@@ -30,7 +30,8 @@
 | 取消手动刷新 | [RefreshFeedback](app/src/main/java/cn/wyu/timetable/ui/feedback/RefreshFeedback.kt) | [RefreshCancellation](app/src/main/java/cn/wyu/timetable/sync/RefreshCancellation.kt) 断开本次请求，在事务提交前取消时保留原数据；进度跨页由 [FeedbackQueue](app/src/main/java/cn/wyu/timetable/ui/feedback/FeedbackQueue.kt) 管理。 |
 | 课程编辑、冲突与日期调换 | [CourseEditDialog](app/src/main/java/cn/wyu/timetable/ui/timetable/CourseEditDialog.kt) | [CourseEditing](app/src/main/java/cn/wyu/timetable/data/CourseEditing.kt) 计算本地修改，[SemesterConflictProjection](app/src/main/java/cn/wyu/timetable/conflict/SemesterConflictProjection.kt) 选择冲突课程，[DaySwapPlan](app/src/main/java/cn/wyu/timetable/data/DaySwaps.kt) 在读取时映射展示日期。 |
 | 日程、倒计时与状态变化 | [AgendaPage](app/src/main/java/cn/wyu/timetable/ui/agenda/AgendaPage.kt) | [AgendaEventReader](app/src/main/java/cn/wyu/timetable/data/AgendaEventReader.kt) 合并课程、考试和自建日程，[AgendaTimeline / AgendaCountdown](app/src/main/java/cn/wyu/timetable/data/AgendaEvent.kt) 计算状态与倒计时。编辑入口为 [AgendaEditDialog](app/src/main/java/cn/wyu/timetable/ui/agenda/AgendaEditDialog.kt)。 |
-| 考试、成绩与学期筛选 | [AcademicRecordPage](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) | [AcademicRecordLoader.exams](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) 读取考试和成绩，[ExamRecordProjection](app/src/main/java/cn/wyu/timetable/data/ExamRecordProjection.kt) 合并记录，页面负责筛选和排序。 |
+| 考试、成绩与学期筛选 | [AcademicRecordPage](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) | [AcademicRecordLoader.exams](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) 读取考试和成绩，[ExamRecordProjection](app/src/main/java/cn/wyu/timetable/data/ExamRecordProjection.kt) 合并记录，[ExamListProjection](app/src/main/java/cn/wyu/timetable/data/ExamListProjection.kt) 生成考试分组与展示范围，页面负责交互和动画。 |
+| 本地分数编辑 | [AcademicRecordPage.editScore](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) | 长按分数打开编辑，[GradeScoreEdits](app/src/main/java/cn/wyu/timetable/data/GradeScoreEdits.kt) 按账号保存本地覆盖，读库后叠加到卡片，支持恢复教务成绩。 |
 | 体测与毕业折算分 | [FitnessCardView](app/src/main/java/cn/wyu/timetable/ui/academic/FitnessCardView.kt) | [AcademicRecordLoader.fitness](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) 读取体测缓存或教务数据，[FitnessGraduation](app/src/main/java/cn/wyu/timetable/data/FitnessGraduation.kt) 计算折算分。 |
 | 创新学分与累计学分 | [AcademicRecordLoader.credits](app/src/main/java/cn/wyu/timetable/data/AcademicRecordLoader.kt) | [CreditRecord.total](app/src/main/java/cn/wyu/timetable/net/CreditRecord.kt) 汇总已认定学分，[AcademicRecordPage](app/src/main/java/cn/wyu/timetable/ui/academic/AcademicRecordPage.kt) 展示统计和卡片。 |
 | 课程与考试系统提醒 | [ReminderScheduler.rebuildFromLocalData](app/src/main/java/cn/wyu/timetable/ReminderScheduler.kt) | 读取 [BackgroundEvents](app/src/main/java/cn/wyu/timetable/data/BackgroundEvents.kt) 的本地事件，使用 [Alarms](app/src/main/java/cn/wyu/timetable/reminder/Alarms.kt) 安排触发。 |
@@ -38,13 +39,14 @@
 | 桌面组件 | [WidgetUpdater](app/src/main/java/cn/wyu/timetable/widget/WidgetUpdater.kt) | [WidgetDataSource](app/src/main/java/cn/wyu/timetable/widget/WidgetDataSource.kt) 读取组件所需数据，[WidgetCollection](app/src/main/java/cn/wyu/timetable/widget/WidgetCollection.kt) 绑定列表和点击入口。 |
 | 应用更新与更新日志 | [SettingsUpdateActions](app/src/main/java/cn/wyu/timetable/ui/updates/SettingsUpdateActions.kt) | [ReleaseUpdates](app/src/main/java/cn/wyu/timetable/update/ReleaseUpdates.kt) 选择发行源，[UpdateApk](app/src/main/java/cn/wyu/timetable/update/UpdateApk.kt) 保存和校验安装包，[ReleaseNotesDialog](app/src/main/java/cn/wyu/timetable/ui/updates/ReleaseNotesDialog.kt) 展示日志。 |
 | 液态玻璃、弹窗与转场 | [GlassDialog](app/src/main/java/cn/wyu/timetable/ui/dialog/GlassDialog.kt) | [DialogOriginMotion](app/src/main/java/cn/wyu/timetable/ui/dialog/DialogOriginMotion.kt) 根据入口坐标展开和收回，[DialogFrostedColumn](app/src/main/java/cn/wyu/timetable/ui/dialog/DialogFrostedColumn.kt) 绘制滚动边缘，[液态玻璃模块](liquidglass/)负责采样和折射。 |
+| 个性化设置 | [AppearanceSettings](app/src/main/java/cn/wyu/timetable/ui/settings/AppearanceSettings.kt) | 管理字号预览、主题选择与动画时长；[AppExecutors](app/src/main/java/cn/wyu/timetable/concurrent/AppExecutors.kt) 为后台任务提供统一命名。 |
 | 主题、字号与导航 | [MainActivity](app/src/main/java/cn/wyu/timetable/MainActivity.kt) | [MorePage](app/src/main/java/cn/wyu/timetable/ui/MorePage.kt) 切换子页，[ThemePalette](app/src/main/java/cn/wyu/timetable/ui/ThemePalette.kt) 提供主题颜色，[AppFontTransition](app/src/main/java/cn/wyu/timetable/ui/AppFontTransition.kt) 更新字号。 |
 
 课表同步从教务接口取回数据，经同步层合并后写入 SQLite。课表、日程、组件和提醒从同一份本地数据各自生成展示结果。Android 的 Activity、广播和服务入口见 [AndroidManifest.xml](app/src/main/AndroidManifest.xml)。
 
 ## SQLite 数据库
 
-应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **13**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
+应用使用 **1 个 SQLite 数据库、9 张业务表**，数据库文件为 `wyu_timetable.db`，结构版本为 **14**。表数量按应用建表代码统计，不含 SQLite／Android 自动维护的内部表。建表与升级代码见 [`data/TimetableDb.kt`](app/src/main/java/cn/wyu/timetable/data/TimetableDb.kt)。
 
 | 表名 | 用途 | 主键或唯一约束 |
 | --- | --- | --- |
@@ -52,7 +54,7 @@
 | `week_dates` | 学期、周次、星期到日期的映射 | 联合主键 `(owner, semester, week, day)` |
 | `semesters` | 学期名称、课程数量和最近同步时间 | 联合主键 `(owner, code)` |
 | `account` | 最近登录的账号、加密密码及账号是否启用 | 主键 `id`，限定为 `1` |
-| `http_cookies` | 当前账号的教务登录会话 Cookie | 主键 `id`；`(owner, domain, name, path)` 唯一 |
+| `http_cookies` | 当前账号的教务登录会话 Cookie，含主机、路径与 HTTPS 范围 | 主键 `id`；`(owner, domain, name, path)` 唯一 |
 | `app_prefs` | 主题、字号、动画速度和提醒等设置 | 主键 `key` |
 | `academic_read_cache` | 按账号和类别保存成绩、体测、创新学分及个人资料 JSON 缓存 | 联合主键 `(owner, kind)` |
 | `agenda_tasks` | 自建日程及标签 | 主键 `id` |
@@ -133,6 +135,7 @@ CREATE TABLE http_cookies(
     expires_at INTEGER NOT NULL DEFAULT 0,
     secure INTEGER NOT NULL DEFAULT 0,
     owner TEXT,
+    host_only INTEGER NOT NULL DEFAULT 0,
     UNIQUE(owner, domain, name, path)
 );
 
@@ -176,6 +179,7 @@ CREATE INDEX idx_exams_owner_sem_date ON exams(owner, semester, date, start_time
 
 ```powershell
 .\gradlew.bat clean test assembleDebug assembleRelease
+.\gradlew.bat :app:lintDebug
 ```
 
 APK 输出到 `app/build/outputs/apk/`。正式构建通过 `WYUTIMETABLE_RELEASE_STORE_FILE`、`WYUTIMETABLE_RELEASE_STORE_PASSWORD`、`WYUTIMETABLE_RELEASE_KEY_ALIAS` 与 `WYUTIMETABLE_RELEASE_KEY_PASSWORD` 配置签名，打包前校验签名证书与 4.1.8 一致。

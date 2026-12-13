@@ -120,6 +120,9 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
         // 添加方向高光和阴影。
         liftAsGlass((appearance.dockHeightDp / 2).toFloat(), appearance.elevationDp, resources.displayMetrics.density)
         initCapsule()
+        val shadowColor = context.getColor(R.color.floating_shadow)
+        tintGlassShadow(shadowColor)
+        capsule.tintGlassShadow(shadowColor)
         appearance.labels.forEachIndexed { index, title ->
             val label = TextView(context).apply {
                 text = title
@@ -232,7 +235,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             val selected = key == index
             view.isSelected = selected
             view.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            view.setTextColor(ContextCompat.getColor(context, if (selected) R.color.accent else R.color.on_surface_muted))
+            view.setTextColor(ContextCompat.getColor(context, if (selected) R.color.dock_selected_foreground else R.color.on_surface_muted))
         }
         moveCapsuleTo(selectedIndex, animate = animate)
     }
@@ -327,22 +330,23 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
 
     /** 主题过渡时保持底栏和液滴位置不变。 */
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
+        val shadowColor = themePalette.color(R.color.floating_shadow, fraction, startNight, endNight)
+        tintGlassShadow(shadowColor)
+        capsule.tintGlassShadow(shadowColor)
         tabs.forEach { (tab, label) ->
             label.setTextColor(themePalette.color(
-                if (tab == selectedIndex) R.color.accent else R.color.on_surface_muted,
+                if (tab == selectedIndex) R.color.dock_selected_foreground else R.color.on_surface_muted,
                 fraction, startNight, endNight
             ))
         }
         val night = (if (startNight) 1f - fraction else 0f) +
             (if (endNight) fraction else 0f)
-        runCatching {
-            setTintColorRed(0.82f - 0.20f * night)
-            setTintColorGreen(0.86f - 0.19f * night)
-            setTintColorBlue(0.92f - 0.16f * night)
-            setTintAlpha(0.035f + 0.065f * night)
-            capsule.setBlurRadius(0f)
-            GlassMaterial.rethemeDockDroplet(capsule, night)
-        }
+        setTintColorRed(0.82f - 0.20f * night)
+        setTintColorGreen(0.86f - 0.19f * night)
+        setTintColorBlue(0.92f - 0.16f * night)
+        setTintAlpha(0.035f + 0.065f * night)
+        capsule.setBlurRadius(0f)
+        GlassMaterial.rethemeDockDroplet(capsule, night)
         if (!Glass.canGlass()) {
             (capsule.background as? android.graphics.drawable.GradientDrawable)?.setColor(
                 themePalette.color(R.color.glass_indicator, fraction, startNight, endNight))
@@ -353,19 +357,17 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
 
     /** 选中液滴只保留折射和边缘，不叠加自身背景模糊。 */
     private fun applyCapsuleClarity() {
-        runCatching {
-            val night = Glass.isNight(context)
-            GlassMaterial.applyDockDropletRefraction(capsule, context)
-            capsule.setBlurRadius(0f)
-            GlassMaterial.rethemeDockDroplet(capsule, if (night) 1f else 0f)
-        }
+        val night = Glass.isNight(context)
+        GlassMaterial.applyDockDropletRefraction(capsule, context)
+        capsule.setBlurRadius(0f)
+        GlassMaterial.rethemeDockDroplet(capsule, if (night) 1f else 0f)
     }
 
     /** 内容滚动时降低玻璃强度。 */
     fun setScrolling(scrolling: Boolean) {
         contentScrolling = scrolling
         if (GlassMaterial.Budget.level(context) == 2) return
-        runCatching { setBlurRadius(if (scrolling || GlassMaterial.Budget.level(context) == 1) 4f else 2.5f) }
+        setBlurRadius(if (scrolling || GlassMaterial.Budget.level(context) == 1) 4f else 2.5f)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -409,7 +411,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             capsule.layoutParams = params
         }
             // 高度取半，保证两端圆润。
-        runCatching { capsule.setCornerRadius(capsuleHeight / 2f) }
+        capsule.setCornerRadius(capsuleHeight / 2f)
             // 渲染器创建和布局不能取消标签弹簧。
         if (!anchorReady) {
             moveCapsuleTo(selectedIndex, animate = false)

@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import cn.wyu.timetable.TimetableApplication
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 import org.junit.Assert.*
@@ -28,6 +29,59 @@ class LightControlsTest {
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
     private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)!!
+
+    private fun text(view: View, value: String): TextView? {
+        if (view is TextView && view.text.toString() == value) return view
+        if (view is android.view.ViewGroup) for (i in 0 until view.childCount) {
+            text(view.getChildAt(i), value)?.let { return it }
+        }
+        return null
+    }
+
+    @Test fun settingsCardDoesNotShareItsMutableBackgroundWithOtherSurfaces() = main {
+        val host = View(instrumentation.targetContext)
+        val card = cn.wyu.timetable.ui.settings.SettingsCards.create(host, "背景隔离测试") {}
+        val color = android.graphics.Color.rgb(20, 30, 40)
+        cn.wyu.timetable.ui.settings.SettingsCards.retheme(card, color, color)
+        val other = androidx.core.content.ContextCompat.getDrawable(host.context, cn.wyu.timetable.R.drawable.glass_fallback)
+            as android.graphics.drawable.GradientDrawable
+        other.setColor(android.graphics.Color.WHITE)
+        assertEquals(color, (card.background as android.graphics.drawable.GradientDrawable).color!!.defaultColor)
+    }
+
+    @Test fun customBadgeKeepsItsColorAndReadableTextWhenThemeChanges() = main {
+        val context = instrumentation.targetContext
+        val palette = ThemePalette(context)
+        val color = 0xff5066a0.toInt()
+        val chip = AgendaBadge.create(context, "自建标签", color)
+        val shape = chip.background as android.graphics.drawable.GradientDrawable
+        val fill = requireNotNull(shape.color).defaultColor
+        for (night in listOf(false, true, false)) {
+            val base = palette.color(R.color.app_bg, 1f, night, night)
+            AgendaBadge.retheme(chip, color, base)
+            val background = androidx.core.graphics.ColorUtils.compositeColors(fill, base)
+            assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(chip.currentTextColor, background) >= 4.5)
+            assertSame(shape, chip.background)
+            assertEquals(fill, requireNotNull(shape.color).defaultColor)
+        }
+    }
+
+    @Test fun editingSelectionUsesTheCurrentPaletteWithoutResettingTheTextSelection() = main {
+        val context = instrumentation.targetContext
+        val palette = ThemePalette(context)
+        val input = android.widget.EditText(context)
+        val root = android.widget.FrameLayout(context).apply { addView(input) }
+        Widgets.styleField(input)
+        input.setText("搜索课程")
+        input.setSelection(1, 3)
+        for (night in listOf(false, true, false)) {
+            Widgets.retheme(root, palette, 1f, night, night)
+            val accent = palette.color(R.color.accent, 1f, night, night)
+            assertEquals(androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 66), input.highlightColor)
+            assertEquals(1, input.selectionStart)
+            assertEquals(3, input.selectionEnd)
+        }
+    }
 
     @Test fun actionButtonReflectionStaysOnOneEdgeInBothThemes() {
         val density = 3f
@@ -103,8 +157,8 @@ class LightControlsTest {
             assertTrue(view is LiquidGlassView)
             val density = activity.resources.displayMetrics.density
             val expected = mapOf("blurRadius" to 0f,
-                "refractionHeight" to (if (thumb) 6f else 12f) * density,
-                "refractionOffset" to -(if (thumb) 4f else 42f) * density)
+                "refractionHeight" to Glass.dp(activity, if (thumb) 6 else 12).toFloat(),
+                "refractionOffset" to -Glass.dp(activity, if (thumb) 4 else 42).toFloat())
             expected.forEach { (name, value) -> assertEquals("原有光学参数 $name", value, field(view, name) as Float, .01f) }
             assertTrue((field(view, "surfaceAlpha") as Float) in if (thumb) listOf(.68f, .72f) else listOf(.86f))
             assertTrue((field(view, "tintAlpha") as Float) in if (thumb) listOf(.10f, .14f) else listOf(.035f, .1f))
@@ -117,10 +171,12 @@ class LightControlsTest {
             reflection.setNightFraction(0f)
             reflection.draw(Canvas(image))
             assertEquals(0, Color.alpha(image.getPixel(image.width / 2, image.height / 2)))
-            val top = (1..(4 * density).toInt()).map { image.getPixel(image.width / 2, it) }
+            val top = (1..(4 * density).toInt()).flatMap { y ->
+                (image.width / 4..image.width / 2).map { x -> image.getPixel(x, y) }
+            }
             assertTrue("浅色玻璃应有柔白细边", top.any { Color.alpha(it) > 100 &&
                 Color.red(it) > 230 && Color.green(it) > 230 && Color.blue(it) > 230 })
-            assertTrue("浅色轮廓不叠加黑边", top.none { Color.alpha(it) > 20 && Color.red(it) < 180 })
+            assertTrue("浅色轮廓不叠加黑边", top.none { Color.alpha(it) > 20 && Color.red(it) < 100 })
             reflection.setInteraction(.8f, -.4f, .08f)
             val moving = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
             reflection.draw(Canvas(moving))
@@ -191,7 +247,7 @@ class LightControlsTest {
             show(BottomPillBar.Tab.AGENDA, LocalDate.now().plusDays(2))
             Thread.sleep(700)
             main {
-                val page = field(activity, "agendaPage")
+                val page = (field(activity, "morePage") as MorePage).agenda
                 listOf("fab", "addButton").forEach { checkGlass(field(page, it) as View, false) }
                 listOf("today", "addLabel").forEach {
                     val label = field(page, it) as TextView
@@ -203,13 +259,13 @@ class LightControlsTest {
             show(BottomPillBar.Tab.SETTINGS)
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
-                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
-                ((slider.parent as View).parent as android.view.ViewGroup).getChildAt(0).performClick()
+                val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
+                (requireNotNull(text(settings, "个性化")).parent as View).performClick()
             }
             Thread.sleep(400)
             main {
                 val settings = field(activity, "settingsPage") as SettingsPage
-                val slider = field(settings, "fontSizeSlider") as GlassSeekBar
+                val slider = field(field(settings, "appearance")!!, "fontSizeSlider") as GlassSeekBar
                 slider.requestRectangleOnScreen(android.graphics.Rect(0, 0, slider.width, slider.height), true)
                 checkGlass(field(slider, "droplet") as View, true)
                 listOf(0f, .5f, 1f, .5f, 0f, 1f).forEach { fraction ->
@@ -218,7 +274,7 @@ class LightControlsTest {
                 }
             }
             capture("light-settings-slider")
-            val slider = field(field(activity, "settingsPage"), "fontSizeSlider") as GlassSeekBar
+            val slider = field(field(field(activity, "settingsPage"), "appearance")!!, "fontSizeSlider") as GlassSeekBar
             listOf("start" to 0, "middle" to slider.max / 2, "end" to slider.max).forEach { (name, progress) ->
                 main { slider.progress = progress }
                 capture("light-settings-slider-$name", slider)

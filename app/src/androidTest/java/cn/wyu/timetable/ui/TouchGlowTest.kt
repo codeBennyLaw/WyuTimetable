@@ -27,6 +27,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.R
+import cn.wyu.timetable.TimetableApplication
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -37,6 +38,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
 import cn.wyu.timetable.ui.agenda.AgendaPage
+import cn.wyu.timetable.ui.dialog.GlassActionFrame
 import cn.wyu.timetable.ui.dialog.GlassDialog
 
 @RunWith(AndroidJUnit4::class)
@@ -62,6 +64,7 @@ class TouchGlowTest {
         dialog?.dismiss()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         activity.finish()
+        TimetableApplication.applyTheme(AppCore.prefs.themeMode)
         AgendaPage.discardPrewarm()
     }
 
@@ -108,7 +111,11 @@ class TouchGlowTest {
             var clicks = 0
             main {
                 AppCore.prefs.themeMode = mode
+                TimetableApplication.applyTheme(mode)
                 activity.applyThemeInPlace(mode == "dark")
+            }
+            await { Glass.isNight(activity) == (mode == "dark") }
+            main {
                 button = (if (ripple) TextView(activity).apply {
                     setBackgroundResource(R.drawable.glass_row)
                     isFocusable = true
@@ -139,6 +146,7 @@ class TouchGlowTest {
             val before = capture("touch-glow-$label-before")
             val location = IntArray(2)
             main { button.getLocationOnScreen(location) }
+            val moving = (button.parent as? GlassActionFrame) ?: button
             val leftX = location[0] + dp(60).toFloat()
             val rightX = location[0] + button.width - dp(60).toFloat()
             val y = location[1] + button.height / 2f
@@ -157,7 +165,7 @@ class TouchGlowTest {
                 return abs(Color.red(a) - Color.red(b)) + abs(Color.green(a) - Color.green(b)) + abs(Color.blue(a) - Color.blue(b))
             }
             event(MotionEvent.ACTION_DOWN, leftX)
-            await { button.isPressed && button.scaleX > 1.015f }
+            await { button.isPressed && moving.scaleX > 1.015f }
             Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
             var frame = capture("touch-glow-$label-pressed")
             assertTrue("$mode 按压点应明显变亮", difference(frame, leftX) > 15)
@@ -166,7 +174,7 @@ class TouchGlowTest {
             // 主题过渡不能重新创建整块增亮的 pressed 底色。
             main { Widgets.retheme(content, ThemePalette(activity), 1f, mode != "dark", mode == "dark") }
             event(MotionEvent.ACTION_MOVE, rightX)
-            await { button.translationX > .5f }
+            await { moving.translationX > .5f }
             Thread.sleep(350)
             frame = capture("touch-glow-$label-moved")
             assertTrue("$mode 光圈应移动到新触点", difference(frame, rightX) > 15)
@@ -212,9 +220,9 @@ class TouchGlowTest {
             }
             dialog = GlassDialog.show(activity, "输入框交互", content = field, positive = "关闭", negative = null)
         }
-        await { field.width > 0 && field.hasWindowFocus() &&
-            (field.parent.parent as View).scaleX >= .999f }
-        Thread.sleep(200)
+        await { field.width > 0 && field.hasWindowFocus() }
+        val material = (field.parent as GlassFieldFrame).material
+        Thread.sleep(500)
         val location = IntArray(2)
         var x = 0f
         var y = 0f
@@ -227,13 +235,16 @@ class TouchGlowTest {
         fun event(action: Int, dx: Int = 0, dy: Int = 0) = pointer(down, action, x + dp(dx), y + dp(dy))
         event(MotionEvent.ACTION_DOWN)
         Thread.sleep(100)
-        main { assertEquals("普通触摸先保留稳定的文字位置", 1f, field.scaleX, .001f) }
-        await { field.selectionStart != field.selectionEnd && field.scaleX > 1.01f }
-        capture("field-touch-held").recycle()
-        event(MotionEvent.ACTION_MOVE, 12, 8)
-        await { field.translationY > .1f }
-        event(MotionEvent.ACTION_UP, 12, 8)
-        await { selecting && abs(field.translationY) < .2f && abs(field.scaleX - 1f) < .001f }
+        main { assertEquals("文字与编辑坐标保持原位", 1f, field.scaleX, .001f) }
+        await { field.selectionStart != field.selectionEnd && material.scaleX > 1.01f }
+        event(MotionEvent.ACTION_MOVE, 30)
+        await { material.translationX > .1f }
+        main {
+            assertEquals(0f, field.translationX, .001f)
+            assertEquals(1f, field.scaleX, .001f)
+        }
+        event(MotionEvent.ACTION_UP, 30)
+        await { selecting && abs(material.translationX) < .2f && abs(material.scaleX - 1f) < .001f }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         main {
             val originalClip = clipboard.primaryClip
@@ -291,8 +302,9 @@ class TouchGlowTest {
         await { scroll.scrollY > dp(10) }
         Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 200)
         main {
-            assertEquals("父容器接管滑动后不延迟触发鼓起", 1f, field.scaleX, .001f)
-            assertEquals(0f, field.translationY, .2f)
+            val material = (field.parent as GlassFieldFrame).material
+            assertEquals("父容器接管滑动后玻璃回到原位", 1f, material.scaleX, .001f)
+            assertEquals(0f, material.translationY, .2f)
         }
     }
 

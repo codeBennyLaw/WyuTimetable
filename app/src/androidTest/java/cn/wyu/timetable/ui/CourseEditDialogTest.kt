@@ -40,6 +40,9 @@ class CourseEditDialogTest {
     private var ownsFixture = false
 
     @Before fun setUp() {
+        // 该保留学期只供此测试使用；进程被系统终止时也能重建夹具。
+        AppCore.courses.deleteSemesterCourses(semester)
+        AppCore.db.writableDatabase.delete("week_dates", "semester = ?", arrayOf(semester))
         assertTrue(AppCore.courses.allRows(semester).isEmpty())
         ownsFixture = true
         fun insert(week: Int): StoredCourse {

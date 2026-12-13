@@ -108,3 +108,10 @@ fun View.liftAsGlass(radiusDp: Float, elevationDp: Int, density: Float) {
     }
     elevation = elevationDp * density
 }
+
+internal fun View.tintGlassShadow(color: Int) {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+        outlineAmbientShadowColor = color
+        outlineSpotShadowColor = color
+    }
+}

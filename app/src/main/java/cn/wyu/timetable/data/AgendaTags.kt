@@ -6,7 +6,7 @@ internal object AgendaTags {
     val BUILT_IN = listOf(DEFAULT, "课程", "考试", "缓考", "已缓考", "补考", "调课", "重修", "免听", "线上", "实验")
     private val courseAttributes = setOf("调课", "重修", "免听", "实验")
     private val courseTags = courseAttributes + "课程"
-    private val examStates = setOf("缓考", "已缓考", "补考")
+    val examStates = setOf("缓考", "已缓考", "补考")
     private val examTags = examStates + "考试"
 
     private fun exclusive(first: String, second: String): Boolean {

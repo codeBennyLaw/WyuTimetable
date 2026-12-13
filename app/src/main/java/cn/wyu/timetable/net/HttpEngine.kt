@@ -138,7 +138,7 @@ class HttpEngine(private val jar: CookieJar,
             active.setRequestProperty("X-Requested-With", "XMLHttpRequest")
             active.setRequestProperty("Origin", "https://${parsed.host}")
             if (referer != null) active.setRequestProperty("Referer", referer)
-            jar.headerFor(parsed.host)?.let { active.setRequestProperty("Cookie", it) }
+            jar.headerFor(parsed.toURL())?.let { active.setRequestProperty("Cookie", it) }
             if (method == "POST" && contentType != null) active.setRequestProperty("Content-Type", contentType)
             if (method == "POST") active.outputStream.use { output ->
                 val form = params.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }

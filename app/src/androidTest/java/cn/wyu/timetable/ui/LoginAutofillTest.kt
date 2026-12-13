@@ -5,8 +5,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.PixelCopy
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.autofill.AutofillManager
@@ -22,6 +25,8 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** 通过系统自动填充服务填入虚拟账号，不点击登录、不保存凭据、不访问教务。 */
 @RunWith(AndroidJUnit4::class)
@@ -77,11 +82,16 @@ class LoginAutofillTest {
                 username = field(settings, "username") as EditText
                 password = field(settings, "password") as EditText
             }
-            await { host.hasWindowFocus() && settings.alpha == 1f && (field(settings, "column") as View).alpha == 1f }
+            await {
+                host.hasWindowFocus() && settings.isShown && settings.alpha == 1f &&
+                    (field(settings, "column") as View).alpha == 1f && username.width > 0 &&
+                    (field(host, "pageTransition") as PageTransitions).isTransitioning.not() &&
+                    (field(host, "timetablePage") as View?)?.isShown != true
+            }
             val manager = host.getSystemService(AutofillManager::class.java)
             await { manager.isEnabled }
             val originalBackgrounds = listOf(username.background, password.background)
-            val before = pixels(listOf(username, password), "411-autofill-$mode-before")
+            val before = pixels(listOf(username, password))
             main { username.requestFocus(); manager.requestAutofill(username) }
             chooseDataset()
             await { username.text.toString() == FixtureAutofillService.USERNAME && password.text.toString() == FixtureAutofillService.PASSWORD }
@@ -93,7 +103,7 @@ class LoginAutofillTest {
                 assertTrue("保留密码遮挡", password.transformationMethod is android.text.method.PasswordTransformationMethod)
             }
             instrumentation.waitForIdleSync(); SystemClock.sleep(200)
-            val after = pixels(listOf(username, password), "411-autofill-$mode-after")
+            val after = pixels(listOf(username, password))
             before.zip(after).forEachIndexed { index, (old, current) ->
                 val difference = maxOf(kotlin.math.abs(Color.red(old) - Color.red(current)),
                     kotlin.math.abs(Color.green(old) - Color.green(current)), kotlin.math.abs(Color.blue(old) - Color.blue(current)))
@@ -120,18 +130,36 @@ class LoginAutofillTest {
         }
         fail("系统自动填充选项未出现")
     }
-    private fun pixels(fields: List<EditText>, name: String): List<Int> {
-        instrumentation.waitForIdleSync()
-        val bitmap = automation.takeScreenshot()!!
+    private fun pixels(fields: List<EditText>): List<Int> {
+        val window = activity!!.window
+        val decor = window.decorView
+        val bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        val copied = CountDownLatch(1)
+        val handler = Handler(Looper.getMainLooper())
+        var status = PixelCopy.ERROR_UNKNOWN
+        val copy = Runnable {
+            PixelCopy.request(window, bitmap, {
+                status = it
+                copied.countDown()
+            }, handler)
+        }
+        main {
+            // 从设置页已提交的窗口帧取样，避免合成器仍显示退场页。
+            if (Build.VERSION.SDK_INT >= 29) {
+                decor.viewTreeObserver.registerFrameCommitCallback { handler.post(copy) }
+            } else {
+                decor.postOnAnimation { handler.post(copy) }
+            }
+            decor.invalidate()
+        }
+        assertTrue(copied.await(5, TimeUnit.SECONDS))
+        assertEquals(PixelCopy.SUCCESS, status)
         val result = fields.flatMap { view ->
-            val position = IntArray(2); main { view.getLocationOnScreen(position) }
+            val position = IntArray(2); main { view.getLocationInWindow(position) }
             listOf(1 to 1, view.width - 2 to 1, 1 to view.height - 2, view.width - 2 to view.height - 2,
                 view.width - 12 to view.height / 2, view.width / 2 to view.height - 6).map { (x, y) ->
                 bitmap.getPixel(position[0] + x, position[1] + y)
             }
-        }
-        java.io.File(activity!!.getExternalFilesDir(null), "$name.png").outputStream().use {
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         bitmap.recycle()
         return result

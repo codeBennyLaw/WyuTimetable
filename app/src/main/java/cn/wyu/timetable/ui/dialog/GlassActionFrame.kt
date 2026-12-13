@@ -1,7 +1,6 @@
 package cn.wyu.timetable.ui.dialog
 
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
 import android.view.View
@@ -20,11 +19,12 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 保留真实按钮的点击语义，玻璃从所在页面或弹窗采样。 */
 internal class GlassActionFrame(val button: TextView, private val baseColor: Int,
-    private val textColor: Int) : FrameLayout(button.context), GlassSource {
+    private val textColor: Int, private val prominent: Boolean) : FrameLayout(button.context), GlassSource {
     private val palette = ThemePalette(context)
     private val material = Glass.surface(context, 18)
     private var sourceColor = context.getColor(baseColor)
-    private var backdrop: java.lang.ref.WeakReference<ViewGroup>? = null
+    private var night = GlassMaterial.controlNightFraction(context)
+    private var emphasized = prominent || button.isSelected
     private var dialogSurface: java.lang.ref.WeakReference<ViewGroup>? = null
     private val sourceMatrix = Matrix()
     private val inverseMatrix = Matrix()
@@ -32,6 +32,11 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         val changed = visibility != button.visibility
         if (changed) visibility = button.visibility
         material.alpha = if (button.isEnabled) 1f else .45f
+        val nextEmphasis = prominent || button.isSelected
+        if (emphasized != nextEmphasis) {
+            emphasized = nextEmphasis
+            applyMaterialTone()
+        }
         !changed
     }
 
@@ -53,16 +58,8 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         retheme(1f, night, night)
     }
 
-    fun bindBackground(source: ViewGroup) {
-        // 同一窗口的祖先会包含本按钮；只接入独立的下层场景，避免自我采样。
-        if (source === this || generateSequence(parent) { it.parent }.any { it === source }) return
-        backdrop = java.lang.ref.WeakReference(source)
-        invalidate()
-    }
-
     fun bindDialogSurface(surface: ViewGroup) {
         dialogSurface = java.lang.ref.WeakReference(surface)
-        backdrop = null
         invalidate()
     }
 
@@ -85,18 +82,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
             canvas.drawColor(sourceColor)
             return
         }
-        val source = backdrop?.get()
-        if (source == null || !source.isAttachedToWindow) { canvas.drawColor(sourceColor); return }
-        val save = canvas.save()
-        sourceMatrix.reset(); transformMatrixToGlobal(sourceMatrix)
-        if (sourceMatrix.invert(inverseMatrix)) {
-            canvas.concat(inverseMatrix)
-            sourceMatrix.reset(); source.transformMatrixToGlobal(sourceMatrix); canvas.concat(sourceMatrix)
-            if (source is GlassSource) source.drawGlassSource(canvas) else source.draw(canvas)
-        }
-        canvas.restoreToCount(save)
-        // 保留当前弹窗自身底色，折射不会成为穿透面板的透明洞。
-        canvas.drawColor(Color.argb(112, Color.red(sourceColor), Color.green(sourceColor), Color.blue(sourceColor)))
+        canvas.drawColor(sourceColor)
     }
 
     override fun getGlassSourceRevision(): Long {
@@ -128,9 +114,20 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         sourceColor = palette.color(baseColor, t, from, to)
+        night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
         button.setTextColor(palette.color(textColor, t, from, to))
-        (material as? LiquidGlassView)?.let { GlassMaterial.rethemeDockButton(it, sourceColor, t, from, to) }
-            ?: (material.background as? GradientDrawable)?.setColor(sourceColor)
+        applyMaterialTone()
+    }
+
+    private fun applyMaterialTone() {
+        val glass = material as? LiquidGlassView
+        if (glass != null) {
+            GlassMaterial.rethemeDockButton(glass, sourceColor, night, emphasized)
+        } else {
+            val tint = if (emphasized) .16f * (1f - night) else 0f
+            (material.background as GradientDrawable).setColor(
+                ThemePalette.blend(sourceColor, context.getColor(R.color.accent), tint))
+        }
         invalidate()
     }
 
@@ -142,13 +139,14 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     }
 
     companion object {
-        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent): GlassActionFrame? {
+        fun wrap(button: TextView, baseColor: Int = R.color.surface, textColor: Int = R.color.accent,
+            prominent: Boolean = false): GlassActionFrame? {
             val parent = button.parent as? ViewGroup ?: return null
             if (parent is GlassActionFrame) return parent
             val index = parent.indexOfChild(button)
             val params = button.layoutParams
             parent.removeViewAt(index)
-            val frame = GlassActionFrame(button, baseColor, textColor).apply { visibility = button.visibility }
+            val frame = GlassActionFrame(button, baseColor, textColor, prominent).apply { visibility = button.visibility }
             parent.addView(frame, index, params)
             return frame
         }

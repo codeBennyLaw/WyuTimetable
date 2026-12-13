@@ -5,7 +5,7 @@ import android.os.Looper
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.net.HttpEngine
 import cn.wyu.timetable.net.PortalIssue
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.TimeUnit
 
 /** 登录指示灯使用进程内的上次结果。校验请求在后台执行，状态和监听器由主线程维护。 */
@@ -14,7 +14,7 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
     data class State(val status: Status, val issue: PortalIssue? = null)
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("session-probe")
     private var owner: String? = null
     private var lastResult: State? = null
     private var sequence = 0L

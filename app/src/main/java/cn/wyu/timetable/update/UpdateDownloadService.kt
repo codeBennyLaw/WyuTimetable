@@ -15,12 +15,12 @@ import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.reminder.LiveUpdatePlatform
 import org.json.JSONObject
-import java.util.concurrent.Executors
+import cn.wyu.timetable.concurrent.AppExecutors
 
 /** 用户点击后启动前台下载服务，切页或离开应用均不打断下载。 */
 class UpdateDownloadService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = AppExecutors.single("update-download")
     @Volatile private var running = false
     @Volatile private var task = 0L
     private var worker: java.util.concurrent.Future<*>? = null
@@ -32,9 +32,30 @@ class UpdateDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 取消请求可能先于 onStartCommand 到达。首次启动先进入前台，再检查任务是否仍有效。
+        if (!running) {
+            // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
+            // 复用课程胶囊渠道；通知 ID 和下载任务仍然独立。
+            progressChannel = if (LiveUpdatePlatform.requiresSharedProgressChannel()) {
+                LiveNotificationManager.ensureChannel(this)
+                LiveNotificationManager.CHANNEL
+            } else CHANNEL
+            notifications.createNotificationChannel(NotificationChannel(
+                CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
+            ).apply { setShowBadge(false) })
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else startForeground(NOTIFICATION_ID, notification(0))
+            } catch (_: Exception) {
+                UpdateDownloads.state.update?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.START) }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
         val requestedTask = intent?.getLongExtra("task", -1L) ?: -1L
         if (!UpdateDownloads.isCurrentTask(requestedTask)) {
-            if (!running) stopSelf()
+            if (!running) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId) }
             return START_NOT_STICKY
         }
         if (running && task == requestedTask) return START_NOT_STICKY
@@ -44,29 +65,14 @@ class UpdateDownloadService : Service() {
             UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
         }.getOrNull() ?: run {
             UpdateDownloads.state.update?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.DETAILS) }
-            stopSelf()
+            running = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         update = selected
         lastNotificationAt = 0L
-        // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
-        // 复用课程胶囊渠道；通知 ID 和下载任务仍然独立。
-        progressChannel = if (LiveUpdatePlatform.requiresSharedProgressChannel()) {
-            LiveNotificationManager.ensureChannel(this)
-            LiveNotificationManager.CHANNEL
-        } else CHANNEL
-        notifications.createNotificationChannel(NotificationChannel(
-            CHANNEL, "应用更新", NotificationManager.IMPORTANCE_LOW
-        ).apply { setShowBadge(false) })
-        try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            } else startForeground(NOTIFICATION_ID, notification(0))
-        } catch (_: Exception) {
-            UpdateDownloads.failed(selected, ReleaseUpdates.DownloadFailure.START)
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        notifications.notify(NOTIFICATION_ID, notification(0))
         running = true
         worker = io.submit {
             val result = runCatching {

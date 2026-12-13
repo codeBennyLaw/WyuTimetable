@@ -12,7 +12,8 @@ class CookieJar {
         val value: String,
         val path: String,
         val expiresAt: Long,
-        val secure: Boolean
+        val secure: Boolean,
+        val hostOnly: Boolean = false
     )
 
     private val entries = linkedMapOf<String, Entry>()
@@ -33,15 +34,20 @@ class CookieJar {
     @Synchronized
     fun clear() = entries.clear()
 
-/** 获取主机对应的 Cookie 请求头。 */
+    /** 按请求地址匹配域、路径及安全属性；同名 Cookie 优先发送更具体的路径。 */
     @Synchronized
-    fun headerFor(host: String): String? {
+    fun headerFor(url: URL): String? {
         val now = System.currentTimeMillis()
-        val matched = entries.values.filter { cookie ->
-            (cookie.expiresAt == 0L || cookie.expiresAt > now) && hostMatches(host, cookie.domain)
-        }
-        return matched.takeIf { it.isNotEmpty() }
-            ?.joinToString("; ") { "${it.name}=${it.value}" }
+        val host = url.host.lowercase(Locale.US)
+        val path = url.path.ifEmpty { "/" }
+        return entries.values.asSequence().filter { cookie ->
+            !isExpired(cookie, now) &&
+                (host == cookie.domain || !cookie.hostOnly && host.endsWith(".${cookie.domain}")) &&
+                (!cookie.secure || url.protocol == "https") &&
+                (path == cookie.path || path.startsWith(cookie.path) &&
+                    (cookie.path.endsWith('/') || path.getOrNull(cookie.path.length) == '/'))
+        }.sortedByDescending { it.path.length }.map { "${it.name}=${it.value}" }
+            .joinToString("; ").takeIf { it.isNotEmpty() }
     }
 
 /** 保存响应中的 Set-Cookie。 */
@@ -54,23 +60,34 @@ class CookieJar {
             val name = pair[0].trim()
             if (name.isEmpty()) return@forEach
             val value = pair.getOrNull(1).orEmpty()
-            var domain = url.host
-            var path = "/"
+            val host = url.host.lowercase(Locale.US)
+            var domain = host
+            var hostOnly = true
+            val defaultPath = url.path.substringBeforeLast('/', "").ifEmpty { "/" }
+            var path = defaultPath
+            var maxAge: Long? = null
             var expiresAt = 0L
             var secure = false
             parts.drop(1).forEach { attr ->
                 val kv = attr.split('=', limit = 2)
                 when (kv[0].lowercase(Locale.US)) {
-                    "domain" -> domain = kv.getOrNull(1)?.trim()?.removePrefix(".").orEmpty().ifEmpty { url.host }
-                    "path" -> path = kv.getOrNull(1)?.trim()?.ifEmpty { "/" } ?: "/"
-                    "max-age" -> kv.getOrNull(1)?.toLongOrNull()?.let { expiresAt = now + it * 1000 }
+                    "domain" -> {
+                        domain = kv.getOrNull(1).orEmpty().trim().removePrefix(".").lowercase(Locale.US)
+                        hostOnly = false
+                    }
+                    "path" -> path = kv.getOrNull(1)?.trim()?.takeIf { it.startsWith('/') } ?: defaultPath
+                    "max-age" -> maxAge = kv.getOrNull(1)?.toLongOrNull()
                     "expires" -> kv.getOrNull(1)?.let { expiresAt = parseHttpDate(it) }
                     "secure" -> secure = true
                 }
             }
+            if (domain.isBlank() || !hostMatches(host, domain)) return@forEach
+            maxAge?.let { seconds ->
+                expiresAt = if (seconds <= 0) 1L else now + seconds.coerceAtMost((Long.MAX_VALUE - now) / 1000) * 1000
+            }
             val k = key(domain, name, path)
             if (value.isEmpty() || (expiresAt != 0L && expiresAt <= now)) entries.remove(k)
-            else entries[k] = Entry(domain, name, value, path, expiresAt, secure)
+            else entries[k] = Entry(domain, name, value, path, expiresAt, secure, hostOnly)
         }
     }
 

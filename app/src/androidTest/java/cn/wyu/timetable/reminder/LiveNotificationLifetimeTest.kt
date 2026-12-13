@@ -20,6 +20,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.data.StoredCourse
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ManualAgenda
 import cn.wyu.timetable.update.UpdateDownloadNotification
 import org.junit.After
 import org.junit.Assert.*
@@ -110,7 +111,7 @@ class LiveNotificationLifetimeTest {
     }
 
     private fun dismissed(row: StoredCourse): Long? = LiveDismissReceiver.dismissedUntil(context,
-        LiveNotificationManager.courseEvent(row), LiveNotificationManager.startEpochMillis(row)!!, System.currentTimeMillis())
+        LiveNotificationPlan.courseEvent(row, LiveNotificationPlan.startEpochMillis(row)!!), LiveNotificationPlan.startEpochMillis(row)!!, System.currentTimeMillis())
 
     private fun enableMultiple() {
         AppCore.prefs.liveLeadMinutes = 45
@@ -137,7 +138,7 @@ class LiveNotificationLifetimeTest {
         prefs.liveExamNotificationEnabled = true
         prefs.liveExamLeadMinutes = 60
         prefs.liveExamDurationMinutes = 45
-        val start = LiveNotificationManager.startEpochMillis(row)!!
+        val start = LiveNotificationPlan.startEpochMillis(row)!!
         // 上一版超时/删除回调可能写下这种没有来源标记的课前记录。
         context.getSharedPreferences("dismissed_course_live_updates", 0).edit().putLong(start.toString(), start).apply()
         LiveNotificationManager.refresh(context)
@@ -165,7 +166,7 @@ class LiveNotificationLifetimeTest {
             instrumentation.runOnMainSync {
                 (field(activity, "calendarReceiver") as BroadcastReceiver).onReceive(activity, Intent(Intent.ACTION_TIME_TICK))
             }
-            assertEquals(LiveNotificationManager.startEpochMillis(row), posted(row.name).notification.`when`)
+            assertEquals(LiveNotificationPlan.startEpochMillis(row), posted(row.name).notification.`when`)
         }
     }
 
@@ -176,7 +177,7 @@ class LiveNotificationLifetimeTest {
         val row = course("持续时间检查")
         LiveNotificationManager.refresh(context)
         val first = posted(row.name)
-        val deadline = LiveNotificationManager.startEpochMillis(row)!!
+        val deadline = LiveNotificationPlan.startEpochMillis(row)!!
         assertNotNull(first.notification.extras.getString(LiveNotificationSession.EXTRA_SESSION))
         repeat(3) {
             Thread.sleep(250)
@@ -253,7 +254,7 @@ class LiveNotificationLifetimeTest {
         val current = posted(row.name)
         manager.cancel(current.tag, current.id)
         current.notification.deleteIntent.send()
-        val start = LiveNotificationManager.startEpochMillis(row)!!
+        val start = LiveNotificationPlan.startEpochMillis(row)!!
         await { dismissed(row) == start }
         LiveNotificationManager.refresh(context)
         await { active().isEmpty() }
@@ -269,7 +270,7 @@ class LiveNotificationLifetimeTest {
         AppCore.prefs.liveExamLeadMinutes = 60
         AppCore.prefs.liveExamDurationMinutes = 60
         val other = exam("到期后继续显示的考试")
-        val start = LiveNotificationManager.startEpochMillis(row)!!
+        val start = LiveNotificationPlan.startEpochMillis(row)!!
         val deadline = LiveNotificationWindow.forClass(start, 10, 1).closesAt
         LiveNotificationManager.refresh(context)
         val first = posted(row.name)
@@ -292,8 +293,8 @@ class LiveNotificationLifetimeTest {
         manager.notify(downloadId, UpdateDownloadNotification.create(context, downloadChannel, "3.0.0", 37))
         LiveNotificationManager.refresh(context)
         val rows = listOf(posted(current.name), posted(next.name), posted(exam.name))
-        assertEquals(LiveNotificationManager.endEpochMillis(current), rows[0].notification.`when`)
-        assertEquals(LiveNotificationManager.startEpochMillis(next), rows[1].notification.`when`)
+        assertEquals(LiveNotificationPlan.endEpochMillis(current), rows[0].notification.`when`)
+        assertEquals(LiveNotificationPlan.startEpochMillis(next), rows[1].notification.`when`)
         assertTrue(rows[0].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("下课"))
         assertTrue(rows[1].notification.extras.getString(Notification.EXTRA_TEXT)!!.contains("上课"))
         assertEquals(3, rows.map { it.key }.toSet().size)
@@ -341,8 +342,61 @@ class LiveNotificationLifetimeTest {
         assertEquals(courseKey, posted(course.name).key)
         assertEquals(examKey, posted(second.name).key)
         assertNull(dismissed(course))
-        assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationManager.examEvent(first),
-            LiveNotificationManager.startEpochMillis(course)!!, System.currentTimeMillis()))
+        assertNotNull(LiveDismissReceiver.dismissedUntil(context, LiveNotificationPlan.examEvent(first, cn.wyu.timetable.data.AgendaEvent.millis(first.date, first.startTime)!!),
+            LiveNotificationPlan.startEpochMillis(course)!!, System.currentTimeMillis()))
+    }
+
+    @Test fun manualExamUsesExamWindowAndReconcilesEditsAndDeletion() {
+        enableMultiple()
+        val soon = LocalDateTime.now(zone).plusMinutes(15).withSecond(0).withNano(0)
+        val start = if (soon.hour == 23 && soon.minute >= 50) soon.toLocalDate().plusDays(1).atStartOfDay() else soon
+        val task = ManualAgenda(title = "$semester 自建考试", date = start.toLocalDate().toString(),
+            startTime = start.format(clock), endTime = start.plusMinutes(10).format(clock), location = "自建考场")
+        val id = AppCore.agendaTasks.save(task)
+        fun shown() = active().filter { it.notification.extras.getString(Notification.EXTRA_TITLE) == task.title }
+        fun save(value: ManualAgenda) {
+            AppCore.agendaTasks.save(value.copy(id = id))
+            LiveNotificationManager.refresh(context)
+        }
+        try {
+            LiveNotificationManager.refresh(context)
+            assertTrue("普通日程不会触发考试胶囊", shown().isEmpty())
+            val marked = task.copy(tags = listOf("考试"))
+            save(marked)
+            val first = posted(task.title)
+            assertEquals(start.atZone(zone).toInstant().toEpochMilli(), first.notification.`when`)
+            val text = first.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+            assertTrue("胶囊显示考试时间与用户填写的考场", "考试" in text && "自建考场" in text)
+            if (LiveUpdatePlatform.isSupported()) assertEquals(true, LiveUpdatePlatform.isEligible(first.notification))
+
+            val moved = start.plusMinutes(3)
+            val updated = marked.copy(startTime = moved.format(clock), location = "改期考场")
+            save(updated)
+            await {
+                shown().singleOrNull()?.notification?.`when` == moved.atZone(zone).toInstant().toEpochMilli()
+            }
+            assertTrue(posted(task.title).notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("改期考场"))
+
+            AppCore.prefs.liveExamNotificationEnabled = false
+            LiveNotificationManager.refresh(context)
+            await { shown().isEmpty() }
+            AppCore.prefs.liveExamNotificationEnabled = true
+            AppCore.prefs.liveExamLeadMinutes = 1
+            LiveNotificationManager.refresh(context)
+            assertTrue("未到自建考试的提醒窗口时保持隐藏", shown().isEmpty())
+            AppCore.prefs.liveExamLeadMinutes = 60
+            AppCore.prefs.liveExamDurationMinutes = 60
+
+            LiveNotificationManager.refresh(context)
+            posted(task.title)
+            save(task)
+            await { shown().isEmpty() }
+            save(updated)
+            posted(task.title)
+            AppCore.agendaTasks.delete(id)
+            LiveNotificationManager.refresh(context)
+            await { shown().isEmpty() }
+        } finally { AppCore.agendaTasks.delete(id) }
     }
 
     @Test fun dismissingEndCountdownLeavesTheNextClassAndExamActive() {
@@ -415,7 +469,7 @@ class LiveNotificationLifetimeTest {
         LiveNotificationManager.refresh(context)
         val preClass = posted(row.name)
         val examKey = posted(other.name).key
-        val start = LiveNotificationManager.startEpochMillis(row)!!
+        val start = LiveNotificationPlan.startEpochMillis(row)!!
         manager.cancel(preClass.tag, preClass.id)
         preClass.notification.deleteIntent.send()
         await { dismissed(row) == start && active().none { it.key == preClass.key } }
@@ -426,7 +480,7 @@ class LiveNotificationLifetimeTest {
         }
         val inClass = posted(row.name)
         assertNotEquals(preClass.key, inClass.key)
-        assertEquals(LiveNotificationManager.endEpochMillis(row), inClass.notification.`when`)
+        assertEquals(LiveNotificationPlan.endEpochMillis(row), inClass.notification.`when`)
         preClass.notification.deleteIntent.send()
         Thread.sleep(300)
         assertNull(dismissed(row))
@@ -447,7 +501,7 @@ class LiveNotificationLifetimeTest {
         val endNotification = posted(ending.name)
         val nextNotification = posted(next.name)
         val examNotification = posted(other.name)
-        val deadline = LiveNotificationManager.endEpochMillis(ending)!!
+        val deadline = LiveNotificationPlan.endEpochMillis(ending)!!
         // 穿过真实下课时间连续观察；其余通知不能先被撤销再重建。
         while (System.currentTimeMillis() < deadline + 2_000L) {
             val keys = manager.activeNotifications.map { it.key }.toSet()
@@ -512,7 +566,7 @@ class LiveNotificationLifetimeTest {
             val rows = JSONArray(prefs.getString("sessions", "[]"))
             for (index in 0 until rows.length()) {
                 val session = rows.getJSONObject(index)
-                if (session.getString("event") == LiveNotificationManager.courseEvent(row)) {
+                if (session.getString("event") == LiveNotificationPlan.courseEvent(row, LiveNotificationPlan.startEpochMillis(row)!!)) {
                     session.remove("id") // 上一版 JSON 没有数字编号，默认共用 9001。
                     session.remove("untagged")
                     session.put("tag", legacyTag)

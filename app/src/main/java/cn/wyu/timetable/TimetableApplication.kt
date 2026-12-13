@@ -36,16 +36,13 @@ class TimetableApplication : Application() {
         }
     }
 
-/** 保存启动异常，便于下次查看。 */
+    /** 保存异常及完整原因链，便于下次查看。 */
     private fun installCrashLogger() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
                 File(filesDir, "last_crash.txt").writeText(
-                    buildString {
-                        appendLine(error.toString())
-                        error.stackTrace.joinToString("\n") { "  at $it" }
-                    }
+                    error.stackTraceToString()
                 )
             }
             previous?.uncaughtException(thread, error)
