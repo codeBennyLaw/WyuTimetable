@@ -546,6 +546,50 @@ class DialogFrostTest {
         }
     }
 
+    @Test fun calendarSelectionMovesTheMarkerAndTransitionsTheCaptionThroughRapidPicks() {
+        org.junit.Assume.assumeTrue(android.animation.ValueAnimator.areAnimatorsEnabled())
+        lateinit var picker: CalendarDatePicker
+        main {
+            picker = CalendarDatePicker(activity, LocalDate.of(2026, 12, 7), LocalDate.of(2026, 12, 13))
+            dialog = GlassDialog.show(activity, "选择日期", content = picker, positive = "确定")
+        }
+        awaitSettled { picker.isLaidOut && picker.hasWindowFocus() }
+        fun cell(day: Int) = descendants(picker).single { it.contentDescription == "2026年12月${day}日" }
+        val grid = (cell(7).parent as View).parent as View
+        val progress = grid.javaClass.getDeclaredField("selectionProgress").apply { isAccessible = true }
+        val spot = grid.javaClass.getDeclaredMethod("marker").apply { isAccessible = true }
+        fun markerX(): Float {
+            val marker = spot.invoke(grid)!!
+            return marker.javaClass.getDeclaredField("x").apply { isAccessible = true }.getFloat(marker)
+        }
+        val caption = descendants(picker).filterIsInstance<cn.wyu.timetable.ui.academic.DataValueText>().single()
+        var start = 0f
+        var target = 0f
+        main {
+            start = markerX()
+            val targetCell = cell(9)
+            target = (targetCell.parent as View).left + targetCell.left + targetCell.width / 2f
+            targetCell.performClick()
+            assertTrue(targetCell.isSelected)
+            assertEquals(start, markerX(), 1f)
+        }
+        awaitSettled {
+            progress.getFloat(grid) in .02f.. .98f && caption.isTransitioning && markerX() > start && markerX() < target
+        }
+        main {
+            cell(11).performClick()
+            descendants(picker).single { it.contentDescription == "选择今天" }.performClick()
+            assertTrue(cell(13).isSelected)
+            assertEquals(LocalDate.of(2026, 12, 13), picker.selectedDate)
+        }
+        awaitSettled { progress.getFloat(grid) == 1f && !caption.isTransitioning }
+        main {
+            val today = cell(13)
+            assertEquals((today.parent as View).left + today.left + today.width / 2f, markerX(), .1f)
+            assertEquals("12月13日 周日", caption.text.toString())
+        }
+    }
+
     @Test fun longMessageOnlyDialogsKeepTheirActionsVisibleAndCanScroll() {
         var accepted = false
         main {
