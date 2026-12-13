@@ -18,6 +18,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -60,7 +61,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
         gravity = Gravity.CENTER_VERTICAL
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
-        ViewCompat.setAccessibilityLiveRegion(this, ACCESSIBILITY_LIVE_REGION_POLITE)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val monthLabel = label(16, R.color.on_surface).apply {
         gravity = Gravity.CENTER
@@ -368,7 +369,7 @@ private class CalendarDayGrid(context: Context) : LinearLayout(context) {
 private fun calendarSelectionColor(context: Context): Int =
     ColorUtils.setAlphaComponent(context.getColor(R.color.accent), if (Glass.isNight(context)) 56 else 36)
 
-private class CalendarDay(context: Context) : TextView(context) {
+private class CalendarDay(context: Context) : AppCompatTextView(context) {
     var isToday = false
     private val marker = Paint(Paint.ANTI_ALIAS_FLAG)
     private val accent = context.getColor(R.color.accent)
