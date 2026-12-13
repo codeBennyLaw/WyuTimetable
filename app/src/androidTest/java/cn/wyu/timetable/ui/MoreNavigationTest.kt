@@ -1821,7 +1821,9 @@ class MoreNavigationTest {
         val search = field(page, "searchBar") as View
         val input = descendants(search).filterIsInstance<EditText>().single()
         val material = (input.parent as GlassFieldFrame).material
-        val button = field(search, "searchControl") as View
+        val control = field(search, "searchControl") as DockRefreshButton
+        val button = descendants(control).single { it.contentDescription == "开始检索" }
+        val controls = field(search, "controls") as View
         main {
             assertTrue("圆形检索入口能直接开始输入", button.performClick())
             assertTrue(input.hasFocus())
@@ -1839,14 +1841,16 @@ class MoreNavigationTest {
                 ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
             main {
                 assertTrue("使用实际液态玻璃材质", material is com.qmdeve.liquidglass.widget.LiquidGlassView)
-                assertNull(material.foreground)
-                assertNull(button.foreground)
+                assertTrue(material.foreground is LensReflection)
+                assertTrue(button.foreground is LensReflection)
+                assertEquals("输入框和按钮合计占一半", search.width / 2, controls.width)
+                assertTrue("检索控件整体居中", kotlin.math.abs(controls.left - (search.width - controls.right)) <= 1)
                 val bounds = android.graphics.Rect()
                 val controlBounds = android.graphics.Rect()
                 assertTrue(input.getGlobalVisibleRect(bounds))
                 assertTrue(button.getGlobalVisibleRect(controlBounds))
                 assertTrue("检索按钮独立排列在右边", controlBounds.left >= bounds.right)
-                assertTrue("大字号仍有足够输入区域", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(72))
+                assertTrue("半宽仍留有文本编辑区", input.width - input.compoundPaddingLeft - input.compoundPaddingRight >= dp(42))
                 val clear = descendants(search).single { it.contentDescription == "清空搜索" }
                 assertTrue(clear.isShown)
                 assertTrue(clear.height >= dp(48))

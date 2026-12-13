@@ -16,11 +16,10 @@ import androidx.appcompat.widget.AppCompatEditText
 import androidx.core.view.SoftwareKeyboardControllerCompat
 import androidx.core.widget.doAfterTextChanged
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.AnchoredTouch
+import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassFieldFrame
-import cn.wyu.timetable.ui.GlassMaterial
-import cn.wyu.timetable.ui.AnchoredTouch
-import com.qmdeve.liquidglass.widget.LiquidGlassView
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
@@ -29,19 +28,9 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     private val onEditingChanged: (Boolean) -> Unit = {}) :
     LinearLayout(context) {
     private var restoring = false
-    private val icon = requireNotNull(context.getDrawable(R.drawable.ic_search)).mutate()
-    private val searchControl = Glass.dockButton(context).apply {
-        contentDescription = "开始检索"
-        addView(ImageView(context).apply {
-            setImageDrawable(icon)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val inset = Glass.dp(context, 14)
-            setPadding(inset, inset, inset, inset)
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(-1, -1))
-        setOnClickListener { startEditing() }
-        AnchoredTouch.install(this, cornerDp = 24, pull = GlassMaterial.AnchoredPull(this,
-            maxDragDp = 4f, maxStretch = .025f, pressSwell = .04f))
+    private val searchControl = DockRefreshButton(context, "开始检索", R.drawable.ic_search,
+        compact = true, floating = false, action = ::startEditing).apply {
+        bind(source)
     }
     private var palette = ThemePalette(context)
     private var tone = Triple(1f, Glass.isNight(context), Glass.isNight(context))
@@ -63,8 +52,8 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         contentDescription = label
         setAppTextSize(14f)
         minimumHeight = Glass.dp(context, 48)
-        setPaddingRelative(Glass.dp(context, 18), Glass.dp(context, 8),
-            Glass.dp(context, 48), Glass.dp(context, 8))
+        setPaddingRelative(Glass.dp(context, 10), Glass.dp(context, 8),
+            Glass.dp(context, 10), Glass.dp(context, 8))
         setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
             finishEditing()
@@ -88,7 +77,13 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         setAppTextSize(12f)
         visibility = GONE
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
-        setPaddingRelative(Glass.dp(context, 18), Glass.dp(context, 4), Glass.dp(context, 4), 0)
+        gravity = Gravity.CENTER
+        setPadding(0, Glass.dp(context, 4), 0, 0)
+    }
+    private val controls = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
     }
     private var resultAction: (() -> Unit)? = null
 
@@ -104,9 +99,7 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         clipChildren = false
         clipToPadding = false
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        // 检索作为考试列表的一项绘制，两侧留出玻璃拖拽和回弹的空间。
-        val gutter = Glass.dp(context, 18)
-        setPaddingRelative(gutter, Glass.dp(context, 12), gutter, Glass.dp(context, 2))
+        setPadding(0, Glass.dp(context, 12), 0, Glass.dp(context, 2))
         field.setOnFocusChangeListener { _, focused ->
             onEditingChanged(focused)
             removeCallbacks(revealInput)
@@ -116,25 +109,30 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
             clipChildren = false
             clipToPadding = false
             addView(glassField, FrameLayout.LayoutParams(-1, -2))
-            addView(clear, FrameLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48),
+            addView(clear, FrameLayout.LayoutParams(Glass.dp(context, 36), Glass.dp(context, 48),
                 Gravity.END or Gravity.CENTER_VERTICAL))
         }
-        Glass.bind(searchControl, source)
         AnchoredTouch.installGlow(clear, 24)
-        addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
-            clipToPadding = false
-            addView(input, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 14) })
-            addView(searchControl, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
-        }, LayoutParams(-1, -2))
+        controls.addView(input, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+        controls.addView(searchControl, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        addView(controls, LayoutParams(0, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(result, LayoutParams(-1, -2))
         field.doAfterTextChanged {
-            clear.visibility = if (it.isNullOrEmpty()) INVISIBLE else VISIBLE
+            val clearVisibility = if (it.isNullOrEmpty()) INVISIBLE else VISIBLE
+            if (clear.visibility != clearVisibility) {
+                clear.visibility = clearVisibility
+                val end = Glass.dp(context, if (clearVisibility == VISIBLE) 36 else 10)
+                field.setPaddingRelative(field.paddingStart, field.paddingTop, end, field.paddingBottom)
+            }
             if (!restoring) onTextChanged(it?.toString().orEmpty().trim())
         }
         val night = Glass.isNight(context)
         retheme(ThemePalette(context), 1f, night, night)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        controls.layoutParams.width = MeasureSpec.getSize(widthMeasureSpec) / 2
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     fun showResult(text: String, action: (() -> Unit)? = null) {
@@ -191,19 +189,9 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         this.palette = palette
         tone = Triple(fraction, from, to)
         glassField.retheme(palette, fraction, from, to)
-        val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
-        val backdrop = palette.color(R.color.app_bg, fraction, from, to)
+        searchControl.retheme(fraction, from, to)
         val accent = palette.color(R.color.accent, fraction, from, to)
         result.setTextColor(palette.color(if (resultAction == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
-        (searchControl as? LiquidGlassView)?.let {
-            GlassMaterial.rethemeBorderlessControl(it, backdrop, night, tintAlpha = .27f - .11f * night)
-        } ?: run {
-            searchControl.background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Glass.dp(context, 24).toFloat()
-                setColor(ThemePalette.blend(backdrop, accent, .12f))
-            }
-        }
-        icon.setTint(accent)
         clear.setColorFilter(accent)
     }
 }
