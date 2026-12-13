@@ -202,7 +202,7 @@ object GlassMaterial {
     }
 
     internal fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
-        night: Float, emphasized: Boolean = false) {
+        night: Float, emphasized: Boolean = false, rim: Boolean = true) {
         val daylightEmphasis = if (emphasized) 1f - night else 0f
         view.setTintColorRed(0.82f - 0.20f * night - 0.22f * daylightEmphasis)
         view.setTintColorGreen(0.86f - 0.19f * night - 0.12f * daylightEmphasis)
@@ -210,7 +210,7 @@ object GlassMaterial {
         view.setTintAlpha(0.035f + 0.065f * night + 0.14f * daylightEmphasis)
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
-        updateControlContrast(view, night)
+        if (rim) updateControlContrast(view, night) else view.foreground = null
     }
 
     /** 按速度增强折射，不绘制额外边框。 */

@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,6 +27,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AppScrollView
 import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassFieldFrame
 import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.WrappingRow
@@ -283,7 +285,7 @@ object GlassDialog {
         // 有独立正文时，版本信息等说明保持固定；纯提示文字自身作为可滚动正文。
         if (content != null && messageView != null) column.addView(messageView)
         var scroller: ScrollView? = null
-        val contentView = content ?: messageView
+        val contentView = if (content is EditText) GlassFieldFrame(content) else content ?: messageView
         if (contentView != null) {
             val view = AppScrollView(context, reserveScrollbarSpace = true).apply {
                 // 所有正文共用原生滚动与边缘回弹，短内容不再关闭手势。
@@ -379,7 +381,7 @@ object GlassDialog {
             })
             (footerAction as? DockRefreshButton)?.bindDialogSurface(column)
         }
-        (contentView as? ViewGroup)?.let { Widgets.glassButtons(it, dialogSurface = actionSource) }
+        if (contentView is ViewGroup && contentView !is GlassFieldFrame) Widgets.glassButtons(contentView, dialogSurface = actionSource)
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })
@@ -409,6 +411,7 @@ object GlassDialog {
             for (index in 0 until group.childCount) {
                 when (val child = group.getChildAt(index)) {
                     is GlassActionFrame -> child.setSamplingEnabled(enabled)
+                    is GlassFieldFrame -> child.setSamplingEnabled(enabled)
                     is DockRefreshButton -> child.setSamplingEnabled(enabled)
                     is ViewGroup -> sampleActions(child, enabled)
                 }
