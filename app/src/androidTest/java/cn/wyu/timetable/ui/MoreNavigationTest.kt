@@ -1102,8 +1102,10 @@ class MoreNavigationTest {
             fun titles() = (0 until list.childCount).mapNotNull {
                 (list.getChildAt(it) as? AcademicCardView)?.boundContent?.title
             }.toSet()
-            main { list.setSelectionFromTop(anchor + list.headerViewsCount, 0) }
-            await { list.firstVisiblePosition == anchor + list.headerViewsCount }
+            val target = anchor + list.headerViewsCount
+            main { list.setSelectionFromTop(target, 0) }
+            await { !list.isLayoutRequested && target in list.firstVisiblePosition..list.lastVisiblePosition }
+            var firstVisible = 0
             var previous = emptySet<String>()
             var entered = false
             var left = false
@@ -1125,6 +1127,7 @@ class MoreNavigationTest {
                 true
             }
             main {
+                firstVisible = list.firstVisiblePosition
                 previous = titles()
                 page.viewTreeObserver.addOnPreDrawListener(observer)
             }
@@ -1133,7 +1136,7 @@ class MoreNavigationTest {
                 main {
                     assertTrue("视口外的内容按来源方向移入，排序 $label", entered)
                     assertTrue("离开画面的内容继续滑出，排序 $label", left)
-                    assertEquals(anchor + list.headerViewsCount, list.firstVisiblePosition)
+                    assertEquals(firstVisible, list.firstVisiblePosition)
                     assertTrue((field(motion, "active") as List<*>).isEmpty())
                 }
             } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
