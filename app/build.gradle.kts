@@ -61,8 +61,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 76
-        versionName = "5.2.0"
+        versionCode = 77
+        versionName = "5.3.0"
         buildConfigField("String", "GITHUB_RELEASE_TOKEN", releaseTokenLiteral("githubReleaseToken", "GITHUB_RELEASE_TOKEN"))
         buildConfigField("String", "GITEE_RELEASE_TOKEN", releaseTokenLiteral("giteeReleaseToken", "GITEE_RELEASE_TOKEN"))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
