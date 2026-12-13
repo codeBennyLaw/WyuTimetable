@@ -1,13 +1,16 @@
 package cn.wyu.timetable.ui
 
+import android.graphics.Matrix
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
 
 /** 只观察手势，原生编辑器负责光标、选区和放大镜。 */
-internal class FieldTouchFeedback private constructor(private val field: EditText, material: View) :
+internal class FieldTouchFeedback private constructor(private val field: EditText, private val material: View) :
     View.OnTouchListener, View.OnAttachStateChangeListener {
-    private val glow = TouchGlow(field, cornerDp = null)
+    private val glow = TouchGlow(material, cornerDp = null)
+    private val editorToMaterial = Matrix()
+    private val touchPoint = FloatArray(2)
     private val pull = GlassMaterial.AnchoredPull(material,
         maxStretch = .025f, pressSwell = .026f, damping = .58f, maxDragDp = 5f)
     private var pressing = false
@@ -16,7 +19,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
     private var grabX = 0f
 
     init {
-        field.overlay.add(glow)
+        material.overlay.add(glow)
         field.setOnTouchListener(this)
         field.addOnAttachStateChangeListener(this)
     }
@@ -33,11 +36,13 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
                 downY = event.rawY
                 grabX = event.x
                 pull.press(event.eventTime)
-                glow.show(event.x, event.y)
+                positionGlow(event)
+                glow.show(touchPoint[0], touchPoint[1])
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
                 pull.pullFromAnchor(event.rawX - downX, event.rawY - downY, grabX, field.width, event.eventTime)
-                glow.move(event.x, event.y)
+                positionGlow(event)
+                glow.move(touchPoint[0], touchPoint[1])
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> if (pressing) {
                 pressing = false
@@ -48,17 +53,25 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
         return false
     }
 
+    private fun positionGlow(event: MotionEvent) {
+        // 输入坐标留给系统选字，光效使用移动后的玻璃坐标。
+        material.matrix.invert(editorToMaterial)
+        touchPoint[0] = event.x + field.left - material.left
+        touchPoint[1] = event.y + field.top - material.top
+        editorToMaterial.mapPoints(touchPoint)
+    }
+
     private fun reset() {
         pressing = false
         pull.reset()
         glow.reset()
     }
 
-    override fun onViewAttachedToWindow(view: View) { field.overlay.add(glow) }
+    override fun onViewAttachedToWindow(view: View) { material.overlay.add(glow) }
 
     override fun onViewDetachedFromWindow(view: View) {
         reset()
-        field.overlay.remove(glow)
+        material.overlay.remove(glow)
     }
 
     companion object {
