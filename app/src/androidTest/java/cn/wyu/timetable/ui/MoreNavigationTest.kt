@@ -1820,9 +1820,10 @@ class MoreNavigationTest {
         await { settled(page) && field(page, "loading") == false }
         val search = field(page, "searchBar") as View
         val input = descendants(search).filterIsInstance<EditText>().single()
+        val material = (input.parent as GlassFieldFrame).material
+        val button = field(search, "searchControl") as View
         main {
-            val control = field(search, "searchControl") as View
-            assertTrue("圆形检索入口能直接开始输入", control.performClick())
+            assertTrue("圆形检索入口能直接开始输入", button.performClick())
             assertTrue(input.hasFocus())
             input.setText("跨学年")
             input.onEditorAction(EditorInfo.IME_ACTION_SEARCH)
@@ -1837,8 +1838,6 @@ class MoreNavigationTest {
             await { field(activity, "themeAnimator") == null && !search.isLayoutRequested &&
                 ViewCompat.getRootWindowInsets(input)?.isVisible(WindowInsetsCompat.Type.ime()) != true }
             main {
-                val material = (input.parent as GlassFieldFrame).material
-                val button = field(search, "searchControl") as View
                 assertTrue("使用实际液态玻璃材质", material is com.qmdeve.liquidglass.widget.LiquidGlassView)
                 assertNull(material.foreground)
                 assertNull(button.foreground)
@@ -1856,6 +1855,42 @@ class MoreNavigationTest {
                 instrumentation.sendStatus(0, android.os.Bundle().apply { putString("preview", if (night) "dark" else "light") })
                 SystemClock.sleep(4000)
             }
+        }
+        main { input.showSoftInputOnFocus = false }
+        for ((touchTarget, moving, direction) in listOf(Triple(input, material, -1), Triple(button, button, 1))) {
+            val searchBounds = android.graphics.Rect()
+            val bounds = android.graphics.Rect()
+            main {
+                assertTrue(search.getGlobalVisibleRect(searchBounds))
+                assertTrue(touchTarget.getGlobalVisibleRect(bounds))
+            }
+            val down = SystemClock.uptimeMillis()
+            val endX = bounds.exactCenterX() + direction * dp(42)
+            fun touch(action: Int, x: Float) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, bounds.exactCenterY(), 0)
+                instrumentation.sendPointerSync(event)
+                event.recycle()
+            }
+            touch(MotionEvent.ACTION_DOWN, bounds.exactCenterX())
+            try {
+                touch(MotionEvent.ACTION_MOVE, endX)
+                await { moving.translationX * direction > dp(1) }
+                main {
+                    val origin = IntArray(2)
+                    moving.getLocationOnScreen(origin)
+                    val left = origin[0]
+                    val right = left + moving.width * moving.scaleX
+                    assertTrue("拉到外侧时玻璃仍有完整绘制空间", left > searchBounds.left && right < searchBounds.right)
+                }
+                if (InstrumentationRegistry.getArguments().getString("preview") == "true") {
+                    val label = if (direction < 0) "drag-field" else "drag-button"
+                    instrumentation.sendStatus(0, android.os.Bundle().apply { putString("preview", label) })
+                    SystemClock.sleep(1800)
+                }
+            } finally {
+                touch(MotionEvent.ACTION_CANCEL, endX)
+            }
+            await { kotlin.math.abs(moving.translationX) < .2f && kotlin.math.abs(moving.scaleX - 1f) < .001f }
         }
     }
 
