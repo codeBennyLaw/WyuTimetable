@@ -1007,7 +1007,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val edits = cn.wyu.timetable.data.GradeScoreEdits(AppCore.prefs)
         val input = androidx.appcompat.widget.AppCompatEditText(context).apply {
-            hint = "分数或等级，留空为未出分"
+            hint = "分数或等级"
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             setSingleLine()
             cn.wyu.timetable.ui.Widgets.styleField(this)
@@ -1044,7 +1044,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 }
             }
         }
-        dialog = GlassDialog.show(activity, "编辑分数", message = "仅保存在本机", content = input,
+        dialog = GlassDialog.show(activity, "编辑分数", message = "仅本机", content = input,
             positive = "保存", dismissOnPositive = false, onPositive = { save(false) },
             neutral = "恢复教务成绩".takeIf { row.localScore }, dismissOnNeutral = false,
             onNeutral = { save(true) })
