@@ -1078,6 +1078,68 @@ class MoreNavigationTest {
         await { dialogs().isEmpty() }
     }
 
+    @Test fun creditSortSlidesRecordsAcrossBothViewportEdges() {
+        seedReadCache()
+        main {
+            val credits = JSONArray()
+            for (day in 1..28) credits.put(JSONObject()
+                .put("sbxfdm", "sort-credit-$day")
+                .put("xmmc", "学分排序样例 $day")
+                .put("rdxf", 1)
+                .put("shztmc", "审核通过")
+                .put("cjsj", "2030-09-${day.toString().padStart(2, '0')} 12:00:00"))
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "CREDITS",
+                JSONObject().put("total", credits.length()).put("rows", credits).toString())
+        }
+        select(MoreTab.CREDITS)
+        val page = records(MoreTab.CREDITS)
+        val list = list(page)
+        await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 28 }
+        for ((anchor, label, direction) in listOf(
+            Triple(1, "时间从晚到早", 1),
+            Triple(20, "时间从早到晚", -1)
+        )) {
+            fun titles() = (0 until list.childCount).mapNotNull {
+                (list.getChildAt(it) as? AcademicCardView)?.boundContent?.title
+            }.toSet()
+            main { list.setSelectionFromTop(anchor + list.headerViewsCount, 0) }
+            await { list.firstVisiblePosition == anchor + list.headerViewsCount }
+            var previous = emptySet<String>()
+            var entered = false
+            var left = false
+            val motion = requireNotNull(field(page, "rowMotion"))
+            val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+                if (field(motion, "running") != null) {
+                    val active = field(motion, "active") as List<*>
+                    active.filterNotNull().forEach { shift ->
+                        val card = field(shift, "view") as AcademicCardView
+                        val title = card.boundContent?.title
+                        if (field(shift, "outgoing") != null && title in previous) {
+                            left = left || card.translationY * direction > 1f
+                        } else if (title !in previous && card.translationY * direction > 1f) {
+                            assertEquals("屏外移入保留完整不透明度", 1f, card.alpha, 0f)
+                            entered = true
+                        }
+                    }
+                }
+                true
+            }
+            main {
+                previous = titles()
+                page.viewTreeObserver.addOnPreDrawListener(observer)
+            }
+            try {
+                chooseSort(page, label)
+                main {
+                    assertTrue("视口外的内容按来源方向移入，排序 $label", entered)
+                    assertTrue("离开画面的内容继续滑出，排序 $label", left)
+                    assertEquals(anchor + list.headerViewsCount, list.firstVisiblePosition)
+                    assertTrue((field(motion, "active") as List<*>).isEmpty())
+                }
+            } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
+        }
+    }
+
     @Test fun fitnessUsesCachedPersonalGenderForBothRunningAndStrengthProjects() {
         seedReadCache(); select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
         await { settled(page) && field(page, "loading") == false }
