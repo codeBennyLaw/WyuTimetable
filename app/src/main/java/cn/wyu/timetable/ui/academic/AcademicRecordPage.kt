@@ -91,7 +91,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var searchAcrossSemesters = false
     private var hasMatchesInOtherSemesters = false
     private var readingScroll = false
-    private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean)
+    private data class PendingProjection(val restore: Boolean, val animate: Boolean, val preserve: Boolean,
+        val transitionResults: Boolean)
     private var pendingProjection: PendingProjection? = null
     private var endedStartPosition = Int.MAX_VALUE
     private var completedRows = emptyList<Row>()
@@ -494,7 +495,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
                 searchAcrossSemesters = false
                 selectedSemester = choice
-                render(true)
+                render(true, transitionResults = true)
             }
         }
     }
@@ -573,32 +574,39 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun flushProjection() {
         val pending = pendingProjection
         pendingProjection = null
-        if (pending != null) render(pending.restore, pending.animate && hostActive, pending.preserve)
+        if (pending != null) render(pending.restore, pending.animate && hostActive, pending.preserve,
+            pending.transitionResults)
         else applySort()
     }
 
-    private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false) {
+    private fun render(restoreScroll: Boolean, animateUpdate: Boolean = false, preserveReading: Boolean = false,
+        transitionResults: Boolean = false) {
         if (readingScroll && (restoreScroll || preserveReading)) {
             val pending = pendingProjection
             pendingProjection = PendingProjection(restoreScroll || pending?.restore == true,
-                animateUpdate || pending?.animate == true, preserveReading || pending?.preserve == true)
+                animateUpdate || pending?.animate == true, preserveReading || pending?.preserve == true,
+                transitionResults || pending?.transitionResults == true)
             return
         }
         val now = currentTime()
         val semester = effectiveSemester(now)
         val today = examDate(now)
         val previousRows = visibleRows
+        val previousCompletedCount = completedRows.size
         val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
             row.timing != null && ExamPresentation.of(row.timing, now, today) != ExamPresentation.of(row.timing, examTime, examDay)
         }
         val animateRows = hostActive && isShown &&
-            (animateUpdate || (tab == MoreTab.EXAMS && (clockChanged || (scopeChanged && restoreScroll))))
-        val previousPositions = if (animateRows) rowMotion.capture() else emptyMap()
+            (transitionResults || animateUpdate || (tab == MoreTab.EXAMS && (clockChanged || (scopeChanged && restoreScroll))))
+        fun animatedIds(records: List<Row>, completedCount: Int): Set<Long> {
+            val affected = if (transitionResults && tab == MoreTab.EXAMS) records.takeLast(completedCount) else records
+            return affected.mapTo(hashSetOf(), ::stableId)
+        }
+        val previousPositions = if (animateRows) rowMotion.capture(includePadding = transitionResults) else emptyMap()
         if (animateRows || (tab == MoreTab.CREDITS && animateUpdate)) captureRecordCards()
         if (tab == MoreTab.FITNESS && animateUpdate) captureFitnessCards()
-        examTime = now; examDay = today; presentedSemester = semester
         val matches = if (searchKeywords.isEmpty()) rows else {
             val index = searchIndex ?: AcademicRecordSearch(rows).also { searchIndex = it }
             index.find(searchKeywords)
@@ -619,9 +627,12 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             CreditOrdering.sorted(filtered, gradeSort)
         } else filtered
         val changed = previousRows != projectedRows
-        val previousIds = if (animateRows && changed) previousRows.mapTo(hashSetOf(), ::stableId) else emptySet()
-        val nextIds = if (animateRows && changed) projectedRows.mapTo(hashSetOf(), ::stableId) else emptySet()
-        val removed = if (animateUpdate && !scopeChanged) rowMotion.captureRemoved(previousIds - nextIds) else emptyList()
+        val previousIds = if (animateRows && (changed || transitionResults)) animatedIds(previousRows, previousCompletedCount) else emptySet()
+        val nextIds = if (animateRows && (changed || transitionResults)) animatedIds(projectedRows, completedRows.size) else emptySet()
+        val removed = if (animateRows && (transitionResults || (animateUpdate && !scopeChanged))) {
+            rowMotion.captureRemoved(previousIds - nextIds, includePadding = transitionResults)
+        } else emptyList()
+        examTime = now; examDay = today; presentedSemester = semester
         visibleRows = projectedRows
         val searching = searchKeywords.isNotEmpty()
         val matchCount = if (searching) (if (tab == MoreTab.EXAMS) completedRows.size else projectedRows.size) else 0
@@ -663,13 +674,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         if (!android.text.TextUtils.equals(summary.text, nextSummary)) {
             val previous = summary.text.takeIf { it.isNotEmpty() && hostActive && isShown &&
-                (animateUpdate || clockChanged) }
+                (transitionResults || animateUpdate || clockChanged) }
             summary.show(nextSummary, previous, numbersOnly = tab == MoreTab.EXAMS)
         }
-        if (changed || scopeChanged) {
-            adapter.notifyDataSetChanged()
-            if (animateRows) rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
-        } else if (clockChanged) rebindVisibleExamCards()
+        if (changed || scopeChanged) adapter.notifyDataSetChanged()
+        else if (clockChanged) rebindVisibleExamCards()
+        if (animateRows && transitionResults) {
+            rowMotion.play(previousPositions.filterKeys { it in previousIds }, nextIds - previousIds, removed, ::resultsTop)
+        } else if (animateRows && (changed || scopeChanged)) {
+            rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
+        }
         if (tab == MoreTab.EXAMS) {
             nextExamBoundary = today.plusDays(1).atStartOfDay(examZone).toInstant().toEpochMilli()
             for (row in rows) row.timing?.let { timing ->
@@ -688,6 +702,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         renderStatus()
         if (animateUpdate && changed) initialReveal.finish()
         restoreSearchInput()
+    }
+
+    private fun resultsTop(): Int {
+        // 成绩区从检索栏后开始，学分区从固定表头后开始。
+        val boundary = if (tab == MoreTab.EXAMS) {
+            visibleItems.indexOf(AcademicListItem.Search) + list.headerViewsCount
+        } else 0
+        return list.getChildAt(boundary - list.firstVisiblePosition)?.bottom?.coerceAtLeast(0) ?: 0
     }
 
     private fun captureFitnessCards() {
