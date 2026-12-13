@@ -470,14 +470,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val credits = tab == MoreTab.CREDITS
         val ordered = if (credits) CreditOrdering.sorted(visibleRows, gradeSort) else ExamResultOrdering.sorted(completedRows, gradeSort)
         appliedGradeSort = gradeSort
-        if (visibleRows.takeLast(ordered.size) == ordered) return
-        val previous = if (hostActive) rowMotion.capture(if (credits) 0 else endedStartPosition) else emptyMap()
+        val before = visibleRows.takeLast(ordered.size)
+        if (before == ordered) return
+        val previous = if (hostActive) rowMotion.captureSort(before.map(::stableId)) else null
         val first = list.firstVisiblePosition
         val offset = (list.getChildAt(0)?.top ?: list.paddingTop) - list.paddingTop
         visibleRows = visibleRows.dropLast(ordered.size) + ordered
         adapter.notifyDataSetChanged()
         list.setSelectionFromTop(first, offset)
-        rowMotion.play(previous, ordered.mapTo(hashSetOf(), ::stableId) - previous.keys)
+        rowMotion.playSort(previous, ordered.map(::stableId))
     }
 
     private fun chooseSemester() {
