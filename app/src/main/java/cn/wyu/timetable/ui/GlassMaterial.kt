@@ -202,15 +202,25 @@ object GlassMaterial {
     }
 
     internal fun rethemeDockButton(view: LiquidGlassView, backgroundColor: Int,
-        night: Float, emphasized: Boolean = false, rim: Boolean = true) {
+        night: Float, emphasized: Boolean = false) {
+        rethemeControlSurface(view, backgroundColor, night, emphasized)
+        updateControlContrast(view, night)
+    }
+
+    internal fun rethemeBorderlessControl(view: LiquidGlassView, backgroundColor: Int, night: Float, tintAlpha: Float) {
+        rethemeControlSurface(view, backgroundColor, night, emphasized = false, tintAlpha = tintAlpha)
+        view.foreground = null
+    }
+
+    private fun rethemeControlSurface(view: LiquidGlassView, backgroundColor: Int,
+        night: Float, emphasized: Boolean, tintAlpha: Float? = null) {
         val daylightEmphasis = if (emphasized) 1f - night else 0f
         view.setTintColorRed(0.82f - 0.20f * night - 0.22f * daylightEmphasis)
         view.setTintColorGreen(0.86f - 0.19f * night - 0.12f * daylightEmphasis)
         view.setTintColorBlue(0.92f - 0.16f * night - 0.055f * daylightEmphasis)
-        view.setTintAlpha(0.035f + 0.065f * night + 0.14f * daylightEmphasis)
+        view.setTintAlpha(tintAlpha ?: (0.035f + 0.065f * night + 0.14f * daylightEmphasis))
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
-        if (rim) updateControlContrast(view, night) else view.foreground = null
     }
 
     /** 按速度增强折射，不绘制额外边框。 */
