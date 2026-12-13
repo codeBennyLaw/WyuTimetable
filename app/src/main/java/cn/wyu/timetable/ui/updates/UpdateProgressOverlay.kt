@@ -48,6 +48,8 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val row = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
     private val label = TextView(context).apply {
@@ -153,7 +155,6 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         Glass.clipToRoundedSurface(body, 24)
         body.clipToOutline = false
         body.clipChildren = false; body.clipToPadding = false
-        Glass.clipToRoundedSurface(row, 24)
         visibility = View.GONE
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL

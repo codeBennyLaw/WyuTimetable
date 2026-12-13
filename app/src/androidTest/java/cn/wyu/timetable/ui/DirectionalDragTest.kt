@@ -4,14 +4,17 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Matrix
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -143,6 +146,48 @@ class DirectionalDragTest {
         }
         Thread.sleep(300L)
         checkButtonDragAndCancel(button)
+    }
+
+    @Test fun roundControlsKeepTheirContourInsideAllWindowEdges() {
+        lateinit var host: FrameLayout
+        lateinit var topRight: View
+        lateinit var bottomLeft: View
+        var clicks = 0
+        main {
+            host = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
+            activity.findViewById<ViewGroup>(android.R.id.content).addView(host, FrameLayout.LayoutParams(-1, -1))
+            fun corner(gravity: Int): View {
+                val size = dp(60f).toInt()
+                val margin = dp(2f).toInt()
+                val control = DockRefreshButton(activity, "边缘拖动测试", R.drawable.ic_refresh, floating = false) { clicks++ }
+                host.addView(control, FrameLayout.LayoutParams(size, size, gravity).apply {
+                    setMargins(margin, margin, margin, margin)
+                })
+                return control.getChildAt(0)
+            }
+            topRight = corner(Gravity.TOP or Gravity.RIGHT)
+            bottomLeft = corner(Gravity.BOTTOM or Gravity.LEFT)
+        }
+        Thread.sleep(300L)
+        try {
+            for ((button, dx, dy) in listOf(Triple(topRight, 26f, -26f), Triple(bottomLeft, -26f, 26f))) {
+                down(button)
+                moveAndHold(dx, dy)
+                Thread.sleep(130L)
+                main {
+                    val start = IntArray(2).also(button.rootView::getLocationOnScreen)
+                    val edge = IntArray(2).also(button::getLocationOnScreen)
+                    assertTrue(button.scaleX > 1.04f && button.scaleY > 1.04f)
+                    assertTrue(edge[0] >= start[0] && edge[0] + button.width * button.scaleX <= start[0] + button.rootView.width)
+                    assertTrue(edge[1] >= start[1] && edge[1] + button.height * button.scaleY <= start[1] + button.rootView.height)
+                }
+                end(MotionEvent.ACTION_CANCEL, dx, dy)
+                Thread.sleep(950L)
+                main { assertResting(button); assertEquals(0, clicks) }
+            }
+        } finally {
+            main { (host.parent as ViewGroup).removeView(host) }
+        }
     }
 
     @Test fun roundDockControlKeepsRespondingAcrossTheWindowWithoutOpeningTheEditor() {
