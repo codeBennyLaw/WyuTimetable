@@ -220,9 +220,9 @@ class TouchGlowTest {
             }
             dialog = GlassDialog.show(activity, "输入框交互", content = field, positive = "关闭", negative = null)
         }
-        await { field.width > 0 && field.hasWindowFocus() &&
-            (field.parent.parent as View).scaleX >= .999f }
-        Thread.sleep(200)
+        await { field.width > 0 && field.hasWindowFocus() }
+        val material = (field.parent as GlassFieldFrame).material
+        Thread.sleep(500)
         val location = IntArray(2)
         var x = 0f
         var y = 0f
@@ -235,13 +235,16 @@ class TouchGlowTest {
         fun event(action: Int, dx: Int = 0, dy: Int = 0) = pointer(down, action, x + dp(dx), y + dp(dy))
         event(MotionEvent.ACTION_DOWN)
         Thread.sleep(100)
-        main { assertEquals("普通触摸先保留稳定的文字位置", 1f, field.scaleX, .001f) }
-        await { field.selectionStart != field.selectionEnd && field.scaleX > 1.01f }
-        capture("field-touch-held").recycle()
-        event(MotionEvent.ACTION_MOVE, 12, 8)
-        await { field.translationY > .1f }
-        event(MotionEvent.ACTION_UP, 12, 8)
-        await { selecting && abs(field.translationY) < .2f && abs(field.scaleX - 1f) < .001f }
+        main { assertEquals("文字与编辑坐标保持原位", 1f, field.scaleX, .001f) }
+        await { field.selectionStart != field.selectionEnd && material.scaleX > 1.01f }
+        event(MotionEvent.ACTION_MOVE, 30)
+        await { material.translationX > .1f }
+        main {
+            assertEquals(0f, field.translationX, .001f)
+            assertEquals(1f, field.scaleX, .001f)
+        }
+        event(MotionEvent.ACTION_UP, 30)
+        await { selecting && abs(material.translationX) < .2f && abs(material.scaleX - 1f) < .001f }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         main {
             val originalClip = clipboard.primaryClip
@@ -299,8 +302,9 @@ class TouchGlowTest {
         await { scroll.scrollY > dp(10) }
         Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 200)
         main {
-            assertEquals("父容器接管滑动后不延迟触发鼓起", 1f, field.scaleX, .001f)
-            assertEquals(0f, field.translationY, .2f)
+            val material = (field.parent as GlassFieldFrame).material
+            assertEquals("父容器接管滑动后玻璃回到原位", 1f, material.scaleX, .001f)
+            assertEquals(0f, material.translationY, .2f)
         }
     }
 

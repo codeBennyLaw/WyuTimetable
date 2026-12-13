@@ -55,7 +55,12 @@ object Widgets {
         field.setHintTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
         styleFieldSelection(field, context.getColor(R.color.accent))
         field.setAppTextSize(15f)
-        FieldTouchFeedback.install(field)
+    }
+
+    internal fun rethemeField(field: EditText, text: Int, hint: Int, accent: Int) {
+        field.setTextColor(text)
+        field.setHintTextColor(hint)
+        styleFieldSelection(field, accent)
     }
 
     private fun styleFieldSelection(field: EditText, accent: Int) {
@@ -96,6 +101,9 @@ object Widgets {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
                 is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface)
+                is GlassFieldFrame -> Unit
+                is EditText -> GlassFieldFrame.wrap(child)
+                is android.widget.TimePicker, is android.widget.DatePicker -> Unit
                 // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
                 is GlassSwitch -> Unit
                 is CompoundButton -> Unit
@@ -158,6 +166,7 @@ object Widgets {
                     child.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.grid_line))
                 }
                 is GlassActionFrame -> child.retheme(fraction, startNight, endNight)
+                is GlassFieldFrame -> child.retheme(palette, fraction, startNight, endNight)
                 is Button -> {
                     val background = child.background as? GradientDrawable ?: GradientDrawable().also {
                         it.cornerRadius = root.resources.getDimension(R.dimen.glass_button_radius)
