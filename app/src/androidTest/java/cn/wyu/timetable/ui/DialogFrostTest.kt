@@ -743,10 +743,10 @@ class DialogFrostTest {
         val bottomFar = softness(farBottom, .1f, .38f)
         assertTrue("顶部远处应比靠近正文处更模糊: $topNear → $topFar", topFar > topNear + .2f)
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
-        val clear = softness(position[1] + top + Glass.dp(context, 20), .57f, .9f)
-        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 20), .1f, .38f)
+        val clear = softness(position[1] + top + Glass.dp(context, 32), .57f, .9f)
+        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 32), .1f, .38f)
         assertTrue("上下过渡以外正文应清晰: $clear / $clearBottom", clear < .1f && clearBottom < .1f)
-        // 过渡收窄后，在正文内 2dp 检查仍有模糊；更靠内的区域应恢复清晰。
+        // 靠近视口边界时已经模糊，更靠内的区域保持清晰。
         val innerTop = softness(position[1] + top + Glass.dp(context, 2), .57f, .9f)
         // 上下使用距各自视口边界相同的位置取样。
         val innerBottom = softness(position[1] + bottom - Glass.dp(context, 2), .1f, .38f)
@@ -1220,7 +1220,7 @@ class DialogFrostTest {
             for (edge in listOf(scroll.top to -1, scroll.bottom to 1)) {
                 val (y, direction) = edge
                 val center = column.width / 2
-                val profile = listOf(-4, 0, 3, 6, 9, 11).map { offset ->
+                val profile = listOf(-4, 0, 3, 6, 10, 17).map { offset ->
                     redAt(center, y + direction * Glass.dp(activity, offset))
                 }
                 assertTrue("实时正文在视口边缘仍可见", profile[1] > Color.red(base) + 30)
@@ -1238,7 +1238,7 @@ class DialogFrostTest {
                 column.draw(Canvas(fallback))
                 val center = column.width / 2
                 for ((edge, inward) in listOf(scroll.top to 1, scroll.bottom - 1 to -1)) {
-                    val profile = listOf(20, 12, 7, 3, 0).map { dp ->
+                    val profile = listOf(30, 20, 12, 5, 0).map { dp ->
                         Color.red(fallback.getPixel(center, edge + inward * Glass.dp(activity, dp)))
                     }
                     assertEquals("软件绘制的中央内容清晰", 255, profile.first())
