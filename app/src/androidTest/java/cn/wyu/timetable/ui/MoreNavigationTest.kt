@@ -1449,11 +1449,11 @@ class MoreNavigationTest {
                 else { card = first; neighbor = second; action = button; true }
             }
             val area = android.graphics.Rect()
-            val cardPosition = IntArray(2)
             main {
-                action.foreground = android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN)
                 assertTrue(action.getGlobalVisibleRect(area))
-                card.getLocationOnScreen(cardPosition)
+                action.overlay.add(android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN).apply {
+                    setBounds(0, 0, action.width, action.height)
+                })
             }
             val down = SystemClock.uptimeMillis()
             fun send(type: Int, offset: Float = 0f) {
@@ -1468,11 +1468,32 @@ class MoreNavigationTest {
                 Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
                 send(MotionEvent.ACTION_MOVE, dp(95).toFloat())
                 await { action.translationY >= dp(10) }
-                val bitmap = instrumentation.uiAutomation.takeScreenshot()
-                try {
-                    val pixel = bitmap.getPixel(area.centerX(), cardPosition[1] + card.height + dp(1))
-                    assertEquals("超出考试卡片的按钮应完整绘制", android.graphics.Color.GREEN, pixel)
-                } finally { bitmap.recycle() }
+                var border = 0
+                var buttonBottom = 0
+                var sampleX = 0
+                main {
+                    val position = IntArray(2)
+                    card.getLocationOnScreen(position)
+                    border = position[1] + card.height
+                    action.getLocationOnScreen(position)
+                    buttonBottom = position[1] + (action.height * action.scaleY).toInt()
+                    sampleX = position[0] + (action.width * action.scaleX / 2).toInt()
+                    assertTrue("形变后的按钮应越过卡片下边缘: $buttonBottom / $border", buttonBottom > border + dp(1))
+                }
+                var inside = 0
+                var outside = 0
+                // 触摸位置先到达 UI 线程，像素要等 GPU 实际合成这一帧。
+                for (frame in 0..7) {
+                    Thread.sleep(100)
+                    val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                    try {
+                        inside = bitmap.getPixel(sampleX, border - dp(4))
+                        outside = bitmap.getPixel(sampleX, border + dp(1))
+                    } finally { bitmap.recycle() }
+                    if (outside == android.graphics.Color.GREEN) break
+                }
+                assertEquals("卡片内应能看到玻璃按钮的测试标记", android.graphics.Color.GREEN, inside)
+                assertEquals("按钮跨过卡片下边缘仍要完整绘制", android.graphics.Color.GREEN, outside)
             } finally { send(MotionEvent.ACTION_CANCEL) }
             await { card.translationZ == 0f && action.translationZ == 0f && action.translationY == 0f }
             main { assertTrue(action.performClick()) }
