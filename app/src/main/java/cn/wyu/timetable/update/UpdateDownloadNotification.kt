@@ -28,6 +28,7 @@ internal object UpdateDownloadNotification {
                 failed -> "点击返回应用重试"
                 ready -> "点击安装更新"
                 finished -> "点击返回应用"
+                version.isEmpty() -> "$progress%"
                 else -> "版本 $version · $progress%"
             })
             .setContentIntent(open)

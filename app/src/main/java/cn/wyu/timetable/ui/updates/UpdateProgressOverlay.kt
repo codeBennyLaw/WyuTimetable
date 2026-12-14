@@ -80,7 +80,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         setAppTextSize(22f)
         gravity = Gravity.CENTER
         setOnClickListener {
-            if (UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING) UpdateDownloads.cancel(context)
+            if (UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING) UpdateDownloads.cancel()
             else UpdateDownloads.dismiss(context)
         }
     }
