@@ -8,7 +8,7 @@ java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
 
 android {
     namespace = "com.qmdeve.liquidglass"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26

@@ -53,7 +53,7 @@ tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyR
 
 android {
     namespace = "cn.wyu.timetable"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "35.0.1"
     buildFeatures { buildConfig = true }
 
