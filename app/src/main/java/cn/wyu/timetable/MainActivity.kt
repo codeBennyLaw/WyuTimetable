@@ -965,12 +965,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        runCatching {
-            registerReceiver(budgetReceiver, android.content.IntentFilter().apply {
+        androidx.core.content.ContextCompat.registerReceiver(this, budgetReceiver,
+            android.content.IntentFilter().apply {
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED)
-            })
-        }
+            }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         androidx.core.content.ContextCompat.registerReceiver(this, calendarReceiver,
             android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_TIME_TICK)
@@ -981,8 +980,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        runCatching { unregisterReceiver(budgetReceiver) }
-        runCatching { unregisterReceiver(calendarReceiver) }
+        unregisterReceiver(budgetReceiver)
+        unregisterReceiver(calendarReceiver)
         super.onStop()
     }
 
