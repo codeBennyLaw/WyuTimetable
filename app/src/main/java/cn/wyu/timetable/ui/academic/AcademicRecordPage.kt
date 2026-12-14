@@ -1043,8 +1043,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         var saving = false
         lateinit var dialog: android.app.Dialog
+        fun canUpdatePage() = isAttachedToWindow && !activity.isFinishing && !activity.isDestroyed &&
+            AppCore.db.currentOwner() == account
         fun save(restore: Boolean) {
-            if (saving) return
+            // 页面与执行器都在主线程销毁，关闭后无需再提交编辑。
+            if (saving || executor.isShutdown || !canUpdatePage()) return
             val score = input.text.toString().trim()
             if (!restore) cn.wyu.timetable.data.GradeScoreEdits.validationError(score)?.let {
                 input.error = it
@@ -1058,13 +1061,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                         if (restore) edits.restore(account, row) else edits.save(account, row, score)
                     }
                 }
-                post {
+                activity.runOnUiThread {
                     saving = false
-                    if (AppCore.account.get()?.username != account) return@post
+                    if (!canUpdatePage()) return@runOnUiThread
                     result.onSuccess {
                         val update = {
-                            refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
-                            if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
+                            if (canUpdatePage()) {
+                                refreshFeedback.show(if (restore) "已恢复成绩" else "分数已保存", false)
+                                if (loading) reloadAfterLoad = true else load(false, allowNetwork = false)
+                            }
                         }
                         if (dialog.isShowing) GlassDialog.dismissThen(dialog, update) else update()
                     }.onFailure { if (dialog.isShowing) input.error = "保存失败" }
