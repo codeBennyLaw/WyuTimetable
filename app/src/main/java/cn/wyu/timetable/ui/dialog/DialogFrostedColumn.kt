@@ -5,6 +5,7 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -20,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.annotation.RequiresApi
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.GlassFieldFrame
 import kotlin.math.min
 
 /** 将实时正文绘制为清晰视口和两端的渐进模糊。 */
@@ -37,6 +39,15 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var frostedBody: View? = null
     private var bodyNeedsFrame = false
     private var bodyRevision = 0L
+    private val floatingFields = linkedSetOf<GlassFieldFrame>()
+    private val fieldTransform = Matrix()
+    private val columnTransform = Matrix()
+
+    internal fun floatField(field: GlassFieldFrame) { floatingFields.add(field); bodyRevision++; invalidate() }
+
+    internal fun releaseField(field: GlassFieldFrame) {
+        if (floatingFields.remove(field)) { bodyRevision++; invalidate() }
+    }
     internal var samplingRevision = 0L
         private set
     // 系统拉伸会把当前 View 的渲染节点当作纹理。节点必须覆盖整个面板，
@@ -93,7 +104,22 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     override fun dispatchDraw(canvas: Canvas) {
         frostedBody = drawUnderlay(canvas)
         // 标题和操作按钮最后正常绘制，交互范围、文字清晰度和跟手效果保持原样。
-        try { super.dispatchDraw(canvas) } finally { frostedBody = null }
+        try {
+            super.dispatchDraw(canvas)
+            floatingFields.forEach { field ->
+                fieldTransform.reset()
+                columnTransform.reset()
+                field.transformMatrixToGlobal(fieldTransform)
+                transformMatrixToGlobal(columnTransform)
+                columnTransform.invert(columnTransform)
+                val save = canvas.save()
+                try {
+                    canvas.concat(columnTransform)
+                    canvas.concat(fieldTransform)
+                    field.drawInFront(canvas)
+                } finally { canvas.restoreToCount(save) }
+            }
+        } finally { frostedBody = null }
     }
 
     /** 底部按钮复用正文的真实模糊和渐变；正文按钮自身所在分支仍由前缀绘制排除。 */
