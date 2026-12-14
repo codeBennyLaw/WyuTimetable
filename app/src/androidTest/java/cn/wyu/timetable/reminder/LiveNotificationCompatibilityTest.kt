@@ -43,30 +43,19 @@ class LiveNotificationCompatibilityTest {
         .setUsesChronometer(true)
         .setChronometerCountDown(true)
 
-    @Test fun testActualPlatformAcceptsPromotionWithoutRequiringNewRequestMethod() {
+    @Test fun testActualPlatformAcceptsThePromotionRequestInNotificationExtras() {
         assumeTrue("系统未提供实时通知接口", LiveUpdatePlatform.isSupported())
         val notification = LiveUpdatePlatform.build(builder())
         assertEquals(true, LiveUpdatePlatform.isEligible(notification))
         assertNull(notification.contentView)
         assertNull(notification.bigContentView)
-        val hasNewRequest = runCatching {
-            Notification.Builder::class.java.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
-        }.isSuccess
-        android.util.Log.i("WyuLiveCompatibility", "sdk=${android.os.Build.VERSION.SDK_INT}, newRequest=$hasNewRequest, " +
-            "eligible=${LiveUpdatePlatform.isEligible(notification)}, colorized=${notification.extras.getBoolean(Notification.EXTRA_COLORIZED)}")
-        if (!hasNewRequest) {
-            // Android 16 初版只有旧资格规则，不能因缺少 16.1 方法而退回自定义布局。
-            assertTrue(notification.extras.getBoolean(Notification.EXTRA_COLORIZED))
-        }
+        assertTrue(notification.extras.getBoolean("android.requestPromotedOngoing"))
     }
 
     @Test fun testNewRequestAndLegacyColorizationFollowActualEligibilityRules() {
         assumeTrue("系统未提供实时通知接口", LiveUpdatePlatform.isSupported())
-        val request = runCatching {
-            Notification.Builder::class.java.getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
-        }.getOrNull()
         val candidate = builder().setColorized(false)
-        request?.invoke(candidate, true)
+        candidate.extras.putBoolean("android.requestPromotedOngoing", true)
         val expectedColorized = LiveUpdatePlatform.isEligible(candidate.build()) == false
         val actual = LiveUpdatePlatform.build(builder())
         assertEquals(expectedColorized, actual.extras.getBoolean(Notification.EXTRA_COLORIZED))
