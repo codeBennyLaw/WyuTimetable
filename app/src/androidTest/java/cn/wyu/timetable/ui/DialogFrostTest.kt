@@ -181,7 +181,7 @@ class DialogFrostTest {
             }
             listOf(true, false).forEach { topEdge ->
                 val field = if (topEdge) fields.first() else fields.last()
-                val completeField = field.parent as GlassFieldFrame
+                val paintProbe = android.graphics.drawable.ColorDrawable(0xb0be245a.toInt())
                 val fieldBounds = Rect()
                 val columnPosition = IntArray(2)
                 var edge = 0
@@ -196,6 +196,8 @@ class DialogFrostTest {
                     edge = columnPosition[1] + if (topEdge) scroll.top else scroll.bottom
                     sampleX = columnPosition[0] + scroll.left + scroll.getChildAt(0).left +
                         fieldBounds.left + (fieldBounds.width() * .72f).toInt()
+                    paintProbe.setBounds((field.width * .54f).toInt(), 0, (field.width * .90f).toInt(), field.height)
+                    field.overlay.add(paintProbe)
                 }
                 Thread.sleep(1600)
                 main {
@@ -204,10 +206,10 @@ class DialogFrostTest {
                 }
                 val visible = screenshot()
                 val edgeName = if (topEdge) "top" else "bottom"
-                main { completeField.visibility = View.INVISIBLE }
+                main { field.overlay.remove(paintProbe) }
                 Thread.sleep(1600)
                 val hidden = screenshot()
-                // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
+                // 同一真实输入框只切换定位色，排除浅色玻璃与背景近似时的自然低对比。
                 fun difference(fromDp: Int, toDp: Int) = (Glass.dp(activity, fromDp)..Glass.dp(activity, toDp)).flatMap { dy ->
                     (-Glass.dp(activity, 8)..Glass.dp(activity, 8)).map { dx ->
                         val y = edge + if (topEdge) -dy else dy
@@ -220,9 +222,8 @@ class DialogFrostTest {
                 val fading = difference(7, 11)
                 val outside = difference(17, 21)
                 assertTrue("$mode/$edgeName 输入框应跨过视口，在外侧半透明渐退: $inside / $fading / $outside",
-                    inside > fading + 2 && fading > outside + 2 && outside < 3)
+                    inside > fading + 2 && fading > outside + 6 && outside < 3)
                 visible.recycle(); hidden.recycle()
-                main { completeField.visibility = View.VISIBLE }
             }
             main { dialogs().forEach { it.dismiss() } }
         }
