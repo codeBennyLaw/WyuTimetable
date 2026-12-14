@@ -231,7 +231,9 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
         // 自适应宽度的首轮测量会按日期文字分配权重；确定月历宽度后再等分七列，
         // 避免只剩一天的末行变窄，或新显示的周行被当作零宽度而缩小整月字号。
         val resolvedWidthSpec = MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY)
-        super.onMeasure(resolvedWidthSpec, heightMeasureSpec)
+        if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.EXACTLY) {
+            super.onMeasure(resolvedWidthSpec, heightMeasureSpec)
+        }
         val width = dates.filter { (it.parent as View).visibility != View.GONE }
             .minOf { it.measuredWidth - it.compoundPaddingLeft - it.compoundPaddingRight } - Glass.dp(context, 2)
         val height = weeks.filter { it.visibility == View.VISIBLE }.minOf { it.layoutParams.height }
@@ -444,6 +446,7 @@ private class CalendarSlidePane(private val content: View, travelDp: Int) : Fram
 
     fun capture(direction: Int) {
         offset = travel * direction
+        if (!isLaidOut) return
         // 连点时从当前占主要画面的月份继续，避免短暂闪过尚未布局的月份。
         if (previous != null && (isLayoutRequested || progress < .5f)) return
         previous = Picture().apply {
