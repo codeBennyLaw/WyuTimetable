@@ -28,9 +28,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private val outline = Path()
     private val outlineBounds = RectF()
     private val renderer = if (Build.VERSION.SDK_INT >= 31) FrostedEdges(context) else null
-    // 正文内 16dp 和相邻留白 10dp 共用一条软过渡，上下两端镜像绘制。
-    private val transitionInset = Glass.dp(context, 16)
-    private val edgeOverhang = Glass.dp(context, 10)
+    // 正文在两端先失焦，再透出面板底色。视口边界落在过渡中间。
+    private val transitionInset = Glass.dp(context, 26)
+    private val edgeOverhang = Glass.dp(context, 16)
     private val fallbackMask = Paint().apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
@@ -120,7 +120,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val scrollY = viewport.scrollY
         val range = scrollRange(viewport, content)
         val inset = min(transitionInset, viewport.height / 4)
-        val distance = transitionInset.coerceAtLeast(1).toFloat()
+        val distance = Glass.dp(context, 8).toFloat()
         val topProgress = (scrollY / distance).coerceIn(0f, 1f)
         val bottomProgress = ((range - scrollY) / distance).coerceIn(0f, 1f)
         val clearTop = viewport.top + (inset * topProgress).toInt()
@@ -140,7 +140,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         // 正文已连同其滚动变换一起绘制，不能再单独重画或推进一次滚动位置。
         if (child === frostedBody) return bodyNeedsFrame
         val viewport = body
-        if (child !== viewport || viewport == null) return super.drawChild(canvas, child, drawingTime)
+        if (viewport == null || child !== viewport) return super.drawChild(canvas, child, drawingTime)
         // 软件绘制及旧系统保留正文自己的渐隐，避免在视口边缘留下截断的内容。
         val save = canvas.save()
         canvas.clipRect(viewport.left, viewport.top, viewport.right, viewport.bottom)
@@ -206,7 +206,7 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     /** 只处理上下两条窄区域，复用 GPU 显示列表；四档真实模糊连续混合。 */
     @RequiresApi(31)
     private class FrostedEdges(context: Context) {
-        private val radius = Glass.dp(context, 8).toFloat()
+        private val radius = Glass.dp(context, 12).toFloat()
         private val overscan = (radius * 3).toInt()
         private val top = Edge("DialogTopFrost", radius)
         private val bottom = Edge("DialogBottomFrost", radius)
@@ -242,9 +242,9 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 recording.drawRenderNode(source)
                 recording.restoreToCount(save)
                 top.draw(recording, source, width, edgeTop, clearTop, viewportTop,
-                    0, min(height, clearTop + overscan), reverse = true)
+                    (edgeTop - overscan).coerceAtLeast(0), min(height, clearTop + overscan), reverse = true)
                 bottom.draw(recording, source, width, clearBottom, edgeBottom, viewportBottom,
-                    (clearBottom - overscan).coerceAtLeast(0), height, reverse = false)
+                    (clearBottom - overscan).coerceAtLeast(0), min(height, edgeBottom + overscan), reverse = false)
             } finally { composed.endRecording() }
             sample(canvas)
         }
@@ -283,34 +283,28 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             }
 
             private fun effect(start: Int, end: Int, viewportEdge: Int, height: Int, reverse: Boolean): RenderEffect {
-                val span = (end - start).toFloat()
-                // 从无遮罩的边界开始，连贯混合四档模糊半径。
-                val levels = floatArrayOf(0f, 0.25f, 7f / 12f, 1f)
-                val positions = if (reverse) floatArrayOf(0f, end - span * levels[2],
-                    end - span * levels[1], end.toFloat(), height.toFloat())
-                else floatArrayOf(0f, start.toFloat(), start + span * levels[1],
-                    start + span * levels[2], height.toFloat())
-                val order = if (reverse) intArrayOf(3, 2, 1, 0, 0) else intArrayOf(0, 0, 1, 2, 3)
+                // 在视口边界达到完整模糊，边界外沿用同一模糊，只逐渐降低不透明度。
+                val clearEdge = if (reverse) end else start
+                val levels = floatArrayOf(0f, .33f, .67f, 1f)
+                val positions = FloatArray(levels.size) { index ->
+                    val level = levels[if (reverse) levels.lastIndex - index else index]
+                    (clearEdge + (viewportEdge - clearEdge) * level) / height
+                }
                 var result: RenderEffect? = null
                 levels.forEachIndexed { index, level ->
-                    val colors = IntArray(order.size) { Color.argb(if (order[it] == index) 255 else 0, 255, 255, 255) }
-                    val mask = LinearGradient(0f, 0f, 0f, height.toFloat(), colors,
-                        positions.map { it / height }.toFloatArray(), Shader.TileMode.CLAMP)
+                    val stop = if (reverse) levels.lastIndex - index else index
+                    val colors = IntArray(levels.size) { if (it == stop) Color.WHITE else Color.TRANSPARENT }
+                    val mask = LinearGradient(0f, 0f, 0f, height.toFloat(), colors, positions, Shader.TileMode.CLAMP)
                     val blur = if (level == 0f) RenderEffect.createOffsetEffect(0f, 0f)
                         else RenderEffect.createBlurEffect(radius * level, radius * level, Shader.TileMode.DECAL)
                     val masked = RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
                     result = result?.let { RenderEffect.createBlendModeEffect(it, masked, BlendMode.PLUS) } ?: masked
                 }
-                // 视口内只增加模糊，透明度从真实滚动边界向外消退。
-                // 宽而不透明的输入框因此也能穿过边界，再与相邻留白融合。
-                val fadeStart = if (reverse) start else viewportEdge
-                val fadeEnd = if (reverse) viewportEdge else end
-                if (fadeEnd <= fadeStart) return checkNotNull(result)
-                val alphaStops = if (reverse) intArrayOf(0, 40, 128, 215, 255)
-                    else intArrayOf(255, 215, 128, 40, 0)
-                val colors = alphaStops.map { Color.argb(it, 255, 255, 255) }.toIntArray()
-                val edgeFade = LinearGradient(0f, fadeStart.toFloat(), 0f, fadeEnd.toFloat(),
-                    colors, null, Shader.TileMode.CLAMP)
+                val edgeStop = (viewportEdge - start).toFloat() / (end - start)
+                val colors = if (reverse) intArrayOf(Color.TRANSPARENT, 0x99ffffff.toInt(), Color.WHITE)
+                    else intArrayOf(Color.WHITE, 0x99ffffff.toInt(), Color.TRANSPARENT)
+                val edgeFade = LinearGradient(0f, start.toFloat(), 0f, end.toFloat(),
+                    colors, floatArrayOf(0f, edgeStop, 1f), Shader.TileMode.CLAMP)
                 return RenderEffect.createBlendModeEffect(checkNotNull(result), RenderEffect.createShaderEffect(edgeFade), BlendMode.DST_IN)
             }
 
