@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.PrefsRepository
@@ -287,15 +288,17 @@ object GlassMaterial {
     }
 
     /** Dock 与下载浮窗共用整体跟手的阻尼、幅度和回弹。 */
-    fun dockPull(view: View, reflectionView: View = view, onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
+    fun dockPull(view: View, reflectionView: View = view, raiseThrough: View? = null,
+        onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
         view, maxStretch = 0.045f, pressSwell = 0.030f, damping = 0.49f,
-        maxDragDp = 12f, maxHorizontalDragDp = 10f, reflectionView = reflectionView, onFrame = onFrame
+        maxDragDp = 12f, maxHorizontalDragDp = 10f, reflectionView = reflectionView,
+        raiseThrough = raiseThrough, onFrame = onFrame
     )
 
     /** 贴近屏幕边缘的浮动按钮有更长的纵向行程，横向受窄窗口的留边约束。 */
-    fun dockActionPull(view: View) = AnchoredPull(
+    fun dockActionPull(view: View, raiseThrough: View = view) = AnchoredPull(
         view, maxStretch = .06f, pressSwell = .085f, damping = .58f,
-        maxDragDp = 14f, maxHorizontalDragDp = 6f, windowDrag = true
+        maxDragDp = 14f, maxHorizontalDragDp = 6f, windowDrag = true, raiseThrough = raiseThrough
     )
 
     /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
@@ -308,6 +311,7 @@ object GlassMaterial {
         private val maxHorizontalDragDp: Float = maxDragDp,
         private val reflectionView: View = view,
         internal val windowDrag: Boolean = false,
+        private val raiseThrough: View? = null,
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
@@ -329,6 +333,7 @@ object GlassMaterial {
         private var velocityY = 0f
         private val windowSpace = if (windowDrag) RectF() else null
         private val screenPosition = IntArray(2)
+        private val restingDepth = linkedMapOf<View, Float>()
         private val xSpring = makeSpring(damping, .006f) { x = it }
         private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
@@ -338,6 +343,7 @@ object GlassMaterial {
         private inner class AxisStretch {
             var amount = 0f
                 private set
+            val isReturning get() = returnSpring.isRunning
             private var pickup = 0f
             private var direction = 0f
             private val returnSpring = makeSpring(.42f) { amount = it }.apply {
@@ -379,7 +385,32 @@ object GlassMaterial {
                     set(value)
                     render()
                 }
+                addEndListener { _, cancelled, _, _ ->
+                    if (!cancelled && !tracking && !xSpring.isRunning && !ySpring.isRunning && !swellSpring.isRunning &&
+                        widthStretch?.isReturning != true && heightStretch?.isReturning != true) restoreDepth()
+                }
             }
+
+        private fun raiseDepth() {
+            val boundary = raiseThrough ?: return
+            if (restingDepth.isNotEmpty()) return
+            // 每层只在自己的兄弟视图之上绘制，止于所属卡片或浮动操作区。
+            var layer = view
+            while (true) {
+                val parent = layer.parent as? ViewGroup ?: break
+                var foreground = layer.z
+                for (index in 0 until parent.childCount) foreground = maxOf(foreground, parent.getChildAt(index).z)
+                restingDepth[layer] = layer.translationZ
+                layer.z = foreground + 1f
+                if (layer === boundary) break
+                layer = parent
+            }
+        }
+
+        private fun restoreDepth() {
+            restingDepth.forEach { (layer, depth) -> layer.translationZ = depth }
+            restingDepth.clear()
+        }
 
         private fun positionResponse(stiffness: Float, damping: Float) {
             xSpring.spring?.apply { this.stiffness = stiffness; dampingRatio = damping }
@@ -395,6 +426,7 @@ object GlassMaterial {
             heightStretch?.press()
             measureWindowSpace()
             tracking = true
+            raiseDepth()
             inputAt = eventTime
             fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
@@ -518,6 +550,7 @@ object GlassMaterial {
             velocityX = 0f; velocityY = 0f
             windowSpace?.setEmpty()
             render()
+            restoreDepth()
         }
 
         private fun measureWindowSpace() {

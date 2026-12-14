@@ -27,7 +27,7 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         imageTintList = ColorStateList.valueOf(GlassMaterial.floatingLabelColor(context))
     }
-    private val pull = GlassMaterial.dockActionPull(button)
+    private val pull = GlassMaterial.dockActionPull(button, raiseThrough = this)
     private val palette = ThemePalette(context)
     private var nightFraction = GlassMaterial.controlNightFraction(context)
     private var dialogScene: DialogScene? = null

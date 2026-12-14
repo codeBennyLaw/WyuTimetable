@@ -1424,6 +1424,62 @@ class MoreNavigationTest {
         }
     }
 
+    @Test fun draggingExamAgendaActionDrawsAboveTheCardEdgeAndKeepsTapWorking() {
+        seedReadCache()
+        val date = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(2)
+        val ids = mutableListOf<Long>()
+        try {
+            main {
+                listOf("拖动日程样例", "相邻考试样例").forEachIndexed { index, title ->
+                    ids += AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(0, title,
+                        date.plusDays(index.toLong()).toString(), "08:15", "09:00", "教学楼", tags = listOf("考试")))
+                }
+            }
+            select(MoreTab.EXAMS)
+            val page = records(MoreTab.EXAMS)
+            lateinit var card: AcademicCardView
+            lateinit var neighbor: AcademicCardView
+            lateinit var action: AcademicFilterChip
+            await {
+                val cards = descendants(list(page)).filterIsInstance<AcademicCardView>()
+                val first = cards.firstOrNull { it.boundContent?.title == "拖动日程样例" }
+                val second = cards.firstOrNull { it.boundContent?.title == "相邻考试样例" }
+                val button = first?.let { descendants(it).filterIsInstance<AcademicFilterChip>().firstOrNull() }
+                if (first == null || second == null || button == null || !settled(page)) false
+                else { card = first; neighbor = second; action = button; true }
+            }
+            val area = android.graphics.Rect()
+            val cardPosition = IntArray(2)
+            main {
+                action.foreground = android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN)
+                assertTrue(action.getGlobalVisibleRect(area))
+                card.getLocationOnScreen(cardPosition)
+            }
+            val down = SystemClock.uptimeMillis()
+            fun send(type: Int, offset: Float = 0f) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                    area.exactCenterX(), area.exactCenterY() + offset, 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.sendPointerSync(event); event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            try {
+                await { action.isPressed && card.z > neighbor.z }
+                Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
+                send(MotionEvent.ACTION_MOVE, dp(95).toFloat())
+                await { action.translationY >= dp(10) }
+                val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                try {
+                    val pixel = bitmap.getPixel(area.centerX(), cardPosition[1] + card.height + dp(1))
+                    assertEquals("超出考试卡片的按钮应完整绘制", android.graphics.Color.GREEN, pixel)
+                } finally { bitmap.recycle() }
+            } finally { send(MotionEvent.ACTION_CANCEL) }
+            await { card.translationZ == 0f && action.translationZ == 0f && action.translationY == 0f }
+            main { assertTrue(action.performClick()) }
+            await { settled(more.agenda) && more.agenda.isShown }
+        } finally { main { ids.forEach(AppCore.agendaTasks::delete) } }
+    }
+
     @Test fun largeFontExamCardKeepsItsTitleFieldsAndFloatingActionsInsideThePage() {
         seedReadCache()
         main {
