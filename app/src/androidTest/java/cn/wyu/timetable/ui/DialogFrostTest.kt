@@ -204,9 +204,6 @@ class DialogFrostTest {
                 }
                 val visible = screenshot()
                 val edgeName = if (topEdge) "top" else "bottom"
-                File(context.getExternalFilesDir(null), "course-field-continuity-$mode-$edgeName.png").outputStream().use {
-                    visible.compress(Bitmap.CompressFormat.PNG, 100, it)
-                }
                 main { completeField.visibility = View.INVISIBLE }
                 Thread.sleep(1600)
                 val hidden = screenshot()
@@ -220,9 +217,10 @@ class DialogFrostTest {
                     }
                 }.average()
                 val inside = difference(1, 5)
-                val outside = difference(11, 14)
-                assertTrue("$mode/$edgeName 输入框的像素在过渡区延续，并在外侧淡出: $inside / $outside",
-                    inside > outside + 4 && outside < 3)
+                val fading = difference(7, 11)
+                val outside = difference(17, 21)
+                assertTrue("$mode/$edgeName 输入框应跨过视口，在外侧半透明渐退: $inside / $fading / $outside",
+                    inside > fading + 2 && fading > outside + 2 && outside < 3)
                 visible.recycle(); hidden.recycle()
                 main { completeField.visibility = View.VISIBLE }
             }
