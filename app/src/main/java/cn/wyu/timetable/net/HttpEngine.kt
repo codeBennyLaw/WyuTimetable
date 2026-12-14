@@ -87,6 +87,7 @@ class HttpEngine(private val jar: CookieJar,
     private var lastRequestAt = 0L
     @Volatile private var retired = false
     @Volatile private var cooldownIssue = PortalIssue.ACCESS
+    internal var onCookiesChanged: (() -> Unit)? = null
 
     internal fun retire() { retired = true; jar.clear() }
 
@@ -165,8 +166,8 @@ class HttpEngine(private val jar: CookieJar,
             refresh?.checkActive()
             remainingMillis(30_000)
             requireActive()
-            headers.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }
-                .forEach { jar.absorb(URL(url), it.value) }
+            val cookies = headers.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }.flatMap { it.value }
+            if (cookies.isNotEmpty() && jar.absorb(parsed.toURL(), cookies)) onCookiesChanged?.invoke()
             val body = bytes.toString(Charsets.UTF_8)
             if (maintenanceTitle.containsMatchIn(body) ||
                 (body.trimStart().startsWith("<") && maintenanceMessages.any { body.contains(it) }))

@@ -55,8 +55,9 @@ class CookieJar {
 
     /** 保存响应中的 Set-Cookie。 */
     @Synchronized
-    fun absorb(url: URL, setCookieHeaders: List<String>) {
+    fun absorb(url: URL, setCookieHeaders: List<String>): Boolean {
         val now = System.currentTimeMillis()
+        var changed = false
         setCookieHeaders.forEach { header ->
             val parts = header.split(';').map { it.trim() }.filter { it.isNotEmpty() }
             val pair = parts.firstOrNull()?.split('=', limit = 2) ?: return@forEach
@@ -89,9 +90,12 @@ class CookieJar {
                 expiresAt = if (seconds <= 0) 1L else now + seconds.coerceAtMost((Long.MAX_VALUE - now) / 1000) * 1000
             }
             val k = key(domain, name, path)
-            if (value.isEmpty() || (expiresAt != 0L && expiresAt <= now)) entries.remove(k)
-            else entries[k] = Entry(domain, name, value, path, expiresAt, secure, hostOnly)
+            val next = if (value.isEmpty() || (expiresAt != 0L && expiresAt <= now)) null
+                else Entry(domain, name, value, path, expiresAt, secure, hostOnly)
+            val previous = if (next == null) entries.remove(k) else entries.put(k, next)
+            if (previous != next) changed = true
         }
+        return changed
     }
 
     private fun hostMatches(host: String, domain: String): Boolean =

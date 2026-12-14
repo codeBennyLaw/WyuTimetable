@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.auth.LoginOutcome
 import cn.wyu.timetable.auth.PasswordVault
 import cn.wyu.timetable.auth.SessionManager
+import cn.wyu.timetable.net.CookieJar
 import cn.wyu.timetable.net.HttpEngine
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,6 +24,54 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class SessionIsolationTest {
+    @Test fun portalCookieRotationSurvivesRecreatingTheSessionManager() = withAccount { account, vault ->
+        account.establishSession("fixture", "样例", null, null,
+            listOf(CookieJar.Entry("jxgl.wyu.edu.cn", "session", "original", "/", 0, true, true)))
+        val manager = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
+            Response(url, 200, "{}", mapOf("Set-Cookie" to listOf("session=rotated; Path=/; Secure")))
+        } })
+        val loginTime = account.get()?.lastLoginAt
+        manager.engine.request("GET", "https://jxgl.wyu.edu.cn/new/data")
+
+        val restored = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
+            object : Response(url, 200, "userName: '样例'") {
+                override fun getResponseCode(): Int {
+                    assertEquals("session=rotated", getRequestProperty("Cookie"))
+                    return super.getResponseCode()
+                }
+            }
+        } })
+        assertTrue(restored.probe())
+        assertEquals(loginTime, account.get()?.lastLoginAt)
+    }
+
+    @Test fun delayedCookieRotationCannotRestoreLoggedOutAccount() = withAccount { account, vault ->
+        account.establishSession("fixture", "样例", null, null, emptyList())
+        val requestStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val manager = SessionManager(account, vault, engineFor = { jar -> HttpEngine(jar) { url ->
+            object : Response(url, 200, "{}", mapOf("Set-Cookie" to listOf("session=late; Path=/"))) {
+                override fun getResponseCode(): Int {
+                    requestStarted.countDown()
+                    check(release.await(10, SECONDS))
+                    return super.getResponseCode()
+                }
+            }
+        } })
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val request = worker.submit<Throwable?> {
+                runCatching { manager.engine.request("GET", "https://jxgl.wyu.edu.cn/new/data") }.exceptionOrNull()
+            }
+            assertTrue(requestStarted.await(10, SECONDS))
+            manager.logout()
+            release.countDown()
+            assertTrue(request.get(10, SECONDS) is HttpEngine.SessionExpired)
+            assertNull(account.get())
+            assertTrue(account.loadCookies().isEmpty())
+        } finally { release.countDown(); worker.shutdownNow() }
+    }
+
     @Test fun delayedCasLoginCannotRestoreLogoutOrReplaceANewerAccount() {
         for (switchAccount in listOf(false, true)) withAccount { account, vault ->
             val requestStarted = CountDownLatch(1)
