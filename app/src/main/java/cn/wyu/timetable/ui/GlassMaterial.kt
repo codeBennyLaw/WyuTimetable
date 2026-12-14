@@ -3,10 +3,12 @@ package cn.wyu.timetable.ui
 import android.content.Context
 import android.animation.ValueAnimator
 import android.content.res.Configuration
+import android.graphics.RectF
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.PrefsRepository
@@ -207,18 +209,13 @@ object GlassMaterial {
         updateControlContrast(view, night)
     }
 
-    internal fun rethemeBorderlessControl(view: LiquidGlassView, backgroundColor: Int, night: Float, tintAlpha: Float) {
-        rethemeControlSurface(view, backgroundColor, night, emphasized = false, tintAlpha = tintAlpha)
-        view.foreground = null
-    }
-
     private fun rethemeControlSurface(view: LiquidGlassView, backgroundColor: Int,
-        night: Float, emphasized: Boolean, tintAlpha: Float? = null) {
+        night: Float, emphasized: Boolean) {
         val daylightEmphasis = if (emphasized) 1f - night else 0f
         view.setTintColorRed(0.82f - 0.20f * night - 0.22f * daylightEmphasis)
         view.setTintColorGreen(0.86f - 0.19f * night - 0.12f * daylightEmphasis)
         view.setTintColorBlue(0.92f - 0.16f * night - 0.055f * daylightEmphasis)
-        view.setTintAlpha(tintAlpha ?: (0.035f + 0.065f * night + 0.14f * daylightEmphasis))
+        view.setTintAlpha(0.035f + 0.065f * night + 0.14f * daylightEmphasis)
         view.setSurfaceAlpha(0.86f)
         view.setSampleBackgroundColor(backgroundColor)
     }
@@ -291,15 +288,17 @@ object GlassMaterial {
     }
 
     /** Dock 与下载浮窗共用整体跟手的阻尼、幅度和回弹。 */
-    fun dockPull(view: View, reflectionView: View = view, onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
+    fun dockPull(view: View, reflectionView: View = view, raiseThrough: View? = null,
+        onFrame: ((PullFrame) -> Unit)? = null) = AnchoredPull(
         view, maxStretch = 0.045f, pressSwell = 0.030f, damping = 0.49f,
-        maxDragDp = 12f, maxHorizontalDragDp = 10f, reflectionView = reflectionView, onFrame = onFrame
+        maxDragDp = 12f, maxHorizontalDragDp = 10f, reflectionView = reflectionView,
+        raiseThrough = raiseThrough, onFrame = onFrame
     )
 
     /** 贴近屏幕边缘的浮动按钮有更长的纵向行程，横向受窄窗口的留边约束。 */
-    fun dockActionPull(view: View) = AnchoredPull(
+    fun dockActionPull(view: View, raiseThrough: View = view) = AnchoredPull(
         view, maxStretch = .06f, pressSwell = .085f, damping = .58f,
-        maxDragDp = 14f, maxHorizontalDragDp = 6f, windowDrag = true
+        maxDragDp = 14f, maxHorizontalDragDp = 6f, windowDrag = true, raiseThrough = raiseThrough
     )
 
     /** 锚点保持布局稳定；浮动控件可选择沿手指方向轻微拖拽。 */
@@ -312,6 +311,7 @@ object GlassMaterial {
         private val maxHorizontalDragDp: Float = maxDragDp,
         private val reflectionView: View = view,
         internal val windowDrag: Boolean = false,
+        private val raiseThrough: View? = null,
         private val onFrame: ((PullFrame) -> Unit)? = null
     ) {
         private val density = view.resources.displayMetrics.density
@@ -331,6 +331,9 @@ object GlassMaterial {
         private var fingerY = 0f
         private var velocityX = 0f
         private var velocityY = 0f
+        private val windowSpace = if (windowDrag) RectF() else null
+        private val screenPosition = IntArray(2)
+        private val restingDepth = linkedMapOf<View, Float>()
         private val xSpring = makeSpring(damping, .006f) { x = it }
         private val ySpring = makeSpring(damping, .006f) { y = it }
         private val swellSpring = makeSpring((damping + 0.10f).coerceAtMost(1f)) { swell = it }
@@ -340,6 +343,7 @@ object GlassMaterial {
         private inner class AxisStretch {
             var amount = 0f
                 private set
+            val isReturning get() = returnSpring.isRunning
             private var pickup = 0f
             private var direction = 0f
             private val returnSpring = makeSpring(.42f) { amount = it }.apply {
@@ -381,7 +385,32 @@ object GlassMaterial {
                     set(value)
                     render()
                 }
+                addEndListener { _, cancelled, _, _ ->
+                    if (!cancelled && !tracking && !xSpring.isRunning && !ySpring.isRunning && !swellSpring.isRunning &&
+                        widthStretch?.isReturning != true && heightStretch?.isReturning != true) restoreDepth()
+                }
             }
+
+        private fun raiseDepth() {
+            val boundary = raiseThrough ?: return
+            if (restingDepth.isNotEmpty()) return
+            // 每层只在自己的兄弟视图之上绘制，止于所属卡片或浮动操作区。
+            var layer = view
+            while (true) {
+                val parent = layer.parent as? ViewGroup ?: break
+                var foreground = layer.z
+                for (index in 0 until parent.childCount) foreground = maxOf(foreground, parent.getChildAt(index).z)
+                restingDepth[layer] = layer.translationZ
+                layer.z = foreground + 1f
+                if (layer === boundary) break
+                layer = parent
+            }
+        }
+
+        private fun restoreDepth() {
+            restingDepth.forEach { (layer, depth) -> layer.translationZ = depth }
+            restingDepth.clear()
+        }
 
         private fun positionResponse(stiffness: Float, damping: Float) {
             xSpring.spring?.apply { this.stiffness = stiffness; dampingRatio = damping }
@@ -395,7 +424,9 @@ object GlassMaterial {
             pickupY = y
             widthStretch?.press()
             heightStretch?.press()
+            measureWindowSpace()
             tracking = true
+            raiseDepth()
             inputAt = eventTime
             fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
@@ -517,7 +548,22 @@ object GlassMaterial {
             tracking = false
             fingerX = 0f; fingerY = 0f
             velocityX = 0f; velocityY = 0f
+            windowSpace?.setEmpty()
             render()
+            restoreDepth()
+        }
+
+        private fun measureWindowSpace() {
+            val space = windowSpace ?: return
+            val window = view.rootView
+            if (window === view) { space.setEmpty(); return }
+            window.getLocationOnScreen(screenPosition)
+            space.set(screenPosition[0].toFloat(), screenPosition[1].toFloat(),
+                (screenPosition[0] + window.width).toFloat(), (screenPosition[1] + window.height).toFloat())
+            view.getLocationOnScreen(screenPosition)
+            val centerX = screenPosition[0] + view.width / 2f + view.pivotX * (view.scaleX - 1f) - view.translationX
+            val centerY = screenPosition[1] + view.height / 2f + view.pivotY * (view.scaleY - 1f) - view.translationY
+            space.offset(-centerX, -centerY)
         }
 
         private fun render() {
@@ -536,12 +582,18 @@ object GlassMaterial {
             val conserveArea = 1f / sqrt(alongX * alongY)
             val widthScale = widthStretch?.let { 1f + it.amount } ?: (alongX * conserveArea)
             val heightScale = heightStretch?.let { 1f + it.amount } ?: (alongY * conserveArea)
-            val frame = PullFrame(
-                nx * bounded * maxHorizontalDragDp * density,
-                ny * bounded * maxDragDp * density,
-                base * widthScale,
-                base * heightScale
-            )
+            val scaleX = base * widthScale
+            val scaleY = base * heightScale
+            var offsetX = nx * bounded * maxHorizontalDragDp * density
+            var offsetY = ny * bounded * maxDragDp * density
+            windowSpace?.takeUnless { it.isEmpty }?.let { space ->
+                // 靠近窗口边沿时给完整轮廓留出空间，拉伸仍随手指变化。
+                val halfWidth = minOf(view.width * scaleX / 2f + 1f, space.width() / 2f)
+                val halfHeight = minOf(view.height * scaleY / 2f + 1f, space.height() / 2f)
+                offsetX = offsetX.coerceIn(space.left + halfWidth, space.right - halfWidth)
+                offsetY = offsetY.coerceIn(space.top + halfHeight, space.bottom - halfHeight)
+            }
+            val frame = PullFrame(offsetX, offsetY, scaleX, scaleY)
             val deformation = maxOf(abs(stretch), abs(widthStretch?.amount ?: 0f), abs(heightStretch?.amount ?: 0f))
             (reflectionView.foreground as? LensReflection)?.setInteraction(
                 nx * bounded, ny * bounded, deformation + abs(swell) + abs(travel))

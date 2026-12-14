@@ -34,7 +34,17 @@ class SessionManager internal constructor(
 
     private fun transport(cookies: List<CookieJar.Entry> = emptyList()): Transport {
         val jar = CookieJar().apply { replaceAll(cookies) }
-        return Transport(jar, engineFor(jar))
+        val engine = engineFor(jar)
+        engine.onCookiesChanged = {
+            synchronized(lock) {
+                val active = current
+                // 门户可能在普通教务请求中换发 Cookie。只有已提交的当前会话可以写入数据库。
+                if (active.engine === engine && active.owner.isNotEmpty()) {
+                    account.saveSessionCookies(active.owner, jar.snapshot())
+                }
+            }
+        }
+        return Transport(jar, engine)
     }
 
     fun login(username: String, password: String, captcha: String? = null, state: CaptchaState? = null): LoginOutcome {

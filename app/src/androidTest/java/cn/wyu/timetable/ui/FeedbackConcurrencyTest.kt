@@ -44,7 +44,7 @@ class FeedbackConcurrencyTest {
             for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
             AppCore.prefs.putString("examCheckedDate", today); AppCore.prefs.putString("scheduleCheckedDate", today)
-            UpdateDownloads.cancel(instrumentation.targetContext); UpdateDownloads.dismiss(instrumentation.targetContext)
+            UpdateDownloads.cancel(); UpdateDownloads.dismiss(instrumentation.targetContext)
         }
         activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
@@ -57,7 +57,7 @@ class FeedbackConcurrencyTest {
     }
 
     @After fun cleanup() = main {
-        UpdateDownloads.cancel(activity); UpdateDownloads.dismiss(activity)
+        UpdateDownloads.cancel(); UpdateDownloads.dismiss(activity)
         activity.finish()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         cn.wyu.timetable.TimetableApplication.applyTheme(AppCore.prefs.themeMode)
@@ -568,7 +568,7 @@ class FeedbackConcurrencyTest {
     @Test fun cancellingTheDownloadKeepsTheRefreshProgressAndReleasesItsReservedSpace() {
         main { publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 35)); feedback.show("正在更新体测", true) }
         await { separated(feedback, download) }
-        main { UpdateDownloads.cancel(activity) }
+        main { UpdateDownloads.cancel() }
         await { download.visibility == View.GONE && feedback.overlayOffset == 0f }
         main {
             assertTrue(feedback.isShown); assertTrue(feedbackIndicatorOf(feedback).isSpinning)

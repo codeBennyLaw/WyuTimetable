@@ -249,11 +249,17 @@ object GlassDialog {
         val glass: ViewGroup = if (Glass.canGlass()) {
             LiquidGlassView(context).apply {
                 GlassMaterial.applyDialog(this, context, cornerDp = 28)
+                // 面板材质保持圆角，按钮的动态轮廓由窗口而非面板裁切。
+                setClipChildrenToShape(false)
     // 实时玻璃已提供表面，避免叠加不透明遮罩。
                 background = null
             }
         } else {
-            FrameLayout(context).apply { setBackgroundResource(R.drawable.glass_scrim) }
+            FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+                setBackgroundResource(R.drawable.glass_scrim)
+            }
         }
 
         val column = DialogFrostedColumn(context).apply {

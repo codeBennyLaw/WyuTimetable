@@ -56,7 +56,8 @@ class LoginFeedbackTest {
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
     private var probe: () -> Boolean = { true }
-    private val sessionStatus = LoginStatusMonitor { probe() }
+    private var verify: (Boolean) -> Boolean = { probe() }
+    private val sessionStatus = LoginStatusMonitor { recover -> verify(recover) }
     private var profile: () -> StudentProfile = {
         StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
     }
@@ -308,6 +309,32 @@ class LoginFeedbackTest {
             button.performClick()
         }
         await { requests.get() == 3 && lastLogin == ("fixture" to true) }
+    }
+
+    @Test fun coldStartWaitsForSilentRecoveryAndWarmChecksOnlyVerify() {
+        val recoveryStarted = CountDownLatch(1)
+        val finishRecovery = CountDownLatch(1).also { gates += it }
+        val modes = java.util.concurrent.ConcurrentLinkedQueue<Boolean>()
+        main {
+            seedLoginAccount()
+            verify = { recover ->
+                modes += recover
+                if (recover) {
+                    recoveryStarted.countDown()
+                    check(finishRecovery.await(10, TimeUnit.SECONDS))
+                }
+                true
+            }
+            settings.refreshLoginStatus()
+        }
+        assertTrue(recoveryStarted.await(5, TimeUnit.SECONDS))
+        main { assertFalse(button.isShown) }
+        finishRecovery.countDown()
+        await { status.text == "登录有效" && field(sessionStatus, "pending") == null }
+        main { settings.refreshLoginStatus() }
+        await { modes.size == 2 && field(sessionStatus, "pending") == null }
+        assertEquals(listOf(true, false), modes.toList())
+        assertEquals(0, requests.get())
     }
 
     @Test fun returningToSettingsKeepsTheLastResultUntilTheProbeConfirmsExpiry() {

@@ -35,7 +35,10 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
     private val footer = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
-    private val footerBar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val footerBar = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false; clipToPadding = false
+    }
     // 考试与成绩合并后，时间、考场、座位、绩点和学分各占一行。
     private val fieldLabels = List(5) { label(12) }
     private val fieldValues = List(fieldLabels.size) { DataValueText(context).apply { setAppTextSize(14f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) } }
@@ -50,6 +53,8 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
 
     init {
         orientation = VERTICAL; setPadding(dp(13), dp(10), dp(13), dp(8)); background = fill
+        clipChildren = false; clipToPadding = false
+        outlineProvider = null
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
         val primary = LinearLayout(context).apply {
             orientation = VERTICAL; addView(title, LayoutParams(-1, -2))
@@ -116,7 +121,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         }
         agendaDate = content.agendaDate
         if (agendaDate != null) {
-            val button = agendaButton ?: AcademicFilterChip(context, source, 13) { agendaDate?.let(onAgenda) }.also { button ->
+            val button = agendaButton ?: AcademicFilterChip(context, source, 13, raiseThrough = this) {
+                agendaDate?.let(onAgenda)
+            }.also { button ->
                 button.text = "日程"
                 agendaSlot = FrameLayout(context).apply {
                     setPadding(dp(5), dp(1), dp(5), dp(1)); clipChildren = false; clipToPadding = false

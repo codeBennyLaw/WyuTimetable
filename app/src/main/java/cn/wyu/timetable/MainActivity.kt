@@ -149,7 +149,8 @@ class MainActivity : AppCompatActivity() {
     private val widgetRefresh = CoalescedRefresh("widget-sync") {
         WidgetUpdater.updateAll(this)
     }
-    private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?, val show: () -> android.app.Dialog)
+    private data class StartupPrompt(val priority: Int, val order: Long, val owner: String?,
+        val dailyQuery: Boolean, val show: () -> android.app.Dialog)
     private var academicFeedback: RefreshFeedback? = null
     private var dailyScanFeedback: RefreshFeedback? = null
     private val globalRefreshFeedbacks = linkedSetOf<RefreshFeedback>()
@@ -365,9 +366,9 @@ class MainActivity : AppCompatActivity() {
         show(BottomPillBar.Tab.AGENDA, agendaDate = date)
     }
 
-    private fun enqueueStartupPrompt(priority: Int, show: () -> android.app.Dialog) {
+    private fun enqueueStartupPrompt(priority: Int, dailyQuery: Boolean = false, show: () -> android.app.Dialog) {
         runOnUiThread {
-            startupPrompts += StartupPrompt(priority, startupPromptOrder++, AppCore.account.get()?.username, show)
+            startupPrompts += StartupPrompt(priority, startupPromptOrder++, AppCore.account.get()?.username, dailyQuery, show)
             drainStartupPrompts()
         }
     }
@@ -391,6 +392,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestDailyScan() {
+        if (!AppCore.prefs.dailyQueryEnabled) {
+            dailyScanRequested = false
+            startupPrompts.removeIf { it.dailyQuery }
+            dailyScanFeedback?.let(feedbackQueue::discard)
+            return
+        }
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val owner = AppCore.account.get()?.username
         dailyScanRequested = owner != null && !AppCore.syncEngine.hasCompletedDailyScan(today, owner)
@@ -400,7 +407,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRequestedDailyScan() {
-        if (!dailyScanRequested || isFinishing || isDestroyed) return
+        if (!dailyScanRequested || !AppCore.prefs.dailyQueryEnabled || isFinishing || isDestroyed) return
         val owner = AppCore.account.get()?.username ?: return
         val engine = AppCore.loginStatus.verifiedSession(owner) ?: return
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
@@ -419,7 +426,7 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed) return
         val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString()
         val active = AppCore.account.get()?.username
-        if (result == null || active != owner || checkedDate != today) {
+        if (result == null || !AppCore.prefs.dailyQueryEnabled || active != owner || checkedDate != today) {
             dailyScanFeedback?.let(feedbackQueue::discard)
             return
         }
@@ -439,8 +446,8 @@ class MainActivity : AppCompatActivity() {
     private fun presentStartupChanges(changes: StartupChanges, today: String) {
         if (!changes.hasChanges) return
         runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            enqueueStartupPrompt(100) {
+            if (isFinishing || isDestroyed || !AppCore.prefs.dailyQueryEnabled) return@runOnUiThread
+            enqueueStartupPrompt(100, dailyQuery = true) {
                 StartupChangesDialog.show(this, changes, onUpdate = {
                     val accepted = AppCore.syncEngine.syncStartupChanges(changes, today)
                     if (accepted) {
@@ -755,6 +762,7 @@ class MainActivity : AppCompatActivity() {
                     it.onThemeChanged = { mode -> requestTheme(mode) }
                     it.onAccountChanged = { refreshAccountViews(AppCore.account.get()?.username) }
                     it.onFontSizeChanged = { applyFontSizeWithTransition() }
+                    it.onDailyQueryChanged = ::requestDailyScan
                     it.requestNotificationPermission = { onGranted ->
                         notificationPermissionGranted = onGranted
                         notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -957,12 +965,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        runCatching {
-            registerReceiver(budgetReceiver, android.content.IntentFilter().apply {
+        androidx.core.content.ContextCompat.registerReceiver(this, budgetReceiver,
+            android.content.IntentFilter().apply {
                 addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                 addAction(android.content.Intent.ACTION_CONFIGURATION_CHANGED)
-            })
-        }
+            }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         androidx.core.content.ContextCompat.registerReceiver(this, calendarReceiver,
             android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_TIME_TICK)
@@ -973,8 +980,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        runCatching { unregisterReceiver(budgetReceiver) }
-        runCatching { unregisterReceiver(calendarReceiver) }
+        unregisterReceiver(budgetReceiver)
+        unregisterReceiver(calendarReceiver)
         super.onStop()
     }
 

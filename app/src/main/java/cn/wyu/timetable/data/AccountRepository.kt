@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
 import cn.wyu.timetable.auth.PasswordVault
 import cn.wyu.timetable.net.CookieJar
 
@@ -50,7 +51,11 @@ class AccountRepository(private val db: TimetableDb) {
         val stored = get()
         if (stored != null && stored.username != username) writable.delete("http_cookies", "owner = ?", arrayOf(stored.username))
         save(username, displayName, cipher, iv)
-        saveCookies(cookies)
+        replaceCookies(writable, username, cookies)
+    }
+
+    internal fun saveSessionCookies(owner: String, entries: List<CookieJar.Entry>) = db.withTransaction { writable ->
+        if (db.currentOwner() == owner) replaceCookies(writable, owner, entries)
     }
 
     internal fun savedUsername(): String? = db.readableDatabase.query("account", arrayOf("username"),
@@ -87,20 +92,16 @@ class AccountRepository(private val db: TimetableDb) {
             out
         }
 
-    private fun saveCookies(entries: List<CookieJar.Entry>) {
-        db.withTransaction { w ->
-            val owner = db.currentOwner()
-            check(owner.isNotEmpty()) { "登录账号已变化" }
-            w.delete("http_cookies", "owner = ?", arrayOf(owner))
-            entries.forEach { entry ->
-                w.insertOrThrow("http_cookies", null, ContentValues().apply {
-                    put("owner", owner)
-                    put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
-                    put("path", entry.path); put("expires_at", entry.expiresAt)
-                    put("secure", if (entry.secure) 1 else 0)
-                    put("host_only", if (entry.hostOnly) 1 else 0)
-                })
-            }
+    private fun replaceCookies(writable: SQLiteDatabase, owner: String, entries: List<CookieJar.Entry>) {
+        writable.delete("http_cookies", "owner = ?", arrayOf(owner))
+        entries.forEach { entry ->
+            writable.insertOrThrow("http_cookies", null, ContentValues().apply {
+                put("owner", owner)
+                put("domain", entry.domain); put("name", entry.name); put("value", entry.value)
+                put("path", entry.path); put("expires_at", entry.expiresAt)
+                put("secure", if (entry.secure) 1 else 0)
+                put("host_only", if (entry.hostOnly) 1 else 0)
+            })
         }
     }
 }

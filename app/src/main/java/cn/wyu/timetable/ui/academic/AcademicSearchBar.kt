@@ -105,15 +105,10 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
             removeCallbacks(revealInput)
             if (focused) post(revealInput) else removeCallbacks(showKeyboard)
         }
-        val input = FrameLayout(context).apply {
-            clipChildren = false
-            clipToPadding = false
-            addView(glassField, FrameLayout.LayoutParams(-1, -2))
-            addView(clear, FrameLayout.LayoutParams(Glass.dp(context, 36), Glass.dp(context, 48),
-                Gravity.END or Gravity.CENTER_VERTICAL))
-        }
+        glassField.addView(clear, FrameLayout.LayoutParams(Glass.dp(context, 36), Glass.dp(context, 48),
+            Gravity.END or Gravity.CENTER_VERTICAL))
         AnchoredTouch.installGlow(clear, 24)
-        controls.addView(input, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
+        controls.addView(glassField, LayoutParams(0, -2, 1f).apply { marginEnd = Glass.dp(context, 8) })
         controls.addView(searchControl, LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
         addView(controls, LayoutParams(0, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(result, LayoutParams(-1, -2))

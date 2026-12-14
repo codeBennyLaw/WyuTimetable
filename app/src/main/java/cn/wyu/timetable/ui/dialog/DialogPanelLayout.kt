@@ -42,6 +42,8 @@ internal class DialogPanelLayout(
     private var retired = false
 
     init {
+        clipChildren = false
+        clipToPadding = false
         // 初次打开只聚焦容器，不让系统为屏幕下方的密码框自动滚动正文。
         // 子项仍可通过触摸、键盘或无障碍操作获取焦点。
         isFocusableInTouchMode = true

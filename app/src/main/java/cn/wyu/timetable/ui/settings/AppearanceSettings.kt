@@ -15,15 +15,17 @@ import cn.wyu.timetable.data.PrefsRepository
 import cn.wyu.timetable.ui.AppFontScale
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSeekBar
+import cn.wyu.timetable.ui.GlassSwitch
 import cn.wyu.timetable.ui.setAppTextSize
 
 /** 个性化分区：字号预览、主题选择和动画时长，独立管理控件与预览动画。 */
 internal class AppearanceSettings(context: Context, private val prefs: PrefsRepository,
-    private val onThemeChanged: (String) -> Unit, private val onFontSizeChanged: () -> Unit) : LinearLayout(context) {
+    private val onThemeChanged: (String) -> Unit, private val onFontSizeChanged: () -> Unit,
+    private val onDailyQueryChanged: () -> Unit) : LinearLayout(context) {
     private val themeButtons = linkedMapOf<String, Button>()
     val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
     val fontSizePreview = TextView(context).apply {
-        text = "课表与日程，按自己的习惯阅读"
+        text = "生活就像海洋，只有意志坚强的人，才能到达彼岸"
         setAppTextSize(16f)
         breakStrategy = LineBreaker.BREAK_STRATEGY_BALANCED
     }
@@ -89,6 +91,13 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
             topMargin = Glass.dp(context, 16)
         })
         addView(animationSpeedSlider)
+        addView(GlassSwitch(context, "每日查询").apply {
+            isChecked = prefs.dailyQueryEnabled
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.dailyQueryEnabled = enabled
+                onDailyQueryChanged()
+            }
+        }, LayoutParams(-1, -2).apply { topMargin = Glass.dp(context, 8) })
         val themePadding = Glass.dp(context, 6)
         themeButtons.values.forEach { button ->
             button.setPaddingRelative(themePadding, button.paddingTop, themePadding, button.paddingBottom)

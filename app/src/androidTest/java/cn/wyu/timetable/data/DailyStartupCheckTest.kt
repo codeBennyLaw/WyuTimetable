@@ -29,12 +29,15 @@ class DailyStartupCheckTest {
         try {
             TimetableDb(context, database).use { db ->
                 val prefs = PrefsRepository(db)
+                assertTrue(prefs.dailyQueryEnabled)
+                prefs.dailyQueryEnabled = false
                 AccountRepository(db).save("fixture-a", "", null, null)
                 prefs.putString("dailyScanAttempted:fixture-a", today)
                 prefs.putString(StartupChangeScanner.scheduleCheckedKey("fixture-a"), today)
             }
             TimetableDb(context, database).use { db ->
                 val prefs = PrefsRepository(db)
+                assertFalse(prefs.dailyQueryEnabled)
                 assertFalse(StartupChangeScanner.hasCompleted(prefs, today, "fixture-a"))
             }
         } finally {
@@ -124,6 +127,13 @@ class DailyStartupCheckTest {
                     assertFalse(engine.isRunning)
                     assertTrue(requests.isEmpty())
                     verified.set(true)
+                    prefs.dailyQueryEnabled = false
+                    assertTrue(engine.scanDailyChanges(today, "fixture-a", session.engine, verified::get,
+                        { error("每日查询关闭时不应上报进度") }, ::unexpectedResult))
+                    assertFalse(engine.isRunning)
+                    assertTrue(requests.isEmpty())
+                    assertFalse(engine.hasCompletedDailyScan(today, "fixture-a"))
+                    prefs.dailyQueryEnabled = true
                     expireDuringSchedule.set(true)
                     scan(expectedPhases = null)
                     assertNull(result.get())

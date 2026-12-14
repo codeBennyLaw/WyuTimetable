@@ -8,6 +8,11 @@ import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 internal open class DockActionHost(context: Context, private val floating: Boolean = true) : FrameLayout(context) {
     private var feedbackLayout: FeedbackOverlayLayout? = null
 
+    init {
+        clipChildren = false
+        clipToPadding = false
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (floating) feedbackLayout = FeedbackOverlayLayout.of(this).also { it.addControl(this) }

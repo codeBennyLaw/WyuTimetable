@@ -21,7 +21,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 紧凑筛选入口；玻璃、触摸光感与点击范围均限制在胶囊内。 */
 internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int = 14,
     private val fixedWidthDp: Int? = null, private val glass: Boolean = true,
-    alignEnd: Boolean = false, action: () -> Unit) : FrameLayout(context) {
+    alignEnd: Boolean = false, raiseThrough: View? = null, action: () -> Unit) : FrameLayout(context) {
     private val material = if (glass) Glass.surface(context, 18) else null
     private val palette = ThemePalette(context)
     private val label = TextView(context).apply {
@@ -93,8 +93,8 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         setOnDialogClickListener {
             performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); action()
         }
-        if (glass) AnchoredTouch.install(this, cornerDp = 18, pull = GlassMaterial.AnchoredPull(this,
-            maxStretch = .01f, pressSwell = .02f, maxDragDp = 4f))
+        if (glass) AnchoredTouch.install(this, cornerDp = 18,
+            pull = GlassMaterial.dockPull(this, reflectionView = requireNotNull(material), raiseThrough = raiseThrough))
         else AnchoredTouch.installGlow(this)
     }
 

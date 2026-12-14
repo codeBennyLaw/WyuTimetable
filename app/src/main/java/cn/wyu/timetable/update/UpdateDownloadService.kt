@@ -14,7 +14,6 @@ import android.os.SystemClock
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.reminder.LiveNotificationManager
 import cn.wyu.timetable.reminder.LiveUpdatePlatform
-import org.json.JSONObject
 import cn.wyu.timetable.concurrent.AppExecutors
 
 /** 用户点击后启动前台下载服务，切页或离开应用均不打断下载。 */
@@ -25,14 +24,30 @@ class UpdateDownloadService : Service() {
     @Volatile private var task = 0L
     private var worker: java.util.concurrent.Future<*>? = null
     private var update: ReleaseUpdates.Update? = null
+    private var latestStartId = 0
     private var lastNotificationAt = 0L
     private var progressChannel = CHANNEL
     private val notifications get() = getSystemService(NotificationManager::class.java)
+    private val onDownloadState: (UpdateDownloads.State) -> Unit = { state ->
+        if (state.stage == UpdateDownloads.Stage.IDLE && running) stopDownload()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        UpdateDownloads.observe(this, onDownloadState)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 取消请求可能先于 onStartCommand 到达。首次启动先进入前台，再检查任务是否仍有效。
+        latestStartId = startId
+        val requestedTask = intent?.getLongExtra("task", -1L) ?: -1L
+        val selected = UpdateDownloads.state.update.takeIf {
+            UpdateDownloads.isCurrentTask(requestedTask) && UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING
+        }
+        if (running && (selected == null || task == requestedTask)) return START_NOT_STICKY
+
+        update = selected
         if (!running) {
             // MagicOS 11 / Android 17 的第二个实时渠道会显示没有点击回调的授权按钮。
             // 复用课程胶囊渠道；通知 ID 和下载任务仍然独立。
@@ -47,32 +62,22 @@ class UpdateDownloadService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) {
                     startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else startForeground(NOTIFICATION_ID, notification(0))
-            } catch (_: Exception) {
-                UpdateDownloads.state.update?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.START) }
-                stopSelf()
+            } catch (_: IllegalStateException) {
+                selected?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.START) }
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
+        } else {
+            worker?.cancel(true)
+            notifications.notify(NOTIFICATION_ID, notification(0))
         }
-        val requestedTask = intent?.getLongExtra("task", -1L) ?: -1L
-        if (!UpdateDownloads.isCurrentTask(requestedTask)) {
-            if (!running) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId) }
+        // 取消可能先于 onStartCommand 到达。先兑现前台启动，再结束已取消的任务。
+        if (selected == null) {
+            stopDownload()
             return START_NOT_STICKY
         }
-        if (running && task == requestedTask) return START_NOT_STICKY
-        worker?.cancel(true)
         task = requestedTask
-        val selected = runCatching {
-            UpdateDownloads.decode(JSONObject(intent?.getStringExtra("update") ?: error("缺少版本")))
-        }.getOrNull() ?: run {
-            UpdateDownloads.state.update?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.DETAILS) }
-            running = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        update = selected
         lastNotificationAt = 0L
-        notifications.notify(NOTIFICATION_ID, notification(0))
         running = true
         worker = io.submit {
             val result = runCatching {
@@ -111,7 +116,7 @@ class UpdateDownloadService : Service() {
                     UpdateDownloads.failed(selected, failure)
                     runCatching { notifications.notify(NOTIFICATION_ID, notification(0, failure = failure)) }
                 }
-                stopSelf()
+                stopSelf(latestStartId)
             }
         }
         return START_NOT_STICKY
@@ -137,21 +142,26 @@ class UpdateDownloadService : Service() {
             update?.version.orEmpty(), percent, finished, failure != null, installable, failure)
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        interruptDownload(ReleaseUpdates.DownloadFailure.TIMEOUT)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        val timedOut = activeUpdate()
+        stopDownload()
+        timedOut?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.TIMEOUT) }
     }
 
-    private fun interruptDownload(reason: ReleaseUpdates.DownloadFailure) {
-        if (running) {
-            running = false
-            if (UpdateDownloads.isCurrentTask(task)) update?.let { UpdateDownloads.failed(it, reason) }
-        }
-        io.shutdownNow()
+    private fun stopDownload() {
+        running = false
+        worker?.cancel(true)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(latestStartId)
     }
+
+    private fun activeUpdate() = update.takeIf { running && UpdateDownloads.isCurrentTask(task) }
 
     override fun onDestroy() {
-        interruptDownload(ReleaseUpdates.DownloadFailure.INTERRUPTED)
+        UpdateDownloads.removeObserver(onDownloadState)
+        val interrupted = activeUpdate()
+        running = false
+        io.shutdownNow()
+        interrupted?.let { UpdateDownloads.failed(it, ReleaseUpdates.DownloadFailure.INTERRUPTED) }
         super.onDestroy()
     }
 

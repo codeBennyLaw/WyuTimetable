@@ -152,6 +152,91 @@ class DialogFrostTest {
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
     }
 
+    @Test fun draggingCourseFieldsPastEitherViewportEdgeKeepsTheWholeFieldAboveTheChrome() {
+        val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
+            periodStart = 1, periodEnd = 2, periods = setOf(1, 2), name = "软件测试技术", teacher = "样例教师",
+            location = "北主楼605", date = "2026-12-18", assessmentMethod = "考查")
+        for (mode in listOf("dark", "light")) {
+            lateinit var scroll: ScrollView
+            lateinit var column: DialogFrostedColumn
+            lateinit var fields: List<EditText>
+            main {
+                AppCore.prefs.themeMode = mode
+                activity.applyThemeInPlace(mode == "dark")
+                val detail = CourseEditDialog.create(activity, course.semester, course) {}
+                descendants(detail.window!!.decorView).filterIsInstance<TextView>().single { it.text == "编辑" }.performClick()
+                dialog = dialogs().last()
+                val views = descendants(dialog!!.window!!.decorView)
+                scroll = views.filterIsInstance<ScrollView>().single()
+                column = views.filterIsInstance<DialogFrostedColumn>().single()
+                fields = views.filterIsInstance<EditText>()
+                fields.forEach { it.showSoftInputOnFocus = false }
+            }
+            awaitSettled { (column.parent as View).let { it.alpha == 1f && it.scaleX == 1f && it.scaleY == 1f &&
+                it.translationX == 0f && it.translationY == 0f && dialog!!.window!!.decorView.hasWindowFocus() } }
+            for (bottom in listOf(true, false)) {
+                val field = if (bottom) fields.last() else fields.first()
+                val frame = field.parent as GlassFieldFrame
+                val position = IntArray(2)
+                main {
+                    if (bottom) scroll.scrollTo(0, scroll.getChildAt(0).height)
+                    else {
+                        val bounds = Rect(0, 0, frame.width, frame.height)
+                        (scroll.getChildAt(0) as ViewGroup).offsetDescendantRectToMyCoords(frame, bounds)
+                        scroll.scrollTo(0, scroll.getChildAt(0).top + bounds.top - Glass.dp(activity, 8))
+                    }
+                    field.overlay.add(android.graphics.drawable.ColorDrawable(Color.GREEN).apply {
+                        setBounds(0, 0, field.width, field.height)
+                    })
+                }
+                Thread.sleep(300)
+                main { field.getLocationOnScreen(position) }
+                val x = position[0] + field.paddingLeft + field.paint.measureText(field.text.take(2).toString()) / 2f
+                val y = position[1] + field.height / 2f
+                val down = SystemClock.uptimeMillis()
+                fun send(action: Int, dy: Float = 0f) {
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y + dy, 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    instrumentation.sendPointerSync(event); event.recycle()
+                }
+                send(MotionEvent.ACTION_DOWN)
+                try {
+                    Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 80)
+                    main {
+                        assertTrue("按压应到达真实输入框 $mode/$bottom", frame.scaleX != 1f)
+                        field.performLongClick()
+                    }
+                    val displacement = Glass.dp(activity, if (bottom) 100 else -100).toFloat()
+                    send(MotionEvent.ACTION_MOVE, displacement)
+                    awaitSettled { abs(frame.translationY) > Glass.dp(activity, 8) }
+                    var sampleY = 0
+                    var sampleX = 0
+                    main {
+                        column.getLocationOnScreen(position)
+                        sampleY = position[1] + if (bottom) scroll.bottom + Glass.dp(activity, 1) else scroll.top - Glass.dp(activity, 1)
+                        field.getLocationOnScreen(position)
+                        sampleX = position[0] + field.width / 2
+                    }
+                    var actual = 0
+                    for (attempt in 0..7) {
+                        Thread.sleep(80)
+                        val bitmap = screenshot()
+                        actual = bitmap.getPixel(sampleX, sampleY)
+                        bitmap.recycle()
+                        if (actual == Color.GREEN) break
+                    }
+                    assertEquals("$mode/$bottom 拖出滚动边缘的真实输入框仍应完整清晰", Color.GREEN, actual)
+                } finally { send(MotionEvent.ACTION_CANCEL) }
+                awaitSettled { frame.translationY == 0f && frame.scaleY == 1f }
+                main {
+                    field.overlay.clear()
+                    assertEquals(0f, frame.translationZ, 0f)
+                }
+            }
+            main { dialogs().forEach { it.dismiss() } }
+        }
+    }
+
     @Test fun nativeCourseFieldsContinueThroughBothViewportEdgesWithoutAHardCut() {
         val course = StoredCourse(semester = "202601", week = 5, dayOfWeek = 5,
             periodStart = 1, periodEnd = 4, periods = setOf(1, 2, 3, 4), name = "数据库课程设计",
@@ -181,6 +266,7 @@ class DialogFrostTest {
             }
             listOf(true, false).forEach { topEdge ->
                 val field = if (topEdge) fields.first() else fields.last()
+                val paintProbe = android.graphics.drawable.ColorDrawable(0xb0be245a.toInt())
                 val fieldBounds = Rect()
                 val columnPosition = IntArray(2)
                 var edge = 0
@@ -195,6 +281,8 @@ class DialogFrostTest {
                     edge = columnPosition[1] + if (topEdge) scroll.top else scroll.bottom
                     sampleX = columnPosition[0] + scroll.left + scroll.getChildAt(0).left +
                         fieldBounds.left + (fieldBounds.width() * .72f).toInt()
+                    paintProbe.setBounds((field.width * .54f).toInt(), 0, (field.width * .90f).toInt(), field.height)
+                    field.overlay.add(paintProbe)
                 }
                 Thread.sleep(1600)
                 main {
@@ -203,13 +291,10 @@ class DialogFrostTest {
                 }
                 val visible = screenshot()
                 val edgeName = if (topEdge) "top" else "bottom"
-                File(context.getExternalFilesDir(null), "course-field-continuity-$mode-$edgeName.png").outputStream().use {
-                    visible.compress(Bitmap.CompressFormat.PNG, 100, it)
-                }
-                main { field.visibility = View.INVISIBLE }
+                main { field.overlay.remove(paintProbe) }
                 Thread.sleep(1600)
                 val hidden = screenshot()
-                // 直接比较真实输入框有/无时的 GPU 帧；必须在遮罩内仍看到该输入框，不能只看到背景色。
+                // 同一真实输入框只切换定位色，排除浅色玻璃与背景近似时的自然低对比。
                 fun difference(fromDp: Int, toDp: Int) = (Glass.dp(activity, fromDp)..Glass.dp(activity, toDp)).flatMap { dy ->
                     (-Glass.dp(activity, 8)..Glass.dp(activity, 8)).map { dx ->
                         val y = edge + if (topEdge) -dy else dy
@@ -219,11 +304,11 @@ class DialogFrostTest {
                     }
                 }.average()
                 val inside = difference(1, 5)
-                val outside = difference(11, 14)
-                assertTrue("$mode/$edgeName 输入框的像素在过渡区延续，并在外侧淡出: $inside / $outside",
-                    inside > outside + 4 && outside < 3)
+                val fading = difference(7, 11)
+                val outside = difference(17, 21)
+                assertTrue("$mode/$edgeName 输入框应跨过视口，在外侧半透明渐退: $inside / $fading / $outside",
+                    inside > fading + 2 && fading > outside + 6 && outside < 3)
                 visible.recycle(); hidden.recycle()
-                main { field.visibility = View.VISIBLE }
             }
             main { dialogs().forEach { it.dismiss() } }
         }
@@ -744,10 +829,10 @@ class DialogFrostTest {
         val bottomFar = softness(farBottom, .1f, .38f)
         assertTrue("顶部远处应比靠近正文处更模糊: $topNear → $topFar", topFar > topNear + .2f)
         assertTrue("底部远处应比靠近正文处更模糊: $bottomNear → $bottomFar", bottomFar > bottomNear + .2f)
-        val clear = softness(position[1] + top + Glass.dp(context, 20), .57f, .9f)
-        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 20), .1f, .38f)
+        val clear = softness(position[1] + top + Glass.dp(context, 32), .57f, .9f)
+        val clearBottom = softness(position[1] + bottom - Glass.dp(context, 32), .1f, .38f)
         assertTrue("上下过渡以外正文应清晰: $clear / $clearBottom", clear < .1f && clearBottom < .1f)
-        // 过渡收窄后，在正文内 2dp 检查仍有模糊；更靠内的区域应恢复清晰。
+        // 靠近视口边界时已经模糊，更靠内的区域保持清晰。
         val innerTop = softness(position[1] + top + Glass.dp(context, 2), .57f, .9f)
         // 上下使用距各自视口边界相同的位置取样。
         val innerBottom = softness(position[1] + bottom - Glass.dp(context, 2), .1f, .38f)
@@ -1221,7 +1306,7 @@ class DialogFrostTest {
             for (edge in listOf(scroll.top to -1, scroll.bottom to 1)) {
                 val (y, direction) = edge
                 val center = column.width / 2
-                val profile = listOf(-4, 0, 3, 6, 9, 11).map { offset ->
+                val profile = listOf(-4, 0, 3, 6, 10, 17).map { offset ->
                     redAt(center, y + direction * Glass.dp(activity, offset))
                 }
                 assertTrue("实时正文在视口边缘仍可见", profile[1] > Color.red(base) + 30)
@@ -1239,7 +1324,7 @@ class DialogFrostTest {
                 column.draw(Canvas(fallback))
                 val center = column.width / 2
                 for ((edge, inward) in listOf(scroll.top to 1, scroll.bottom - 1 to -1)) {
-                    val profile = listOf(20, 12, 7, 3, 0).map { dp ->
+                    val profile = listOf(30, 20, 12, 5, 0).map { dp ->
                         Color.red(fallback.getPixel(center, edge + inward * Glass.dp(activity, dp)))
                     }
                     assertEquals("软件绘制的中央内容清晰", 255, profile.first())

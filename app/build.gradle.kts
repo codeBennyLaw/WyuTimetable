@@ -53,7 +53,7 @@ tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyR
 
 android {
     namespace = "cn.wyu.timetable"
-    compileSdk = 35
+    compileSdk = 36
     buildToolsVersion = "35.0.1"
     buildFeatures { buildConfig = true }
 
@@ -61,8 +61,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 76
-        versionName = "5.2.0"
+        versionCode = 77
+        versionName = "5.3.0"
         buildConfigField("String", "GITHUB_RELEASE_TOKEN", releaseTokenLiteral("githubReleaseToken", "GITHUB_RELEASE_TOKEN"))
         buildConfigField("String", "GITEE_RELEASE_TOKEN", releaseTokenLiteral("giteeReleaseToken", "GITEE_RELEASE_TOKEN"))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -123,5 +123,4 @@ dependencies {
     implementation(project(":liquidglass"))
     // 液滴弹簧动画。
     implementation("androidx.dynamicanimation:dynamicanimation:1.1.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

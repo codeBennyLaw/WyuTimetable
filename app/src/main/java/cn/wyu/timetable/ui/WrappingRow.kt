@@ -16,6 +16,11 @@ internal class WrappingRow(
     private val lines = mutableListOf<Line>()
     private val gap = Glass.dp(context, gapDp)
 
+    init {
+        clipChildren = false
+        clipToPadding = false
+    }
+
     override fun generateDefaultLayoutParams() = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

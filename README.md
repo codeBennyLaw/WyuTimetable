@@ -175,7 +175,7 @@ CREATE INDEX idx_exams_owner_sem_date ON exams(owner, semester, date, start_time
 
 ## 构建
 
-需要 JDK 17 和 Android SDK（编译 API 35），在项目根目录运行：
+需要 JDK 17 和 Android SDK（编译 API 36），在项目根目录运行：
 
 ```powershell
 .\gradlew.bat clean test assembleDebug assembleRelease
