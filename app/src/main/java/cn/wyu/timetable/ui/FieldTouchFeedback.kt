@@ -10,7 +10,8 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
     private val material: View) :
     View.OnTouchListener, View.OnAttachStateChangeListener {
     private val glow = TouchGlow(material, cornerDp = null)
-    private val pull = GlassMaterial.dockPull(host, reflectionView = material)
+    private val pull = GlassMaterial.dockPull(host, reflectionView = material, raiseThrough = host,
+        onFrame = host::moveWithGlass)
     private val motion = if (material is LiquidGlassView) {
         GlassMaterial.MotionEnergy { GlassMaterial.applyInteractiveMotion(material, GlassMaterial.Tier.BASE, field.context, it) }
     } else null
