@@ -1,7 +1,10 @@
 package cn.wyu.timetable.net
 
 import java.net.URL
-import java.text.SimpleDateFormat
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatterBuilder
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoField
 import java.util.Locale
 
 /** 保存两个可信主机的 Cookie，并支持持久化。 */
@@ -50,10 +53,11 @@ class CookieJar {
             .joinToString("; ").takeIf { it.isNotEmpty() }
     }
 
-/** 保存响应中的 Set-Cookie。 */
+    /** 保存响应中的 Set-Cookie。 */
     @Synchronized
-    fun absorb(url: URL, setCookieHeaders: List<String>) {
+    fun absorb(url: URL, setCookieHeaders: List<String>): Boolean {
         val now = System.currentTimeMillis()
+        var changed = false
         setCookieHeaders.forEach { header ->
             val parts = header.split(';').map { it.trim() }.filter { it.isNotEmpty() }
             val pair = parts.firstOrNull()?.split('=', limit = 2) ?: return@forEach
@@ -86,18 +90,36 @@ class CookieJar {
                 expiresAt = if (seconds <= 0) 1L else now + seconds.coerceAtMost((Long.MAX_VALUE - now) / 1000) * 1000
             }
             val k = key(domain, name, path)
-            if (value.isEmpty() || (expiresAt != 0L && expiresAt <= now)) entries.remove(k)
-            else entries[k] = Entry(domain, name, value, path, expiresAt, secure, hostOnly)
+            val next = if (value.isEmpty() || (expiresAt != 0L && expiresAt <= now)) null
+                else Entry(domain, name, value, path, expiresAt, secure, hostOnly)
+            val previous = if (next == null) entries.remove(k) else entries.put(k, next)
+            if (previous != next) changed = true
         }
+        return changed
     }
 
     private fun hostMatches(host: String, domain: String): Boolean =
         host == domain || host.endsWith(".$domain")
 
-    private fun parseHttpDate(value: String): Long = runCatching {
-        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(value)?.time ?: 0L
-    }.getOrDefault(0L)
+    private fun parseHttpDate(value: String): Long {
+        val date = value.substringAfter(',').trim().replace(hyphenatedDate, "$1 $2 ")
+        return try {
+            // 0 表示没有过期时间，Unix 纪元及更早的日期仍应删除 Cookie。
+            ZonedDateTime.parse(date, expiresFormatter).toInstant().toEpochMilli().coerceAtLeast(1L)
+        } catch (_: DateTimeParseException) {
+            0L
+        }
+    }
 
     fun isExpired(entry: Entry, now: Long = System.currentTimeMillis()): Boolean =
         entry.expiresAt != 0L && entry.expiresAt <= now
+
+    private companion object {
+        val hyphenatedDate = Regex("^(\\d{1,2})-([a-zA-Z]{3})-")
+        val expiresFormatter = DateTimeFormatterBuilder().parseCaseInsensitive()
+            .appendPattern("d MMM ")
+            .appendValueReduced(ChronoField.YEAR, 2, 4, 1970)
+            .appendPattern(" HH:mm:ss zzz")
+            .toFormatter(Locale.US)
+    }
 }

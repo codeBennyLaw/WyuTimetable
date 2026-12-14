@@ -1,34 +1,69 @@
 package cn.wyu.timetable.ui
 
 import android.graphics.Canvas
+import android.view.View
 import android.graphics.drawable.GradientDrawable
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
-/** The glass moves under the native editor, whose touch and text coordinates stay fixed. */
+/** 液态玻璃与原生编辑器共享位移和形变。 */
 internal class GlassFieldFrame(private val field: EditText, private val dockScene: ViewGroup? = null) :
     FrameLayout(field.context), GlassSource {
-    internal val material = if (dockScene != null) Glass.dockButton(context, 24) else Glass.surface(context, 24)
+    internal val material = Glass.dockButton(context, 24)
     private val glass = material as? LiquidGlassView
     private var surfaceColor = 0
+    private var floatingColumn: DialogFrostedColumn? = null
+
+    internal fun moveWithGlass(frame: GlassMaterial.PullFrame) {
+        translationX = frame.offsetX; translationY = frame.offsetY
+        scaleX = frame.scaleX; scaleY = frame.scaleY
+        val moving = frame.offsetX != 0f || frame.offsetY != 0f || frame.scaleX != 1f || frame.scaleY != 1f
+        if (moving && floatingColumn == null) {
+            floatingColumn = generateSequence(parent as? View) { it.parent as? View }
+                .filterIsInstance<DialogFrostedColumn>().firstOrNull()
+            floatingColumn?.floatField(this)
+            invalidate()
+        }
+        if (!moving) finishFloating()
+        floatingColumn?.invalidate()
+    }
+
+    private fun finishFloating() {
+        floatingColumn?.let { column -> floatingColumn = null; column.releaseField(this); invalidate() }
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (floatingColumn == null) super.draw(canvas)
+    }
+
+    internal fun drawInFront(canvas: Canvas) {
+        super.draw(canvas)
+    }
+
+    override fun onDetachedFromWindow() {
+        finishFloating()
+        super.onDetachedFromWindow()
+    }
 
     init {
+        setWillNotDraw(false)
         clipChildren = false
         clipToPadding = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.isFocusable = false
-        if (dockScene == null) glass?.let { GlassMaterial.applyInteractive(it, GlassMaterial.Tier.ACCENT, context, 24) }
         if (glass == null) material.background = GradientDrawable()
+        else glass.foreground = LensReflection(resources.displayMetrics.density, singleRim = true)
         Glass.bind(material, dockScene ?: this)
         field.background = null
         addView(material, LayoutParams(-1, -1))
         addView(field, LayoutParams(-1, -1))
-        FieldTouchFeedback.install(field, material, dockAction = dockScene != null)
+        FieldTouchFeedback.install(field, this, material)
         val night = Glass.isNight(context)
         retheme(ThemePalette(context), 1f, night, night)
     }
@@ -48,13 +83,8 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
         val background = color(R.color.app_bg)
         surfaceColor = ThemePalette.blend(background, color(R.color.on_surface), .065f + .02f * night)
-        glass?.let {
-            if (dockScene != null) {
-                GlassMaterial.rethemeDockButton(it, background, fraction, from, to)
-            } else {
-                GlassMaterial.rethemeBorderlessControl(it, surfaceColor, night, tintAlpha = .27f - .10f * night)
-            }
-        } ?: (material.background as GradientDrawable).setColor(surfaceColor)
+        glass?.let { GlassMaterial.rethemeDockButton(it, if (dockScene != null) background else surfaceColor, night) }
+            ?: (material.background as GradientDrawable).setColor(surfaceColor)
         Widgets.rethemeField(field, color(R.color.on_surface), color(R.color.on_surface_muted), color(R.color.accent))
     }
 

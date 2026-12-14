@@ -53,7 +53,7 @@ object UpdateDownloads {
         publish(State(Stage.DOWNLOADING, update))
         runCatching {
             ContextCompat.startForegroundService(context, Intent(context, UpdateDownloadService::class.java)
-                .putExtra("update", encode(update).toString()).putExtra("task", task))
+                .putExtra("task", task))
         }.onFailure { failed(update, ReleaseUpdates.DownloadFailure.START) }
     }
 
@@ -113,11 +113,10 @@ object UpdateDownloads {
         publish(State())
     }
 
-    fun cancel(context: Context) {
+    fun cancel() {
         if (state.stage != Stage.DOWNLOADING) return
         generation++
         publish(State())
-        context.stopService(Intent(context, UpdateDownloadService::class.java))
     }
 
     internal fun isCurrentTask(task: Long) = generation == task
@@ -164,13 +163,13 @@ object UpdateDownloads {
         State(Stage.READY, update, 100, file, autoInstall = true)
     }.getOrNull()
 
-    internal fun encode(update: ReleaseUpdates.Update): JSONObject = JSONObject()
+    private fun encode(update: ReleaseUpdates.Update): JSONObject = JSONObject()
         .put("version", update.version).put("notes", update.notes).put("assetId", update.assetId)
         .put("size", update.size).put("digest", update.digest)
         .put("source", update.source.name).put("tag", update.tag).put("releaseId", update.releaseId)
         .put("publishedAt", update.publishedAt?.toString().orEmpty())
 
-    internal fun decode(json: JSONObject): ReleaseUpdates.Update {
+    private fun decode(json: JSONObject): ReleaseUpdates.Update {
         val version = json.getString("version")
         val source = json.optString("source").ifEmpty { ReleaseUpdates.Source.GITHUB.name }
         return ReleaseUpdates.Update(

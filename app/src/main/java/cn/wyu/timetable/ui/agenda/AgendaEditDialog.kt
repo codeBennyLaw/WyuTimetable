@@ -188,6 +188,7 @@ object AgendaEditDialog {
                 }
                 activity.runOnUiThread {
                     saving = false
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     if (result.isSuccess) { dialog?.let(GlassDialog::dismiss); onSaved(result.getOrThrow()) }
                     else {
                         val fallback = if (deleteId == null) "日程保存失败" else "日程删除失败"

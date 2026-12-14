@@ -48,6 +48,10 @@ class PrefsRepository(private val db: TimetableDb) {
         get() = normalizeAnimationDuration(getInt("animationDurationMillis", DEFAULT_ANIMATION_DURATION_MILLIS))
         set(value) = putInt("animationDurationMillis", normalizeAnimationDuration(value))
 
+    var dailyQueryEnabled: Boolean
+        get() = getBool("dailyQueryEnabled", true)
+        set(value) = putBool("dailyQueryEnabled", value)
+
     var reminderEnabled: Boolean
         get() = getBool("reminderEnabled", false)
         set(value) = putBool("reminderEnabled", value)

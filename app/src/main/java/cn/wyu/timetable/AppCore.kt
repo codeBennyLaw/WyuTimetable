@@ -48,11 +48,12 @@ object AppCore {
     var initialized = false
         private set
 
+    @Synchronized
     fun init(context: Context) {
         if (initialized) return
         appContext = context.applicationContext
-        initialized = true
         LegacyMigrator.migrateIfNeeded(appContext, prefs, courses)
+        initialized = true
     }
 
     fun apiClient(): AcademicApiClient = AcademicApiClient(engine)

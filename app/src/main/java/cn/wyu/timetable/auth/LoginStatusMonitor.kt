@@ -9,7 +9,9 @@ import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.TimeUnit
 
 /** 登录指示灯使用进程内的上次结果。校验请求在后台执行，状态和监听器由主线程维护。 */
-internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.session::probe) {
+internal class LoginStatusMonitor(private val verify: (recover: Boolean) -> Boolean = { recover ->
+    if (recover) AppCore.session.ensureSession(silent = true) else AppCore.session.probe()
+}) {
     enum class Status { CHECKING, VALID, EXPIRED, UNAVAILABLE }
     data class State(val status: Status, val issue: PortalIssue? = null)
 
@@ -40,12 +42,15 @@ internal class LoginStatusMonitor(private val probe: () -> Boolean = AppCore.ses
         }
         val previous = lastResult
         if (pending != null || previous?.status == Status.EXPIRED || initialOnly && previous != null) return
+        // 覆盖安装和冷启动都会创建新进程。已有账号可先恢复会话，再决定是否显示失效。
+        val recover = previous == null || previous.status == Status.UNAVAILABLE
+        val timeoutSeconds = if (recover) 20L else 8L
         val request = ++sequence
         pending = request
         val engine = AppCore.session.engine
         io.execute {
             val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(8), probe)
+                HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)) { verify(recover) }
             }
             main.post {
                 if (pending != request) return@post

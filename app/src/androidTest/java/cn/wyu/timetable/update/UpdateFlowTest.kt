@@ -35,7 +35,7 @@ class UpdateFlowTest {
                 saved[it] = AppCore.prefs.getString(it)
                 AppCore.prefs.putString(it, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")).toString())
             }
-            UpdateDownloads.cancel(context)
+            UpdateDownloads.cancel()
             UpdateDownloads.dismiss(context)
         }
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
@@ -46,7 +46,7 @@ class UpdateFlowTest {
     @After fun tearDown() {
         main {
             dialog()?.dismiss()
-            UpdateDownloads.cancel(context)
+            UpdateDownloads.cancel()
             UpdateDownloads.dismiss(context)
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             activity.finish()
@@ -77,7 +77,7 @@ class UpdateFlowTest {
             assertEquals(task, field(UpdateDownloads, "generation"))
             assertEquals(selected, UpdateDownloads.state.update)
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
-            UpdateDownloads.cancel(context)
+            UpdateDownloads.cancel()
         }
         available() // 取消后不能被旧的“正在下载”状态拦住。
         main { assertNotNull(text(dialog()!!.window!!.decorView, "下载更新")) }
@@ -94,6 +94,22 @@ class UpdateFlowTest {
             assertEquals(task, field(UpdateDownloads, "generation"))
             assertEquals(selected, UpdateDownloads.state.update)
         }
+    }
+
+    @Test fun cancellingBeforeServiceStartsAllowsAnImmediateRetry() {
+        val cancelled = ReleaseUpdates.Update("9.9.8", "已取消", 0L, 0L, "", null)
+        val retry = cancelled.copy(version = "9.9.9")
+        main {
+            UpdateDownloads.start(context, cancelled)
+            UpdateDownloads.cancel()
+            assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage)
+            UpdateDownloads.start(context, retry)
+        }
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        await { UpdateDownloads.state.progress > 0 }
+        val notification = manager.activeNotifications.single { it.id == UpdateDownloadService.NOTIFICATION_ID }.notification
+        assertTrue(notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains(retry.version))
+        main { assertEquals(retry, UpdateDownloads.state.update) }
     }
 
     @Test fun confirmingAnOldPromptAfterDownloadStartsDoesNotInvokeDownloadAgain() {
@@ -175,7 +191,7 @@ class UpdateFlowTest {
         await { (posted()?.extras?.getInt(android.app.Notification.EXTRA_PROGRESS) ?: 0) > initialProgress }
         context.startActivity(Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-        main { UpdateDownloads.cancel(context) }
+        main { UpdateDownloads.cancel() }
         Thread.sleep(350L)
         main { assertEquals(UpdateDownloads.Stage.IDLE, UpdateDownloads.state.stage) }
         await { posted() == null }
@@ -464,7 +480,7 @@ class UpdateFlowTest {
         main {
             assertEquals(UpdateDownloads.Stage.DOWNLOADING, UpdateDownloads.state.stage)
             // 关闭动画尚未结束时开始新任务，旧动画不能再把新浮窗隐藏。
-            UpdateDownloads.cancel(context)
+            UpdateDownloads.cancel()
             UpdateDownloads.start(context, selected)
         }
         Thread.sleep(400L)
@@ -495,7 +511,7 @@ class UpdateFlowTest {
         await { UpdateDownloads.state.progress > 0 }
         val selected = UpdateDownloads.state.update!!
         main {
-            UpdateDownloads.cancel(context)
+            UpdateDownloads.cancel()
             UpdateDownloads.start(context, selected)
         }
         await { UpdateDownloads.state.progress > 0 }

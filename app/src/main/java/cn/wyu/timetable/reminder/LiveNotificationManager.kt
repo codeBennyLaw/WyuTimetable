@@ -75,9 +75,7 @@ object LiveNotificationManager {
         if (!supportsLiveUpdates()) return "系统未提供标准实时通知，当前有 ${notifications.size} 条普通倒计时"
         if (!canPostPromotedNotifications(context)) return "实时通知未授权，当前有 ${notifications.size} 条普通倒计时"
         if (notifications.isEmpty()) return "已授权；目前没有正在显示的胶囊通知"
-        val flag = runCatching { Notification::class.java.getField("FLAG_PROMOTED_ONGOING").getInt(null) }
-            .getOrDefault(0)
-        val promoted = notifications.count { flag != 0 && it.flags and flag != 0 }
+        val promoted = notifications.count(LiveUpdatePlatform::isPromoted)
         if (promoted > 0) return "正在显示 ${notifications.size} 条胶囊通知，$promoted 条已被系统提升；状态栏展示取决于设备"
         return if (notifications.all { LiveUpdatePlatform.isEligible(it) == false })
             "${notifications.size} 条通知未满足胶囊条件，已普通显示"

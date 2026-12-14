@@ -1424,6 +1424,83 @@ class MoreNavigationTest {
         }
     }
 
+    @Test fun draggingExamAgendaActionDrawsAboveTheCardEdgeAndKeepsTapWorking() {
+        seedReadCache()
+        val date = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(2)
+        val ids = mutableListOf<Long>()
+        try {
+            main {
+                listOf("拖动日程样例", "相邻考试样例").forEachIndexed { index, title ->
+                    ids += AppCore.agendaTasks.save(cn.wyu.timetable.data.ManualAgenda(0, title,
+                        date.plusDays(index.toLong()).toString(), "08:15", "09:00", "教学楼", tags = listOf("考试")))
+                }
+            }
+            select(MoreTab.EXAMS)
+            val page = records(MoreTab.EXAMS)
+            lateinit var card: AcademicCardView
+            lateinit var neighbor: AcademicCardView
+            lateinit var action: AcademicFilterChip
+            await {
+                val cards = descendants(list(page)).filterIsInstance<AcademicCardView>()
+                val first = cards.firstOrNull { it.boundContent?.title == "拖动日程样例" }
+                val second = cards.firstOrNull { it.boundContent?.title == "相邻考试样例" }
+                val button = first?.let { descendants(it).filterIsInstance<AcademicFilterChip>().firstOrNull() }
+                if (first == null || second == null || button == null || !settled(page)) false
+                else { card = first; neighbor = second; action = button; true }
+            }
+            val area = android.graphics.Rect()
+            main {
+                assertTrue(action.getGlobalVisibleRect(area))
+                action.overlay.add(android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN).apply {
+                    setBounds(0, 0, action.width, action.height)
+                })
+            }
+            val down = SystemClock.uptimeMillis()
+            fun send(type: Int, offset: Float = 0f) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                    area.exactCenterX(), area.exactCenterY() + offset, 0)
+                event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                instrumentation.sendPointerSync(event); event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN)
+            try {
+                await { action.isPressed && card.z > neighbor.z }
+                Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
+                send(MotionEvent.ACTION_MOVE, dp(95).toFloat())
+                await { action.translationY >= dp(10) }
+                var border = 0
+                var buttonBottom = 0
+                var sampleX = 0
+                main {
+                    val position = IntArray(2)
+                    card.getLocationOnScreen(position)
+                    border = position[1] + card.height
+                    action.getLocationOnScreen(position)
+                    buttonBottom = position[1] + (action.height * action.scaleY).toInt()
+                    sampleX = position[0] + (action.width * action.scaleX / 2).toInt()
+                    assertTrue("形变后的按钮应越过卡片下边缘: $buttonBottom / $border", buttonBottom > border + dp(1))
+                }
+                var inside = 0
+                var outside = 0
+                // 触摸位置先到达 UI 线程，像素要等 GPU 实际合成这一帧。
+                for (frame in 0..7) {
+                    Thread.sleep(100)
+                    val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                    try {
+                        inside = bitmap.getPixel(sampleX, border - dp(4))
+                        outside = bitmap.getPixel(sampleX, border + dp(1))
+                    } finally { bitmap.recycle() }
+                    if (outside == android.graphics.Color.GREEN) break
+                }
+                assertEquals("卡片内应能看到玻璃按钮的测试标记", android.graphics.Color.GREEN, inside)
+                assertEquals("按钮跨过卡片下边缘仍要完整绘制", android.graphics.Color.GREEN, outside)
+            } finally { send(MotionEvent.ACTION_CANCEL) }
+            await { card.translationZ == 0f && action.translationZ == 0f && action.translationY == 0f }
+            main { assertTrue(action.performClick()) }
+            await { settled(more.agenda) && more.agenda.isShown }
+        } finally { main { ids.forEach(AppCore.agendaTasks::delete) } }
+    }
+
     @Test fun largeFontExamCardKeepsItsTitleFieldsAndFloatingActionsInsideThePage() {
         seedReadCache()
         main {
@@ -1887,7 +1964,8 @@ class MoreNavigationTest {
         await { settled(page) && field(page, "loading") == false }
         val search = field(page, "searchBar") as View
         val input = descendants(search).filterIsInstance<EditText>().single()
-        val material = (input.parent as GlassFieldFrame).material
+        val inputFrame = input.parent as GlassFieldFrame
+        val material = inputFrame.material
         val control = field(search, "searchControl") as DockRefreshButton
         val button = descendants(control).single { it.contentDescription == "开始检索" }
         val controls = field(search, "controls") as View
@@ -1928,7 +2006,7 @@ class MoreNavigationTest {
             }
         }
         main { input.showSoftInputOnFocus = false }
-        for ((touchTarget, moving, direction) in listOf(Triple(input, material, -1), Triple(button, button, 1))) {
+        for ((touchTarget, moving, direction) in listOf(Triple(input, inputFrame, -1), Triple(button, button, 1))) {
             val searchBounds = android.graphics.Rect()
             val bounds = android.graphics.Rect()
             main {

@@ -53,7 +53,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         Glass.bind(material, this)
         AnchoredTouch.rebind(button, GlassMaterial.AnchoredPull(this,
             maxStretch = .026f, pressSwell = .038f, damping = .52f,
-            reflectionView = material))
+            reflectionView = material, raiseThrough = this))
         val night = Glass.isNight(context)
         retheme(1f, night, night)
     }
@@ -147,6 +147,8 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
             val params = button.layoutParams
             parent.removeViewAt(index)
             val frame = GlassActionFrame(button, baseColor, textColor, prominent).apply { visibility = button.visibility }
+            parent.clipChildren = false
+            parent.clipToPadding = false
             parent.addView(frame, index, params)
             return frame
         }
