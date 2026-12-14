@@ -123,5 +123,4 @@ dependencies {
     implementation(project(":liquidglass"))
     // 液滴弹簧动画。
     implementation("androidx.dynamicanimation:dynamicanimation:1.1.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }
