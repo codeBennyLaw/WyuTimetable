@@ -41,7 +41,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var bodyRevision = 0L
     private val floatingFields = linkedSetOf<GlassFieldFrame>()
     private val fieldTransform = Matrix()
-    private val columnTransform = Matrix()
 
     internal fun floatField(field: GlassFieldFrame) { floatingFields.add(field); bodyRevision++; invalidate() }
 
@@ -108,13 +107,17 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             super.dispatchDraw(canvas)
             floatingFields.forEach { field ->
                 fieldTransform.reset()
-                columnTransform.reset()
-                field.transformMatrixToGlobal(fieldTransform)
-                transformMatrixToGlobal(columnTransform)
-                columnTransform.invert(columnTransform)
+                // 逐级组合到当前面板坐标，避免依赖 API 29 的全局坐标变换。
+                var child: View = field
+                while (child !== this) {
+                    val parent = child.parent as View
+                    fieldTransform.postConcat(child.matrix)
+                    fieldTransform.postTranslate((child.left - parent.scrollX).toFloat(),
+                        (child.top - parent.scrollY).toFloat())
+                    child = parent
+                }
                 val save = canvas.save()
                 try {
-                    canvas.concat(columnTransform)
                     canvas.concat(fieldTransform)
                     field.drawInFront(canvas)
                 } finally { canvas.restoreToCount(save) }
