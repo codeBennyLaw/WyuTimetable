@@ -8,7 +8,7 @@ import android.widget.EditText
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 只观察手势，原生编辑器负责光标、选区和放大镜。 */
-internal class FieldTouchFeedback private constructor(private val field: EditText, host: GlassFieldFrame,
+internal class FieldTouchFeedback private constructor(private val field: EditText, private val host: GlassFieldFrame,
     private val material: View) :
     View.OnTouchListener, View.OnAttachStateChangeListener {
     private val glow = TouchGlow(material, cornerDp = null)
@@ -25,7 +25,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
     private val hold = Runnable {
         if (pressing) {
             held = true
-            field.parent?.requestDisallowInterceptTouchEvent(true)
+            host.holdGesture(true)
         }
     }
 
@@ -53,7 +53,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
                 if (!held && hypot(event.rawX - downX, event.rawY - downY) > slop) field.removeCallbacks(hold)
-                if (held) field.parent?.requestDisallowInterceptTouchEvent(true)
+                if (held) host.holdGesture(true)
                 // 原生编辑器和光圈使用同一局部坐标，拖拽距离从窗口坐标计算。
                 glow.move(event.x, event.y)
                 pull.pull(event.rawX - downX, event.rawY - downY, event.eventTime)
@@ -63,7 +63,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
                 pressing = false
                 field.removeCallbacks(hold)
                 held = false
-                field.parent?.requestDisallowInterceptTouchEvent(false)
+                host.holdGesture(false)
                 pull.release(event.eventTime, cancelled = event.actionMasked != MotionEvent.ACTION_UP)
                 glow.hide()
                 motion?.release()
@@ -76,7 +76,7 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
         pressing = false
         field.removeCallbacks(hold)
         held = false
-        field.parent?.requestDisallowInterceptTouchEvent(false)
+        host.holdGesture(false)
         pull.reset()
         glow.reset()
         motion?.reset()

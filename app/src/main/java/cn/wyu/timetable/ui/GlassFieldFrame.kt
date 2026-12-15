@@ -22,6 +22,16 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
     private var dialogSurface: ViewGroup? = null
     private val sampleTransform = Matrix()
     private val sampleStep = Matrix()
+    private var holdingGesture = false
+
+    internal fun holdGesture(held: Boolean) {
+        holdingGesture = held
+        parent?.requestDisallowInterceptTouchEvent(held)
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        super.requestDisallowInterceptTouchEvent(disallowIntercept || holdingGesture)
+    }
 
     internal fun bindDialogSurface(surface: ViewGroup) {
         dialogSurface = surface

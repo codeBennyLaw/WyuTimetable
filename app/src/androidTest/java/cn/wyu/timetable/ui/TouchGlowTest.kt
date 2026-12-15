@@ -281,7 +281,8 @@ class TouchGlowTest {
             dialog = GlassDialog.show(activity, "新增课程", content = form, positive = "保存")
             scroll = field.parent.parent.parent.parent as ScrollView
         }
-        await { field.isShown && field.hasWindowFocus() && (scroll.parent.parent as View).scaleX == 1f }
+        await { field.isShown && field.hasWindowFocus() && (scroll.parent.parent as View).let {
+            it.scaleX == 1f && it.translationX == 0f && it.translationY == 0f && it.alpha == 1f } }
         val frame = field.parent as GlassFieldFrame
         val position = IntArray(2)
         main {
@@ -295,6 +296,7 @@ class TouchGlowTest {
         val y = position[1] + field.height / 2f
         pointer(down, MotionEvent.ACTION_DOWN, x, y)
         try {
+            await { frame.scaleX > 1.005f }
             Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
             for (dy in listOf(20, 50, 100)) pointer(down, MotionEvent.ACTION_MOVE, x, y - dp(dy))
             await { frame.translationY < -dp(8) }
