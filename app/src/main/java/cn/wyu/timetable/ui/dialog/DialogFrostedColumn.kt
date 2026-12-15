@@ -148,7 +148,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val inset = min(transitionInset, viewport.height / 4)
         val distance = Glass.dp(context, 8).toFloat()
         val topProgress = (scrollY / distance).coerceIn(0f, 1f)
-        val bottomProgress = ((range - scrollY) / distance).coerceIn(0f, 1f)
+        // 可滚动正文到底后仍保留渐隐，底部内边距使最后一个字段可完整滚进清晰区。
+        val bottomProgress = if (range > 0) 1f else 0f
         val clearTop = viewport.top + (inset * topProgress).toInt()
         val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
         val edgeTop = (viewport.top - (edgeOverhang * topProgress).toInt()).coerceAtLeast(0)
