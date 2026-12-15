@@ -102,6 +102,15 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         }
     }
 
+    override fun getGlassSourceRevision(): Long {
+        val surface = dialogSurface ?: return -1L
+        if (surface is DialogFrostedColumn) return surface.samplingRevision
+        for (index in 0 until surface.childCount) {
+            (surface.getChildAt(index) as? DialogFrostedColumn)?.let { return it.samplingRevision }
+        }
+        return -1L
+    }
+
     fun retheme(palette: ThemePalette, fraction: Float, from: Boolean, to: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, from, to)
         val night = (if (from) 1f - fraction else 0f) + (if (to) fraction else 0f)
