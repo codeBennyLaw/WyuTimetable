@@ -204,7 +204,6 @@ class DialogFrostTest {
                     Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 80)
                     main {
                         assertTrue("按压应到达真实输入框 $mode/$bottom", frame.scaleX != 1f)
-                        field.performLongClick()
                     }
                     val displacement = Glass.dp(activity, if (bottom) 100 else -100).toFloat()
                     send(MotionEvent.ACTION_MOVE, displacement)
