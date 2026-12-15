@@ -215,6 +215,7 @@ class DialogFrostTest {
                         sampleY = position[1] + if (bottom) scroll.bottom + Glass.dp(activity, 1) else scroll.top - Glass.dp(activity, 1)
                         field.getLocationOnScreen(position)
                         sampleX = position[0] + field.width / 2
+                        if (bottom) sampleY = position[1] + (field.height * frame.scaleY).toInt() - Glass.dp(activity, 3)
                     }
                     var actual = 0
                     for (attempt in 0..7) {
