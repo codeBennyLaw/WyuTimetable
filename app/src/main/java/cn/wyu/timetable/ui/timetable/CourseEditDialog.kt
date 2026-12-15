@@ -171,6 +171,7 @@ object CourseEditDialog {
             AnchoredTouch.install(this, cornerDp = 24)
         }
         form.addView(dateButton)
+        cn.wyu.timetable.ui.dialog.GlassActionFrame.wrap(dateButton)
         dateButton.setOnDialogClickListener {
             val picker = CalendarDatePicker(activity, checkNotNull(date))
             GlassDialog.show(activity, "选择日期", content = picker, positive = "确定", onPositive = {

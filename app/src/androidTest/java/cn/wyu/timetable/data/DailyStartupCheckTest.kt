@@ -129,7 +129,7 @@ class DailyStartupCheckTest {
                     verified.set(true)
                     prefs.dailyQueryEnabled = false
                     assertTrue(engine.scanDailyChanges(today, "fixture-a", session.engine, verified::get,
-                        { error("每日查询关闭时不应上报进度") }, ::unexpectedResult))
+                        { error("每日变更检查关闭时不应上报进度") }, ::unexpectedResult))
                     assertFalse(engine.isRunning)
                     assertTrue(requests.isEmpty())
                     assertFalse(engine.hasCompletedDailyScan(today, "fixture-a"))

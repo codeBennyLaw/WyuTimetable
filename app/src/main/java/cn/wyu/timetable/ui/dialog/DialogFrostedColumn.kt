@@ -41,7 +41,6 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
     private var bodyRevision = 0L
     private val floatingFields = linkedSetOf<GlassFieldFrame>()
     private val fieldTransform = Matrix()
-    private val columnTransform = Matrix()
 
     internal fun floatField(field: GlassFieldFrame) { floatingFields.add(field); bodyRevision++; invalidate() }
 
@@ -108,13 +107,17 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
             super.dispatchDraw(canvas)
             floatingFields.forEach { field ->
                 fieldTransform.reset()
-                columnTransform.reset()
-                field.transformMatrixToGlobal(fieldTransform)
-                transformMatrixToGlobal(columnTransform)
-                columnTransform.invert(columnTransform)
+                // 逐级组合到当前面板坐标，避免依赖 API 29 的全局坐标变换。
+                var child: View = field
+                while (child !== this) {
+                    val parent = child.parent as View
+                    fieldTransform.postConcat(child.matrix)
+                    fieldTransform.postTranslate((child.left - parent.scrollX).toFloat(),
+                        (child.top - parent.scrollY).toFloat())
+                    child = parent
+                }
                 val save = canvas.save()
                 try {
-                    canvas.concat(columnTransform)
                     canvas.concat(fieldTransform)
                     field.drawInFront(canvas)
                 } finally { canvas.restoreToCount(save) }
@@ -148,7 +151,8 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         val inset = min(transitionInset, viewport.height / 4)
         val distance = Glass.dp(context, 8).toFloat()
         val topProgress = (scrollY / distance).coerceIn(0f, 1f)
-        val bottomProgress = ((range - scrollY) / distance).coerceIn(0f, 1f)
+        // 可滚动正文到底后仍保留渐隐，底部内边距使最后一个字段可完整滚进清晰区。
+        val bottomProgress = if (range > 0) 1f else 0f
         val clearTop = viewport.top + (inset * topProgress).toInt()
         val clearBottom = viewport.bottom - (inset * bottomProgress).toInt()
         val edgeTop = (viewport.top - (edgeOverhang * topProgress).toInt()).coerceAtLeast(0)
@@ -243,6 +247,14 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private var recordedScrollY = 0
         private var recordedWidth = 0
         private var recordedHeight = 0
+        private var composedWidth = 0
+        private var composedHeight = 0
+        private var composedClearTop = -1
+        private var composedClearBottom = -1
+        private var composedEdgeTop = -1
+        private var composedEdgeBottom = -1
+        private var composedViewportTop = -1
+        private var composedViewportBottom = -1
 
         fun draw(canvas: Canvas, width: Int, height: Int,
             clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
@@ -259,6 +271,14 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 recordedWidth = width
                 recordedHeight = height
             }
+            // 合成节点引用实时正文。内容更新只需重录 source，边界不变时继续使用同一合成结构。
+            if (composedWidth == width && composedHeight == height && composedClearTop == clearTop &&
+                composedClearBottom == clearBottom && composedEdgeTop == edgeTop && composedEdgeBottom == edgeBottom &&
+                composedViewportTop == viewportTop && composedViewportBottom == viewportBottom &&
+                composed.hasDisplayList()) {
+                sample(canvas)
+                return
+            }
             composed.setPosition(0, 0, width, height)
             val recording = composed.beginRecording(width, height)
             try {
@@ -272,6 +292,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 bottom.draw(recording, source, width, clearBottom, edgeBottom, viewportBottom,
                     (clearBottom - overscan).coerceAtLeast(0), min(height, edgeBottom + overscan), reverse = false)
             } finally { composed.endRecording() }
+            composedWidth = width; composedHeight = height
+            composedClearTop = clearTop; composedClearBottom = clearBottom
+            composedEdgeTop = edgeTop; composedEdgeBottom = edgeBottom
+            composedViewportTop = viewportTop; composedViewportBottom = viewportBottom
             sample(canvas)
         }
 
