@@ -244,6 +244,14 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
         private var recordedScrollY = 0
         private var recordedWidth = 0
         private var recordedHeight = 0
+        private var composedWidth = 0
+        private var composedHeight = 0
+        private var composedClearTop = -1
+        private var composedClearBottom = -1
+        private var composedEdgeTop = -1
+        private var composedEdgeBottom = -1
+        private var composedViewportTop = -1
+        private var composedViewportBottom = -1
 
         fun draw(canvas: Canvas, width: Int, height: Int,
             clearTop: Int, clearBottom: Int, edgeTop: Int, edgeBottom: Int,
@@ -260,6 +268,14 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 recordedWidth = width
                 recordedHeight = height
             }
+            // 合成节点引用实时正文。内容更新只需重录 source，边界不变时继续使用同一合成结构。
+            if (composedWidth == width && composedHeight == height && composedClearTop == clearTop &&
+                composedClearBottom == clearBottom && composedEdgeTop == edgeTop && composedEdgeBottom == edgeBottom &&
+                composedViewportTop == viewportTop && composedViewportBottom == viewportBottom &&
+                composed.hasDisplayList()) {
+                sample(canvas)
+                return
+            }
             composed.setPosition(0, 0, width, height)
             val recording = composed.beginRecording(width, height)
             try {
@@ -273,6 +289,10 @@ internal class DialogFrostedColumn(context: Context) : LinearLayout(context) {
                 bottom.draw(recording, source, width, clearBottom, edgeBottom, viewportBottom,
                     (clearBottom - overscan).coerceAtLeast(0), min(height, edgeBottom + overscan), reverse = false)
             } finally { composed.endRecording() }
+            composedWidth = width; composedHeight = height
+            composedClearTop = clearTop; composedClearBottom = clearBottom
+            composedEdgeTop = edgeTop; composedEdgeBottom = edgeBottom
+            composedViewportTop = viewportTop; composedViewportBottom = viewportBottom
             sample(canvas)
         }
 
