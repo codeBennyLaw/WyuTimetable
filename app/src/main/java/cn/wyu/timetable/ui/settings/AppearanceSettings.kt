@@ -91,7 +91,7 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
             topMargin = Glass.dp(context, 16)
         })
         addView(animationSpeedSlider)
-        addView(GlassSwitch(context, "每日查询").apply {
+        addView(GlassSwitch(context, "每日变更检查").apply {
             isChecked = prefs.dailyQueryEnabled
             setOnCheckedChangeListener { _, enabled ->
                 prefs.dailyQueryEnabled = enabled

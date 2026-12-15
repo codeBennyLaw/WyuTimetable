@@ -111,6 +111,12 @@ class AgendaEditorFramePacingTest {
                         .put("vsync", frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP))
                         .put("total", timing.total).put("budget", timing.budget)
                         .put("layout", frame.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION))
+                        .put("input", frame.getMetric(FrameMetrics.INPUT_HANDLING_DURATION))
+                        .put("animation", frame.getMetric(FrameMetrics.ANIMATION_DURATION))
+                        .put("sync", frame.getMetric(FrameMetrics.SYNC_DURATION))
+                        .put("command", frame.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION))
+                        .put("swap", frame.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION))
+                        .put("delay", frame.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION))
                         .put("draw", frame.getMetric(FrameMetrics.DRAW_DURATION))
                         .put("gpu", frame.getMetric(FrameMetrics.GPU_DURATION))
                 }

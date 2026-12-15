@@ -42,11 +42,12 @@ object Widgets {
 
     fun styleField(field: EditText) {
         val context = field.context
-        field.background = (ContextCompat.getDrawable(context, R.drawable.glass_field) as GradientDrawable).mutate()
+        field.background = if (field.parent is GlassFieldFrame) null
+            else (ContextCompat.getDrawable(context, R.drawable.glass_field) as GradientDrawable).mutate()
         field.backgroundTintList = null
         androidx.core.view.ViewCompat.setBackgroundTintList(field, null)
-        styleFieldOutline(field.background as GradientDrawable, Glass.dp(context, 1),
-            context.getColor(R.color.field_outline), context.getColor(R.color.field_focus_outline))
+        (field.background as? GradientDrawable)?.let { styleFieldOutline(it, Glass.dp(context, 1),
+            context.getColor(R.color.field_outline), context.getColor(R.color.field_focus_outline)) }
         field.setPadding(
             Glass.dp(context, 14), Glass.dp(context, 11),
             Glass.dp(context, 14), Glass.dp(context, 11)
@@ -101,8 +102,8 @@ object Widgets {
         for (i in 0 until root.childCount) {
             when (val child = root.getChildAt(i)) {
                 is GlassActionFrame -> dialogSurface?.let(child::bindDialogSurface)
-                is GlassFieldFrame -> Unit
-                is EditText -> GlassFieldFrame.wrap(child)
+                is GlassFieldFrame -> dialogSurface?.let(child::bindDialogSurface)
+                is EditText -> GlassFieldFrame.wrap(child).also { frame -> dialogSurface?.let(frame::bindDialogSurface) }
                 is android.widget.TimePicker, is android.widget.DatePicker -> Unit
                 // 开关内部保留原生 Switch 接收输入，不能递归包装成操作按钮。
                 is GlassSwitch -> Unit

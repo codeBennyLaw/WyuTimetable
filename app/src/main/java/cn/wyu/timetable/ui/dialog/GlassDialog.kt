@@ -310,7 +310,7 @@ object GlassDialog {
                 clipToPadding = false
                 clipToOutline = false
                 setPadding(Glass.dp(context, 12), Glass.dp(context, 8),
-                    Glass.dp(context, 12), Glass.dp(context, 8))
+                    Glass.dp(context, 12), Glass.dp(context, 34))
             }
             scroller = view
             column.follow(view)
@@ -387,7 +387,8 @@ object GlassDialog {
             })
             (footerAction as? DockRefreshButton)?.bindDialogSurface(column)
         }
-        if (contentView is ViewGroup && contentView !is GlassFieldFrame) Widgets.glassButtons(contentView, dialogSurface = actionSource)
+        if (contentView is GlassFieldFrame) contentView.bindDialogSurface(actionSource)
+        else if (contentView is ViewGroup) Widgets.glassButtons(contentView, dialogSurface = actionSource)
         column.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply {
             if (contentView == null) topMargin = Glass.dp(context, 16)
         })

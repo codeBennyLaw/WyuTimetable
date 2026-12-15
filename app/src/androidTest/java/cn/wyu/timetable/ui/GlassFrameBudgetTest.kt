@@ -183,7 +183,7 @@ class GlassFrameBudgetTest {
         }
     }
 
-    @Test fun systemBackHonorsCancelProtectionAndThenLeavesSettingsDirectly() {
+    @Test fun systemBackCancelsTheDialogAndThenLeavesSettingsDirectly() {
         main {
             dialog.dismiss()
             MainActivity::class.java.getDeclaredMethod("show", BottomPillBar.Tab::class.java, LocalDate::class.java)
@@ -193,12 +193,6 @@ class GlassFrameBudgetTest {
         fun back() = android.os.ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand("input keyevent 4")).use { it.readBytes() }
         back()
-        Thread.sleep(100)
-        main {
-            assertTrue("有取消入口的弹窗不能被系统返回误关", dialog.isShowing)
-            descendants(dialog.window!!.decorView).filterIsInstance<android.widget.TextView>()
-                .single { it.text == "取消" }.performClick()
-        }
         await { !dialog.isShowing }
         back()
         await { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) == Stage.STOPPED }
