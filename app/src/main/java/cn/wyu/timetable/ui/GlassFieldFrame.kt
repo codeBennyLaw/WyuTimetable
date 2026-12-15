@@ -1,6 +1,7 @@
 package cn.wyu.timetable.ui
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.view.View
 import android.graphics.drawable.GradientDrawable
 import android.view.ViewGroup
@@ -18,6 +19,14 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
     private val glass = material as? LiquidGlassView
     private var surfaceColor = 0
     private var floatingColumn: DialogFrostedColumn? = null
+    private var dialogSurface: ViewGroup? = null
+    private val sampleTransform = Matrix()
+    private val sampleStep = Matrix()
+
+    internal fun bindDialogSurface(surface: ViewGroup) {
+        dialogSurface = surface
+        invalidate()
+    }
 
     internal fun moveWithGlass(frame: GlassMaterial.PullFrame) {
         translationX = frame.offsetX; translationY = frame.offsetY
@@ -76,7 +85,12 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         }
     }
 
-    override fun drawGlassSource(canvas: Canvas) = canvas.drawColor(surfaceColor)
+    override fun drawGlassSource(canvas: Canvas) {
+        canvas.drawColor(surfaceColor)
+        dialogSurface?.let { surface ->
+            cn.wyu.timetable.ui.dialog.DialogButtonScene.drawBelow(canvas, surface, this, sampleTransform, sampleStep)
+        }
+    }
 
     fun retheme(palette: ThemePalette, fraction: Float, from: Boolean, to: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, from, to)
@@ -91,13 +105,13 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
     fun setSamplingEnabled(enabled: Boolean) { glass?.setSamplingEnabled(enabled) }
 
     companion object {
-        fun wrap(field: EditText) {
+        fun wrap(field: EditText): GlassFieldFrame {
             val parent = field.parent as ViewGroup
-            if (parent is GlassFieldFrame) return
+            if (parent is GlassFieldFrame) return parent
             val index = parent.indexOfChild(field)
             val params = field.layoutParams
             parent.removeViewAt(index)
-            parent.addView(GlassFieldFrame(field), index, params)
+            return GlassFieldFrame(field).also { parent.addView(it, index, params) }
         }
     }
 }
