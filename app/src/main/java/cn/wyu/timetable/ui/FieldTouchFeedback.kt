@@ -2,6 +2,8 @@ package cn.wyu.timetable.ui
 
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.hypot
 import android.widget.EditText
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -18,6 +20,14 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
     private var pressing = false
     private var downX = 0f
     private var downY = 0f
+    private var held = false
+    private val slop = ViewConfiguration.get(field.context).scaledTouchSlop
+    private val hold = Runnable {
+        if (pressing) {
+            held = true
+            field.parent?.requestDisallowInterceptTouchEvent(true)
+        }
+    }
 
     init {
         material.overlay.add(glow)
@@ -33,13 +43,17 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressing = true
+                held = false
                 downX = event.rawX
                 downY = event.rawY
                 motion?.beginTouch(event)
                 pull.press(event.eventTime)
                 glow.show(event.x, event.y)
+                field.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_MOVE -> if (pressing) {
+                if (!held && hypot(event.rawX - downX, event.rawY - downY) > slop) field.removeCallbacks(hold)
+                if (held) field.parent?.requestDisallowInterceptTouchEvent(true)
                 // 原生编辑器和光圈使用同一局部坐标，拖拽距离从窗口坐标计算。
                 glow.move(event.x, event.y)
                 pull.pull(event.rawX - downX, event.rawY - downY, event.eventTime)
@@ -47,6 +61,9 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> if (pressing) {
                 pressing = false
+                field.removeCallbacks(hold)
+                held = false
+                field.parent?.requestDisallowInterceptTouchEvent(false)
                 pull.release(event.eventTime, cancelled = event.actionMasked != MotionEvent.ACTION_UP)
                 glow.hide()
                 motion?.release()
@@ -57,6 +74,9 @@ internal class FieldTouchFeedback private constructor(private val field: EditTex
 
     private fun reset() {
         pressing = false
+        field.removeCallbacks(hold)
+        held = false
+        field.parent?.requestDisallowInterceptTouchEvent(false)
         pull.reset()
         glow.reset()
         motion?.reset()
