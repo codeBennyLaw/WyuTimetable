@@ -267,6 +267,42 @@ class TouchGlowTest {
         }
     }
 
+    @Test fun longPressOnAnEmptyFieldKeepsVerticalDraggingOutOfTheScrollView() {
+        lateinit var field: EditText
+        lateinit var scroll: ScrollView
+        main {
+            field = EditText(activity).apply { showSoftInputOnFocus = false; Widgets.styleField(this) }
+            val form = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                minimumWidth = dp(300)
+                addView(field, LinearLayout.LayoutParams(-1, dp(56)))
+                addView(View(activity), LinearLayout.LayoutParams(-1, dp(800)))
+            }
+            dialog = GlassDialog.show(activity, "新增课程", content = form, positive = "保存")
+            scroll = field.parent.parent.parent.parent as ScrollView
+        }
+        await { field.isShown && field.hasWindowFocus() && (scroll.parent.parent as View).scaleX == 1f }
+        val frame = field.parent as GlassFieldFrame
+        val position = IntArray(2)
+        main {
+            Widgets.styleField(field)
+            assertNull("重复设置样式不应盖住玻璃", field.background)
+            assertTrue(frame.material is com.qmdeve.liquidglass.widget.LiquidGlassView)
+            field.getLocationOnScreen(position)
+        }
+        val down = SystemClock.uptimeMillis()
+        val x = position[0] + field.width * .7f
+        val y = position[1] + field.height / 2f
+        pointer(down, MotionEvent.ACTION_DOWN, x, y)
+        try {
+            Thread.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+            for (dy in listOf(20, 50, 100)) pointer(down, MotionEvent.ACTION_MOVE, x, y - dp(dy))
+            await { frame.translationY < -dp(8) }
+            main { assertEquals("长按拖动空输入框不能滚动正文", 0, scroll.scrollY) }
+        } finally { pointer(down, MotionEvent.ACTION_CANCEL, x, y - dp(100)) }
+        await { frame.translationY == 0f && frame.scaleY == 1f }
+    }
+
     @Test fun swipingAFieldBeforeLongPressStillScrollsTheFormAndCancelsFeedback() {
         lateinit var field: EditText
         lateinit var scroll: ScrollView
