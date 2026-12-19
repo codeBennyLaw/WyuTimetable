@@ -273,7 +273,7 @@ class SettingsPage internal constructor(context: Context,
     }
     private val liveDurationLabel = TextView(context).apply { setAppTextSize(13f) }
     private val liveDurationSlider = GlassSeekBar(context).apply { max = 1 }
-    private val liveCapability = TextView(context).apply {
+    private val liveCapability = DataValueText(context).apply {
         setAppTextSize(13f)
         setTextColor(ContextCompat.getColor(context, R.color.on_surface_muted))
     }
@@ -717,8 +717,11 @@ class SettingsPage internal constructor(context: Context,
         courseNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, CourseReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
         examNotificationSettings.visibility = if (appAllowed && LiveNotificationManager.notificationsBlocked(context, ExamReminderReceiver.CHANNEL)) View.VISIBLE else View.GONE
         reminderExactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
-        liveCapability.text = LiveNotificationManager.liveUpdateStatus(context) +
+        val capability = LiveNotificationManager.liveUpdateStatus(context) +
             if (exactAllowed) "" else "\n准点提醒未开启，通知可能延迟。"
+        if (liveCapability.text.toString() != capability) liveCapability.show(capability,
+            liveCapability.text.takeIf { liveCapability.isShown && it.isNotEmpty() },
+            duration = AppCore.prefs.animationDurationMillis.toLong())
         exactAlarmButton.visibility = if (exactAllowed) View.GONE else View.VISIBLE
         notificationSettingsButton.visibility = if (LiveNotificationManager.notificationsBlocked(context))
             View.VISIBLE else View.GONE
@@ -881,10 +884,9 @@ class SettingsPage internal constructor(context: Context,
         val showForm = state == LoginState.SIGNED_OUT || (state == LoginState.EXPIRED &&
             (!canUseSavedPassword(accountUsername) || pendingCaptcha != null))
         val showProfile = accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT
-        if (state == LoginState.VALID && (loginForm.visibility == View.VISIBLE || studentProfile.visibility != View.VISIBLE)) {
-            animateSettingsContent(listOf(studentProfile, completeTimetablesTarget, accountActionView(logoutButton)))
-        } else if (state == LoginState.EXPIRED && previous.canLogout) {
-            animateSettingsContent(listOf(accountActionView(loginButton), loginForm))
+        if (state != previous) {
+            animateSettingsContent(listOf(studentProfile, loginForm, accountActionView(loginButton),
+                accountActionView(logoutButton), accountActionView(checkSessionButton)))
         }
         loginForm.visibility = if (showForm) View.VISIBLE else View.GONE
         studentProfile.visibility = if (showProfile) View.VISIBLE else View.GONE
@@ -920,15 +922,17 @@ class SettingsPage internal constructor(context: Context,
 
     private fun animateSettingsContent(appearing: List<View>) {
         if (!isShown || alpha != 1f || !column.isLaidOut || !ValueAnimator.areAnimatorsEnabled()) return
-        val fade = Fade(Fade.IN).apply { appearing.forEach { addTarget(it) } }
+        val fade = Fade(Fade.IN or Fade.OUT).apply { appearing.forEach { addTarget(it) } }
         val bounds = ChangeBounds().apply {
             cards.forEach { addTarget(it) }
             addTarget(accountFooter)
+            addTarget(studentProfile)
+            addTarget(accountActions)
         }
         TransitionManager.beginDelayedTransition(column, TransitionSet()
             .addTransition(bounds)
             .addTransition(fade)
-            .setDuration(220L)
+            .setDuration(AppCore.prefs.animationDurationMillis.toLong())
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.4f)))
     }
 

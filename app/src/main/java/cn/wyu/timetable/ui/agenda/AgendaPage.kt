@@ -193,10 +193,15 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         setTypeface(typeface, Typeface.BOLD)
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val weekTitle = text(21, R.color.on_surface).apply {
+    private val weekTitle = DataValueText(context).apply {
+        tag = R.color.on_surface; setAppTextSize(21f)
+        setTextColor(context.getColor(R.color.on_surface))
         setTypeface(typeface, Typeface.BOLD)
     }
-    private val dateTitle = text(13, R.color.on_surface_muted)
+    private val dateTitle = DataValueText(context).apply {
+        tag = R.color.on_surface_muted; setAppTextSize(13f)
+        setTextColor(context.getColor(R.color.on_surface_muted))
+    }
     private val title = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         minimumHeight = Glass.dp(context, 48)
@@ -666,8 +671,12 @@ class AgendaPage(context: Context) : FrameLayout(context) {
             cn.wyu.timetable.net.WeekMath.currentWeekFor(day, it)
         }
         val weekday = day.format(DateTimeFormatter.ofPattern("E", Locale.CHINA))
-        weekTitle.text = week?.let { "第 $it 周 $weekday" } ?: "非教学周 $weekday"
-        dateTitle.text = day.format(DateTimeFormatter.ofPattern("yyyy/M/d"))
+        val animateHeader = animateContent && running && isShown
+        val headerDuration = AppCore.prefs.animationDurationMillis.toLong()
+        val weekText = week?.let { "第 $it 周 $weekday" } ?: "非教学周 $weekday"
+        weekTitle.show(weekText, weekTitle.text.takeIf { animateHeader && it.isNotEmpty() }, duration = headerDuration)
+        dateTitle.show(day.format(DateTimeFormatter.ofPattern("yyyy/M/d")),
+            dateTitle.text.takeIf { animateHeader && it.isNotEmpty() }, numbersOnly = true, duration = headerDuration)
         panes.forEachIndexed { index, pane ->
             val pending = pager.pendingDay()
             val dateForPane = if (pending != null && index == if (pending > day) 2 else 0) pending

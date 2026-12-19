@@ -651,7 +651,7 @@ class MoreNavigationTest {
             for (night in listOf(false, true)) {
                 main { activity.applyThemeInPlace(night) }
                 await { field(activity, "themeAnimator") == null &&
-                    descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+                    descendants(page).filterIsInstance<AcademicFilterChip>().none { it.isTextTransitioning } }
                 main {
                     val chip = field(page, "filter") as AcademicFilterChip
                     val label = field(chip, "label") as TextView
@@ -1173,7 +1173,7 @@ class MoreNavigationTest {
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
         await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
-            descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+            descendants(page).filterIsInstance<AcademicFilterChip>().none { it.isTextTransitioning } }
     }
     private fun entryView(tab: MoreTab): View? {
         val entries = field(more, "entries") as Map<*, *>
@@ -1562,9 +1562,11 @@ class MoreNavigationTest {
                 assertNotNull(field(merged, "exam")); assertNotNull(field(merged, "grade"))
                 assertEquals(listOf("补考", "重修"), field(merged, "tags"))
                 assertEquals("重修未传播到其他课程", 1, actual.count { (field(it, "tags") as List<*>).contains("重修") })
-                val visibleRows = field(page, "visibleRows") as List<*>
+                val visibleItems = field(page, "visibleItems") as List<*>
                 fun details(title: String): List<String> {
-                    val position = visibleRows.indexOf(actual.single { field(it, "title") == title })
+                    val row = actual.single { field(it, "title") == title }
+                    val position = visibleItems.indexOfFirst { (it as? cn.wyu.timetable.ui.academic.AcademicListItem.Record)?.row == row }
+                    assertTrue("记录应有对应的界面项", position >= 0)
                     return texts(dataAdapter(page).getView(position, null, list(page)))
                 }
                 assertTrue(details("操作系统").windowed(6).contains(listOf("座位", "08 号座", "绩点", "3.6", "学分", "3")))
@@ -1917,7 +1919,7 @@ class MoreNavigationTest {
         await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 4 }
         fun titles() = (0 until dataAdapter(page).count).map { field(dataAdapter(page).getItem(it)!!, "title") }
         main {
-            assertEquals(listOf("D 项目", "C 项目", "B 项目", "A 项目"), titles())
+            assertEquals(listOf("A 项目", "D 项目", "C 项目", "B 项目"), titles())
             assertEquals("累计学分  12.5", (field(page, "summary") as TextView).text.toString())
             val sort = android.graphics.Rect()
             val refresh = android.graphics.Rect()
@@ -1926,7 +1928,7 @@ class MoreNavigationTest {
             assertTrue(sort.bottom < refresh.top)
             assertEquals(refresh.right, sort.right)
             assertEquals(refresh.width(), sort.width())
-            descendants(page).single { it.contentDescription == "排序：学分从高到低" }.performClick()
+            descendants(page).single { it.contentDescription == "排序：时间从早到晚" }.performClick()
         }
         await { dialogs().isNotEmpty() && dialogs().last().window!!.decorView.hasWindowFocus() }
         main {
@@ -1934,7 +1936,7 @@ class MoreNavigationTest {
             assertEquals(listOf("排序", "时间从早到晚", "时间从晚到早", "学分从高到低",
                 "学分从低到高", "名称正序", "名称倒序"), texts(decor))
             val selected = descendants(decor).filterIsInstance<TextView>().single { it.isSelected }
-            assertEquals("学分从高到低", selected.text.toString())
+            assertEquals("时间从早到晚", selected.text.toString())
         }
         instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         await { dialogs().isEmpty() }
@@ -2472,7 +2474,7 @@ class MoreNavigationTest {
         }
         await { dialogs().isEmpty() }
         await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
-            descendants(page).filterIsInstance<AcademicFilterChip>().all { field(it, "textAnimator") == null } }
+            descendants(page).filterIsInstance<AcademicFilterChip>().none { it.isTextTransitioning } }
     }
 
     private fun assertResultsTransition(page: View, action: () -> Unit) {

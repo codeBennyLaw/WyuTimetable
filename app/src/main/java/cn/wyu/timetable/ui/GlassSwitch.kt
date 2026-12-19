@@ -56,7 +56,7 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
 
     var isChecked: Boolean
         get() = input.isChecked
-        set(value) { input.isChecked = value; render(value, false) }
+        set(value) { input.isChecked = value }
 
     init {
         clipChildren = false
@@ -107,22 +107,25 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
     }
 
     private fun render(checked: Boolean, animate: Boolean) {
-        track.checked = checked
+        val startFraction = track.fraction
+        val endFraction = if (checked) 1f else 0f
         val travel = thumbTravel().toFloat()
         positionAnimator?.cancel()
         positionAnimator = null
-        if (animate) {
+        if (animate && isLaidOut && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             val start = droplet.left.toFloat()
             val end = track.left + dp(2) + if (checked) travel else 0f
             positionAnimator = android.animation.ValueAnimator.ofFloat(start, end).apply {
-                duration = 220L
+                duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong()
                 interpolator = android.view.animation.DecelerateInterpolator(1.4f)
                 addUpdateListener { value ->
                     val left = value.animatedValue as Float
                     droplet.layout(left.toInt(), droplet.top, left.toInt() + droplet.measuredWidth, droplet.bottom)
+                    track.fraction = startFraction + (endFraction - startFraction) * value.animatedFraction
                 }
             }.also { it.start() }
         } else {
+            track.fraction = endFraction
             positionDroplet(checked)
         }
     }
@@ -221,8 +224,6 @@ class GlassSwitch(context: Context, label: String) : FrameLayout(context) {
         var accentColor = ContextCompat.getColor(context, R.color.accent)
         var trackColor = ContextCompat.getColor(context, R.color.control_track)
         var daylight = 1f - GlassMaterial.controlNightFraction(context)
-        var checked = false
-            set(value) { field = value; fraction = if (value) 1f else 0f }
         var fraction = 0f
             set(value) { field = value; invalidate() }
         init { setWillNotDraw(false) }
