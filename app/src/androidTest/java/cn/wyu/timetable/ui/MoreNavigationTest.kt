@@ -1046,7 +1046,7 @@ class MoreNavigationTest {
                     assertEquals(prefix, (field(page, "visibleRows") as List<*>).take(prefix.size))
                     assertEquals(first, list(page).firstVisiblePosition)
                     assertEquals(top, list(page).getChildAt(0).top)
-                    assertTrue("捕获实际局部分区动画", frames >= 2 && moved)
+                    assertTrue("捕获实际局部分区动画：frames=$frames, moved=$moved, visible=${list(page).firstVisiblePosition}..${list(page).lastVisiblePosition}, ended=${field(page, "endedStartPosition")}", frames >= 2 && moved)
                     assertTrue("排序沿用稳定标识", dataAdapter(page).hasStableIds())
                 }
                 screenshot("more400-sort-ended-only")
@@ -1172,6 +1172,20 @@ class MoreNavigationTest {
         await { dialogs().isNotEmpty() }
         main { descendants(dialogs().last().window!!.decorView).filterIsInstance<TextView>().single { it.text == label }.performClick() }
         await { dialogs().isEmpty() }
+        // 排序位移动画在下一次布局启动，不能把尚未启动误判为已结束。
+        val rendered = CountDownLatch(1)
+        main {
+            val observer = object : android.view.ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    list(page).viewTreeObserver.removeOnPreDrawListener(this)
+                    rendered.countDown()
+                    return true
+                }
+            }
+            list(page).viewTreeObserver.addOnPreDrawListener(observer)
+            list(page).invalidate()
+        }
+        assertTrue("等待排序后的布局帧", rendered.await(5, TimeUnit.SECONDS))
         await { field(requireNotNull(field(page, "rowMotion")), "running") == null && list(page).alpha == 1f &&
             descendants(page).filterIsInstance<AcademicFilterChip>().none { it.isTextTransitioning } }
     }
