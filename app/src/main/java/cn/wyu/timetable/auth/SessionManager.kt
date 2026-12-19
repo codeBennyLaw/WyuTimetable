@@ -10,7 +10,9 @@ class SessionManager internal constructor(
     private val vault: PasswordVault = PasswordVault(),
     private val engineFor: (CookieJar) -> HttpEngine = { HttpEngine(it) },
     private val onSessionVerified: (String, HttpEngine) -> Unit = { _, _ -> },
-    private val onSessionExpired: (String, HttpEngine) -> Unit = { _, _ -> }
+    private val onSessionExpired: (String, HttpEngine) -> Unit = { _, _ -> },
+    private val onSessionRenewing: (String, HttpEngine) -> Unit = { _, _ -> },
+    private val onRenewalUnavailable: (String, HttpEngine, Throwable) -> Unit = { _, _, _ -> }
 ) {
     private data class Transport(val jar: CookieJar, val engine: HttpEngine, val owner: String = "")
     private data class Attempt(val number: Long, val username: String, val transport: Transport)
@@ -20,6 +22,8 @@ class SessionManager internal constructor(
     private var sequence = 0L
     private var running: Attempt? = null
     private var challenge: Challenge? = null
+    private data class Recovery(val transport: Transport, val result: java.util.concurrent.CompletableFuture<Boolean>)
+    private var recovery: Recovery? = null
     @Volatile private var current = transport(account.loadCookies()).copy(owner = account.get()?.username.orEmpty())
     val engine: HttpEngine get() = current.engine
     internal val activeOwner: String get() = current.owner
@@ -120,7 +124,30 @@ class SessionManager internal constructor(
 
     /** 检查并续期当前会话，用户的登录与验证码操作优先。 */
     fun ensureSession(silent: Boolean = false): Boolean {
+        val job: Recovery
+        val leader: Boolean
+        synchronized(lock) {
+            val existing = recovery?.takeIf { it.transport === current }
+            leader = existing == null
+            job = existing ?: Recovery(current, java.util.concurrent.CompletableFuture()).also { recovery = it }
+        }
+        if (!leader) return try { job.result.get() }
+            catch (error: java.util.concurrent.ExecutionException) { throw error.cause ?: error }
+        try {
+            val valid = checkAndRenew(job.transport, silent)
+            job.result.complete(valid)
+            return valid
+        } catch (error: Throwable) {
+            job.result.completeExceptionally(error)
+            throw error
+        } finally {
+            synchronized(lock) { if (recovery === job) recovery = null }
+        }
+    }
+
+    private fun checkAndRenew(expected: Transport, silent: Boolean): Boolean {
         val (before, row, beforeSequence) = synchronized(lock) {
+            if (current !== expected) return false
             Triple(current, account.get() ?: return false, sequence)
         }
         if (SessionProbe.check(before.engine) != null) {
@@ -144,10 +171,18 @@ class SessionManager internal constructor(
             if (current !== before || sequence != beforeSequence || running != null || challenge != null) return false
             Attempt(++sequence, row.username, transport()).also { running = it }
         }
-        return authenticate(attempt, password, null, null, keepChallenge = false) { saved }.sessionReady {
-            reportExpired(attempt.number, requestLogin = true)
-        }.also { valid ->
-            if (valid) onSessionVerified(row.username, attempt.transport.engine)
+        onSessionRenewing(row.username, before.engine)
+        return try {
+            authenticate(attempt, password, null, null, keepChallenge = false) { saved }.sessionReady {
+                reportExpired(attempt.number, requestLogin = true)
+            }.also { valid ->
+                if (valid) onSessionVerified(row.username, attempt.transport.engine)
+            }
+        } catch (error: Exception) {
+            synchronized(lock) {
+                if (current === before && sequence == attempt.number) onRenewalUnavailable(row.username, before.engine, error)
+            }
+            throw error
         }
     }
 

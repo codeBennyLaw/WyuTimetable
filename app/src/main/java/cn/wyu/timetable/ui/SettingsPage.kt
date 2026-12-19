@@ -155,6 +155,7 @@ class SettingsPage internal constructor(context: Context,
         SIGNED_OUT("未登录", R.color.on_surface_muted),
         CHECKING("正在校验", R.color.accent, canLogout = true),
         SIGNING_IN("登录中", R.color.countdown_holiday),
+        RECOVERING("登录中", R.color.countdown_holiday),
         VALID("登录有效", R.color.countdown_live, canLogout = true),
         EXPIRED("登录失效", R.color.countdown_next),
         UNAVAILABLE("暂无法校验", R.color.on_surface_muted, canLogout = true)
@@ -876,7 +877,7 @@ class SettingsPage internal constructor(context: Context,
         val previous = loginState
         loginState = state
         loginCheckIssue = issue
-        val canLogin = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED
+        val canLogin = state == LoginState.SIGNED_OUT || state == LoginState.EXPIRED || state == LoginState.RECOVERING
         val showForm = state == LoginState.SIGNED_OUT || (state == LoginState.EXPIRED &&
             (!canUseSavedPassword(accountUsername) || pendingCaptcha != null))
         val showProfile = accountUsername.isNotEmpty() && state != LoginState.SIGNED_OUT
@@ -890,7 +891,8 @@ class SettingsPage internal constructor(context: Context,
         if (showProfile) bindStudentProfile(cachedProfile)
         accountActions.visibility = if (canLogin || state.canLogout) View.VISIBLE else View.GONE
         showAccountAction(loginButton, canLogin)
-        loginButton.text = if (state == LoginState.EXPIRED) "重新登录" else "登录"
+        loginButton.text = if (state == LoginState.EXPIRED || state == LoginState.RECOVERING) "重新登录" else "登录"
+        loginButton.isEnabled = state != LoginState.RECOVERING && !loginInProgress
         showAccountAction(logoutButton, state.canLogout)
         showAccountAction(checkSessionButton, state == LoginState.UNAVAILABLE)
         if (state == LoginState.VALID) {
@@ -1011,6 +1013,7 @@ class SettingsPage internal constructor(context: Context,
         val result = sessionStatus.stateFor(row.username)
         val state = when (result.status) {
             LoginStatusMonitor.Status.CHECKING -> LoginState.CHECKING
+            LoginStatusMonitor.Status.RECOVERING -> LoginState.RECOVERING
             LoginStatusMonitor.Status.VALID -> LoginState.VALID
             LoginStatusMonitor.Status.EXPIRED -> LoginState.EXPIRED
             LoginStatusMonitor.Status.UNAVAILABLE -> LoginState.UNAVAILABLE
@@ -1021,7 +1024,7 @@ class SettingsPage internal constructor(context: Context,
 
     internal fun markLoginExpired(name: String) {
         if (loginInProgress) return
-        sessionStatus.record(name, valid = false)
+        sessionStatus.onExpired(name, AppCore.session.engine)
     }
 
     private fun confirmLogout() {
