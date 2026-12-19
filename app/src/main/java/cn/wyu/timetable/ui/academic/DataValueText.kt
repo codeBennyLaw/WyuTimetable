@@ -59,7 +59,7 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
             if (numeric != null) {
                 unchanged = makeLayout(numeric.second, target)
                 incoming = makeLayout(numeric.third, target)
-            }
+            } else incoming = makeLayout(value, target)
             outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(numeric?.first ?: old, target, oldColor), 1f)) }
             val animator = ValueAnimator.ofFloat(0f, 1f).apply {
                 startDelay = delay
@@ -125,13 +125,11 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
             layout.draw(canvas)
             canvas.restoreToCount(layer)
         }
-        unchanged?.let { drawGlyphs(it, 1f) }
+        unchanged?.let { it.paint.color = currentTextColor; drawGlyphs(it, 1f) }
         outgoing.forEach { drawGlyphs(it.layout, it.alpha * (1f - progress)) }
         if (progress <= 0f) return
-        incoming?.let { drawGlyphs(it, progress); return }
-        val current = canvas.saveLayerAlpha(0f, 0f, width.toFloat(), height.toFloat(), (255f * progress).toInt())
-        super.onDraw(canvas)
-        canvas.restoreToCount(current)
+        // 只改变字形透明度，不为整块 TextView 逐帧创建离屏图层。
+        incoming?.let { it.paint.color = currentTextColor; drawGlyphs(it, progress) }
     }
 
     private fun firstBaselinePadding(old: Layout): Float {
