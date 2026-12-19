@@ -858,14 +858,17 @@ class MoreNavigationTest {
         lateinit var chip: AcademicFilterChip
         lateinit var sort: View
         var initialWidth = 0
-        val widths = mutableListOf<Int>(); val textAlpha = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
+        val widths = mutableListOf<Int>(); val textProgress = mutableListOf<Float>(); val listAlpha = mutableListOf<Float>()
         main {
             chip = descendants(page).filterIsInstance<AcademicFilterChip>().single { it.contentDescription?.startsWith("考试学期筛选") == true }
             sort = field(page, "sort") as View
             initialWidth = chip.width
         }
         val observer = android.view.ViewTreeObserver.OnPreDrawListener {
-            widths += chip.width; textAlpha += (field(chip, "label") as View).alpha; listAlpha += list(page).alpha; true
+            widths += chip.width
+            textProgress += field(requireNotNull(field(chip, "label")), "progress") as Float
+            listAlpha += list(page).alpha
+            true
         }
         main { page.viewTreeObserver.addOnPreDrawListener(observer) }
         try {
@@ -876,7 +879,7 @@ class MoreNavigationTest {
                 assertTrue(initialWidth in 1..dp(216)); assertEquals(dp(60), sort.width)
                 assertEquals(initialWidth, chip.width)
                 assertTrue("切换短学期名称时按钮长度保持不变", widths.isNotEmpty() && widths.all { it == initialWidth })
-                assertTrue("文字有连续透明度过渡", textAlpha.any { it in .01f.. .99f })
+                assertTrue("字形交叠经过中间帧", textProgress.any { it in .01f.. .99f })
                 assertTrue("筛选和排序保持整张列表不透明", listAlpha.isNotEmpty() && listAlpha.all { it == 1f })
             }
         } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
