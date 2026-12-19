@@ -29,6 +29,8 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
 import cn.wyu.timetable.update.ReleaseUpdates
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.academic.DataValueText
+import cn.wyu.timetable.ui.MotionTiming
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -68,7 +70,7 @@ internal object ReleaseNotesDialog {
             clipChildren = false
             clipToPadding = false
         }
-        val status = TextView(activity).apply {
+        val status = DataValueText(activity).apply {
             setAppTextSize(13f)
             setTextColor(activity.getColor(R.color.on_surface_muted))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -107,6 +109,11 @@ internal object ReleaseNotesDialog {
         var transition: ValueAnimator? = null
         lateinit var dialog: Dialog
         lateinit var refresh: DockRefreshButton
+        fun showStatus(label: String, color: Int) {
+            val old = status.text.takeIf { status.isShown && it.isNotEmpty() }
+            status.show(label, old)
+            status.setTextColor(activity.getColor(color))
+        }
         fun alive() = !closed.get() && dialog.isShowing && !activity.isFinishing && !activity.isDestroyed
         fun stopLoadingDraw() {
             loadingDraw?.let { if (loading.viewTreeObserver.isAlive) loading.viewTreeObserver.removeOnPreDrawListener(it) }
@@ -129,6 +136,12 @@ internal object ReleaseNotesDialog {
                 val entry = DirectoryEntry(release, badge)
                 val previous = rows.getChildAt(index)
                 if (previous?.tag == entry) return@forEach
+                val existing = previous?.tag as? DirectoryEntry
+                if (existing != null && existing.note.version == release.version && existing.badge == badge &&
+                    existing.note.publishedAt == release.publishedAt) {
+                    previous.tag = entry
+                    return@forEach
+                }
                 if (previous != null) rows.removeViewAt(index)
                 val row = LinearLayout(activity).apply {
                     tag = entry
@@ -155,9 +168,10 @@ internal object ReleaseNotesDialog {
                 row.setOnDialogClickListener {
                     if (details?.isShowing == true) return@setOnDialogClickListener
                     it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    details = GlassDialog.show(activity, "${release.version} 更新日志",
-                        message = "发布时间：${ReleaseTime.format(release.publishedAt)}",
-                        content = ReleaseMarkdown.create(activity, release.notes).apply {
+                    val current = (it.tag as DirectoryEntry).note
+                    details = GlassDialog.show(activity, "${current.version} 更新日志",
+                        message = "发布时间：${ReleaseTime.format(current.publishedAt)}",
+                        content = ReleaseMarkdown.create(activity, current.notes).apply {
                             minimumWidth = content.minimumWidth
                         }, negative = null, maxHeightRatio = .248f, fixedHeight = true)
                 }
@@ -166,19 +180,17 @@ internal object ReleaseNotesDialog {
             }
             nextPage = page.nextPage
             if (rows.childCount > seen.size) rows.removeViews(seen.size, rows.childCount - seen.size)
-            status.text = when {
+            showStatus(when {
                 page.offline -> page.failure?.let { "${failureLabel(it)} · 旧日志" } ?: "离线日志"
                 nextPage != null -> "加载中 · ${seen.size} 个版本"
                 seen.isEmpty() -> "暂无更新日志"
                 else -> "${seen.size} 个版本 · 点击查看"
-            }
-            status.setTextColor(activity.getColor(R.color.on_surface_muted))
+            }, R.color.on_surface_muted)
         }
 
         fun showLoadFailure(error: Throwable) {
             val label = failureLabel(ReleaseUpdates.checkFailure(error))
-            status.text = if (seen.isEmpty()) label else "$label · 显示缓存"
-            status.setTextColor(activity.getColor(R.color.countdown_next))
+            showStatus(if (seen.isEmpty()) label else "$label · 显示缓存", R.color.countdown_next)
         }
 
         fun loadRemaining(refreshFirstPage: Boolean = false) {
@@ -186,8 +198,7 @@ internal object ReleaseNotesDialog {
             if (busy || closed.get()) return
             busy = true
             refresh.setBusy(true)
-            status.text = if (refreshFirstPage) "刷新日志…" else "加载中 · ${seen.size} 个版本"
-            status.setTextColor(activity.getColor(R.color.on_surface_muted))
+            showStatus(if (refreshFirstPage) "刷新日志…" else "加载中 · ${seen.size} 个版本", R.color.on_surface_muted)
             io.execute {
                 if (closed.get()) return@execute
                 val result = runCatching { loadPage(page) }
@@ -225,7 +236,7 @@ internal object ReleaseNotesDialog {
                     if (!alive()) return@runOnUiThread
                     val delivery = Runnable {
                         pendingFirst = null
-                        if (!alive() || !GlassDialog.canInteract(content)) return@Runnable
+                        if (!alive()) return@Runnable
                         result.onSuccess(::append).onFailure(::showLoadFailure)
                         var swapped = false
                         fun swap() {
@@ -240,9 +251,9 @@ internal object ReleaseNotesDialog {
                             if (result.isSuccess) loadRemaining()
                             refresh.setBusy(busy)
                         }
-                        if (!ValueAnimator.areAnimatorsEnabled()) finishReveal() else {
+                        if (!ValueAnimator.areAnimatorsEnabled() || !GlassDialog.canInteract(content)) finishReveal() else {
                             transition = ValueAnimator.ofFloat(0f, 1f).apply {
-                                duration = 240L
+                                duration = MotionTiming.duration(240)
                                 addUpdateListener { animation ->
                                     if (!alive()) return@addUpdateListener
                                     val fraction = animation.animatedValue as Float
