@@ -100,7 +100,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
                 tag.text = value; tag.contentDescription = value
                 if (before != null && value !in before.tags && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     tag.alpha = 0f
-                    tag.animate().alpha(1f).setDuration(170L).start()
+                    tag.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
                 }
             }
         }
@@ -117,7 +117,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
                 if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
             }
             val previous = before?.let { original -> original.fields.firstOrNull { it.first == item?.first }?.second.orEmpty() }
-            view.show(item?.second.orEmpty(), previous, delay = if (timeChanged) 85L else 0L)
+            view.show(item?.second.orEmpty(), previous, delay = if (timeChanged) cn.wyu.timetable.ui.MotionTiming.duration(85) else 0L)
         }
         agendaDate = content.agendaDate
         if (agendaDate != null) {
@@ -142,7 +142,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             badge.animate().cancel()
             badge.alpha = .55f
-            badge.animate().alpha(1f).setDuration(170L).start()
+            badge.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
         }
     }
 
