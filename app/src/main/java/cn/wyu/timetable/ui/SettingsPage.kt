@@ -232,7 +232,7 @@ class SettingsPage internal constructor(context: Context,
     private val semesterBox = SemesterTimetableList(
         context = context,
         color = ::settingsColor,
-        onRowsAppearing = ::animateSettingsContent,
+        onRowsChanging = ::animateSettingsContent,
         onOpenSemester = { code ->
             AppCore.prefs.selectedSemester = code
             onSwitchToTimetable?.invoke()

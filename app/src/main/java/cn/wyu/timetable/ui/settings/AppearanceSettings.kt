@@ -17,13 +17,14 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassSeekBar
 import cn.wyu.timetable.ui.GlassSwitch
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.academic.DataValueText
 
 /** 个性化分区：字号预览、主题选择和动画时长，独立管理控件与预览动画。 */
 internal class AppearanceSettings(context: Context, private val prefs: PrefsRepository,
     private val onThemeChanged: (String) -> Unit, private val onFontSizeChanged: () -> Unit,
     private val onDailyQueryChanged: () -> Unit) : LinearLayout(context) {
     private val themeButtons = linkedMapOf<String, Button>()
-    val fontSizeLabel = TextView(context).apply { setAppTextSize(13f) }
+    val fontSizeLabel = DataValueText(context).apply { setAppTextSize(13f) }
     val fontSizePreview = TextView(context).apply {
         text = "生活就像海洋，只有意志坚强的人，才能到达彼岸"
         setAppTextSize(16f)
@@ -39,7 +40,7 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
         contentDescription = "应用字号"
         progress = (prefs.appFontPercent - PrefsRepository.MIN_FONT_PERCENT) / PrefsRepository.FONT_PERCENT_STEP
     }
-    val animationSpeedLabel = TextView(context).apply { setAppTextSize(13f) }
+    val animationSpeedLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val animationSpeedSlider = GlassSeekBar(context).apply {
         max = (PrefsRepository.MAX_ANIMATION_DURATION_MILLIS - PrefsRepository.MIN_ANIMATION_DURATION_MILLIS) /
             PrefsRepository.ANIMATION_DURATION_STEP_MILLIS
@@ -119,7 +120,7 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
         fontSizeSlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             private var tracking = false
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                updateFontSizePreview(animate = fromUser)
+                updateFontSizePreview(animate = fromUser && !tracking)
                 // 键盘和无障碍操作无需等候触摸松手。
                 if (fromUser && !tracking) applyFontSize()
             }
@@ -150,7 +151,7 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
 
     private fun updateAnimationSpeedLabel() {
         val description = "动画速度：${selectedAnimationDuration()}ms"
-        animationSpeedLabel.text = description
+        animationSpeedLabel.show(description, animationSpeedLabel.text.takeIf { animationSpeedLabel.isShown && it.isNotEmpty() }, numbersOnly = true)
         animationSpeedSlider.setValueDescription(description)
     }
 
@@ -159,7 +160,8 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
 
     private fun updateFontSizePreview(animate: Boolean = false) {
         val percent = selectedFontPercent()
-        fontSizeLabel.text = "应用字号：$percent%" + if (percent == 100) "（默认）" else ""
+        fontSizeLabel.show("应用字号：$percent%" + if (percent == 100) "（默认）" else "",
+            fontSizeLabel.text.takeIf { fontSizeLabel.isShown && it.isNotEmpty() }, numbersOnly = true)
         val target = AppFontScale.textSizePx(context, 16f, percent)
         fontPreviewAnimator?.cancel()
         fontPreviewAnimator = null
@@ -167,9 +169,9 @@ internal class AppearanceSettings(context: Context, private val prefs: PrefsRepo
             fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, target)
             return
         }
-        // 连续拖动从当前显示的字号接续，不回到上一档，也不累积未完成的动画。
+        // 键盘和无障碍逐档调整从当前字号接续；触摸拖动则直接跟手显示。
         fontPreviewAnimator = ValueAnimator.ofFloat(fontSizePreview.textSize, target).apply {
-            duration = 160L
+            duration = cn.wyu.timetable.ui.MotionTiming.duration(160)
             interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             addUpdateListener {
                 fontSizePreview.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, it.animatedValue as Float)
