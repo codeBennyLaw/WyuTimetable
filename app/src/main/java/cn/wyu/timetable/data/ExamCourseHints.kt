@@ -15,5 +15,5 @@ internal class ExamCourseHints(private val db: TimetableDb, private val courses:
         return result
     }
 
-    private fun collect() = Value(courses.courseHintsForExams(), courses.datedCourseNames(includeLegacyManual = true))
+    private fun collect() = courses.examCourseMetadata()
 }
