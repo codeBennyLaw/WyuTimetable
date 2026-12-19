@@ -436,16 +436,35 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     // ----- 周日期 -----
 
     fun saveWeekDates(semester: String, week: Int, dates: List<Pair<Int, String>>) {
+        saveWeekDates(semester, mapOf(week to dates))
+    }
+
+    /** 整学期同步只读取一次日期快照，仅替换变化的周，插入语句在本批内复用。 */
+    internal fun saveWeekDates(semester: String, weeks: Map<Int, List<Pair<Int, String>>>) {
+        if (weeks.isEmpty()) return
         db.withTransaction { w ->
-            if (weekDates(semester, week) == dates.toMap()) return@withTransaction
+            val existing = w.query("week_dates", arrayOf("week", "day", "date"),
+                "$owned AND semester = ? AND week IN (${weeks.keys.joinToString(",") { "?" }})",
+                arrayOf(semester) + weeks.keys.map(Int::toString), null, null, null).use { cursor ->
+                buildMap<Int, MutableMap<Int, String>> {
+                    while (cursor.moveToNext()) getOrPut(cursor.getInt(0)) { mutableMapOf() }[cursor.getInt(1)] = cursor.getString(2)
+                }
+            }
+            val changed = weeks.filter { (week, dates) -> existing[week].orEmpty() != dates.toMap() }
+            if (changed.isEmpty()) return@withTransaction
             val owner = db.currentOwner()
-            w.delete("week_dates", "$owned AND semester = ? AND week = ?", arrayOf(semester, week.toString()))
-            dates.forEach { (day, date) ->
-                w.insertOrThrow("week_dates", null, ContentValues().apply {
-                    put("owner", owner)
-                    put("semester", semester); put("week", week)
-                    put("day", day); put("date", date)
-                })
+            w.compileStatement("INSERT INTO week_dates(owner,semester,week,day,date) VALUES(?,?,?,?,?)").use { insert ->
+                insert.bindString(1, owner)
+                insert.bindString(2, semester)
+                changed.forEach { (week, dates) ->
+                    w.delete("week_dates", "owner = ? AND semester = ? AND week = ?", arrayOf(owner, semester, week.toString()))
+                    insert.bindLong(3, week.toLong())
+                    dates.forEach { (day, date) ->
+                        insert.bindLong(4, day.toLong())
+                        insert.bindString(5, date)
+                        insert.executeInsert()
+                    }
+                }
             }
             db.coursesChanged()
         }
