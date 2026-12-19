@@ -25,13 +25,21 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     private var sourceColor = context.getColor(baseColor)
     private var night = GlassMaterial.controlNightFraction(context)
     private var emphasized = prominent || button.isSelected
+    private var enabledState = button.isEnabled
     private var dialogSurface: java.lang.ref.WeakReference<ViewGroup>? = null
     private val sourceMatrix = Matrix()
     private val inverseMatrix = Matrix()
     private val syncState = ViewTreeObserver.OnPreDrawListener {
         val changed = visibility != button.visibility
         if (changed) visibility = button.visibility
-        material.alpha = if (button.isEnabled) 1f else .45f
+        if (enabledState != button.isEnabled) {
+            enabledState = button.isEnabled
+            material.animate().cancel()
+            val alpha = if (enabledState) 1f else .45f
+            if (isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                material.animate().alpha(alpha).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(150)).start()
+            } else material.alpha = alpha
+        }
         val nextEmphasis = prominent || button.isSelected
         if (emphasized != nextEmphasis) {
             emphasized = nextEmphasis
@@ -43,6 +51,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
     init {
         addView(material, LayoutParams(-1, -1))
         addView(button, LayoutParams(-1, -2))
+        material.alpha = if (enabledState) 1f else .45f
         button.background = null
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         (material as? LiquidGlassView)?.let {
@@ -135,6 +144,9 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         super.onAttachedToWindow(); viewTreeObserver.addOnPreDrawListener(syncState)
     }
     override fun onDetachedFromWindow() {
+        material.animate().cancel()
+        enabledState = button.isEnabled
+        material.alpha = if (enabledState) 1f else .45f
         viewTreeObserver.removeOnPreDrawListener(syncState); super.onDetachedFromWindow()
     }
 
