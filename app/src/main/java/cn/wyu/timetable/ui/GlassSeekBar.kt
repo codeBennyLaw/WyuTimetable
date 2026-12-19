@@ -41,6 +41,7 @@ class GlassSeekBar @JvmOverloads constructor(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var externalListener: SeekBar.OnSeekBarChangeListener? = null
+    private var availabilityAnimator: android.animation.ValueAnimator? = null
     private val dropletMotion = GlassDropletMotion(
         droplet, droplet as? LiquidGlassView, THUMB_HEIGHT_DP / 2
     )
@@ -95,8 +96,20 @@ class GlassSeekBar @JvmOverloads constructor(
     }
 
     fun setSliderEnabled(enabled: Boolean) {
+        if (input.isEnabled == enabled) return
         input.isEnabled = enabled
-        alpha = if (enabled) 1f else 0.42f
+        val target = if (enabled) 1f else 0.42f
+        availabilityAnimator?.cancel()
+        availabilityAnimator = null
+        if (!isShown || !isLaidOut || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            alpha = target
+            return
+        }
+        availabilityAnimator = android.animation.ValueAnimator.ofFloat(alpha, target).apply {
+            duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong()
+            addUpdateListener { alpha = it.animatedValue as Float }
+            start()
+        }
     }
 
     fun setOnSeekBarChangeListener(listener: SeekBar.OnSeekBarChangeListener?) { externalListener = listener }
@@ -160,6 +173,9 @@ class GlassSeekBar @JvmOverloads constructor(
         if (input.max > 0) (input.progress.toFloat() / input.max).coerceIn(0f, 1f) else 0f
 
     override fun onDetachedFromWindow() {
+        availabilityAnimator?.cancel()
+        availabilityAnimator = null
+        alpha = if (input.isEnabled) 1f else .42f
         dropletMotion.reset()
         super.onDetachedFromWindow()
     }
