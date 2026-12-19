@@ -31,7 +31,7 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
     internal val isTransitioning: Boolean get() = progress < 1f
 
     fun show(value: CharSequence, old: CharSequence?, delay: Long = 0, oldColor: Int = currentTextColor,
-        numbersOnly: Boolean = false, duration: Long = 170L, onFrame: ((Float) -> Unit)? = null) {
+        numbersOnly: Boolean = false, duration: Long = cn.wyu.timetable.ui.MotionTiming.duration(170), onFrame: ((Float) -> Unit)? = null) {
         if (old != null && TextUtils.equals(text, value) && (isTransitioning || TextUtils.equals(old, value))) return
         val previousLayout = layout
         val carry = if (numbersOnly || outgoing.isEmpty() || !TextUtils.equals(text, old) || previousLayout == null) emptyList()

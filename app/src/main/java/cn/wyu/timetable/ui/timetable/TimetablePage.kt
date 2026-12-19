@@ -914,7 +914,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         column.scaleY = column.scaleX
         column.alpha = 0.9f
         val transition = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = if (zoom) 280L else 240L
+            duration = cn.wyu.timetable.ui.MotionTiming.duration(if (zoom) 280 else 240)
             interpolator = android.view.animation.DecelerateInterpolator(1.4f)
             addUpdateListener {
                 val fraction = it.animatedValue as Float
@@ -1114,7 +1114,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val isCurrentWeek = viewedWeek == currentTeachingWeek
             updateWeekLine(today, isCurrentWeek)
             val shown = if (isCurrentWeek) today else headerDates[1][1]?.let { WeekMath.parseDate(it) }
-            dateLine.text = shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) } ?: ""
+            dateLine.show(shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) }.orEmpty(),
+                dateLine.text.takeIf { hostActive && isShown && it.isNotEmpty() }, numbersOnly = true)
             updateLessonCount()
             setFabVisible(currentTeachingWeek != null && !isCurrentWeek)
             applyTodayHighlight(currentTeachingWeek, today.dayOfWeek.value)
@@ -1142,7 +1143,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             apply(target); return
         }
         refreshOffsetAnimator = ValueAnimator.ofFloat(refreshAction.translationY, target).apply {
-            duration = 300L
+            duration = cn.wyu.timetable.ui.MotionTiming.duration(300)
             interpolator = DecelerateInterpolator(1.5f)
             addUpdateListener { apply(it.animatedValue as Float) }
             addListener(object : AnimatorListenerAdapter() {
@@ -1171,7 +1172,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         lessonCount.text = count.toString()
         lessonCount.alpha = 0f
         val transition = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180L
+            duration = cn.wyu.timetable.ui.MotionTiming.duration(180)
             addUpdateListener {
                 val fraction = it.animatedValue as Float
                 previousLessonCount.alpha = 1f - fraction

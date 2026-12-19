@@ -81,7 +81,7 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
     private var swipeX = 0f
     private var swipeY = 0f
     private val monthMotion = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 220L
+        duration = cn.wyu.timetable.ui.MotionTiming.duration(220)
         interpolator = DecelerateInterpolator(1.4f)
         addUpdateListener {
             val fraction = it.animatedValue as Float
@@ -294,7 +294,8 @@ internal class CalendarDatePicker(context: Context, initial: LocalDate,
         val day = "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日"
         val caption = "$year$day 周${weekdays[selectedDate.dayOfWeek.value - 1]}"
         if (selectedLabel.text != caption) {
-            selectedLabel.show(caption, selectedLabel.text.takeIf { animateLabel && it.isNotEmpty() }, duration = 220L)
+            selectedLabel.show(caption, selectedLabel.text.takeIf { animateLabel && it.isNotEmpty() },
+                duration = cn.wyu.timetable.ui.MotionTiming.duration(220))
         }
         val position = monthDays(visibleMonth).indexOf(selectedDate)
         monthRows.select(dates.getOrNull(position), dates, animateIndicator)
@@ -311,7 +312,7 @@ private class CalendarDayGrid(context: Context) : LinearLayout(context) {
     private var selectionProgress = 1f
     private var textTones = emptyList<TextTone>()
     private val selectionMotion = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 220L
+        duration = cn.wyu.timetable.ui.MotionTiming.duration(220)
         interpolator = DecelerateInterpolator(1.4f)
         addUpdateListener {
             selectionProgress = it.animatedValue as Float
