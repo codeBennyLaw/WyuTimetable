@@ -22,6 +22,7 @@ import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassFieldFrame
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.Widgets
+import cn.wyu.timetable.ui.MotionTiming
 import cn.wyu.timetable.ui.setAppTextSize
 
 internal class AcademicSearchBar(context: Context, source: ViewGroup, label: String, onTextChanged: (String) -> Unit,
@@ -86,6 +87,10 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         clipToPadding = false
     }
     private var resultAction: (() -> Unit)? = null
+    private var clearShown = false
+    private var resultShown = false
+    private var resultMotion: android.animation.ValueAnimator? = null
+    internal val isResultTransitioning: Boolean get() = resultMotion != null
 
     private val revealInput = Runnable {
         field.requestRectangleOnScreen(Rect(0, 0, field.width, field.height), false)
@@ -113,10 +118,18 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         addView(controls, LayoutParams(0, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(result, LayoutParams(-1, -2))
         field.doAfterTextChanged {
-            val clearVisibility = if (it.isNullOrEmpty()) INVISIBLE else VISIBLE
-            if (clear.visibility != clearVisibility) {
-                clear.visibility = clearVisibility
-                val end = Glass.dp(context, if (clearVisibility == VISIBLE) 36 else 10)
+            val shown = !it.isNullOrEmpty()
+            if (clearShown != shown) {
+                clearShown = shown
+                clear.animate().cancel()
+                clear.isEnabled = shown
+                val play = isShown && isLaidOut && android.animation.ValueAnimator.areAnimatorsEnabled()
+                if (shown && clear.visibility != VISIBLE) clear.alpha = 0f
+                clear.visibility = VISIBLE
+                if (play) clear.animate().alpha(if (shown) 1f else 0f).setDuration(MotionTiming.duration(120))
+                    .withEndAction { if (!clearShown) clear.visibility = INVISIBLE }.start()
+                else { clear.alpha = 1f; clear.visibility = if (shown) VISIBLE else INVISIBLE }
+                val end = Glass.dp(context, if (shown) 36 else 10)
                 field.setPaddingRelative(field.paddingStart, field.paddingTop, end, field.paddingBottom)
             }
             if (!restoring) onTextChanged(it?.toString().orEmpty().trim())
@@ -131,15 +144,49 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
     }
 
     fun showResult(text: String, animate: Boolean, action: (() -> Unit)? = null) {
-        val old = result.text.takeIf { animate && isShown && text.isNotEmpty() }
+        val old = result.text.takeIf { animate && isShown && it.isNotEmpty() }
         val oldColor = result.currentTextColor
         resultAction = action
-        result.visibility = if (text.isEmpty()) GONE else VISIBLE
         val (fraction, from, to) = tone
         result.setTextColor(palette.color(if (action == null) R.color.on_surface_muted else R.color.accent, fraction, from, to))
-        if (result.text != text) result.show(text, old, oldColor = oldColor, numbersOnly = true, duration = 220L)
+        if (result.text != text) result.show(text, old, oldColor = oldColor, numbersOnly = true,
+            duration = MotionTiming.duration(220))
+        showResultRow(text.isNotEmpty(), animate)
         result.setOnClickListener(if (action == null) null else OnClickListener { if (isAttachedToWindow) action() })
         result.isClickable = action != null
+    }
+
+    private fun showResultRow(shown: Boolean, animate: Boolean) {
+        if (resultShown == shown) return
+        resultShown = shown
+        val running = resultMotion; resultMotion = null; running?.cancel()
+        val start = if (result.visibility == GONE) 0 else result.height
+        fun settle() {
+            result.visibility = if (resultShown) VISIBLE else GONE
+            result.layoutParams = result.layoutParams.apply { height = LayoutParams.WRAP_CONTENT }
+        }
+        if (!animate || !isShown || width == 0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            settle(); return
+        }
+        result.visibility = VISIBLE
+        result.measure(MeasureSpec.makeMeasureSpec(width - paddingLeft - paddingRight, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val end = if (shown) result.measuredHeight else 0
+        result.layoutParams = result.layoutParams.apply { height = start }
+        resultMotion = android.animation.ValueAnimator.ofInt(start, end).apply {
+            duration = MotionTiming.duration(220)
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                val height = it.animatedValue as Int
+                if (result.layoutParams.height != height) result.layoutParams = result.layoutParams.apply { this.height = height }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (resultMotion === animation) { resultMotion = null; settle() }
+                }
+            })
+            start()
+        }
     }
 
     fun saveState(): Bundle = Bundle().apply {
@@ -169,6 +216,11 @@ internal class AcademicSearchBar(context: Context, source: ViewGroup, label: Str
         removeCallbacks(revealInput)
         removeCallbacks(showKeyboard)
         result.finish()
+        val running = resultMotion; resultMotion = null; running?.cancel()
+        result.visibility = if (resultShown) VISIBLE else GONE
+        result.layoutParams.height = LayoutParams.WRAP_CONTENT
+        clear.animate().cancel()
+        clear.alpha = 1f; clear.visibility = if (clearShown) VISIBLE else INVISIBLE
         super.onDetachedFromWindow()
     }
 
