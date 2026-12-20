@@ -774,21 +774,24 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             else -> "暂无${tab.label}"
         }
         if (next != statusTarget) {
-            val previous = statusTarget
             statusTarget = next
             status.animate().cancel()
             val visibleUpdate = hostActive && isShown && status.isLaidOut && ValueAnimator.areAnimatorsEnabled()
             if (next.isEmpty() && visibleUpdate) {
                 status.finish()
                 status.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                status.animate().alpha(0f).setDuration(150L).withEndAction {
+                status.animate().alpha(0f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(150)).withEndAction {
                     if (statusTarget.isEmpty()) { status.visibility = GONE; status.text = "" }
                 }.start()
             } else {
-                status.alpha = 1f
+                val hidden = status.visibility != VISIBLE
                 status.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
                 status.visibility = if (next.isEmpty()) GONE else VISIBLE
-                status.show(next, previous.takeIf { visibleUpdate && it.isNotEmpty() })
+                if (visibleUpdate) {
+                    if (hidden) status.alpha = 0f
+                    status.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
+                } else status.alpha = 1f
+                status.show(next, status.text.takeIf { visibleUpdate && !hidden && it.isNotEmpty() })
             }
         }
         val click = when {

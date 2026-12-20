@@ -24,6 +24,89 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class SessionIsolationTest {
+    @Test fun concurrentExpiredRequestsShareOneRenewal() = withAccount { account, vault ->
+        val sealed = checkNotNull(vault.encrypt("renewal-fixture"))
+        account.save("fixture", "样例", sealed.cipher, sealed.iv)
+        val engines = AtomicInteger()
+        val probes = AtomicInteger()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val renewing = AtomicInteger()
+        val manager = SessionManager(account, vault, engineFor = { jar ->
+            val transport = engines.incrementAndGet()
+            HttpEngine(jar) { url -> when {
+                transport == 1 -> { probes.incrementAndGet(); Response(url, 401) }
+                url.host.startsWith("authserver") -> {
+                    started.countDown()
+                    check(release.await(10, SECONDS))
+                    Response(url, 302, headers = mapOf("Location" to listOf("https://jxgl.wyu.edu.cn/new/welcome.page?ui=new")))
+                }
+                else -> Response(url, 200, "userName: '样例'")
+            } }
+        }, onSessionRenewing = { _, _ -> renewing.incrementAndGet() })
+        val workers = Executors.newFixedThreadPool(6)
+        try {
+            val first = workers.submit<Boolean> { manager.ensureSession(true) }
+            assertTrue(started.await(5, SECONDS))
+            val others = (1..5).map { workers.submit<Boolean> { manager.ensureSession(true) } }
+            // 在续期响应到达前，所有调用者都应等待同一个结果。
+            Thread.sleep(100)
+            assertTrue(others.none { it.isDone })
+            release.countDown()
+            assertTrue(first.get(10, SECONDS))
+            others.forEach { assertTrue(it.get(10, SECONDS)) }
+            assertEquals(2, engines.get())
+            assertEquals(1, probes.get())
+            assertEquals(1, renewing.get())
+        } finally { release.countDown(); workers.shutdownNow() }
+    }
+
+    @Test fun logoutWhileRenewingCannotRestoreTheAccount() = withAccount { account, vault ->
+        val sealed = checkNotNull(vault.encrypt("renewal-fixture"))
+        account.save("fixture", "样例", sealed.cipher, sealed.iv)
+        val engines = AtomicInteger()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val manager = SessionManager(account, vault, engineFor = { jar ->
+            val transport = engines.incrementAndGet()
+            HttpEngine(jar) { url ->
+                if (transport == 1) Response(url, 401) else {
+                    started.countDown(); check(release.await(10, SECONDS))
+                    Response(url, 302, headers = mapOf("Location" to listOf("https://jxgl.wyu.edu.cn/new/welcome.page?ui=new")))
+                }
+            }
+        })
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val result = worker.submit<Boolean> { manager.ensureSession(true) }
+            assertTrue(started.await(5, SECONDS))
+            manager.logout()
+            release.countDown()
+            assertFalse(result.get(10, SECONDS))
+            assertNull(account.get())
+            assertTrue(account.loadCookies().isEmpty())
+        } finally { release.countDown(); worker.shutdownNow() }
+    }
+
+    @Test fun connectionFailureDuringRenewalDoesNotLeaveLoginInProgressOrReportExpiry() = withAccount { account, vault ->
+        val sealed = checkNotNull(vault.encrypt("renewal-fixture"))
+        account.save("fixture", "样例", sealed.cipher, sealed.iv)
+        val engines = AtomicInteger()
+        val unavailable = AtomicInteger()
+        val manager = SessionManager(account, vault, engineFor = { jar ->
+            val transport = engines.incrementAndGet()
+            HttpEngine(jar) { url -> if (transport == 1) Response(url, 401) else throw java.net.UnknownHostException("fixture") }
+        }, onSessionExpired = { _, _ -> fail("网络错误不能判定密码失效") },
+            onRenewalUnavailable = { owner, _, error ->
+                assertEquals("fixture", owner)
+                assertTrue(error is HttpEngine.ConnectionUnavailable)
+                unavailable.incrementAndGet()
+            })
+        assertTrue(runCatching { manager.ensureSession(true) }.exceptionOrNull() is HttpEngine.ConnectionUnavailable)
+        assertEquals(1, unavailable.get())
+        assertEquals("fixture", account.get()?.username)
+    }
+
     @Test fun portalCookieRotationSurvivesRecreatingTheSessionManager() = withAccount { account, vault ->
         account.establishSession("fixture", "样例", null, null,
             listOf(CookieJar.Entry("jxgl.wyu.edu.cn", "session", "original", "/", 0, true, true)))

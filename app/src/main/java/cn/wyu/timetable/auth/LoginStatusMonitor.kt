@@ -9,10 +9,10 @@ import cn.wyu.timetable.concurrent.AppExecutors
 import java.util.concurrent.TimeUnit
 
 /** 登录指示灯使用进程内的上次结果。校验请求在后台执行，状态和监听器由主线程维护。 */
-internal class LoginStatusMonitor(private val verify: (recover: Boolean) -> Boolean = { recover ->
-    if (recover) AppCore.session.ensureSession(silent = true) else AppCore.session.probe()
+internal class LoginStatusMonitor(private val verify: () -> Boolean = {
+    AppCore.session.ensureSession(silent = true)
 }) {
-    enum class Status { CHECKING, VALID, EXPIRED, UNAVAILABLE }
+    enum class Status { CHECKING, RECOVERING, VALID, EXPIRED, UNAVAILABLE }
     data class State(val status: Status, val issue: PortalIssue? = null)
 
     private val main = Handler(Looper.getMainLooper())
@@ -42,15 +42,13 @@ internal class LoginStatusMonitor(private val verify: (recover: Boolean) -> Bool
         }
         val previous = lastResult
         if (pending != null || previous?.status == Status.EXPIRED || initialOnly && previous != null) return
-        // 覆盖安装和冷启动都会创建新进程。已有账号可先恢复会话，再决定是否显示失效。
-        val recover = previous == null || previous.status == Status.UNAVAILABLE
-        val timeoutSeconds = if (recover) 20L else 8L
+        // 冷启动与后台校验都允许续期；暖启动仍展示上次结果，实际重登时才显示登录中。
         val request = ++sequence
         pending = request
         val engine = AppCore.session.engine
         io.execute {
             val result = runCatching {
-                HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)) { verify(recover) }
+                HttpEngine.withRequestDeadline(System.nanoTime() + TimeUnit.SECONDS.toNanos(20)) { verify() }
             }
             main.post {
                 if (pending != request) return@post
@@ -64,7 +62,7 @@ internal class LoginStatusMonitor(private val verify: (recover: Boolean) -> Bool
                     onSuccess = { record(username, it) },
                     onFailure = {
                         verifiedEngine = null
-                        if (previous?.status != Status.VALID) {
+                        if (previous?.status != Status.VALID || lastResult?.status == Status.RECOVERING) {
                             lastResult = State(Status.UNAVAILABLE, PortalIssue.from(it))
                         }
                         notifyListeners()
@@ -94,8 +92,39 @@ internal class LoginStatusMonitor(private val verify: (recover: Boolean) -> Bool
 
     fun onExpired(username: String, engine: HttpEngine) {
         main.post {
-            if (AppCore.session.engine === engine && stateFor(username).status != Status.EXPIRED) {
-                record(username, valid = false)
+            if (AppCore.session.engine === engine && AppCore.account.get()?.username == username &&
+                pending == null && stateFor(username).status != Status.EXPIRED) {
+                verifiedEngine = null
+                refresh()
+            }
+        }
+    }
+
+    fun onRenewing(username: String, engine: HttpEngine) {
+        main.post {
+            if (AppCore.session.engine === engine && AppCore.account.get()?.username == username) {
+                owner = username
+                verifiedEngine = null
+                lastResult = State(Status.RECOVERING)
+                notifyListeners()
+            }
+        }
+    }
+
+    fun onRecoveryFailed(username: String, engine: HttpEngine) {
+        main.post {
+            if (AppCore.session.engine === engine) record(username, valid = false)
+        }
+    }
+
+    fun onUnavailable(username: String, engine: HttpEngine, error: Throwable) {
+        main.post {
+            if (AppCore.session.engine === engine && AppCore.account.get()?.username == username) {
+                pending = null
+                owner = username
+                verifiedEngine = null
+                lastResult = State(Status.UNAVAILABLE, PortalIssue.from(error))
+                notifyListeners()
             }
         }
     }

@@ -38,7 +38,9 @@ object AppCore {
     val session: cn.wyu.timetable.auth.SessionManager by lazy {
         cn.wyu.timetable.auth.SessionManager(account,
             onSessionVerified = { username, engine -> loginStatus.onVerified(username, engine) },
-            onSessionExpired = { username, engine -> loginStatus.onExpired(username, engine) })
+            onSessionExpired = { username, engine -> loginStatus.onRecoveryFailed(username, engine) },
+            onSessionRenewing = { username, engine -> loginStatus.onRenewing(username, engine) },
+            onRenewalUnavailable = { username, engine, error -> loginStatus.onUnavailable(username, engine, error) })
     }
     internal val loginStatus by lazy { cn.wyu.timetable.auth.LoginStatusMonitor() }
     val engine: HttpEngine get() = session.engine

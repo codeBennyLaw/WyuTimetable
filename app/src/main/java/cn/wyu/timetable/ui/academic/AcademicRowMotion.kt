@@ -14,6 +14,7 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
     private var running: ValueAnimator? = null
     private var active = emptyList<Shift>()
     private var revision = 0
+    private val frameIds = java.util.IdentityHashMap<View, Long?>()
 
     data class Outgoing(val view: View, val bounds: Rect)
     data class SortSnapshot(val ranks: Map<Long, Int>, val rows: Map<Long, Outgoing>)
@@ -143,10 +144,16 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
             }
         }
         val crop = Rect()
+        val layoutTops = shifts.associate { it.view to it.view.top }
         fun drawFrame(progress: Float) {
+            frameIds.clear()
+            for (index in 0 until list.childCount) {
+                frameIds[list.getChildAt(index)] = itemId(list.firstVisiblePosition + index - list.headerViewsCount)
+            }
             shifts.forEach { (view, from, to, id, fadeIn, _, fadeOut) ->
-                val matches = id == null || itemId(list.getPositionForView(view) - list.headerViewsCount) == id
-                view.translationY = if (matches) from + (to - from) * progress else 0f
+                val matches = id == null || frameIds[view] == id
+                val layoutShift = layoutTops.getValue(view) - view.top
+                view.translationY = if (matches) from + (to - from) * progress + layoutShift * (1f - progress) else 0f
                 if (fadeIn || fadeOut) view.alpha = when {
                     fadeOut -> 1f - progress
                     matches -> progress
@@ -162,7 +169,7 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
         }
         drawFrame(0f)
         val animation = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
+            duration = cn.wyu.timetable.ui.MotionTiming.duration(240)
             interpolator = PathInterpolator(.2f, 0f, 0f, 1f)
             addUpdateListener { drawFrame(it.animatedFraction) }
             addListener(object : AnimatorListenerAdapter() {
@@ -187,6 +194,7 @@ internal class AcademicRowMotion(private val list: ListView, private val itemId:
             if (shift.outgoing != null) list.overlay.remove(shift.view)
         }
         active = emptyList()
+        frameIds.clear()
     }
 
     private inline fun eachVisible(includePadding: Boolean = false, block: (Int, View) -> Unit) {

@@ -11,6 +11,7 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.net.StudentProfile
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.academic.DataValueText
 
 /** 姓名和学号作为身份摘要，较长的院系和专业使用可换行的全宽行。 */
 internal class StudentProfileView(context: Context) : LinearLayout(context) {
@@ -38,13 +39,13 @@ internal class StudentProfileView(context: Context) : LinearLayout(context) {
     }
 
     fun bind(studentNumber: String, displayName: String, profile: StudentProfile? = null, failure: String? = null) {
-        name.text = profile?.name.orEmpty().ifBlank { displayName.ifBlank { "姓名未提供" } }
-        number.text = "学号 ${profile?.studentNumber.orEmpty().ifBlank { studentNumber }}"
+        name.update(profile?.name.orEmpty().ifBlank { displayName.ifBlank { "姓名未提供" } })
+        number.update("学号 ${profile?.studentNumber.orEmpty().ifBlank { studentNumber }}")
         details.visibility = if (profile == null) GONE else VISIBLE
-        error.text = failure.orEmpty()
+        error.update(failure.orEmpty())
         error.visibility = if (failure == null) GONE else VISIBLE
         val values = listOf(profile?.department, profile?.major, profile?.className)
-        detailValues.forEachIndexed { index, view -> view.text = values[index].orEmpty().ifBlank { "—" } }
+        detailValues.forEachIndexed { index, view -> view.update(values[index].orEmpty().ifBlank { "—" }) }
     }
 
     fun retheme(color: (Int) -> Int) {
@@ -57,6 +58,12 @@ internal class StudentProfileView(context: Context) : LinearLayout(context) {
         error.setTextColor(secondary)
     }
 
-    private fun label(size: Float) = TextView(context).apply { setAppTextSize(size) }
+    private fun DataValueText.update(value: String) {
+        if (text.toString() == value) return
+        show(value, text.takeIf { isShown && it.isNotEmpty() },
+            duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong())
+    }
+
+    private fun label(size: Float) = DataValueText(context).apply { setAppTextSize(size) }
     private fun dp(value: Int) = Glass.dp(context, value)
 }

@@ -76,6 +76,17 @@ internal object SettingsCards {
             spaceOut(content, contentGapDp)
             container.addView(content)
             content.visibility = if (expanded) View.VISIBLE else View.GONE
+            container.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    animator?.cancel(); animator = null
+                    chevron.animate().cancel()
+                    content.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    content.visibility = if (expandedState) View.VISIBLE else View.GONE
+                    content.alpha = 1f
+                    chevron.rotation = if (expandedState) 180f else 0f
+                }
+            })
         }
         Widgets.applyTo(container)
         // 折叠标题本身有触摸高度，正文只留紧凑间距；内容项仍沿用原有间隔。
@@ -91,13 +102,12 @@ internal object SettingsCards {
             else -> content.height
         }
         val startAlpha = if (currentHeight == 0) 0f else content.alpha
-        val startScale = if (currentHeight == 0) .96f else content.scaleY
         previous?.cancel()
         chevron.animate().cancel()
         fun settle() {
             content.visibility = if (expanded) View.VISIBLE else View.GONE
             content.layoutParams = content.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
-            content.alpha = 1f; content.scaleY = 1f
+            content.alpha = 1f
         }
         val parent = content.parent as ViewGroup
         val width = parent.width - parent.paddingLeft - parent.paddingRight
@@ -108,23 +118,21 @@ internal object SettingsCards {
         }
         content.visibility = View.VISIBLE
         content.alpha = startAlpha
-        content.scaleY = startScale
         val endHeight = if (expanded) {
             content.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             content.measuredHeight
         } else 0
         val endAlpha = if (expanded) 1f else 0f
-        val endScale = if (expanded) 1f else .96f
+        val duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong()
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 240L
+            this.duration = duration
             interpolator = DecelerateInterpolator(1.35f)
             addUpdateListener {
                 val progress = it.animatedValue as Float
                 val nextHeight = (currentHeight + (endHeight - currentHeight) * progress).toInt()
                 if (content.layoutParams.height != nextHeight) content.layoutParams = content.layoutParams.apply { height = nextHeight }
                 content.alpha = startAlpha + (endAlpha - startAlpha) * progress
-                content.scaleY = startScale + (endScale - startScale) * progress
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
@@ -133,7 +141,7 @@ internal object SettingsCards {
             })
         }
         animator.start()
-        chevron.animate().rotation(if (expanded) 180f else 0f).setDuration(220L)
+        chevron.animate().rotation(if (expanded) 180f else 0f).setDuration(duration)
             .setInterpolator(DecelerateInterpolator(1.2f)).start()
         return animator
     }

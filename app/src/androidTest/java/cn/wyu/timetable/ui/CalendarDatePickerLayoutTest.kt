@@ -68,7 +68,13 @@ class CalendarDatePickerLayoutTest {
                 val available = cell.width - cell.compoundPaddingLeft - cell.compoundPaddingRight
                 assertTrue("日期 ${cell.text} 不能裁切", cell.layout.getLineWidth(0) <= available + 1f)
             }
-            layout(picker, 340)
+            // 130% 字号叠加宽字形时，340dp 仍可合理分行；充足宽度下应恢复同行。
+            val requiredWidth = (1..12).maxOf { month.paint.measureText("2027年${it}月") } + Glass.dp(base, 184)
+            instrumentation.sendStatus(0, android.os.Bundle().apply {
+                putFloat("wideCalendarRequiredDp", requiredWidth / base.resources.displayMetrics.density)
+            })
+            layout(picker, 420)
+            assertTrue("宽屏足以放下标题和四个导航入口", requiredWidth <= picker.width)
             assertEquals(navigation.getChildAt(0).top, heading.top)
         } finally {
             AppCore.prefs.putString("appFontPercent", oldSize)

@@ -671,16 +671,10 @@ class SyncEngine internal constructor(
 
     /** 用第一周日期加七天推算后续周。 */
     private fun seedWeekDates(semester: String, anchor: LocalDate, maxWeek: Int) {
-        val repo = courses
-        db.withTransaction { _ ->
-            for (week in 1..maxWeek) {
-                val monday = anchor.plusDays(((week - 1) * 7).toLong())
-                repo.saveWeekDates(
-                    semester, week,
-                    (1..7).map { day -> day to monday.plusDays((day - 1).toLong()).toString() }
-                )
-            }
-        }
+        courses.saveWeekDates(semester, (1..maxWeek).associateWith { week ->
+            val monday = anchor.plusDays(((week - 1) * 7).toLong())
+            (1..7).map { day -> day to monday.plusDays((day - 1).toLong()).toString() }
+        })
     }
 
 }
