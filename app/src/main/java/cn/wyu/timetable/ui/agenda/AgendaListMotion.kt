@@ -152,7 +152,7 @@ internal class AgendaListMotion(private val root: ViewGroup) {
             }
             frame(0f)
             animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 300L
+                duration = cn.wyu.timetable.ui.MotionTiming.duration(300)
                 interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
                 addUpdateListener { frame(it.animatedValue as Float) }
                 addListener(object : AnimatorListenerAdapter() {

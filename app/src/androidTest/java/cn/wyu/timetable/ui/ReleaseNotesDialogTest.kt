@@ -176,6 +176,30 @@ class ReleaseNotesDialogTest {
         capture("401-release-notes-loaded")
     }
 
+    @Test fun responseWhileCoveredFinishesLoadingWithoutDismissingTheCover() {
+        val pending = mutableListOf<Runnable>()
+        lateinit var directory: Dialog
+        lateinit var cover: Dialog
+        main {
+            directory = ReleaseNotesDialog.showLoading(activity, Executor { pending += it }) {
+                ReleaseUpdates.NotesPage(listOf(note(1)), null)
+            }
+        }
+        await { directory.window!!.decorView.hasWindowFocus() }
+        // 等待加载页首帧，随后让另一个窗口覆盖目录。
+        Thread.sleep(800)
+        main { cover = GlassDialog.show(activity, "覆盖窗口", message = "确认内容", negative = null) }
+        await { cover.window!!.decorView.hasWindowFocus() }
+        pending.removeAt(0).run()
+        await { described(directory, "查看 v2.1.0 更新日志") != null && refresh(directory).isEnabled }
+        main {
+            assertTrue(cover.isShowing)
+            cover.dismiss()
+        }
+        await { described(directory, "查看 v2.1.0 更新日志")?.isShown == true }
+        main { assertTrue(refresh(directory).isEnabled) }
+    }
+
     @Test fun firstRequestFailureCanBeRefreshedAndLateRequestsCannotReopenTheWindow() {
         val pending = mutableListOf<Runnable>()
         var requests = 0
@@ -275,11 +299,14 @@ class ReleaseNotesDialogTest {
             await { dialogs().singleOrNull()?.let { refresh(it).isEnabled && described(it, "查看 $version 更新日志")?.isShown == true } == true }
             assertEquals(1, requests.get())
             assertEquals(onlineBody.get(), cachedBody())
+            lateinit var existingRow: View
+            main { existingRow = described(dialogs().single(), "查看 $version 更新日志")!! }
 
             onlineBody.set("同一个版本刷新后的正文")
             main { refresh(dialogs().single()).performClick() }
             await { requests.get() == 2 && refresh(dialogs().single()).isEnabled }
             assertEquals(onlineBody.get(), cachedBody())
+            main { assertSame("正文更新不重建目录行", existingRow, described(dialogs().single(), "查看 $version 更新日志")) }
 
             main { described(dialogs().single(), "查看 $version 更新日志")!!.performClick() }
             await { dialogs().size == 2 && descendants(root()).filterIsInstance<TextView>().any { it.text.toString().contains(onlineBody.get()) } }

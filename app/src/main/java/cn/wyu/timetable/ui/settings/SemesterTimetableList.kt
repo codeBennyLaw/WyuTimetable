@@ -5,34 +5,34 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.TextView
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.SemesterInfo
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.RefreshTime
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
+import cn.wyu.timetable.ui.academic.DataValueText
 
-/** 设置页的学期列表，复用已有行并在插入新行前通知页面。 */
+/** 设置页的学期列表，复用已有行并在增删行前通知页面。 */
 internal class SemesterTimetableList(
     context: Context,
     private val color: (Int) -> Int,
-    private val onRowsAppearing: (List<View>) -> Unit,
+    private val onRowsChanging: (List<View>) -> Unit,
     private val onOpenSemester: (String) -> Unit,
     private val rethemeNewRow: (LinearLayout) -> Unit
 ) : LinearLayout(context) {
     init { orientation = VERTICAL }
 
-    private data class SemesterRow(val row: LinearLayout, val divider: View, val title: TextView, val action: Button,
-        val summary: TextView, var info: SemesterInfo? = null)
+    private data class SemesterRow(val row: LinearLayout, val divider: View, val title: DataValueText, val action: Button,
+        val summary: DataValueText, var info: SemesterInfo? = null)
     private val semesterRows = mutableMapOf<String, SemesterRow>()
-    private val emptySemesters = TextView(context).apply { setAppTextSize(13f) }
+    private val emptySemesters = DataValueText(context).apply { setAppTextSize(13f) }
 
     fun render(list: List<SemesterInfo>, signedIn: Boolean) {
         semesterRows.keys.retainAll(list.mapTo(mutableSetOf()) { it.code })
         val children: List<View> = if (list.isEmpty()) {
             val message = if (signedIn) "暂无课表" else "请先登录再展示课表"
-            if (emptySemesters.text != message) emptySemesters.text = message
+            emptySemesters.show(message, emptySemesters.text.takeIf { emptySemesters.isShown && it.isNotEmpty() })
             emptySemesters.setTextColor(color(R.color.on_surface_muted))
             listOf(emptySemesters)
         } else buildList {
@@ -40,12 +40,13 @@ internal class SemesterTimetableList(
                 val entry = semesterRows.getOrPut(info.code) { createSemesterRow(info.code) }
                 if (entry.info != info) {
                     val label = info.label.ifBlank { info.code }
-                    entry.title.text = label
+                    entry.title.show(label, entry.title.text.takeIf { entry.title.isShown && it.isNotEmpty() })
                     entry.action.contentDescription = "课表：$label"
-                    entry.summary.text = buildString {
+                    val summary = buildString {
                         if (info.courseCount > 0 || info.lastSyncAt > 0) append("共 ${info.courseCount} 门") else append("未同步")
                         if (info.lastSyncAt > 0) append(" · ${RefreshTime.text(info.lastSyncAt)}")
                     }
+                    entry.summary.show(summary, entry.summary.text.takeIf { entry.summary.isShown && it.isNotEmpty() })
                     entry.info = info
                 }
                 val top = Glass.dp(context, if (index == 0) 0 else 10)
@@ -58,9 +59,10 @@ internal class SemesterTimetableList(
             }
         }
         val retained = children.toSet()
-        if (list.isNotEmpty() && isShown && alpha == 1f) {
+        if (isShown && alpha == 1f) {
             val newRows = children.filter { it.parent !== this }
-            if (newRows.isNotEmpty()) onRowsAppearing(newRows)
+            val removed = (0 until childCount).map(::getChildAt).filter { it !in retained }
+            if (newRows.isNotEmpty() || removed.isNotEmpty()) onRowsChanging(newRows + removed)
         }
         for (i in childCount - 1 downTo 0) {
             if (getChildAt(i) !in retained) removeViewAt(i)
@@ -74,12 +76,12 @@ internal class SemesterTimetableList(
     }
 
     private fun createSemesterRow(code: String): SemesterRow {
-        val title = TextView(context).apply { setAppTextSize(15f); setTextColor(color(R.color.on_surface)) }
+        val title = DataValueText(context).apply { setAppTextSize(15f); setTextColor(color(R.color.on_surface)) }
         val action = Button(context).apply {
             text = "课表"
             setOnClickListener { onOpenSemester(code) }
         }
-        val summary = TextView(context).apply { setAppTextSize(12f); setTextColor(color(R.color.on_surface_muted)) }
+        val summary = DataValueText(context).apply { setAppTextSize(12f); setTextColor(color(R.color.on_surface_muted)) }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

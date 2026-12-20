@@ -56,8 +56,8 @@ class LoginFeedbackTest {
     private var layoutSemester: String? = null
     private var outcome: () -> LoginOutcome = { LoginOutcome.Failed("密码错误") }
     private var probe: () -> Boolean = { true }
-    private var verify: (Boolean) -> Boolean = { probe() }
-    private val sessionStatus = LoginStatusMonitor { recover -> verify(recover) }
+    private var verify: () -> Boolean = { probe() }
+    private val sessionStatus = LoginStatusMonitor { verify() }
     private var profile: () -> StudentProfile = {
         StudentProfile("fixture", "学籍样例", "样例学院", "软件工程（工业软件）", "240001")
     }
@@ -250,13 +250,13 @@ class LoginFeedbackTest {
             probe = { throw HttpEngine.ConnectionUnavailable() }
             settings.refreshLoginStatus()
         }
-        await { status.text == "教务连接失败" && recheck.isShown }
+        await { status.text == "教务连接失败" && recheck.isShown && !password.isShown && !(status as DataValueText).isTransitioning }
         main {
             assertFalse(password.isShown)
             probe = { true }
             recheck.performClick()
         }
-        await { status.text == "登录有效" && logout.isShown }
+        await { status.text == "登录有效" && logout.isShown && !recheck.isShown && !button.isShown && !password.isShown }
         await { profileTexts().containsAll(listOf("学籍样例", "学号 fixture", "样例学院", "软件工程（工业软件）", "240001")) }
         capture("login-panel-valid")
         main {
@@ -267,7 +267,7 @@ class LoginFeedbackTest {
             probe = { false }
             settings.refreshLoginStatus()
         }
-        await { status.text == "登录失效" && button.isShown && !button.isLayoutRequested && button.width > 0 }
+        await { status.text == "登录失效" && button.isShown && !logout.isShown && !button.isLayoutRequested && button.width > 0 }
         capture("login-panel-expired")
         val release = CountDownLatch(1).also { gates += it }
         outcome = { check(release.await(10, TimeUnit.SECONDS)); LoginOutcome.Failed("密码错误") }
@@ -311,15 +311,14 @@ class LoginFeedbackTest {
         await { requests.get() == 3 && lastLogin == ("fixture" to true) }
     }
 
-    @Test fun coldStartWaitsForSilentRecoveryAndWarmChecksOnlyVerify() {
+    @Test fun coldStartWaitsForRecoveryAndWarmChecksKeepTheValidIndicator() {
         val recoveryStarted = CountDownLatch(1)
         val finishRecovery = CountDownLatch(1).also { gates += it }
-        val modes = java.util.concurrent.ConcurrentLinkedQueue<Boolean>()
+        val checks = AtomicInteger()
         main {
             seedLoginAccount()
-            verify = { recover ->
-                modes += recover
-                if (recover) {
+            verify = {
+                if (checks.incrementAndGet() == 1) {
                     recoveryStarted.countDown()
                     check(finishRecovery.await(10, TimeUnit.SECONDS))
                 }
@@ -332,8 +331,7 @@ class LoginFeedbackTest {
         finishRecovery.countDown()
         await { status.text == "登录有效" && field(sessionStatus, "pending") == null }
         main { settings.refreshLoginStatus() }
-        await { modes.size == 2 && field(sessionStatus, "pending") == null }
-        assertEquals(listOf(true, false), modes.toList())
+        await { checks.get() == 2 && field(sessionStatus, "pending") == null }
         assertEquals(0, requests.get())
     }
 
@@ -421,9 +419,44 @@ class LoginFeedbackTest {
         sessionStatus.onExpired("fixture", HttpEngine(cn.wyu.timetable.net.CookieJar()))
         instrumentation.waitForIdleSync()
         main { assertEquals("登录有效", status.text.toString()) }
-        sessionStatus.onExpired("fixture", AppCore.session.engine)
+        sessionStatus.onRecoveryFailed("fixture", AppCore.session.engine)
         await { status.text == "登录失效" && button.isShown }
         main { assertEquals(1, attempts.get()) }
+    }
+
+    @Test fun automaticRecoveryDisablesReloginAndOnlyExposesItAfterFailure() {
+        main { seedLoginAccount(); sessionStatus.record("fixture", valid = true) }
+        await { status.text == "登录有效" }
+        sessionStatus.onRenewing("fixture", AppCore.session.engine)
+        await { status.text == "登录中" && button.isShown }
+        main {
+            assertFalse(button.isEnabled)
+            button.performClick()
+            assertEquals(0, requests.get())
+        }
+        sessionStatus.onRecoveryFailed("fixture", AppCore.session.engine)
+        await { status.text == "登录失效" && button.isEnabled }
+        sessionStatus.onVerified("fixture", AppCore.session.engine)
+        await { status.text == "登录有效" && !button.isShown }
+        sessionStatus.onRenewing("fixture", AppCore.session.engine)
+        await { status.text == "登录中" }
+        sessionStatus.onUnavailable("fixture", AppCore.session.engine, HttpEngine.ConnectionUnavailable())
+        await { status.text == "教务连接失败" && (field(settings, "checkSessionButton") as Button).isShown }
+    }
+
+    @Test fun confirmedExpiryAttemptsRecoveryBeforeShowingExpired() {
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1).also { gates += it }
+        main {
+            seedLoginAccount()
+            sessionStatus.record("fixture", valid = true)
+            probe = { started.countDown(); check(finish.await(10, TimeUnit.SECONDS)); true }
+        }
+        sessionStatus.onExpired("fixture", AppCore.session.engine)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        main { assertEquals("登录有效", status.text.toString()); assertFalse(button.isShown) }
+        finish.countDown()
+        await { field(sessionStatus, "pending") == null && status.text == "登录有效" }
     }
 
     @Test fun reloginAfterTodaysCompleteScanDoesNotStartAnotherAcademicSync() {

@@ -392,22 +392,32 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             null, null, "date, start_time"
         ).use { it.readList() }
 
-    internal fun courseHintsForExams(): List<ExamRecordProjection.CourseHint> {
+    /** 考试匹配和考试分类共用同一次课程扫描。 */
+    internal fun examCourseMetadata(): ExamCourseHints.Value {
         val taskIds = mutableMapOf<String, String>()
-        return db.readableDatabase.query(true, "courses", arrayOf("semester", "name", "raw", "is_retake"),
+        val hints = linkedSetOf<ExamRecordProjection.CourseHint>()
+        val names = linkedMapOf<String, MutableSet<String>>()
+        var hasLegacyManual = false
+        db.readableDatabase.query(true, "courses", arrayOf("semester", "name", "raw", "is_retake",
+            "(date != '' AND start_time != '') AS scheduled",
+            "(origin = 'manual' AND (date = '' OR start_time = '')) AS legacy_manual"),
             "$visible AND user_state != ?", arrayOf(StoredCourse.STATE_DELETED), null, null, null, null
         ).use { cursor ->
-            buildSet {
-                while (cursor.moveToNext()) {
-                    val raw = cursor.getString(2).orEmpty()
-                    val task = taskIds.getOrPut(raw) {
-                        runCatching { org.json.JSONObject(raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }
-                            .getOrDefault("")
-                    }
-                    add(ExamRecordProjection.CourseHint(cursor.getString(0), cursor.getString(1), task, cursor.getInt(3) != 0))
+            while (cursor.moveToNext()) {
+                val semester = cursor.getString(0)
+                val name = cursor.getString(1)
+                val raw = cursor.getString(2).orEmpty()
+                val task = taskIds.getOrPut(raw) {
+                    runCatching { org.json.JSONObject(raw).optString("kcrwdm").takeUnless { it == "null" }.orEmpty() }
+                        .getOrDefault("")
                 }
-            }.toList()
+                hints.add(ExamRecordProjection.CourseHint(semester, name, task, cursor.getInt(3) != 0))
+                if (cursor.getInt(4) != 0) names.getOrPut(semester) { linkedSetOf() }.add(name)
+                if (cursor.getInt(5) != 0) hasLegacyManual = true
+            }
         }
+        if (hasLegacyManual) addLegacyManualNames(names)
+        return ExamCourseHints.Value(hints.toList(), names)
     }
 
     /** 仅供考试分类使用，按学期读取课程名，避免为标签投影逐周课次和冲突。 */
@@ -421,31 +431,53 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             while (cursor.moveToNext()) result.getOrPut(cursor.getString(0)) { linkedSetOf() }.add(cursor.getString(1))
             result
         }
-        if (includeLegacyManual) {
-            val dates = mutableMapOf<Triple<String, Int, Int>, String>()
-            db.readableDatabase.query("courses", null, "$active AND origin = 'manual' AND (date = '' OR start_time = '')",
-                args, null, null, null).use { it.readList() }.forEach { course ->
-                val scheduled = completeManualSchedule(course, dates)
-                if (scheduled.date.isNotBlank() && scheduled.startTime.isNotBlank())
-                    names.getOrPut(course.semester) { linkedSetOf() }.add(course.name)
-            }
-        }
+        if (includeLegacyManual) addLegacyManualNames(names)
         return names
+    }
+
+    private fun addLegacyManualNames(names: MutableMap<String, MutableSet<String>>) {
+        val dates = mutableMapOf<Triple<String, Int, Int>, String>()
+        db.readableDatabase.query("courses", null,
+            "$visible AND user_state != ? AND origin = 'manual' AND (date = '' OR start_time = '')",
+            arrayOf(StoredCourse.STATE_DELETED), null, null, null).use { it.readList() }.forEach { course ->
+            val scheduled = completeManualSchedule(course, dates)
+            if (scheduled.date.isNotBlank() && scheduled.startTime.isNotBlank())
+                names.getOrPut(course.semester) { linkedSetOf() }.add(course.name)
+        }
     }
 
     // ----- 周日期 -----
 
     fun saveWeekDates(semester: String, week: Int, dates: List<Pair<Int, String>>) {
+        saveWeekDates(semester, mapOf(week to dates))
+    }
+
+    /** 整学期同步只读取一次日期快照，仅替换变化的周，插入语句在本批内复用。 */
+    internal fun saveWeekDates(semester: String, weeks: Map<Int, List<Pair<Int, String>>>) {
+        if (weeks.isEmpty()) return
         db.withTransaction { w ->
-            if (weekDates(semester, week) == dates.toMap()) return@withTransaction
+            val existing = w.query("week_dates", arrayOf("week", "day", "date"),
+                "$owned AND semester = ? AND week IN (${weeks.keys.joinToString(",") { "?" }})",
+                arrayOf(semester) + weeks.keys.map(Int::toString), null, null, null).use { cursor ->
+                buildMap<Int, MutableMap<Int, String>> {
+                    while (cursor.moveToNext()) getOrPut(cursor.getInt(0)) { mutableMapOf() }[cursor.getInt(1)] = cursor.getString(2)
+                }
+            }
+            val changed = weeks.filter { (week, dates) -> existing[week].orEmpty() != dates.toMap() }
+            if (changed.isEmpty()) return@withTransaction
             val owner = db.currentOwner()
-            w.delete("week_dates", "$owned AND semester = ? AND week = ?", arrayOf(semester, week.toString()))
-            dates.forEach { (day, date) ->
-                w.insertOrThrow("week_dates", null, ContentValues().apply {
-                    put("owner", owner)
-                    put("semester", semester); put("week", week)
-                    put("day", day); put("date", date)
-                })
+            w.compileStatement("INSERT INTO week_dates(owner,semester,week,day,date) VALUES(?,?,?,?,?)").use { insert ->
+                insert.bindString(1, owner)
+                insert.bindString(2, semester)
+                changed.forEach { (week, dates) ->
+                    w.delete("week_dates", "owner = ? AND semester = ? AND week = ?", arrayOf(owner, semester, week.toString()))
+                    insert.bindLong(3, week.toLong())
+                    dates.forEach { (day, date) ->
+                        insert.bindLong(4, day.toLong())
+                        insert.bindString(5, date)
+                        insert.executeInsert()
+                    }
+                }
             }
             db.coursesChanged()
         }

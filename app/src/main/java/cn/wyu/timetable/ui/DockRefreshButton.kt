@@ -31,6 +31,8 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     private val palette = ThemePalette(context)
     private var nightFraction = GlassMaterial.controlNightFraction(context)
     private var dialogScene: DialogScene? = null
+    private var disabledFraction = 0f
+    private var availabilityAnimator: android.animation.ValueAnimator? = null
 
     init {
         addView(button, LayoutParams(-1, -1)); button.addView(icon, LayoutParams(-1, -1))
@@ -93,12 +95,29 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
     fun setBusy(busy: Boolean) {
         if (button.isEnabled == !busy) return
         button.isEnabled = !busy
-        updateIconOpacity()
+        availabilityAnimator?.cancel()
+        availabilityAnimator = null
+        val target = if (busy) 1f else 0f
+        if (isAttachedToWindow && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            availabilityAnimator = android.animation.ValueAnimator.ofFloat(disabledFraction, target).apply {
+                duration = MotionTiming.duration(150)
+                addUpdateListener { disabledFraction = it.animatedValue as Float; updateIconOpacity() }
+                start()
+            }
+        } else { disabledFraction = target; updateIconOpacity() }
         if (busy) AnchoredTouch.handoff(button)
     }
 
     private fun updateIconOpacity() {
-        icon.alpha = if (button.isEnabled) 1f else .35f + .11f * (1f - nightFraction)
+        val disabled = .35f + .11f * (1f - nightFraction)
+        icon.alpha = 1f - disabledFraction * (1f - disabled)
+    }
+
+    override fun onDetachedFromWindow() {
+        availabilityAnimator?.cancel(); availabilityAnimator = null
+        disabledFraction = if (button.isEnabled) 0f else 1f
+        updateIconOpacity()
+        super.onDetachedFromWindow()
     }
 
     fun alignWithDock(placement: DockPlacement, level: Int = 0) {

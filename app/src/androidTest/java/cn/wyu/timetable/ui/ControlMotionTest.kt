@@ -420,6 +420,79 @@ class ControlMotionTest {
     }
 
 
+    @Test fun switchTrackAndDropletShareEveryIntermediatePosition() {
+        lateinit var toggle: GlassSwitch
+        lateinit var input: View
+        lateinit var track: View
+        lateinit var bead: View
+        val fractions = mutableListOf<Float>()
+        main {
+            toggle = GlassSwitch(activity, "连续过渡")
+            attach(toggle)
+            input = field(toggle, "input") as View
+            track = field(toggle, "track") as View
+            bead = field(toggle, "droplet") as View
+        }
+        Thread.sleep(250)
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener {
+            val fraction = field(track, "fraction") as Float
+            fractions += fraction
+            val travel = Glass.dp(activity, 20).toFloat()
+            assertEquals("底色进度应与液滴位置一致", track.left + Glass.dp(activity, 2) + travel * fraction, bead.left.toFloat(), 1f)
+            true
+        }
+        try {
+            main { toggle.viewTreeObserver.addOnPreDrawListener(observer); toggle.isChecked = true }
+            Thread.sleep(650)
+            main {
+                assertTrue(toggle.isChecked)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) assertTrue(fractions.any { it > .01f && it < .99f })
+                input.performClick(); input.performClick()
+            }
+            Thread.sleep(650)
+            main { assertTrue(toggle.isChecked); assertEquals(1f, field(track, "fraction") as Float, 0f) }
+        } finally { main { toggle.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun actionAvailabilityFadesWhileClicksAndThemeChangesUseTheCurrentState() {
+        lateinit var action: DockRefreshButton
+        lateinit var button: View
+        lateinit var icon: View
+        var clicks = 0
+        val alphas = mutableListOf<Float>()
+        main {
+            action = DockRefreshButton(activity, "动作样例", compact = true, floating = false) { clicks++ }
+            attach(action)
+            button = field(action, "button") as View
+            icon = field(action, "icon") as View
+        }
+        Thread.sleep(250)
+        val observer = android.view.ViewTreeObserver.OnPreDrawListener { alphas += icon.alpha; true }
+        try {
+            main {
+                action.viewTreeObserver.addOnPreDrawListener(observer)
+                action.setBusy(true)
+                assertFalse(button.isEnabled)
+                button.performClick()
+                assertEquals(0, clicks)
+                action.retheme(.5f, false, true)
+            }
+            Thread.sleep(650)
+            main {
+                assertEquals(.405f, icon.alpha, .01f)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) assertTrue(alphas.any { it > .42f && it < .98f })
+                action.setBusy(false); action.setBusy(true); action.setBusy(false)
+            }
+            Thread.sleep(650)
+            main {
+                assertEquals(1f, icon.alpha, 0f)
+                assertTrue(button.isEnabled)
+                button.performClick()
+                assertEquals(1, clicks)
+            }
+        } finally { main { action.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
     @Test fun sliderDropletStaysFlatAndReturnsToTheExactSelectedValue() {
         lateinit var slider: GlassSeekBar
         lateinit var input: SeekBar

@@ -24,7 +24,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     alignEnd: Boolean = false, raiseThrough: View? = null, action: () -> Unit) : FrameLayout(context) {
     private val material = if (glass) Glass.surface(context, 18) else null
     private val palette = ThemePalette(context)
-    private val label = TextView(context).apply {
+    private val label = DataValueText(context).apply {
         setAppTextSize(size.toFloat()); gravity = Gravity.CENTER_VERTICAL or if (alignEnd) Gravity.END else Gravity.START
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         minHeight = Glass.dp(context, 36)
@@ -33,7 +33,7 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private var targetText: CharSequence = ""
-    private var textAnimator: android.animation.ValueAnimator? = null
+    internal val isTextTransitioning: Boolean get() = label.isTransitioning
     var text: CharSequence
         get() = targetText
         set(value) = updateText(value, animate = true)
@@ -41,36 +41,13 @@ internal class AcademicFilterChip(context: Context, source: ViewGroup, size: Int
     fun updateText(value: CharSequence, animate: Boolean) {
         if (TextUtils.equals(targetText, value)) return
         targetText = value
-        val start = label.alpha
-        val previous = textAnimator; textAnimator = null; previous?.cancel()
-        if (!animate || !isLaidOut || !isShown || label.text.isEmpty() || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            finishText(); return
-        }
-        var swapped = false
-        textAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180L
-            addUpdateListener {
-                val t = it.animatedValue as Float
-                if (t < .4f) label.alpha = start * (1f - t / .4f)
-                else {
-                    if (!swapped) { updateLabel(); swapped = true }
-                    label.alpha = (t - .4f) / .6f
-                }
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (textAnimator === animation) { textAnimator = null; updateLabel(); label.alpha = 1f }
-                }
-            })
-            start()
-        }
+        val previous = label.text.takeIf { animate && isShown && it.isNotEmpty() }
+        label.show(value, previous, duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong())
     }
 
-    private fun updateLabel() { label.text = targetText; label.requestLayout(); requestLayout() }
     fun finishText() {
-        val previous = textAnimator; textAnimator = null; previous?.cancel()
-        if (!TextUtils.equals(label.text, targetText)) updateLabel()
-        label.alpha = 1f
+        label.finish()
+        if (!TextUtils.equals(label.text, targetText)) label.text = targetText
     }
 
     init {
