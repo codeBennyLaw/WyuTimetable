@@ -40,7 +40,7 @@ internal class TimetableWeekReader(
         val label = repo.semesterLabel(semester)
         val projection = repo.weekCourseProjection(semester)
         fun cards(targetWeek: Int, knownDates: Map<Int, String>): List<Course> {
-            if (targetWeek !in 1..WeekMath.MAX_WEEK) return emptyList()
+            if (targetWeek !in 0..WeekMath.MAX_WEEK) return emptyList()
             val displayed = projection.week(targetWeek, keepScheduledIfUndated = false, dates = {
                 knownDates.values.toSet()
             }) { day ->
@@ -52,10 +52,11 @@ internal class TimetableWeekReader(
         }
         val dateWindow = repo.weekDateWindow(semester, week)
         fun datesFor(targetWeek: Int, saved: Map<Int, String>): Map<Int, String> {
-            if (targetWeek !in 1..WeekMath.MAX_WEEK) return saved
+            if (targetWeek !in 0..WeekMath.MAX_WEEK) return saved
             val monday = saved.entries.firstNotNullOfOrNull { (day, text) ->
                 WeekMath.parseDate(text)?.minusDays((day - 1).toLong())
             } ?: WeekMath.parseDate(projection.dateFor(targetWeek, 1))
+                ?: (if (targetWeek == 0) WeekMath.parseDate(projection.dateFor(1, 1))?.minusWeeks(1) else null)
                 ?: return saved
             return (1..7).associateWith { saved[it] ?: monday.plusDays((it - 1).toLong()).toString() }
         }
