@@ -53,48 +53,61 @@ class DialogSurfaceTransitionTest {
     private val opened = mutableListOf<Dialog>()
 
     @Test fun childBackdropClearsProgressivelyWithoutClearingThePagesBackdrop() {
-        fun stripes() = object : View(activity) {
+        // 单个黑白边界能测量模糊扩散；4dp 密集条纹在 10px 半径下仍会近乎均匀。
+        fun edge() = object : View(activity) {
             val paint = Paint()
             override fun onDraw(canvas: Canvas) {
-                val cell = dp(4)
-                for (x in 0..width / cell) {
-                    paint.color = if (x % 2 == 0) Color.WHITE else Color.BLACK
-                    canvas.drawRect((x * cell).toFloat(), 0f, ((x + 1) * cell).toFloat(), height.toFloat(), paint)
-                }
+                canvas.drawColor(Color.BLACK)
+                paint.color = Color.WHITE
+                canvas.drawRect(width / 2f, 0f, width.toFloat(), height.toFloat(), paint)
             }
         }
+        lateinit var pagePattern: View
+        lateinit var parentPattern: View
         lateinit var parent: Dialog
         main {
-            scene.addView(stripes(), 0, FrameLayout.LayoutParams(-1, -1))
-            parent = GlassDialog.show(activity, "父层", content = stripes().apply { minimumHeight = dp(450); minimumWidth = dp(320) },
+            pagePattern = edge()
+            scene.addView(pagePattern, 0, FrameLayout.LayoutParams(-1, -1))
+            parent = GlassDialog.show(activity, "父层", content = edge().apply { minimumHeight = dp(450); minimumWidth = dp(320); parentPattern = this },
                 negative = null, positive = "关闭", origin = DialogOrigin(card))
             opened += parent
         }
-        await { resting(panel(parent)) }
-        Thread.sleep(100)
-        fun spread(frame: Bitmap, x: Int, y: Int): Int {
-            val colors = (0..dp(20)).map { Color.red(frame.getPixel(x + it, y)) }
-            return colors.max() - colors.min()
+        await { resting(panel(parent)) && motionIdle(parent) }
+        fun contrast(frame: Bitmap, view: View): Int {
+            val location = IntArray(2)
+            main { view.getLocationInWindow(location) }
+            val x = location[0] + view.width / 2
+            val y = location[1] + view.height / 2
+            return Color.red(frame.getPixel(x + dp(4), y)) - Color.red(frame.getPixel(x - dp(4), y))
         }
-        val referenceFrame = screenshot()
-        val pageBaseline = spread(referenceFrame, dp(2), dp(180))
+        val referenceFrame = windowFrame(activity.window)
+        val pageBaseline = contrast(referenceFrame, pagePattern)
         referenceFrame.recycle()
         assertTrue("页面基准已模糊：$pageBaseline", pageBaseline < 60)
         val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
         val child = show(DialogOrigin(button))
-        val location = IntArray(2)
-        main { panel(parent).getLocationOnScreen(location) }
         lateinit var lease: DialogBackdrop
         main { lease = DialogBackdropProbe.lease(activity, child) }
         val spreads = mutableListOf<Int>()
         for (progress in listOf(1f, .5f, .12f, 0f)) {
-            main { lease.follow(progress) }
-            Thread.sleep(160)
-            val frame = screenshot()
-            val page = spread(frame, dp(2), dp(180))
-            val background = spread(frame, location[0]+dp(30), location[1]+dp(95))
+            val committed = CountDownLatch(1)
+            main {
+                val target = panel(parent).parent as View
+                target.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+                lease.follow(progress)
+                target.invalidate()
+            }
+            assertTrue("等待背景进度 $progress 的 GPU 帧提交", committed.await(5, TimeUnit.SECONDS))
+            // 分别复制窗口，避免把上层弹窗的内容、遮罩和位置变化混入下层像素。
+            val pageFrame = windowFrame(activity.window)
+            val page = contrast(pageFrame, pagePattern)
+            pageFrame.recycle()
+            val frame = windowFrame(parent)
+            val background = contrast(frame, parentPattern)
             spreads += background
-            instrumentation.sendStatus(2, Bundle().apply { putString("backdrop-$progress", "page=$page parent=$background") })
+            var radii = ""
+            main { radii = "pageRadius=${DialogBackdropProbe.radius(activity, parent)} parentRadius=${DialogBackdropProbe.radius(activity, child)}" }
+            instrumentation.sendStatus(2, Bundle().apply { putString("backdrop-$progress", "page=$page parent=$background $radii") })
             frame.recycle()
             assertTrue("子层收回时页面仍保留父层模糊：$pageBaseline -> $page", page <= pageBaseline + 5)
         }
@@ -117,6 +130,8 @@ class DialogSurfaceTransitionTest {
             val dialog = sequence[index]
             val target = if (dialog === child) panel(parent).parent as View else activity.window.decorView
             val values = mutableListOf<Float>()
+            lateinit var lease: DialogBackdrop
+            main { lease = DialogBackdropProbe.lease(activity, dialog) }
             val listener = ViewTreeObserver.OnPreDrawListener {
                 if (dialog.isShowing) values += DialogBackdropProbe.alpha(activity, dialog)
                 true
@@ -126,7 +141,9 @@ class DialogSurfaceTransitionTest {
             main {
                 target.viewTreeObserver.removeOnPreDrawListener(listener)
                 assertTrue("收回过程中背景逐渐变亮：$values", values.any { it > .02f && it < .28f })
-                assertTrue("移除窗口之前遮罩已经接近透明：$values", values.last() < .03f)
+                // 终点回调会在同一帧移除窗口，OnPreDraw 不保证还能看到归零的最后一帧。
+                val dim = lease.javaClass.getDeclaredField("dim").apply { isAccessible = true }.getFloat(lease)
+                assertEquals("移除窗口前背景进度必须已经归零", 0f, dim, 0f)
                 if (dialog === child) assertTrue("父层页面遮罩继续保留", DialogBackdropProbe.alpha(activity, parent) > .3f)
             }
         }
@@ -134,8 +151,9 @@ class DialogSurfaceTransitionTest {
 
     @Before fun setUp() {
         main {
-            for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode")) saved[key] = AppCore.prefs.getString(key)
+            for (key in listOf("examCheckedDate", "scheduleCheckedDate", "themeMode", "animationDurationMillis")) saved[key] = AppCore.prefs.getString(key)
             for (key in listOf("examCheckedDate", "scheduleCheckedDate")) AppCore.prefs.putString(key, LocalDate.now().toString())
+            AppCore.prefs.animationDurationMillis = 500
             AppCore.prefs.themeMode = "light"
             cn.wyu.timetable.TimetableApplication.applyTheme("light")
         }
@@ -297,22 +315,27 @@ class DialogSurfaceTransitionTest {
 
     @Test fun nestedGlassSamplesItsParentInsteadOfCuttingThroughToThePage() {
         val parent = show(DialogOrigin(card))
-        main { column(parent).setBackgroundColor(Color.rgb(210, 30, 30)) }
-        val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
-        val child = show(DialogOrigin(button))
-        main { column(child).visibility = View.INVISIBLE; panel(child).invalidate() }
-        Thread.sleep(120)
-        val bounds = RectF()
-        main {
-            val surface = panel(child)
-            bounds.set(RectF(surface.clipBounds ?: android.graphics.Rect(0, 0, surface.width, surface.height)))
-            val matrix = Matrix(); surface.transformMatrixToGlobal(matrix); matrix.mapRect(bounds)
+        fun sample(color: Int): Int {
+            main { column(parent).setBackgroundColor(color) }
+            val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
+            val child = show(DialogOrigin(button))
+            committedFrame(child.window!!.decorView) { column(child).visibility = View.INVISIBLE }
+            val frame = windowFrame(child)
+            val location = IntArray(2)
+            main { panel(child).getLocationInWindow(location) }
+            val pixel = frame.getPixel(location[0] + panel(child).width / 2, location[1] + panel(child).height / 2)
+            frame.recycle()
+            main { GlassDialog.dismiss(child) }
+            await { !child.isShowing }
+            return pixel
         }
-        val frame = screenshot()
-        val pixel = frame.getPixel(bounds.centerX().toInt(), bounds.centerY().toInt())
-        frame.recycle()
-        assertTrue("子层玻璃应折射红色父面板，不能透到蓝色页面：${Integer.toHexString(pixel)}",
-            Color.red(pixel) > Color.blue(pixel) + 60)
+        val red = sample(Color.rgb(210, 30, 30))
+        val blue = sample(Color.rgb(30, 30, 210))
+        instrumentation.sendStatus(2, Bundle().apply { putString("parentTintResponse", "${Integer.toHexString(red)}/${Integer.toHexString(blue)}") })
+        // 浅色玻璃有白色材质，检查同一子层对父层换色的响应，而不是要求它接近纯红。
+        assertTrue("子层应跟随父层红色分量", Color.red(red) > Color.red(blue) + 20)
+        assertTrue("子层应跟随父层蓝色分量", Color.blue(blue) > Color.blue(red) + 20)
+
     }
 
     @Test fun samplingAScrollingParentDoesNotKeepEitherWindowRedrawing() {
@@ -483,6 +506,8 @@ class DialogSurfaceTransitionTest {
                 val scroll = descendants(parent.window!!.decorView).filterIsInstance<ScrollView>().single()
                 scroll.scrollTo(0, if (iteration % 2 == 0) dp(200) else 0)
             }
+            committedFrame(parent.window!!.decorView) {}
+            val before = windowFrame(parent)
             val button = descendants(parent.window!!.decorView).filterIsInstance<TextView>().single { it.text == "关闭" }
             lateinit var child: Dialog
             main {
@@ -492,6 +517,7 @@ class DialogSurfaceTransitionTest {
             await { resting(panel(child)) }
             main { GlassDialog.dismiss(child) }
             await { !child.isShowing }
+            committedFrame(parent.window!!.decorView) {}
             val frame = windowFrame(parent)
             val bounds = RectF()
             main {
@@ -502,9 +528,13 @@ class DialogSurfaceTransitionTest {
             val x = (bounds.left + bounds.width() * .8f).toInt()
             val top = frame.getPixel(x, (bounds.top + dp(7)).toInt())
             val bottom = frame.getPixel(x, (bounds.bottom - dp(7)).toInt())
-            frame.recycle()
-            assertTrue("第 $iteration 次子层关闭后顶部遮罩丢失 ${Integer.toHexString(top)}", Color.green(top) > 65)
-            assertTrue("第 $iteration 次子层关闭后底部遮罩丢失 ${Integer.toHexString(bottom)}", Color.green(bottom) > 65)
+            val beforeTop = before.getPixel(x, (bounds.top + dp(7)).toInt())
+            val beforeBottom = before.getPixel(x, (bounds.bottom - dp(7)).toInt())
+            frame.recycle(); before.recycle()
+            fun difference(a: Int, b: Int) = maxOf(kotlin.math.abs(Color.red(a) - Color.red(b)),
+                kotlin.math.abs(Color.green(a) - Color.green(b)), kotlin.math.abs(Color.blue(a) - Color.blue(b)))
+            assertTrue("第 $iteration 次子层关闭后顶部材料应恢复原样", difference(beforeTop, top) <= 5)
+            assertTrue("第 $iteration 次子层关闭后底部材料应恢复原样", difference(beforeBottom, bottom) <= 5)
         }
     }
 
@@ -598,18 +628,30 @@ class DialogSurfaceTransitionTest {
                 positive = "关闭", negative = null, origin = origin)
             opened += dialog
         }
-        await { resting(panel(dialog)) }
+        await { resting(panel(dialog)) && motionIdle(dialog) }
         return dialog
     }
+    private fun committedFrame(view: View, change: () -> Unit) {
+        val committed = CountDownLatch(1)
+        main {
+            view.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+            change()
+            view.invalidate()
+        }
+        assertTrue("等待目标窗口提交帧", committed.await(5, TimeUnit.SECONDS))
+    }
     private fun screenshot(): Bitmap = instrumentation.uiAutomation.takeScreenshot()!!
-    private fun windowFrame(dialog: Dialog): Bitmap {
+    private fun motionIdle(dialog: Dialog): Boolean = (dialog.javaClass.getDeclaredField("motion")
+        .apply { isAccessible = true }.get(dialog) as? DialogOriginMotion)?.isAnimating == false
+    private fun windowFrame(dialog: Dialog): Bitmap = windowFrame(dialog.window!!)
+    private fun windowFrame(window: android.view.Window): Bitmap {
         lateinit var bitmap: Bitmap
         val copied = CountDownLatch(1)
         var status = -1
         main {
-            val decor = dialog.window!!.decorView
+            val decor = window.decorView
             bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
-            PixelCopy.request(dialog.window!!, bitmap, { result -> status = result; copied.countDown() }, Handler(Looper.getMainLooper()))
+            PixelCopy.request(window, bitmap, { result -> status = result; copied.countDown() }, Handler(Looper.getMainLooper()))
         }
         assertTrue("等待窗口 GPU 缓冲完成复制", copied.await(5, TimeUnit.SECONDS))
         assertEquals(PixelCopy.SUCCESS, status)
