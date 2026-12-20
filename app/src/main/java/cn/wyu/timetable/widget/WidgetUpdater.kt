@@ -30,7 +30,7 @@ object WidgetUpdater {
         return PendingIntent.getActivity(
             context, if (forCollection) 9203 else 9202,
             Intent(context, cn.wyu.timetable.MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 agendaDate?.let {
                     putExtra(EXTRA_AGENDA_DATE, it)
                     data = android.net.Uri.parse("wyutimetable://agenda/$it")

@@ -120,6 +120,22 @@ class LauncherShortcutTest {
         }
     }
 
+    @Test fun widgetPendingIntentReusesActivityAndRecreationDoesNotReplayItsDate() {
+        val original = startMain()
+        val date = LocalDate.now(ZoneId.of("Asia/Shanghai")).plusDays(3)
+        main { WidgetUpdater.openApp(context, agendaDate = date.toString()).send() }
+        await { resumed()?.let { tab(it) == BottomPillBar.Tab.AGENDA } == true }
+        main {
+            assertSame(original, resumed())
+            assertEquals(1, active().filterIsInstance<MainActivity>().size)
+            assertNull(original.intent.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE))
+            assertNull(original.intent.data)
+            select(original, BottomPillBar.Tab.SETTINGS)
+            original.recreate()
+        }
+        await { resumed()?.let { it !== original && tab(it) == BottomPillBar.Tab.SETTINGS } == true }
+    }
+
     @Test fun anUnknownShortcutActionFinishesWithoutRedirectingTheMainPage() {
         val original = startMain()
         var bridgeCreated = false
