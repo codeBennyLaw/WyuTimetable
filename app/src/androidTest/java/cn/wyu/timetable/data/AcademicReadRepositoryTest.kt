@@ -67,14 +67,12 @@ class AcademicReadRepositoryTest {
 
     @Test fun upgradingVersionEightKeepsCoursesAndAddsOnlyTheReadCache() {
         val name = "academic-upgrade-${UUID.randomUUID()}.db"
-        TimetableDb(context, name).use { old ->
-            old.writableDatabase.execSQL("INSERT INTO courses(semester,day_of_week,period_start,period_end,name) VALUES('202601',1,1,2,'原有本地课程')")
-            old.writableDatabase.execSQL("DROP TABLE academic_read_cache")
-            old.writableDatabase.version = 8
+        legacyDatabase(context, name, 8) { old ->
+            old.execSQL("INSERT INTO courses(semester,day_of_week,period_start,period_end,name) VALUES('202601',1,1,2,'原有本地课程')")
         }
         try {
             TimetableDb(context, name).use { upgraded ->
-                assertEquals(9, upgraded.writableDatabase.version)
+                assertEquals(TimetableDb.DATABASE_VERSION, upgraded.writableDatabase.version)
                 upgraded.readableDatabase.rawQuery("SELECT name FROM courses", null).use { cursor ->
                     assertTrue(cursor.moveToFirst()); assertEquals("原有本地课程", cursor.getString(0)); assertFalse(cursor.moveToNext())
                 }

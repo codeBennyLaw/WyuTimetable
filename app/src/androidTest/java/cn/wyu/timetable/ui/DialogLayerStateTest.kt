@@ -565,9 +565,9 @@ class DialogLayerStateTest {
         var shown = 0
         val parent = show("正在编辑")
         main {
-            val enqueue = MainActivity::class.java.getDeclaredMethod("enqueueStartupPrompt", Int::class.javaPrimitiveType, Function0::class.java)
+            val enqueue = MainActivity::class.java.getDeclaredMethod("enqueueStartupPrompt", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Function0::class.java)
                 .apply { isAccessible = true }
-            enqueue.invoke(activity, 100, {
+            enqueue.invoke(activity, 100, false, {
                 shown++
                 GlassDialog.show(activity, "后台检查结果", message = "等用户关闭表单后再出现", positive = "知道了", negative = null)
             })

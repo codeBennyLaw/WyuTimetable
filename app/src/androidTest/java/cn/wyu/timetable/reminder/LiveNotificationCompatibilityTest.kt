@@ -25,6 +25,8 @@ class LiveNotificationCompatibilityTest {
     private val id = 9198
 
     @Before fun setUp() {
+        assertTrue("请在启动 instrumentation 前授予通知权限",
+            android.os.Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
         manager.createNotificationChannel(NotificationChannel(channel, "兼容性检查", NotificationManager.IMPORTANCE_DEFAULT))
     }
 

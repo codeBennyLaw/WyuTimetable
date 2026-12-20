@@ -80,6 +80,20 @@ class PortalSundayRepositoryTest {
         assertEquals(ids, repo.apiRows("202601").map { it.id }.toSet())
     }
 
+    @Test fun firstSundayAppearsInCurrentAndAdjacentWeekSnapshots() {
+        refresh(incoming("1,2"))
+        val reader = TimetableWeekReader(repo, ExamRepository(db), ManualAgendaRepository(db))
+        val sunday = monday.minusDays(1)
+        val snapshot = reader.load("202601", null, today = sunday)
+        assertEquals(0, snapshot.week)
+        assertEquals(2, snapshot.current.size)
+        assertEquals(sunday.toString(), snapshot.currentDates[7])
+        assertEquals(2, snapshot.next.size)
+        val following = reader.load("202601", 1, today = monday)
+        assertEquals(2, following.previous.size)
+        assertEquals(snapshot.currentDates, following.previousDates)
+    }
+
     @Test fun firstSundayDoesNotRepeatAndManualOrEditedArrangementsArePreserved() {
         refresh(incoming("1,2"))
         assertEquals(2, repo.weekCourses("202601", 1).size)

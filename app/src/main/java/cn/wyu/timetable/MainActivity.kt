@@ -363,6 +363,8 @@ class MainActivity : AppCompatActivity() {
         val dateText = intent?.getStringExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
             ?: intent?.data?.pathSegments?.lastOrNull() ?: return
         val date = runCatching { java.time.LocalDate.parse(dateText) }.getOrNull() ?: return
+        intent?.removeExtra(WidgetUpdater.EXTRA_AGENDA_DATE)
+        intent?.data = null
         show(BottomPillBar.Tab.AGENDA, agendaDate = date)
     }
 
