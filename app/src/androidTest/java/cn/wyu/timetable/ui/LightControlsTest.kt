@@ -26,6 +26,40 @@ import cn.wyu.timetable.ui.timetable.TimetablePage
 @RunWith(AndroidJUnit4::class)
 class LightControlsTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun reflectionFollowsTheActualGlassCornerWithoutAnInsetHalo() = main {
+        val context = instrumentation.targetContext
+        val density = context.resources.displayMetrics.density
+        for (heightDp in listOf(36, 46, 92)) {
+            val glass = Glass.surface(context, 20) as LiquidGlassView
+            val width = Glass.dp(context, 180)
+            val height = Glass.dp(context, heightDp)
+            glass.layout(0, 0, width, height)
+            for (night in listOf(0f, 1f)) {
+                GlassMaterial.updateControlContrast(glass, night)
+                val reflection = glass.foreground
+                reflection.setBounds(0, 0, width, height)
+                for (corner in listOf(20f * density, height / 2f)) {
+                    glass.setCornerRadius(corner)
+                    val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    reflection.draw(Canvas(image))
+                    val radius = glass.cornerRadius
+                    var edgePixels = 0
+                    for (y in 0 until height) for (x in 0 until width) {
+                        val qx = kotlin.math.abs(x + .5f - width / 2f) - (width / 2f - radius)
+                        val qy = kotlin.math.abs(y + .5f - height / 2f) - (height / 2f - radius)
+                        val distance = kotlin.math.hypot(maxOf(qx, 0f), maxOf(qy, 0f)) + minOf(maxOf(qx, qy), 0f) - radius
+                        val alpha = Color.alpha(image.getPixel(x, y))
+                        if (distance < -2 * density || distance > 1f) {
+                            assertEquals("反光只能贴合实际边缘：height=$heightDp corner=$radius at=$x,$y", 0, alpha)
+                        } else if (alpha > 0) edgePixels++
+                    }
+                    assertTrue("清除多余轮廓后仍保留边缘反光", edgePixels > 0)
+                    image.recycle()
+                }
+            }
+        }
+    }
     private fun main(work: () -> Unit) = instrumentation.runOnMainSync(work)
     private fun field(instance: Any, name: String) = instance.javaClass.getDeclaredField(name)
         .apply { isAccessible = true }.get(instance)!!

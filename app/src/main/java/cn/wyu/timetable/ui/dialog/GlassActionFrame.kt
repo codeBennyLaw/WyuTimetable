@@ -12,7 +12,6 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
-import cn.wyu.timetable.ui.LensReflection
 import cn.wyu.timetable.ui.ThemePalette
 import com.qmdeve.liquidglass.GlassSource
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -55,7 +54,7 @@ internal class GlassActionFrame(val button: TextView, private val baseColor: Int
         button.background = null
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         (material as? LiquidGlassView)?.let {
-            it.foreground = LensReflection(resources.displayMetrics.density, singleRim = true)
+            it.foreground = GlassMaterial.controlReflection(it, singleRim = true)
             GlassMaterial.applyDockButton(it, context)
         }
         // 采样仅绘制当前底色，不回采按钮、文字或玻璃自身，避免递归与残影。

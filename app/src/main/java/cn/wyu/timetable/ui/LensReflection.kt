@@ -15,7 +15,7 @@ import android.graphics.drawable.Drawable
 
 /** 只绘制边缘反光，中间保持采样内容。 */
 class LensReflection(private val density: Float, nightFraction: Float = 1f,
-    private val singleRim: Boolean = false) : Drawable() {
+    private val singleRim: Boolean = false, private val cornerRadius: (() -> Float)? = null) : Drawable() {
     private val rect = RectF()
     private val contourRect = RectF()
     private val innerRimRect = RectF()
@@ -48,11 +48,12 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
     }
 
     override fun onBoundsChange(bounds: Rect) {
+        compactRim = !singleRim && bounds.height() <= 24f * density
         rect.set(bounds)
         // 操作按钮的高光贴着玻璃本身的折射边，避免与光学轮廓分离。
-        val reflectionInset = if (singleRim) light.strokeWidth / 2f else density
+        val reflectionInset = if (compactRim) density else light.strokeWidth / 2f
         rect.inset(reflectionInset, reflectionInset)
-        if (singleRim) {
+        if (!compactRim) {
             contourRect.set(rect)
         } else {
             contourRect.set(bounds)
@@ -61,7 +62,6 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
         innerRimRect.set(bounds)
         innerRimRect.inset(3.1f * density, 3.1f * density)
         // 小液滴需要连续的银灰外缘，白色高光放在内侧，避免白底上只剩轨道。
-        compactRim = !singleRim && bounds.height() <= 24f * density
         contour.strokeWidth = (if (compactRim) 1.3f else .85f) * density
         contour.shader = if (compactRim && !contourRect.isEmpty) LinearGradient(
             0f, contourRect.top, 0f, contourRect.bottom,
@@ -82,21 +82,23 @@ class LensReflection(private val density: Float, nightFraction: Float = 1f,
 
     override fun draw(canvas: Canvas) {
         if (rect.isEmpty) return
-        val radius = rect.height() / 2f
+        val radius = minOf(cornerRadius?.invoke() ?: bounds.height() / 2f,
+            minOf(bounds.width(), bounds.height()) / 2f)
+        fun radiusFor(shape: RectF) = (radius - (bounds.width() - shape.width()) / 2f).coerceAtLeast(0f)
         // 小液滴用外侧银灰轮廓托住内侧白光；大按钮继续使用柔白细边。
         val daylight = (1f - night) * drawableAlpha / 255f
         halo.color = if (compactRim) Color.argb(((48f + strain * 90f) * daylight).toInt(), 105, 130, 149)
             else Color.argb(((28f + strain * 90f) * daylight).toInt(), 255, 255, 255)
         contour.color = if (compactRim) Color.argb(((245f + strain * 160f) * daylight).toInt().coerceAtMost(255), 255, 255, 255)
             else Color.argb(((142f + strain * 160f) * daylight).toInt().coerceAtMost(255), 162, 184, 201)
-        if (!singleRim) canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, halo)
-        canvas.drawRoundRect(contourRect, contourRect.height() / 2f, contourRect.height() / 2f, contour)
+        if (compactRim) canvas.drawRoundRect(contourRect, radiusFor(contourRect), radiusFor(contourRect), halo)
+        canvas.drawRoundRect(contourRect, radiusFor(contourRect), radiusFor(contourRect), contour)
         if (compactRim && !innerRimRect.isEmpty) {
             innerRim.color = Color.argb((220f * daylight).toInt(), 255, 255, 255)
-            canvas.drawRoundRect(innerRimRect, innerRimRect.height() / 2f, innerRimRect.height() / 2f, innerRim)
+            canvas.drawRoundRect(innerRimRect, radiusFor(innerRimRect), radiusFor(innerRimRect), innerRim)
         }
-        canvas.drawRoundRect(rect, radius, radius, light)
-        canvas.drawRoundRect(rect, radius, radius, reflected)
+        canvas.drawRoundRect(rect, radiusFor(rect), radiusFor(rect), light)
+        canvas.drawRoundRect(rect, radiusFor(rect), radiusFor(rect), reflected)
     }
 
     /** 曲面变形时反光随之偏移；只移动反光，不改玻璃采样位置。 */

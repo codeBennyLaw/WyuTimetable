@@ -255,7 +255,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             setColor(ContextCompat.getColor(context, R.color.glass_indicator))
         }
         // 添加局部边缘高光。
-        capsule.foreground = LensReflection(resources.displayMetrics.density, GlassMaterial.controlNightFraction(context))
+        capsule.foreground = GlassMaterial.controlReflection(capsule)
     }
 
     /** 根据底栏位置同步液滴。 */
@@ -324,7 +324,7 @@ class BottomPillBar(context: Context, private val appearance: Appearance = Appea
             cornerRadius = capsuleHeight / 2f
             setColor(ContextCompat.getColor(context, R.color.glass_indicator))
         }
-        capsule.foreground = LensReflection(resources.displayMetrics.density)
+        capsule.foreground = GlassMaterial.controlReflection(capsule)
         setScrolling(contentScrolling)
     }
 
