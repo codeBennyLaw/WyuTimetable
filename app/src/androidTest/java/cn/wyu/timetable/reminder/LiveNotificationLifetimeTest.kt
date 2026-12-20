@@ -47,15 +47,13 @@ class LiveNotificationLifetimeTest {
     private val semester = "live-lifetime-${UUID.randomUUID()}"
     private val saved = mutableMapOf<String, String>()
     private var savedDismissals: Map<String, *> = emptyMap<String, Any>()
-    private var hadPermission = true
     private val downloadId = 29210
     private val downloadChannel = "live_multiple_download_test"
 
     @Before fun setUp() {
         AppCore.init(context)
-        hadPermission = Build.VERSION.SDK_INT < 33 ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!hadPermission) shell("pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS")
+        assertTrue("请在启动 instrumentation 前授予通知权限",
+            Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
         assertTrue(manager.areNotificationsEnabled())
         listOf("liveNotifEnabled", "liveEndNotifEnabled", "liveExamNotifEnabled", "liveLeadMinutes",
             "liveDurationMinutes", "liveDismissMinutes", "liveExamLeadMinutes", "liveExamDurationMinutes",
@@ -89,7 +87,6 @@ class LiveNotificationLifetimeTest {
         }.apply()
         saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
         LiveNotificationManager.refresh(context)
-        if (!hadPermission) shell("pm revoke ${context.packageName} android.permission.POST_NOTIFICATIONS")
     }
 
     private fun course(name: String, offset: Long = 10, endOffset: Long = offset + 90,

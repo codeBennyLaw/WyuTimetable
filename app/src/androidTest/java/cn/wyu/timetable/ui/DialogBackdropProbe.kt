@@ -30,7 +30,7 @@ internal object DialogBackdropProbe {
 
     fun lease(activity: Activity, dialog: Dialog): DialogBackdrop {
         @Suppress("UNCHECKED_CAST")
-        val levels = field(requireNotNull(host(activity, dialog)), "levels") as Map<DialogBackdrop, Float>
-        return levels.keys.single()
+        val levels = field(requireNotNull(host(activity, dialog)), "levels") as Set<DialogBackdrop>
+        return levels.single()
     }
 }
