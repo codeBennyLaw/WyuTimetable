@@ -56,18 +56,13 @@ class ExamIndexMigrationTest {
         val name = "exam-index-${UUID.randomUUID()}.db"
         val exam = Exam("fixture", "202601", "样例考试", "期末考试", "2027-01-04", "08:15", "09:50", "样例教室", "06")
         try {
-            TimetableDb(context, name).use { db ->
-                AccountRepository(db).save("fixture", "测试账号", null, null)
-                ExamRepository(db).replace(exam.semester, listOf(exam))
-                db.writableDatabase.apply {
-                    execSQL("DROP INDEX idx_exams_owner_date")
-                    execSQL("DROP INDEX idx_exams_owner_sem_date")
-                    execSQL("CREATE INDEX idx_exams_date ON exams(date)")
-                    version = 11
-                }
+            legacyDatabase(context, name, 11) { old ->
+                old.execSQL("INSERT INTO account(id,username) VALUES(1,'fixture')")
+                old.execSQL("INSERT INTO exams(owner,id,semester,name,kind,date,start_time,end_time,location,seat) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    arrayOf("fixture", exam.id, exam.semester, exam.name, exam.kind, exam.date, exam.startTime, exam.endTime, exam.location, exam.seat))
             }
             TimetableDb(context, name).use { db ->
-                assertEquals(12, db.readableDatabase.version)
+                assertEquals(TimetableDb.DATABASE_VERSION, db.readableDatabase.version)
                 val exams = ExamRepository(db)
                 assertEquals(listOf(exam), exams.between("2027-01-01", "2027-01-10"))
                 assertEquals(listOf(exam), exams.forSemesterBetween(exam.semester, "2027-01-01", "2027-01-10"))
