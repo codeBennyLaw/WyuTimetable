@@ -55,6 +55,19 @@ class ScopedAgendaReadTest {
         assertFalse(switched.courses.any { it.name == "跨周调入" })
     }
 
+    @Test fun windowAndSingleDateRefreshKeepCrossSemesterDeferredClassification() = withDb { db, swaps ->
+        val courses = TimetableRepository(db, swaps)
+        val exams = ExamRepository(db)
+        val reader = AgendaEventReader(courses, exams, ManualAgendaRepository(db))
+        AccountRepository(db).save("fixture", "样例", null, null)
+        exams.replace(semester, listOf(exam("2026-09-08")))
+        exams.replace("202602", listOf(exam("2027-03-08").copy(id = "deferred", semester = "202602", kind = "缓考")))
+        val expected = reader.read().filter { it.date == "2026-09-08" }
+        assertEquals("已缓考", expected.single().examTag)
+        assertEquals(expected, reader.readBetween("2026-09-08", "2026-09-08")["2026-09-08"])
+        assertEquals(expected, reader.refreshDates(emptyMap(), setOf("2026-09-08"))["2026-09-08"])
+    }
+
     @Test fun futureSnapshotSkipsHistoryAndKeepsSwapsAndFarAwayExams() = withDb { db, swaps ->
         val courses = TimetableRepository(db, swaps)
         val exams = ExamRepository(db)

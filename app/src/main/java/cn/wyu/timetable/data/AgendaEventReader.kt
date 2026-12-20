@@ -20,8 +20,15 @@ internal class AgendaEventReader(
             grouped.mapValues { (_, events) -> sorted(events, order) }
         }
 
-    private fun readWindow(first: String, last: String) =
-        AgendaEvent.fromRecords(courses.agendaCoursesBetween(first, last), exams.between(first, last), tasks.between(first, last))
+    private fun readWindow(first: String, last: String): List<AgendaEvent> {
+        val windowExams = exams.between(first, last)
+        val names by lazy(LazyThreadSafetyMode.NONE) { courses.datedCourseNames(includeLegacyManual = true) }
+        val tags = if (windowExams.isEmpty()) emptyMap() else ExamClassification.tagsForIds(
+            exams.classificationRows(), windowExams.mapTo(mutableSetOf()) { it.id }) { names[it].orEmpty() }
+        return courses.agendaCoursesBetween(first, last).mapNotNull(AgendaEvent::from) +
+            windowExams.mapNotNull { AgendaEvent.from(it, tags[it.id]) } +
+            tasks.between(first, last).mapNotNull(AgendaEvent::from)
+    }
 
     fun refreshDates(eventsByDate: Map<String, List<AgendaEvent>>, dates: Set<String>): Map<String, List<AgendaEvent>> {
         if (dates.isEmpty()) return eventsByDate
