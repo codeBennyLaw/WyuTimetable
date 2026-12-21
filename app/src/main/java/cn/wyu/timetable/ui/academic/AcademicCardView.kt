@@ -62,6 +62,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         clipChildren = false; clipToPadding = false
         outlineProvider = null
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
+        semesterMarker.onRevealChanged = ::updateFooterVisibility
         val primary = LinearLayout(context).apply {
             orientation = VERTICAL; addView(title, LayoutParams(-1, -2))
             addView(badges, LayoutParams(-1, -2).apply { topMargin = dp(4) })
@@ -92,8 +93,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         heroCaption.show(content.heroCaption, before?.heroCaption)
         footer.show(content.footer, before?.footer)
         footer.visibility = if (content.footer.isBlank()) GONE else VISIBLE
-        semesterMarker.bind(content.semester)
-        (footer.layoutParams as LayoutParams).topMargin = if (content.semester != null && content.footer.isNotBlank()) dp(3) else 0
+        semesterMarker.bind(content.semester, before?.semester, animate = before != null && isShown)
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
@@ -143,7 +143,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             agendaSlot?.visibility = VISIBLE
             button.contentDescription = "查看日程：${content.title}，$agendaDate"
         } else agendaSlot?.visibility = GONE
-        footerBar.visibility = if (content.footer.isBlank() && content.semester == null && agendaDate == null) GONE else VISIBLE
+        updateFooterVisibility()
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.semester?.description.orEmpty(), content.footer).joinToString("，")
         retheme(t, from, to)
@@ -153,6 +153,21 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             badge.alpha = .55f
             badge.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
         }
+    }
+
+    private fun updateFooterVisibility() {
+        val content = boundContent ?: return
+        val onlyMarker = content.footer.isBlank() && content.agendaDate == null
+        val fraction = if (onlyMarker) semesterMarker.revealFraction else 1f
+        val spacing = (dp(5) * fraction).toInt()
+        val params = footerBar.layoutParams as LayoutParams
+        if (params.topMargin != spacing) { params.topMargin = spacing; footerBar.layoutParams = params }
+        val footerParams = footer.layoutParams as LayoutParams
+        val gap = if (content.footer.isBlank()) 0 else (dp(3) * semesterMarker.revealFraction).toInt()
+        if (footerParams.topMargin != gap) {
+            footerParams.topMargin = gap; footer.layoutParams = footerParams
+        }
+        footerBar.visibility = if (onlyMarker && fraction == 0f) GONE else VISIBLE
     }
 
     fun setScoreEditor(edit: (() -> Unit)?) {

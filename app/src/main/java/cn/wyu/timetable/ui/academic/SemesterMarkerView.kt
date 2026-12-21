@@ -3,8 +3,6 @@ package cn.wyu.timetable.ui.academic
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
@@ -17,33 +15,47 @@ internal data class SemesterMarker(val code: String, val label: String, val infe
 }
 
 /** 学年与学期分段阅读；大字号下自然换行，颜色之外仍有完整文字区分。 */
-internal class SemesterMarkerView(context: Context) : FrameLayout(context) {
+internal class SemesterMarkerView(context: Context) : AcademicRevealFrame(context) {
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(7).toFloat() }
     private val year = text()
     private val term = text().apply { setTypeface(typeface, Typeface.BOLD) }
     private val origin = text().apply { text = "申报" }
+    private val termFrame = inline(term)
+    private val originFrame = inline(origin)
     private var marker: SemesterMarker? = null
+    private var targetMarker: SemesterMarker? = null
 
     init {
-        val row = WrappingRow(context, gapDp = 6, fillWidth = false).apply {
+        val row = WrappingRow(context, gapDp = 0, fillWidth = false).apply {
             background = fill; setPadding(dp(7), dp(4), dp(7), dp(4))
-            addView(year); addView(term); addView(origin)
+            addView(year); addView(termFrame); addView(originFrame)
         }
         addView(row, LayoutParams(-2, -2))
     }
 
-    fun bind(value: SemesterMarker?) {
-        marker = value
-        visibility = if (value == null) GONE else VISIBLE
-        if (value == null) return
-        val match = Regex("(20\\d{2})-(20\\d{2})学年(.+)").matchEntire(value.label)
-        year.text = match?.let { "${it.groupValues[1]}–${it.groupValues[2]}" } ?: value.label
-        term.text = match?.groupValues?.get(3).orEmpty()
-        term.visibility = if (term.text.isEmpty()) GONE else VISIBLE
-        origin.visibility = if (value.inferred) VISIBLE else GONE
-        contentDescription = value.description
+    fun bind(value: SemesterMarker?, before: SemesterMarker? = null, animate: Boolean = false) {
+        if (animate && targetMarker != before) reveal(before != null, false)
+        targetMarker = value
+        val displayed = value ?: before ?: marker
+        marker = displayed
+        if (displayed != null) {
+            val previous = before.takeIf { animate }
+            year.show(yearLabel(displayed), previous?.let(::yearLabel))
+            term.show(termLabel(displayed), previous?.let(::termLabel))
+            val inlineMotion = animate && before != null && value != null
+            termFrame.reveal(term.text.isNotEmpty(), inlineMotion)
+            originFrame.reveal(displayed.inferred, inlineMotion)
+        }
+        contentDescription = value?.description
+        reveal(value != null, animate)
     }
+
+    private fun parts(value: SemesterMarker) = LABEL.matchEntire(value.label)
+    private fun yearLabel(value: SemesterMarker): String = parts(value)?.let {
+        "${it.groupValues[1]}–${it.groupValues[2]}"
+    } ?: value.label
+    private fun termLabel(value: SemesterMarker): String = parts(value)?.groupValues?.get(3).orEmpty()
 
     fun retheme(t: Float, from: Boolean, to: Boolean) {
         val value = marker ?: return
@@ -60,6 +72,11 @@ internal class SemesterMarkerView(context: Context) : FrameLayout(context) {
         fill.setStroke(dp(1), ColorUtils.setAlphaComponent(tone, 64))
     }
 
-    private fun text() = TextView(context).apply { setAppTextSize(11f); includeFontPadding = false }
+    private fun text() = DataValueText(context).apply { setAppTextSize(11f); includeFontPadding = false }
+    private fun inline(child: DataValueText) = AcademicRevealFrame(context, horizontal = true).apply {
+        setPadding(dp(6), 0, 0, 0)
+        addView(child, LayoutParams(-2, -2))
+    }
     private fun dp(value: Int) = Glass.dp(context, value)
+    private companion object { val LABEL = Regex("(20\\d{2})-(20\\d{2})学年(.+)") }
 }
