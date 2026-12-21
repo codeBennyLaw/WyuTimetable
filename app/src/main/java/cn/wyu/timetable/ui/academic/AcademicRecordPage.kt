@@ -70,17 +70,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         set(value) {
             field = value
             searchIndex = null
-            comparisonContent = null
+            historyContent = null
         }
-    private var compareFitness = true
-    private var comparisonScroll = 0
-    private var comparisonContent: cn.wyu.timetable.data.FitnessComparisonContent? = null
+    private var fitnessByProject = true
+    private var expandedFitnessProject: String? = null
+    private var historyContent: List<cn.wyu.timetable.data.FitnessProjectHistory>? = null
     private var visibleItems = emptyList<AcademicListItem>()
     private var visibleRows = emptyList<Row>()
         set(value) {
             field = value
-            visibleItems = if (tab == MoreTab.FITNESS && compareFitness && value.isNotEmpty())
-                listOf(AcademicListItem.FitnessComparison) else AcademicListItem.project(value, tab == MoreTab.EXAMS)
+            visibleItems = if (tab == MoreTab.FITNESS && fitnessByProject && value.isNotEmpty())
+                fitnessHistories().map { AcademicListItem.FitnessProject(it) } else AcademicListItem.project(value, tab == MoreTab.EXAMS)
         }
     private var semesterOptions = emptyList<String>()
     // null 跟随当前学期，空串为全部学期，其余值为手动选择。
@@ -103,6 +103,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var completedRows = emptyList<Row>()
     private var nextRowId = 1L
     private val rowIds = java.util.IdentityHashMap<Row, Long>()
+    private val fitnessProjectIds = mutableMapOf<String, Long>()
     private data class Binding(val id: Long, val row: Row, val fraction: Float, val from: Boolean, val to: Boolean,
         val examState: ExamPresentation? = null, val semesterLabel: String? = null)
     private val bindings = java.util.WeakHashMap<View, Binding>()
@@ -195,7 +196,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
     private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
     private val rowMotion = AcademicRowMotion(list) {
-        if (visibleItems.getOrNull(it) === AcademicListItem.FitnessComparison) -21L else recordAt(it)?.let(::stableId)
+        if (visibleItems.getOrNull(it) is AcademicListItem.FitnessProject) itemId(visibleItems[it]) else recordAt(it)?.let(::stableId)
     }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleItems.size
@@ -206,7 +207,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         override fun isEnabled(position: Int) = visibleItems[position] === AcademicListItem.Search || recordAt(position)?.date != null
         override fun getViewTypeCount() = 4
         override fun getItemViewType(position: Int): Int {
-            if (visibleItems[position] === AcademicListItem.FitnessComparison) return 3
+            if (visibleItems[position] is AcademicListItem.FitnessProject) return 3
             // 和固定表头一样排除在通用回收池外，不能把持有输入法连接的 View 当作普通卡片复用。
             val row = recordAt(position) ?: return android.widget.Adapter.IGNORE_ITEM_VIEW_TYPE
             return when {
@@ -217,13 +218,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             if (visibleItems[position] === AcademicListItem.Search) return requireNotNull(searchBar)
-            if (visibleItems[position] === AcademicListItem.FitnessComparison) {
-                val content = comparisonContent ?: cn.wyu.timetable.data.FitnessComparison.create(visibleRows.mapNotNull { it.fitnessRecord })
-                    .also { comparisonContent = it }
-                return ((recycled as? FitnessComparisonView) ?: FitnessComparisonView(context)).apply {
-                    onPositionChanged = { comparisonScroll = it }
-                    bind(content, fraction, fromNight, toNight)
-                    restoreScroll(comparisonScroll)
+            val project = visibleItems[position] as? AcademicListItem.FitnessProject
+            if (project != null) {
+                return ((recycled as? FitnessHistoryCardView) ?: FitnessHistoryCardView(context)).apply {
+                    onToggle = ::toggleFitnessHistory
+                    bind(project.history, fitnessHistoryExpanded(project.history.key), fraction, fromNight, toNight)
                 }
             }
             val row = requireNotNull(recordAt(position))
@@ -419,7 +418,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         updated = 0L
         semesterOptions = emptyList()
         selectedSemester = null
-        comparisonScroll = 0
+        expandedFitnessProject = null
+        fitnessProjectIds.clear()
         positions.clear()
         rowIds.clear()
         bindings.clear()
@@ -442,8 +442,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
 
     fun saveState(state: Bundle) {
         if (tab == MoreTab.FITNESS) {
-            state.putBoolean("fitnessComparison", compareFitness)
-            state.putInt("fitnessComparisonScroll", comparisonScroll)
+            state.putBoolean("fitnessByProject", fitnessByProject)
+            state.putString("fitnessHistoryProject", expandedFitnessProject)
         }
         state.putString("moreFilter:${tab.name}", selectedSemester)
         state.putString("moreSort:${tab.name}", gradeSort.name)
@@ -455,8 +455,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     fun restoreState(state: Bundle) {
         if (tab == MoreTab.FITNESS) {
-            compareFitness = state.getBoolean("fitnessComparison", true)
-            comparisonScroll = state.getInt("fitnessComparisonScroll")
+            fitnessByProject = state.getBoolean("fitnessByProject", true)
+            expandedFitnessProject = state.getString("fitnessHistoryProject")
             updateFitnessMode(false)
         }
         selectedSemester = state.getString("moreFilter:${tab.name}")
@@ -514,22 +514,37 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         rowMotion.playSort(previous, ordered.map(::stableId))
     }
 
+    private fun fitnessHistories(): List<cn.wyu.timetable.data.FitnessProjectHistory> = historyContent
+        ?: cn.wyu.timetable.data.FitnessHistory.create(rows.mapNotNull { it.fitnessRecord }).also { historyContent = it }
+
+    private fun fitnessHistoryExpanded(key: String): Boolean = key ==
+        (expandedFitnessProject ?: fitnessHistories().firstOrNull()?.key)
+
+    private fun toggleFitnessHistory(key: String) {
+        rowMotion.finish()
+        expandedFitnessProject = if (fitnessHistoryExpanded(key)) "" else key
+        for (index in 0 until list.childCount) {
+            val card = list.getChildAt(index) as? FitnessHistoryCardView ?: continue
+            card.boundContent?.let { card.setExpanded(fitnessHistoryExpanded(it.key), hostActive && isShown) }
+        }
+    }
+
     private fun updateFitnessMode(animate: Boolean) {
-        fitnessMode.updateText(if (compareFitness) "按次查看" else "按项目对比", animate)
-        fitnessMode.contentDescription = if (compareFitness) "切换为按次查看体测" else "切换为按项目对比体测"
+        fitnessMode.updateText(if (fitnessByProject) "按次查看" else "按项目查看", animate)
+        fitnessMode.contentDescription = if (fitnessByProject) "切换为按次查看体测" else "切换为按项目查看体测"
     }
 
     private fun toggleFitnessMode() {
         rowMotion.finish()
         val previous = rowMotion.capture()
-        val oldIds = if (compareFitness) setOf(-21L) else visibleRows.mapTo(hashSetOf(), ::stableId)
+        val oldIds = visibleItems.mapTo(hashSetOf(), ::itemId)
         val outgoing = rowMotion.captureRemoved(oldIds)
-        compareFitness = !compareFitness
+        fitnessByProject = !fitnessByProject
         visibleRows = visibleRows
         updateFitnessMode(hostActive && isShown)
         adapter.notifyDataSetChanged()
         list.setSelection(0)
-        val nextIds = if (compareFitness) setOf(-21L) else visibleRows.mapTo(hashSetOf(), ::stableId)
+        val nextIds = visibleItems.mapTo(hashSetOf(), ::itemId)
         rowMotion.play(previous, nextIds - oldIds, outgoing)
     }
 
@@ -642,6 +657,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val now = currentTime()
         val semester = effectiveSemester(now)
         val today = examDate(now)
+        val previousItems = visibleItems
         val previousRows = visibleRows
         val previousCompletedCount = completedRows.size
         val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
@@ -678,8 +694,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             CreditOrdering.sorted(filtered, gradeSort)
         } else filtered
         val changed = previousRows != projectedRows
-        val previousIds = if (animateRows && (changed || transitionResults)) animatedIds(previousRows, previousCompletedCount) else emptySet()
-        val nextIds = if (animateRows && (changed || transitionResults)) animatedIds(projectedRows, completedRows.size) else emptySet()
+        val byProject = tab == MoreTab.FITNESS && fitnessByProject
+        val previousIds = if (animateRows && (changed || transitionResults)) {
+            if (byProject) previousItems.mapTo(hashSetOf(), ::itemId) else animatedIds(previousRows, previousCompletedCount)
+        } else emptySet()
+        val nextIds = if (animateRows && (changed || transitionResults)) {
+            if (byProject) fitnessHistories().mapTo(hashSetOf()) { itemId(AcademicListItem.FitnessProject(it)) }
+            else animatedIds(projectedRows, completedRows.size)
+        } else emptySet()
         val removed = if (animateRows && (transitionResults || (animateUpdate && !scopeChanged))) {
             rowMotion.captureRemoved(previousIds - nextIds, includePadding = transitionResults)
         } else emptyList()
@@ -1014,7 +1036,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun recordAt(position: Int) = (visibleItems.getOrNull(position) as? AcademicListItem.Record)?.row
     private fun itemId(item: AcademicListItem): Long = when (item) {
         AcademicListItem.Search -> -20L
-        AcademicListItem.FitnessComparison -> -21L
+        is AcademicListItem.FitnessProject -> fitnessProjectIds.getOrPut(item.history.key) { nextRowId++ }
         is AcademicListItem.Record -> stableId(item.row)
     }
 
@@ -1058,6 +1080,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val retained = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Row, Boolean>())
         retained.addAll(rows)
         rowIds.keys.retainAll(retained)
+        if (tab == MoreTab.FITNESS) fitnessProjectIds.keys.retainAll(fitnessHistories().map { it.key }.toSet())
     }
 
     private fun updateRefreshAvailability() { refresh.setBusy(loading || AppCore.syncEngine.isRunning) }
@@ -1157,7 +1180,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun finishVisibleValueTransitions() {
         fun settle(view: View) {
             if (view is DataValueText) view.finish()
-            if (view is ViewGroup) for (index in 0 until view.childCount) settle(view.getChildAt(index))
+            if (view is AcademicRevealFrame) view.finishReveal()
+            // 历史记录结束退场时会移出父容器，从后向前收尾，避免跳过兄弟节点。
+            if (view is ViewGroup) for (index in view.childCount - 1 downTo 0) settle(view.getChildAt(index))
         }
         for (index in 0 until list.childCount) settle(list.getChildAt(index))
     }
@@ -1173,7 +1198,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         for (i in 0 until list.childCount) {
             val view = list.getChildAt(i)
-            if (view is FitnessComparisonView) { view.retheme(t, from, to); continue }
+            if (view is FitnessHistoryCardView) { view.retheme(t, from, to); continue }
             val binding = bindings[view] ?: continue
             when (view) {
                 is AcademicCardView -> view.retheme(t, from, to)
