@@ -10,6 +10,7 @@ import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.ListView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -248,6 +249,7 @@ class MoreNavigationTest {
     @Test fun fitnessUsesItsOwnCachedFieldsAndHasNoSemesterSelector() {
         seedReadCache(); select(MoreTab.FITNESS)
         val page = records(MoreTab.FITNESS)
+        showFitnessCards(page)
         await { dataAdapter(page).count == 1 && settled(page) }
         main {
             assertTrue(texts(page).contains("肺活量")); assertTrue(texts(page).contains("4200"))
@@ -277,6 +279,7 @@ class MoreNavigationTest {
         seedReadCache()
         select(MoreTab.FITNESS)
         val page = records(MoreTab.FITNESS)
+        showFitnessCards(page)
         val summary = field(page, "summary") as DataValueText
         await { settled(page) && field(page, "loading") == false && dataAdapter(page).count == 1 }
         val originalToken = field(page, "token") as Int
@@ -1265,6 +1268,7 @@ class MoreNavigationTest {
             select(tab)
             val page = records(tab)
             await { settled(page) && field(page, "loading") == false }
+            if (tab == MoreTab.FITNESS) showFitnessCards(page)
             main {
                 assertTrue(texts(page).none { it.contains("最近刷新") || it.contains("最近更新") })
                 if (tab == MoreTab.FITNESS) {
@@ -2567,6 +2571,7 @@ class MoreNavigationTest {
         for (tab in listOf(MoreTab.EXAMS, MoreTab.FITNESS, MoreTab.CREDITS)) {
             select(tab); val page = records(tab)
             await { settled(page) && field(page, "loading") == false && list(page).childCount > 1 }
+            if (tab == MoreTab.FITNESS) showFitnessCards(page)
             for (night in listOf(false, true)) {
                 main {
                     val mode = if (night) "dark" else "light"
@@ -2632,4 +2637,192 @@ class MoreNavigationTest {
     private fun main(block: () -> Unit) = instrumentation.runOnMainSync(block)
     private fun await(check: () -> Boolean) { val end = SystemClock.uptimeMillis() + 12_000
         while (SystemClock.uptimeMillis() < end) { var done = false; main { done = check() }; if (done) return; Thread.sleep(25) }; fail("更多页面等待超时") }
+
+    private fun showFitnessCards(page: AcademicRecordPage) {
+        await { settled(page) && field(page, "loading") == false }
+        main { if (field(page, "fitnessByProject") == true) (field(page, "fitnessMode") as View).performClick() }
+        await { descendants(page).any { it is FitnessCardView } }
+    }
+
+    @Test fun semesterMarkersCoverAllExamAndCreditPeriodsWithoutMixingApplicationDates() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val exams = records(MoreTab.EXAMS)
+        await { settled(exams) && field(exams, "loading") == false }
+        chooseGradeSemester(exams, "")
+        main {
+            val cards = (0 until dataAdapter(exams).count).map { dataAdapter(exams).getView(it, null, list(exams)) }
+                .filterIsInstance<AcademicCardView>()
+            assertTrue(cards.isNotEmpty())
+            assertTrue(cards.all { it.boundContent?.semester != null })
+            assertEquals(setOf("202601", "202502"), cards.mapNotNull { it.boundContent?.semester?.code }.toSet())
+            assertTrue(cards.all { it.boundContent!!.footer.none { c -> c == '年' } })
+        }
+        select(MoreTab.CREDITS); val credits = records(MoreTab.CREDITS)
+        await { settled(credits) && field(credits, "loading") == false }
+        main {
+            val cards = (0 until dataAdapter(credits).count).map { dataAdapter(credits).getView(it, null, list(credits)) as AcademicCardView }
+            assertEquals(setOf("203001", "203002"), cards.mapNotNull { it.boundContent?.semester?.code }.toSet())
+            assertTrue(cards.none { it.boundContent!!.semester!!.inferred })
+            assertTrue(cards.all { texts(it).any { text -> text == "第一学期" || text == "第二学期" } })
+        }
+    }
+
+    private fun seedHistoryRecords(count: Int = 3) = main {
+        val rows = JSONArray()
+        repeat(count) { index ->
+            val year = 2024 + index
+            rows.put(JSONObject().put("xnmc", "$year-${year + 1}学年").put("date", "$year-11-01")
+                .put("zcj", 80 + index).put("dj", "良好").put("fhl", 4200 + index * 100)
+                .put("wsm", 7.8 - index * .1).put("sg", 172).put("tz", 65))
+        }
+        AcademicReadRepository(AppCore.db).put(fixtureOwner, "FITNESS", JSONObject().put("total", rows.length())
+            .put("gender", "MALE").put("rows", rows).put("columns", JSONObject().put("date", "测试日期")).toString())
+    }
+
+    private fun showFitnessProject(page: AcademicRecordPage, name: String): cn.wyu.timetable.ui.academic.FitnessHistoryCardView {
+        main {
+            val items = field(page, "visibleItems") as List<*>
+            val index = items.indexOfFirst { (it as? cn.wyu.timetable.ui.academic.AcademicListItem.FitnessProject)?.history?.name == name }
+            assertTrue("项目需要出现在历史列表", index >= 0)
+            list(page).setSelectionFromTop(index + list(page).headerViewsCount, list(page).paddingTop)
+        }
+        lateinit var card: cn.wyu.timetable.ui.academic.FitnessHistoryCardView
+        await { descendants(page).filterIsInstance<cn.wyu.timetable.ui.academic.FitnessHistoryCardView>()
+            .firstOrNull { it.boundContent?.name == name }?.let { card = it; true } == true }
+        main {
+            val body = field(card, "body") as cn.wyu.timetable.ui.academic.AcademicRevealFrame
+            if (body.revealFraction == 0f) (field(card, "header") as View).performClick()
+        }
+        await { (field(card, "body") as cn.wyu.timetable.ui.academic.AcademicRevealFrame).let {
+            !it.isTransitioning && it.revealFraction == 1f } }
+        return card
+    }
+
+    @Test fun draggingFitnessReadingModeDrawsOutsideTheHeaderAndRestoresItsLayer() {
+        seedReadCache(); select(MoreTab.FITNESS)
+        val page = records(MoreTab.FITNESS)
+        val action = field(page, "fitnessMode") as AcademicFilterChip
+        await { settled(page) && action.width > 0 && field(page, "loading") == false }
+        lateinit var header: View
+        val area = android.graphics.Rect()
+        var border = 0
+        main {
+            header = generateSequence<View>(action) { it.parent as? View }.first { it.parent === list(page) }
+            val position = IntArray(2)
+            header.getLocationOnScreen(position)
+            border = position[0] + header.width
+            assertTrue(action.getGlobalVisibleRect(area))
+            action.overlay.add(android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN).apply {
+                setBounds(0, 0, action.width, action.height)
+            })
+        }
+        val down = SystemClock.uptimeMillis()
+        fun send(type: Int, dx: Float = 0f) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                area.exactCenterX() + dx, area.exactCenterY(), 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            await { action.isPressed }
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
+            send(MotionEvent.ACTION_MOVE, dp(160).toFloat())
+            await { action.translationX >= dp(8) }
+            var sampleY = 0
+            main {
+                val position = IntArray(2)
+                action.getLocationOnScreen(position)
+                sampleY = position[1] + action.height / 2
+                assertTrue("按钮需要跨出标题区右边缘", position[0] + action.width * action.scaleX > border + dp(1))
+            }
+            var outside = 0
+            for (frame in 0..7) {
+                Thread.sleep(100)
+                val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                try { outside = bitmap.getPixel(border + dp(1), sampleY) } finally { bitmap.recycle() }
+                if (outside == android.graphics.Color.GREEN) break
+            }
+            assertEquals("体测阅读方式按钮拖出标题区后仍应完整绘制", android.graphics.Color.GREEN, outside)
+            main { assertTrue("标题行在相邻卡片之上绘制", header.z > list(page).getChildAt(1).z) }
+        } finally { send(MotionEvent.ACTION_CANCEL) }
+        await { action.translationX == 0f && action.translationZ == 0f && header.translationZ == 0f }
+        main { action.performClick() }
+        await { field(page, "fitnessByProject") == false && descendants(page).any { it is FitnessCardView } }
+    }
+
+    @Test fun fitnessProjectHistoryKeepsGrowingAndRestoresTheExpandedProject() {
+        seedReadCache(); seedHistoryRecords(); select(MoreTab.FITNESS)
+        var page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false }
+        var card = showFitnessProject(page, "肺活量")
+        var original = emptyList<cn.wyu.timetable.data.FitnessHistoryEntry>()
+        main {
+            original = card.boundContent!!.entries
+            val header = field(card, "header") as View
+            assertEquals("标题区不显示学期或成绩", listOf("肺活量"),
+                descendants(header).filterIsInstance<TextView>().map { it.text.toString() }.toList())
+            val titleGroup = (field(card, "title") as View).parent as View
+            assertEquals("项目名和箭头作为整体居中", header.width / 2f,
+                titleGroup.left + titleGroup.width / 2f, 1f)
+            assertEquals(listOf("4200", "4300", "4400"), original.map { it.result?.value })
+            assertFalse("历史按项目纵向阅读", descendants(page).any { it is android.widget.HorizontalScrollView })
+        }
+        seedHistoryRecords(12); main { page.invalidateData() }
+        await { field(page, "loading") == false && descendants(page)
+            .filterIsInstance<cn.wyu.timetable.ui.academic.FitnessHistoryCardView>()
+            .any { it.boundContent?.name == "肺活量" && it.boundContent?.entries?.size == 12 } }
+        card = showFitnessProject(page, "肺活量")
+        main {
+            assertEquals(original, card.boundContent!!.entries.take(original.size))
+            assertEquals("5300", card.boundContent!!.entries.last().result!!.value)
+            assertEquals(12, (field(card, "entries") as Map<*, *>).size)
+        }
+        val expanded = field(page, "expandedFitnessProject")
+        showFitnessCards(page)
+        main { (field(page, "fitnessMode") as View).performClick() }
+        await { descendants(page).any { it is cn.wyu.timetable.ui.academic.FitnessHistoryCardView } }
+        val previous = activity
+        main { previous.recreate() }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+            .firstOrNull { it !== previous }?.let { activity = it; true } == true }
+        main { more = field(activity, "morePage") as MorePage }
+        select(MoreTab.FITNESS); page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false }
+        main { assertEquals(expanded, field(page, "expandedFitnessProject")) }
+        assertEquals(12, showFitnessProject(page, "肺活量").boundContent!!.entries.size)
+    }
+
+    @Test fun fitnessProjectHistoryFitsTwelvePeriodsAtLargeFontInBothThemes() {
+        seedReadCache(); seedHistoryRecords(12)
+        main { AppCore.prefs.appFontPercent = 130 }
+        val original = activity
+        main { original.recreate() }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>()
+            .firstOrNull { it !== original }?.let { activity = it; true } == true }
+        main { more = field(activity, "morePage") as MorePage }
+        select(MoreTab.FITNESS); val page = records(MoreTab.FITNESS)
+        await { settled(page) && field(page, "loading") == false }
+        val card = showFitnessProject(page, "肺活量")
+        for (night in listOf(false, true)) {
+            main {
+                val mode = if (night) "dark" else "light"
+                AppCore.prefs.themeMode = mode
+                MainActivity::class.java.getDeclaredMethod("requestTheme", String::class.java).apply { isAccessible = true }.invoke(activity, mode)
+            }
+            await { (field(activity, "themeAnimator") as? android.animation.ValueAnimator)?.isRunning != true && !list(page).isLayoutRequested }
+            main {
+                assertTrue(card.width <= page.width)
+                assertEquals(12, (field(card, "entries") as Map<*, *>).size)
+                descendants(card).filterIsInstance<TextView>().filter { it.isShown }.forEach {
+                    val rect = android.graphics.Rect().also(it::getDrawingRect)
+                    card.offsetDescendantRectToMyCoords(it, rect)
+                    assertTrue("历史文本不横向溢出：${it.text}", rect.left >= 0 && rect.right <= card.width)
+                    assertEquals("历次成绩完整展示", 0, (0 until it.lineCount).sumOf { line -> it.layout.getEllipsisCount(line) })
+                    assertTrue(it.layout.height <= it.height - it.paddingTop - it.paddingBottom)
+                }
+            }
+            SystemClock.sleep(600)
+        }
+    }
 }
