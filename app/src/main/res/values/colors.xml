@@ -63,4 +63,6 @@
     <color name="field_outline">#B0C3D2</color>
     <color name="field_focus_outline">#59869E</color>
     <color name="button_fill">#D7E4EE</color>
+    <color name="semester_second">#704D98</color>
+    <color name="semester_summer">#875407</color>
 </resources>

@@ -20,7 +20,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import cn.wyu.timetable.BuildConfig
 import cn.wyu.timetable.R
-import cn.wyu.timetable.ui.AnchoredTouch
 import cn.wyu.timetable.ui.DockRefreshButton
 import cn.wyu.timetable.ui.Glass
 import cn.wyu.timetable.ui.GlassMaterial
@@ -148,7 +147,8 @@ internal object ReleaseNotesDialog {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(Glass.dp(activity, 14), Glass.dp(activity, 6), Glass.dp(activity, 14), Glass.dp(activity, 6))
-                    setBackgroundResource(if (highlight) R.drawable.selected_dialog_row else R.drawable.glass_row)
+                    isSelected = highlight
+                    setBackgroundResource(R.drawable.information_row)
                     minimumHeight = Glass.dp(activity, 48)
                     isClickable = true
                     isFocusable = true
@@ -175,7 +175,6 @@ internal object ReleaseNotesDialog {
                             minimumWidth = content.minimumWidth
                         }, negative = null, maxHeightRatio = .248f, fixedHeight = true)
                 }
-                AnchoredTouch.install(row, cornerDp = 14)
                 rows.addView(row, index, LinearLayout.LayoutParams(-1, -2).apply { topMargin = Glass.dp(activity, 8) })
             }
             nextPage = page.nextPage

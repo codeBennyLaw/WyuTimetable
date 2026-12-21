@@ -1,14 +1,8 @@
 package cn.wyu.timetable.ui.academic
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -110,7 +104,7 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
                 slot.root.visibility = if (item == null) GONE else VISIBLE
                 val before = old[item?.name]?.singleOrNull()
                 slot.name.text = item?.name.orEmpty()
-                slot.value.show(durationText(item?.value.orEmpty()), before?.value?.let(::durationText))
+                slot.value.show(FitnessValueText.format(item?.value.orEmpty()), before?.value?.let(FitnessValueText::format))
                 slot.details.show(item?.details.orEmpty(), before?.details)
                 slot.details.visibility = if (item?.details.isNullOrBlank()) GONE else VISIBLE
                 slot.details.tag = item?.details?.takeIf { "等级" in it }
@@ -156,34 +150,6 @@ internal class FitnessCardView(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun durationText(value: String): CharSequence {
-        if (!DURATION.matches(value)) return value
-        return SpannableString(value).apply {
-            setSpan(DurationSpan(value.dropLast(1)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
-
-    /** 按秒符号的可见轮廓衔接数字，避开部分系统字体为该字符预留的宽左边距。 */
-    private class DurationSpan(private val number: String) : ReplacementSpan() {
-        private val symbol = "″"
-        private val bounds = Rect()
-        override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
-            paint.getTextBounds(symbol, 0, symbol.length, bounds)
-            if (fm != null) {
-                paint.getFontMetricsInt(fm)
-                fm.top = minOf(fm.top, bounds.top); fm.ascent = minOf(fm.ascent, bounds.top)
-                fm.bottom = maxOf(fm.bottom, bounds.bottom); fm.descent = maxOf(fm.descent, bounds.bottom)
-            }
-            return kotlin.math.ceil(paint.measureText(number) + paint.textSize * .035f + bounds.width()).toInt()
-        }
-        override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
-            top: Int, y: Int, bottom: Int, paint: Paint) {
-            paint.getTextBounds(symbol, 0, symbol.length, bounds)
-            canvas.drawText(number, x, y.toFloat(), paint)
-            canvas.drawText(symbol, x + paint.measureText(number) + paint.textSize * .035f - bounds.left, y.toFloat(), paint)
-        }
-    }
-    private companion object { val DURATION = Regex("\\d{2,}'\\d{2}(?:\\.\\d+)?″") }
     private fun valueLabel(size: Int, color: Int) = DataValueText(context).apply {
         setAppTextSize(size.toFloat()); tag = color; setTextColor(context.getColor(color)); includeFontPadding = false
     }
