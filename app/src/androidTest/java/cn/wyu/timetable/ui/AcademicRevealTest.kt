@@ -42,16 +42,31 @@ class AcademicRevealTest {
                 marker = card.javaClass.getDeclaredField("semesterMarker").apply { isAccessible = true }.get(card) as SemesterMarkerView
             }
             await { card.height > 0 }
-            main { collapsed = card.height; card.bind(tagged, 1f, false, false, plain); pauseHalfway(marker) }
+            main { collapsed = card.height; card.bind(tagged, 1f, false, false, plain); pauseAt(marker, .2f) }
             await { card.height > collapsed }
-            var halfway = 0
-            main { halfway = card.height; assertTrue(marker.alpha > 0f && marker.alpha < 1f); resume(marker) }
-            await { !marker.isTransitioning && card.height > halfway }
+            val opening = card.height
+            main {
+                assertEquals("空间展开时不绘制残缺字形", 0f, marker.alpha, .001f)
+                motion(marker)!!.setCurrentFraction(.7f)
+            }
+            await { card.height > opening }
             val expanded = card.height
-            main { card.bind(plain, 1f, false, false, tagged); pauseHalfway(marker) }
+            main {
+                assertTrue(marker.alpha > 0f && marker.alpha < 1f)
+                assertEquals("淡入时已经留出完整标签高度", marker.getChildAt(0).measuredHeight, marker.height)
+                resume(marker)
+            }
+            await { !marker.isTransitioning && card.height == expanded }
+            main {
+                card.bind(plain, 1f, false, false, tagged); pauseAt(marker, .2f)
+                assertEquals("退出先淡出，卡片暂不挤压标签", 1f, marker.occupiedFraction, .001f)
+                assertTrue(marker.alpha > 0f && marker.alpha < 1f)
+                motion(marker)!!.setCurrentFraction(.8f)
+            }
             await { card.height in (collapsed + 1) until expanded }
             main {
                 assertEquals(View.VISIBLE, marker.visibility)
+                assertEquals("收回空间时文字已完全淡出", 0f, marker.alpha, .001f)
                 val progress = marker.revealFraction
                 card.bind(tagged, 1f, false, false, plain)
                 assertEquals("反向展开接续当前进度", progress, marker.revealFraction, .001f)
@@ -125,10 +140,11 @@ class AcademicRevealTest {
         } finally { main { activity.finish() } }
     }
 
-    private fun pauseHalfway(view: AcademicRevealFrame) {
+    private fun pauseHalfway(view: AcademicRevealFrame) = pauseAt(view, .5f)
+    private fun pauseAt(view: AcademicRevealFrame, fraction: Float) {
         val motion = motion(view)
         assertNotNull("可见卡片的标签必须有进退场动画", motion)
-        motion!!.pause(); motion.setCurrentFraction(.5f)
+        motion!!.pause(); motion.setCurrentFraction(fraction)
     }
     private fun resume(view: AcademicRevealFrame) { motion(view)!!.resume() }
     private fun motion(view: AcademicRevealFrame) = AcademicRevealFrame::class.java.getDeclaredField("motion")

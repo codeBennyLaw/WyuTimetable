@@ -158,12 +158,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private fun updateFooterVisibility() {
         val content = boundContent ?: return
         val onlyMarker = content.footer.isBlank() && content.agendaDate == null
-        val fraction = if (onlyMarker) semesterMarker.revealFraction else 1f
+        val fraction = if (onlyMarker) semesterMarker.occupiedFraction else 1f
         val spacing = (dp(5) * fraction).toInt()
         val params = footerBar.layoutParams as LayoutParams
         if (params.topMargin != spacing) { params.topMargin = spacing; footerBar.layoutParams = params }
         val footerParams = footer.layoutParams as LayoutParams
-        val gap = if (content.footer.isBlank()) 0 else (dp(3) * semesterMarker.revealFraction).toInt()
+        val gap = if (content.footer.isBlank()) 0 else (dp(3) * semesterMarker.occupiedFraction).toInt()
         if (footerParams.topMargin != gap) {
             footerParams.topMargin = gap; footer.layoutParams = footerParams
         }
