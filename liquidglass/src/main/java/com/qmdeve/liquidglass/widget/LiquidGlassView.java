@@ -244,11 +244,12 @@ public class LiquidGlassView extends ViewGroup {
         }
     }
 
-    /**
-     * Set the corner radius px
-     *
-     * @param px float
-     */
+    /** Current optical corner radius, after the height constraint, in pixels. */
+    public float getCornerRadius() {
+        return cornerRadius;
+    }
+
+    /** Set the corner radius in pixels. */
     public void setCornerRadius(float px) {
         float maxPx = getHeight() > 0 ? getHeight() / 2f : Utils.dp2px(getResources(), 99);
         this.cornerRadius = Math.max(0, Math.min(px, maxPx));

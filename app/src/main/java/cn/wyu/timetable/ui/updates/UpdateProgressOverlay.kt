@@ -37,7 +37,6 @@ import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
-import cn.wyu.timetable.ui.tintGlassShadow
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
@@ -145,15 +144,12 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val changed: (UpdateDownloads.State) -> Unit = { render(it) }
 
     init {
-        // 定位层不保留静止轮廓；真实阴影跟随条体一起缩放、移动。
+        // 外层只定位，玻璃表面自身负责轮廓和反光。
         elevation = 0f
         outlineProvider = null
         clipToOutline = false
         clipChildren = false
         clipToPadding = false
-        body.elevation = Glass.dp(context, 8).toFloat()
-        Glass.clipToRoundedSurface(body, 24)
-        body.clipToOutline = false
         body.clipChildren = false; body.clipToPadding = false
         visibility = View.GONE
         val column = LinearLayout(context).apply {
@@ -475,7 +471,6 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
-        body.tintGlassShadow(color(R.color.floating_shadow))
         if (surface is LiquidGlassView) {
             val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
             GlassMaterial.rethemeDockDroplet(surface, night)

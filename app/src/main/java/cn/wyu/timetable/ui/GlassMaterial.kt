@@ -150,10 +150,15 @@ object GlassMaterial {
 
     /** 只更新边缘轮廓，透明度、折射、色散和模糊全部由现有材质管理。 */
     internal fun updateControlContrast(view: View, nightFraction: Float) {
-        val reflection = view.foreground as? LensReflection ?: LensReflection(
-            view.resources.displayMetrics.density, nightFraction
-        ).also { view.foreground = it }
+        val reflection = view.foreground as? LensReflection ?: controlReflection(view, nightFraction)
+            .also { view.foreground = it }
         reflection.setNightFraction(nightFraction)
+    }
+
+    internal fun controlReflection(view: View, night: Float = controlNightFraction(view.context),
+        singleRim: Boolean = false): LensReflection {
+        val radius = (view as? LiquidGlassView)?.let { surface -> { surface.cornerRadius } }
+        return LensReflection(view.resources.displayMetrics.density, night, singleRim, radius)
     }
 
     // 应用主题可独立于系统主题，轮廓和字色以用户的选择为准。
@@ -174,7 +179,7 @@ object GlassMaterial {
         applyDockDropletRefraction(view, context)
         view.setBlurRadius(1.6f)
         view.background = null
-        view.foreground = LensReflection(context.resources.displayMetrics.density, controlNightFraction(context))
+        view.foreground = controlReflection(view)
         view.setSampleBackgroundColor(context.getColor(cn.wyu.timetable.R.color.app_bg))
     }
 
