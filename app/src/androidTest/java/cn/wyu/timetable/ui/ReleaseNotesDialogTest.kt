@@ -350,7 +350,7 @@ class ReleaseNotesDialogTest {
         }
     }
 
-    @Test fun compactRowsKeepTheirPressedEndsAndShortDetailsUseAFixedViewport() {
+    @Test fun compactRowsStayStillWhenDraggedAndShortDetailsUseAFixedViewport() {
         for ((mode, font) in listOf("light" to 100, "dark" to PrefsRepository.MAX_FONT_PERCENT)) {
             lateinit var directory: Dialog
             lateinit var row: View
@@ -373,14 +373,8 @@ class ReleaseNotesDialogTest {
                 }
             }
             capture("release-directory-compact-$mode-$font")
-            // 实际窗口按住并向两边拉动，以高对比圆角底色检查 GPU 帧。
-            // 采样点落在原布局边界以外；祖先裁切会令此检查失败。
-            main { row.background = GradientDrawable().apply {
-                setColor(Color.GREEN)
-                cornerRadius = Glass.dp(activity, 14).toFloat()
-            } }
             for (direction in listOf(-1, 1)) {
-                assertDraggedEndVisible(row, direction, "release-row-$mode-$font-$direction")
+                assertRowStaysStillOnDrag(row, direction)
             }
             main { row.performClick() }
             await { dialogs().size == 2 && descendants(root()).filterIsInstance<ScrollView>().single().height > 0 }
@@ -455,7 +449,7 @@ class ReleaseNotesDialogTest {
             panel.translationX == 0f && panel.translationY == 0f
     }
 
-    private fun assertDraggedEndVisible(view: View, direction: Int, name: String) {
+    private fun assertRowStaysStillOnDrag(view: View, direction: Int) {
         val origin = IntArray(2)
         main { view.getLocationOnScreen(origin) }
         val density = context.resources.displayMetrics.density
@@ -474,21 +468,12 @@ class ReleaseNotesDialogTest {
         event(MotionEvent.ACTION_MOVE, direction * 80 * density)
         Thread.sleep(350)
         try {
-            val point = floatArrayOf(if (direction < 0) density else view.width - density, view.height / 2f)
             main {
-                assertTrue("按钮仍有横向跟手", view.translationX * direction > density)
-                view.matrix.mapPoints(point)
-                assertTrue("测试点确实越过原布局边界", if (direction < 0) point[0] < 0 else point[0] > view.width)
+                assertEquals("信息行不随拖拽位移", 0f, view.translationX, 0f)
+                assertEquals(0f, view.translationY, 0f)
+                assertEquals("信息行不拉伸", 1f, view.scaleX, 0f)
+                assertEquals(1f, view.scaleY, 0f)
             }
-            val bitmap = instrumentation.uiAutomation.takeScreenshot()!!
-            File(context.getExternalFilesDir(null), "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            // 截图合成与弹簧矩阵可能相差一帧，取原边界外2dp的内部像素，
-            // 避免把移动中的圆角最外沿抗锯齿当成裁切；旧容器裁切仍无法通过。
-            val sampleX = origin[0] + if (direction < 0) -Glass.dp(context, 2) else view.width + Glass.dp(context, 2)
-            val color = bitmap.getPixel(sampleX, origin[1] + view.height / 2)
-            bitmap.recycle()
-            assertTrue("按压拖动时圆角按钮两端应完整可见: $direction/$color",
-                Color.green(color) - Color.red(color) > 80 && Color.green(color) - Color.blue(color) > 80)
         } finally {
             event(MotionEvent.ACTION_CANCEL, direction * 80 * density)
             Thread.sleep(900)
