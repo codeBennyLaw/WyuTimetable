@@ -8,7 +8,8 @@ import java.time.LocalDate
 
 internal data class FitnessMetric(val name: String, val value: String, val details: String)
 internal data class FitnessCardContent(val title: String, val total: String, val totalCaption: String,
-    val grade: String, val indoor: List<FitnessMetric>, val outdoor: List<FitnessMetric>, val notes: String)
+    val grade: String, val indoor: List<FitnessMetric>, val outdoor: List<FitnessMetric>, val notes: String,
+    val extras: List<FitnessMetric> = emptyList())
 
 /** 重排原始项目，规范明确的分秒写法，不推测单位、分数换算或评级标准。 */
 internal object FitnessPresentation {
@@ -73,7 +74,7 @@ internal object FitnessPresentation {
             indoor, outdoor,
             (notes.filter { it != total && it != grade && it.second != record.title &&
                 (total == null || grade == null || gradeGroup(it.first) != total.first) }.map { "${it.first} ${it.second}" } +
-                extra.map { listOf(it.name, it.value, it.details).filter(String::isNotBlank).joinToString(" ") }).joinToString(" · "))
+                extra.map { listOf(it.name, it.value, it.details).filter(String::isNotBlank).joinToString(" ") }).joinToString(" · "), extras = extra)
     }
 
     /** 已知性别时只展示适用的项目；不从姓名、证件或体测数值推断性别。 */

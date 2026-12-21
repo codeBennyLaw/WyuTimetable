@@ -7,7 +7,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 
-/** 卡片和对照表共用分秒字符的排版。 */
+/** 按次卡片和项目历史共用分秒字符的排版。 */
 internal object FitnessValueText {
     fun format(value: String): CharSequence {
         if (!DURATION.matches(value)) return value
