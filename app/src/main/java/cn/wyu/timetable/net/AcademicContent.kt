@@ -53,7 +53,7 @@ internal object AcademicContent {
             CreditRecord(row.value("sbxfdm").ifBlank { "$title|$type|$category|$award|$created" },
                 title, type, category, award, amount(row.value("rdxf")), row.value("shztmc"),
                 created, row.value("lastshsj").take(10),
-                listOf(row.value("lastshyj"), row.value("bz")).filter(String::isNotBlank).distinct().joinToString("\n"))
+                listOf(row.value("lastshyj"), row.value("bz")).filter(String::isNotBlank).distinct().joinToString("\n"), row.value("xnxqdm"))
         }
     }
 

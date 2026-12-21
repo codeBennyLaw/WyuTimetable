@@ -14,20 +14,20 @@ import java.util.Locale
 internal data class AcademicCardContent(val title: String, val badge: String, val hero: String,
     val heroCaption: String, val color: Int, val fields: List<Pair<String, String>>, val footer: String,
     val muted: Boolean = false, val agendaDate: LocalDate? = null, val tags: List<String> = emptyList(),
-    val active: Boolean = false, val editableScore: Boolean = false)
+    val active: Boolean = false, val editableScore: Boolean = false, val semester: SemesterMarker? = null)
 
 /** 将教务记录和考试时段转换成卡片文案、字段与状态。 */
 internal object AcademicCardPresentation {
     private val examDateFormat = DateTimeFormatter.ofPattern("M月d日 E", Locale.CHINA)
 
     fun create(row: Row, state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
-        row.credit?.let { return creditCard(it) }
+        row.credit?.let { return creditCard(it, semesterLabel) }
         val arrangement = row.exam?.let { examCard(row, it, state, semesterLabel) }
         val grade = row.grade ?: return requireNotNull(arrangement)
         return gradeCard(row, grade, arrangement, state, semesterLabel)
     }
 
-    private fun creditCard(credit: CreditRecord): AcademicCardContent {
+    private fun creditCard(credit: CreditRecord, semesterLabel: (String) -> String?): AcademicCardContent {
         val color = when {
             credit.isRejected -> R.color.countdown_next
             credit.isApproved -> R.color.countdown_live
@@ -47,7 +47,7 @@ internal object AcademicCardPresentation {
             else -> "待认定"
         }
         return AcademicCardContent(credit.title, if (credit.isApproved) "" else credit.status.ifBlank { "审核状态未提供" },
-            hero, if (amount != null) "学分" else "", color, fields, notes)
+            hero, if (amount != null) "学分" else "", color, fields, notes, semester = marker(credit.semesterCode, semesterLabel, credit.semesterInferred))
     }
 
     private fun gradeCard(row: Row, grade: GradeRecord, arrangement: AcademicCardContent?,
@@ -63,7 +63,7 @@ internal object AcademicCardPresentation {
             failed -> "未通过"; else -> "已出成绩" }
         if (postponed && arrangement != null) return arrangement
         val phase = if (arrangement == null) null else state.phase
-        val footer = listOfNotNull(semesterLabel(grade.semester), grade.category.takeIf { it.isNotBlank() }).joinToString(" · ")
+        val footer = grade.category
         val (hero, caption) = when {
             pending && arrangement != null && (phase == ExamPresentation.Phase.UPCOMING || phase == ExamPresentation.Phase.ACTIVE) ->
                 arrangement.hero to arrangement.heroCaption
@@ -81,8 +81,12 @@ internal object AcademicCardPresentation {
             status.takeIf { arrangement != null && failed })
         return AcademicCardContent(grade.name, badge, hero, caption, color, resultFields,
             footer, agendaDate = row.date, tags = tags, active = phase == ExamPresentation.Phase.ACTIVE,
-            editableScore = !pending || phase == null || phase == ExamPresentation.Phase.COMPLETED)
+            editableScore = !pending || phase == null || phase == ExamPresentation.Phase.COMPLETED,
+            semester = marker(grade.semester, semesterLabel))
     }
+
+    private fun marker(code: String, label: (String) -> String?, inferred: Boolean = false): SemesterMarker? =
+        code.takeIf(String::isNotBlank)?.let { value -> label(value)?.let { SemesterMarker(value, it, inferred) } }
 
     private fun examCard(row: Row, exam: Exam, state: ExamPresentation,
         semesterLabel: (String) -> String?): AcademicCardContent {
@@ -109,12 +113,12 @@ internal object AcademicCardPresentation {
                     add("考场" to (room ?: "地点待定"))
                 if (seat != null) add("座位" to seat)
             },
-            listOf(semesterLabel(exam.semester).orEmpty(), kind.takeUnless {
+            listOf(kind.takeUnless {
                 (row.examTag.isNotBlank() && it.contains(row.examTag)) || it == "${assessment.label}考试" || it == assessment.label
             }.orEmpty())
                 .filter { it.isNotBlank() }.distinct().joinToString(" · "),
             muted = state.phase == ExamPresentation.Phase.COMPLETED, agendaDate = row.date,
             tags = row.tags, active = state.phase == ExamPresentation.Phase.ACTIVE,
-            editableScore = state.phase == ExamPresentation.Phase.COMPLETED)
+            editableScore = state.phase == ExamPresentation.Phase.COMPLETED, semester = marker(exam.semester, semesterLabel))
     }
 }
