@@ -82,6 +82,16 @@ class AcademicRevealTest {
             }
             await { card.height > 0 }
             main {
+                val body = card.javaClass.getDeclaredField("body").apply { isAccessible = true }.get(card) as AcademicRevealFrame
+                val arrow = card.javaClass.getDeclaredField("arrow").apply { isAccessible = true }.get(card) as View
+                card.setExpanded(false, true)
+                pauseHalfway(body)
+                val fraction = body.revealFraction
+                assertEquals("箭头与历史展开同步", 180f * fraction, arrow.rotation, .01f)
+                card.setExpanded(true, true)
+                assertEquals("反向操作接续当前角度", 180f * fraction, arrow.rotation, .01f)
+                motion(body)!!.end()
+                assertEquals(180f, arrow.rotation, .01f)
                 initialHeight = card.height
                 val cells = card.javaClass.getDeclaredField("entries").apply { isAccessible = true }.get(card) as Map<*, *>
                 val retained = cells[before.entries.first().period]

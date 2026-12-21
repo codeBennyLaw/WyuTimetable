@@ -2706,6 +2706,12 @@ class MoreNavigationTest {
         var original = emptyList<cn.wyu.timetable.data.FitnessHistoryEntry>()
         main {
             original = card.boundContent!!.entries
+            val header = field(card, "header") as View
+            assertEquals("标题区不显示学期或成绩", listOf("肺活量"),
+                descendants(header).filterIsInstance<TextView>().map { it.text.toString() }.toList())
+            val titleGroup = (field(card, "title") as View).parent as View
+            assertEquals("项目名和箭头作为整体居中", header.width / 2f,
+                titleGroup.left + titleGroup.width / 2f, 1f)
             assertEquals(listOf("4200", "4300", "4400"), original.map { it.result?.value })
             assertFalse("历史按项目纵向阅读", descendants(page).any { it is android.widget.HorizontalScrollView })
         }
