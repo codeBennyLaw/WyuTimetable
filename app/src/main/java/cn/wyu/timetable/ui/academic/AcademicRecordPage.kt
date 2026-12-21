@@ -154,10 +154,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val creditMatchCount = label("", 12, R.color.on_surface_muted).apply { visibility = GONE }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
-    private val fitnessMode = AcademicFilterChip(context, materialScene, size = 12) { toggleFitnessMode() }.apply {
-        text = "按次查看"
-        contentDescription = "切换为按次查看体测"
-    }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
     private val bodyScene = GlassSceneLayout(context)
@@ -175,11 +171,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val list = ListView(context).apply {
         divider = null; dividerHeight = dp(6); isVerticalScrollBarEnabled = false
         val side = listSidePadding()
-        if (searchBar != null) clipChildren = false
+        // 标题和卡片内的液态操作可拖出原布局，阅读页的最终裁切统一留给 listViewport。
+        clipChildren = false
         clipToPadding = false; setPadding(side, controlsTop(), side, dockBottomPadding)
         itemsCanFocus = true
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         setSelector(android.R.color.transparent)
+    }
+    private val fitnessMode = AcademicFilterChip(context, materialScene, size = 12, raiseThrough = list) { toggleFitnessMode() }.apply {
+        text = "按次查看"
+        contentDescription = "切换为按次查看体测"
     }
     private val listViewport = FrameLayout(context).apply {
         // 只裁切整个阅读页；顶端空位和标题随列表滚动，dock 独立叠在其上。
@@ -262,7 +263,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     init {
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            if (tab == MoreTab.CREDITS) clipChildren = false
+            clipChildren = false; clipToPadding = false
         }
         val semesterSlot = filterSlot(filter)
         val heading = object : LinearLayout(context) {
@@ -276,6 +277,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
         }.apply {
+            clipChildren = false; clipToPadding = false
             gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(8))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
