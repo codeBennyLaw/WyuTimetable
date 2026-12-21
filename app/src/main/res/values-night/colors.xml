@@ -59,4 +59,6 @@
     <color name="field_outline">@android:color/transparent</color>
     <color name="field_focus_outline">@android:color/transparent</color>
     <color name="button_fill">#24FFFFFF</color>
+    <color name="semester_second">#C2A2F0</color>
+    <color name="semester_summer">#E2BD72</color>
 </resources>

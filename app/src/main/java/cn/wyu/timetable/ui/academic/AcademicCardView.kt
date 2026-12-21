@@ -35,6 +35,12 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         addView(hero); addView(heroCaption, LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
     private val footer = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { setLineSpacing(dp(2).toFloat(), 1f) }
+    private val semesterMarker = SemesterMarkerView(context)
+    private val footerDetails = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(semesterMarker, LayoutParams(-1, -2))
+        addView(footer, LayoutParams(-1, -2))
+    }
     private val footerBar = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = false; clipToPadding = false
@@ -68,7 +74,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             fields.addView(row, LayoutParams(-1, -2).apply { topMargin = dp(if (index == 0) 5 else 4) })
         }
         addView(fields, LayoutParams(-1, -2))
-        footerBar.addView(footer, LayoutParams(0, -2, 1f))
+        footerBar.addView(footerDetails, LayoutParams(0, -2, 1f))
         addView(footerBar, LayoutParams(-1, -2).apply { topMargin = dp(5) })
     }
 
@@ -85,6 +91,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.show(content.heroCaption, before?.heroCaption)
         footer.show(content.footer, before?.footer)
+        footer.visibility = if (content.footer.isBlank()) GONE else VISIBLE
+        semesterMarker.bind(content.semester)
+        (footer.layoutParams as LayoutParams).topMargin = if (content.semester != null && content.footer.isNotBlank()) dp(3) else 0
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
@@ -134,9 +143,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             agendaSlot?.visibility = VISIBLE
             button.contentDescription = "查看日程：${content.title}，$agendaDate"
         } else agendaSlot?.visibility = GONE
-        footerBar.visibility = if (content.footer.isBlank() && agendaDate == null) GONE else VISIBLE
+        footerBar.visibility = if (content.footer.isBlank() && content.semester == null && agendaDate == null) GONE else VISIBLE
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
-            content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.footer).joinToString("，")
+            content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.semester?.description.orEmpty(), content.footer).joinToString("，")
         retheme(t, from, to)
         if (before != null && before.badge != content.badge && badge.visibility == VISIBLE &&
             isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -172,6 +181,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         title.setTextColor(text)
         hero.setTextColor(palette.color(content.color, t, from, to))
         heroCaption.setTextColor(muted); footer.setTextColor(muted)
+        semesterMarker.retheme(t, from, to)
         if (badge.visibility == VISIBLE)
             AgendaBadge.retheme(badge, palette.color(AcademicCardColors.badge(content.badge, content.color), t, from, to), background)
         content.tags.forEachIndexed { index, tag ->

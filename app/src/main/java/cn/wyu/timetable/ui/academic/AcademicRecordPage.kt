@@ -1094,7 +1094,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun richCard(row: Row): AcademicCardContent =
         AcademicCardPresentation.create(row, examState(row), ::visibleSemesterLabel)
 
-    private fun visibleSemesterLabel(code: String): String? = if (code == presentedSemester) null else semesterLabel(code)
+    private fun visibleSemesterLabel(code: String): String? = if (tab == MoreTab.EXAMS && code == presentedSemester) null else semesterLabel(code)
 
     private fun scheduleExamTick(now: Long) {
         timer.removeCallbacks(examTick)
