@@ -77,7 +77,7 @@ internal class GlassFieldFrame(private val field: EditText, private val dockScen
         material.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         material.isFocusable = false
         if (glass == null) material.background = GradientDrawable()
-        else glass.foreground = LensReflection(resources.displayMetrics.density, singleRim = true)
+        else glass.foreground = GlassMaterial.controlReflection(glass, singleRim = true)
         Glass.bind(material, dockScene ?: this)
         field.background = null
         addView(material, LayoutParams(-1, -1))
