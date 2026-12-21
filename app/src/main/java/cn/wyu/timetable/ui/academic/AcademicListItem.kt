@@ -7,6 +7,7 @@ import cn.wyu.timetable.data.ExamPresentation
 internal sealed interface AcademicListItem {
     data class Record(val row: AcademicRecordRow) : AcademicListItem
     data object Search : AcademicListItem
+    data object FitnessComparison : AcademicListItem
 
     companion object {
         fun project(rows: List<AcademicRecordRow>, withSearch: Boolean): List<AcademicListItem> = buildList {

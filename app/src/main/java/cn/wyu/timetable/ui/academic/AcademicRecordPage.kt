@@ -70,12 +70,17 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         set(value) {
             field = value
             searchIndex = null
+            comparisonContent = null
         }
+    private var compareFitness = true
+    private var comparisonScroll = 0
+    private var comparisonContent: cn.wyu.timetable.data.FitnessComparisonContent? = null
     private var visibleItems = emptyList<AcademicListItem>()
     private var visibleRows = emptyList<Row>()
         set(value) {
             field = value
-            visibleItems = AcademicListItem.project(value, tab == MoreTab.EXAMS)
+            visibleItems = if (tab == MoreTab.FITNESS && compareFitness && value.isNotEmpty())
+                listOf(AcademicListItem.FitnessComparison) else AcademicListItem.project(value, tab == MoreTab.EXAMS)
         }
     private var semesterOptions = emptyList<String>()
     // null 跟随当前学期，空串为全部学期，其余值为手动选择。
@@ -148,6 +153,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
     private val creditMatchCount = label("", 12, R.color.on_surface_muted).apply { visibility = GONE }
     private val filter = AcademicFilterChip(context, materialScene, size = 12, fixedWidthDp = 216, glass = false, alignEnd = true) { chooseSemester() }.apply { text = "全部学期 ▾" }
+    private val fitnessMode = AcademicFilterChip(context, materialScene, size = 12) { toggleFitnessMode() }.apply {
+        text = "按次查看"
+        contentDescription = "切换为按次查看体测"
+    }
     private val sort = DockRefreshButton(context, "排序", R.drawable.ic_sort, dialogAction = true) { chooseSort() }
     private val refresh = DockRefreshButton(context, "刷新${tab.label}", refreshControl = true) { load(true) }
     private val bodyScene = GlassSceneLayout(context)
@@ -185,7 +194,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private val initialReveal = InitialContentReveal(list)
     private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
     private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
-    private val rowMotion = AcademicRowMotion(list) { recordAt(it)?.let(::stableId) }
+    private val rowMotion = AcademicRowMotion(list) {
+        if (visibleItems.getOrNull(it) === AcademicListItem.FitnessComparison) -21L else recordAt(it)?.let(::stableId)
+    }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleItems.size
         override fun getItem(position: Int) = visibleItems[position]
@@ -193,8 +204,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         override fun getItemId(position: Int): Long = itemId(visibleItems[position])
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = visibleItems[position] === AcademicListItem.Search || recordAt(position)?.date != null
-        override fun getViewTypeCount() = 3
+        override fun getViewTypeCount() = 4
         override fun getItemViewType(position: Int): Int {
+            if (visibleItems[position] === AcademicListItem.FitnessComparison) return 3
             // 和固定表头一样排除在通用回收池外，不能把持有输入法连接的 View 当作普通卡片复用。
             val row = recordAt(position) ?: return android.widget.Adapter.IGNORE_ITEM_VIEW_TYPE
             return when {
@@ -205,6 +217,15 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             if (visibleItems[position] === AcademicListItem.Search) return requireNotNull(searchBar)
+            if (visibleItems[position] === AcademicListItem.FitnessComparison) {
+                val content = comparisonContent ?: cn.wyu.timetable.data.FitnessComparison.create(visibleRows.mapNotNull { it.fitnessRecord })
+                    .also { comparisonContent = it }
+                return ((recycled as? FitnessComparisonView) ?: FitnessComparisonView(context)).apply {
+                    onPositionChanged = { comparisonScroll = it }
+                    bind(content, fraction, fromNight, toNight)
+                    restoreScroll(comparisonScroll)
+                }
+            }
             val row = requireNotNull(recordAt(position))
             val binding = bindingFor(row)
             val sectionTop = when {
@@ -263,6 +284,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 summary.includeFontPadding = false
                 addView(summary)
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (tab == MoreTab.FITNESS) addView(filterSlot(fitnessMode), LinearLayout.LayoutParams(-2, -2))
             if (tab == MoreTab.EXAMS) addView(semesterSlot, LinearLayout.LayoutParams(dp(232), -2))
             if (tab == MoreTab.CREDITS) addView(creditMatchCount, LinearLayout.LayoutParams(-2, -2).apply {
                 marginStart = dp(8)
@@ -397,6 +419,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         updated = 0L
         semesterOptions = emptyList()
         selectedSemester = null
+        comparisonScroll = 0
         positions.clear()
         rowIds.clear()
         bindings.clear()
@@ -418,6 +441,10 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     }
 
     fun saveState(state: Bundle) {
+        if (tab == MoreTab.FITNESS) {
+            state.putBoolean("fitnessComparison", compareFitness)
+            state.putInt("fitnessComparisonScroll", comparisonScroll)
+        }
         state.putString("moreFilter:${tab.name}", selectedSemester)
         state.putString("moreSort:${tab.name}", gradeSort.name)
         searchBar?.let { search ->
@@ -427,6 +454,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
     }
     fun restoreState(state: Bundle) {
+        if (tab == MoreTab.FITNESS) {
+            compareFitness = state.getBoolean("fitnessComparison", true)
+            comparisonScroll = state.getInt("fitnessComparisonScroll")
+            updateFitnessMode(false)
+        }
         selectedSemester = state.getString("moreFilter:${tab.name}")
         gradeSort = GradeSort.entries.firstOrNull { it.name == state.getString("moreSort:${tab.name}") } ?: defaultSort
         state.getBundle("moreSearch:${tab.name}")?.let { saved ->
@@ -480,6 +512,25 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         adapter.notifyDataSetChanged()
         list.setSelectionFromTop(first, offset)
         rowMotion.playSort(previous, ordered.map(::stableId))
+    }
+
+    private fun updateFitnessMode(animate: Boolean) {
+        fitnessMode.updateText(if (compareFitness) "按次查看" else "按项目对比", animate)
+        fitnessMode.contentDescription = if (compareFitness) "切换为按次查看体测" else "切换为按项目对比体测"
+    }
+
+    private fun toggleFitnessMode() {
+        rowMotion.finish()
+        val previous = rowMotion.capture()
+        val oldIds = if (compareFitness) setOf(-21L) else visibleRows.mapTo(hashSetOf(), ::stableId)
+        val outgoing = rowMotion.captureRemoved(oldIds)
+        compareFitness = !compareFitness
+        visibleRows = visibleRows
+        updateFitnessMode(hostActive && isShown)
+        adapter.notifyDataSetChanged()
+        list.setSelection(0)
+        val nextIds = if (compareFitness) setOf(-21L) else visibleRows.mapTo(hashSetOf(), ::stableId)
+        rowMotion.play(previous, nextIds - oldIds, outgoing)
     }
 
     private fun chooseSemester() {
@@ -963,6 +1014,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private fun recordAt(position: Int) = (visibleItems.getOrNull(position) as? AcademicListItem.Record)?.row
     private fun itemId(item: AcademicListItem): Long = when (item) {
         AcademicListItem.Search -> -20L
+        AcademicListItem.FitnessComparison -> -21L
         is AcademicListItem.Record -> stableId(item.row)
     }
 
@@ -1114,13 +1166,14 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         fraction = t; fromNight = from; toNight = to
         materialScene.setBackgroundColor(palette.color(R.color.app_bg, t, from, to))
         refresh.retheme(t, from, to)
-        filter.retheme(t, from, to); sort.retheme(t, from, to)
+        filter.retheme(t, from, to); sort.retheme(t, from, to); fitnessMode.retheme(t, from, to)
         searchBar?.retheme(palette, t, from, to)
         listOf(summary, status, creditMatchCount).forEach {
             it.setTextColor(palette.color(it.tag as Int, t, from, to))
         }
         for (i in 0 until list.childCount) {
             val view = list.getChildAt(i)
+            if (view is FitnessComparisonView) { view.retheme(t, from, to); continue }
             val binding = bindings[view] ?: continue
             when (view) {
                 is AcademicCardView -> view.retheme(t, from, to)
