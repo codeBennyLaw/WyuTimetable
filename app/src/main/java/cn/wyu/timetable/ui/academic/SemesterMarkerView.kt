@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui.academic
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.view.animation.LinearInterpolator
 import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
@@ -16,6 +17,10 @@ internal data class SemesterMarker(val code: String, val label: String, val infe
 
 /** 学年与学期分段阅读；大字号下自然换行，颜色之外仍有完整文字区分。 */
 internal class SemesterMarkerView(context: Context) : AcademicRevealFrame(context) {
+    // 先留出完整位置再显出文字；退场沿相反顺序进行，不让字形被布局高度切掉。
+    override val motionInterpolator get() = LinearInterpolator()
+    override fun sizeFraction(value: Float) = markerSpace(value)
+    override fun contentAlpha(value: Float) = markerOpacity(value)
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(7).toFloat() }
     private val year = text()
@@ -73,10 +78,21 @@ internal class SemesterMarkerView(context: Context) : AcademicRevealFrame(contex
     }
 
     private fun text() = DataValueText(context).apply { setAppTextSize(11f); includeFontPadding = false }
-    private fun inline(child: DataValueText) = AcademicRevealFrame(context, horizontal = true).apply {
+    private fun inline(child: DataValueText) = object : AcademicRevealFrame(context, horizontal = true) {
+        override val motionInterpolator get() = LinearInterpolator()
+        override fun sizeFraction(value: Float) = markerSpace(value)
+        override fun contentAlpha(value: Float) = markerOpacity(value)
+    }.apply {
         setPadding(dp(6), 0, 0, 0)
         addView(child, LayoutParams(-2, -2))
     }
     private fun dp(value: Int) = Glass.dp(context, value)
     private companion object { val LABEL = Regex("(20\\d{2})-(20\\d{2})学年(.+)") }
+}
+
+private fun markerSpace(progress: Float) = smoothPhase(progress / .45f)
+private fun markerOpacity(progress: Float) = smoothPhase((progress - .45f) / .55f)
+private fun smoothPhase(value: Float): Float {
+    val fraction = value.coerceIn(0f, 1f)
+    return fraction * fraction * (3f - 2f * fraction)
 }

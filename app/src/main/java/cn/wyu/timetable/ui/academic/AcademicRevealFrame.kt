@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui.academic
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.animation.TimeInterpolator
 import android.content.Context
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
@@ -17,7 +18,11 @@ internal open class AcademicRevealFrame(context: Context, private val horizontal
     private var expanded = false
     private var motion: ValueAnimator? = null
     val revealFraction: Float get() = progress
+    val occupiedFraction: Float get() = sizeFraction(progress)
     val isTransitioning: Boolean get() = motion != null
+    protected open val motionInterpolator: TimeInterpolator get() = DecelerateInterpolator()
+    protected open fun sizeFraction(value: Float): Float = value
+    protected open fun contentAlpha(value: Float): Float = value
 
     init { visibility = GONE }
 
@@ -37,7 +42,7 @@ internal open class AcademicRevealFrame(context: Context, private val horizontal
         val next = ValueAnimator.ofFloat(progress, target)
         motion = next
         next.duration = (MotionTiming.duration(200) * abs(target - progress)).toLong().coerceAtLeast(1L)
-        next.interpolator = DecelerateInterpolator()
+        next.interpolator = motionInterpolator
         next.addUpdateListener { render(it.animatedValue as Float) }
         next.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
@@ -60,15 +65,16 @@ internal open class AcademicRevealFrame(context: Context, private val horizontal
     }
 
     private fun render(value: Float) {
-        progress = value; alpha = value
-        requestLayout()
+        val previousSize = occupiedFraction
+        progress = value; alpha = contentAlpha(value)
+        if (occupiedFraction != previousSize) requestLayout()
         onRevealChanged?.invoke()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        setMeasuredDimension(if (horizontal) (measuredWidth * progress).roundToInt() else measuredWidth,
-            if (horizontal) measuredHeight else (measuredHeight * progress).roundToInt())
+        setMeasuredDimension(if (horizontal) (measuredWidth * occupiedFraction).roundToInt() else measuredWidth,
+            if (horizontal) measuredHeight else (measuredHeight * occupiedFraction).roundToInt())
     }
 
     override fun onDetachedFromWindow() { finishReveal(); super.onDetachedFromWindow() }
