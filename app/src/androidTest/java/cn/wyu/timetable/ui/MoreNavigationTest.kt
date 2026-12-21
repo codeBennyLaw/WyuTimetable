@@ -2698,6 +2698,59 @@ class MoreNavigationTest {
         return card
     }
 
+    @Test fun draggingFitnessReadingModeDrawsOutsideTheHeaderAndRestoresItsLayer() {
+        seedReadCache(); select(MoreTab.FITNESS)
+        val page = records(MoreTab.FITNESS)
+        val action = field(page, "fitnessMode") as AcademicFilterChip
+        await { settled(page) && action.width > 0 && field(page, "loading") == false }
+        lateinit var header: View
+        val area = android.graphics.Rect()
+        var border = 0
+        main {
+            header = generateSequence<View>(action) { it.parent as? View }.first { it.parent === list(page) }
+            val position = IntArray(2)
+            header.getLocationOnScreen(position)
+            border = position[0] + header.width
+            assertTrue(action.getGlobalVisibleRect(area))
+            action.overlay.add(android.graphics.drawable.ColorDrawable(android.graphics.Color.GREEN).apply {
+                setBounds(0, 0, action.width, action.height)
+            })
+        }
+        val down = SystemClock.uptimeMillis()
+        fun send(type: Int, dx: Float = 0f) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), type,
+                area.exactCenterX() + dx, area.exactCenterY(), 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            instrumentation.sendPointerSync(event); event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN)
+        try {
+            await { action.isPressed }
+            Thread.sleep(android.view.ViewConfiguration.getLongPressTimeout().toLong() + 40)
+            send(MotionEvent.ACTION_MOVE, dp(160).toFloat())
+            await { action.translationX >= dp(8) }
+            var sampleY = 0
+            main {
+                val position = IntArray(2)
+                action.getLocationOnScreen(position)
+                sampleY = position[1] + action.height / 2
+                assertTrue("按钮需要跨出标题区右边缘", position[0] + action.width * action.scaleX > border + dp(1))
+            }
+            var outside = 0
+            for (frame in 0..7) {
+                Thread.sleep(100)
+                val bitmap = instrumentation.uiAutomation.takeScreenshot()
+                try { outside = bitmap.getPixel(border + dp(1), sampleY) } finally { bitmap.recycle() }
+                if (outside == android.graphics.Color.GREEN) break
+            }
+            assertEquals("体测阅读方式按钮拖出标题区后仍应完整绘制", android.graphics.Color.GREEN, outside)
+            main { assertTrue("标题行在相邻卡片之上绘制", header.z > list(page).getChildAt(1).z) }
+        } finally { send(MotionEvent.ACTION_CANCEL) }
+        await { action.translationX == 0f && action.translationZ == 0f && header.translationZ == 0f }
+        main { action.performClick() }
+        await { field(page, "fitnessByProject") == false && descendants(page).any { it is FitnessCardView } }
+    }
+
     @Test fun fitnessProjectHistoryKeepsGrowingAndRestoresTheExpandedProject() {
         seedReadCache(); seedHistoryRecords(); select(MoreTab.FITNESS)
         var page = records(MoreTab.FITNESS)
