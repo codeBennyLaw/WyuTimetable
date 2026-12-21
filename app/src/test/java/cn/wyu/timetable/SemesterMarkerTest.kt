@@ -20,6 +20,12 @@ class SemesterMarkerTest {
         assertFalse(card.semester!!.inferred)
     }
 
+    @Test fun namedCreditSemesterAlsoTakesPriorityOverApplicationDate() {
+        val credit = AcademicContent.credits("""{"total":1,"rows":[{"xmmc":"项目","xnxqmc":"2024-2025-3","cjsj":"2026-12-20"}]}""").single()
+        assertEquals("202403", credit.semesterCode)
+        assertFalse(credit.semesterInferred)
+    }
+
     @Test fun missingCreditSemesterUsesApplicationDateAndIsMarkedAsInferred() {
         val credit = AcademicContent.credits("""{"total":1,"rows":[{"xmmc":"项目","cjsj":"2025-04-12","lastshsj":"2026-12-20","rdxf":1,"shztmc":"审核通过"}]}""").single()
         assertEquals("202402", credit.semesterCode)
