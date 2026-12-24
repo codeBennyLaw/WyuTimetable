@@ -1,6 +1,5 @@
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -8,19 +7,6 @@ plugins {
 }
 
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)) }
-
-val localReleaseProperties by lazy {
-    Properties().apply {
-        rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-    }
-}
-
-fun releaseTokenLiteral(propertyName: String, environmentName: String): String {
-    val token = providers.gradleProperty(propertyName).orNull
-        ?: providers.environmentVariable(environmentName).orNull
-        ?: localReleaseProperties.getProperty(propertyName).orEmpty()
-    return "\"" + token.trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-}
 
 val releaseStore = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_FILE")
 val releaseStorePassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_STORE_PASSWORD")
@@ -63,8 +49,6 @@ android {
         targetSdk = 35
         versionCode = 84
         versionName = "5.3.7"
-        buildConfigField("String", "GITHUB_RELEASE_TOKEN", releaseTokenLiteral("githubReleaseToken", "GITHUB_RELEASE_TOKEN"))
-        buildConfigField("String", "GITEE_RELEASE_TOKEN", releaseTokenLiteral("giteeReleaseToken", "GITEE_RELEASE_TOKEN"))
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
