@@ -35,6 +35,7 @@ import cn.wyu.timetable.ui.TouchGlow
 import cn.wyu.timetable.ui.feedback.FeedbackIndicator
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -50,7 +51,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         clipToPadding = false
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
-    private val label = TextView(context).apply {
+    private val label = DataValueText(context).apply {
         setAppTextSize(13f)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -413,7 +414,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             UpdateDownloads.Stage.FAILED -> state.failure?.label ?: "下载失败"
             else -> ""
         }
-        if (label.text.toString() != copy) label.text = copy
+        if (label.text.toString() != copy) {
+            label.show(copy, label.text.takeIf { motion }, numbersOnly = true)
+        }
         val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
         indicator.show(when {
             downloading -> FeedbackMark.PROGRESS

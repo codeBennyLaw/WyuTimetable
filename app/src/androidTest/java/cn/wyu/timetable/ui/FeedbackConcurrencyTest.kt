@@ -25,6 +25,7 @@ import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.updates.SettingsUpdateActions
 import cn.wyu.timetable.ui.updates.UpdateProgressOverlay
 
@@ -267,6 +268,9 @@ class FeedbackConcurrencyTest {
                 assertTrue(indicator.isSpinning)
                 assertFalse(indicator.isMorphing)
                 assertEquals(phase.progressText, (field(daily, "label") as TextView).text)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue("日扫描阶段文案有字形过渡", (field(daily, "label") as DataValueText).isTransitioning)
+                }
                 assertFalse(next.isShown)
             }
         }
@@ -279,6 +283,7 @@ class FeedbackConcurrencyTest {
             assertEquals(activity.getColor(cn.wyu.timetable.R.color.countdown_next), indicator.statusColor)
             assertEquals("学分检测失败", (field(daily, "label") as TextView).text)
             if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                assertTrue("完成状态文案有字形过渡", (field(daily, "label") as DataValueText).isTransitioning)
                 assertTrue(indicator.isMorphing)
                 val animation = field(indicator, "motion") as android.animation.ValueAnimator
                 val before = drawIndicatorPixels(indicator)
@@ -696,6 +701,9 @@ class FeedbackConcurrencyTest {
                 publish(UpdateDownloads.State(stage, update, 100, autoInstall = false))
                 assertEquals(mark, indicator.mark)
                 assertEquals(copy, (field(download, "label") as TextView).text.toString())
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    assertTrue("下载状态文案有字形过渡", (field(download, "label") as DataValueText).isTransitioning)
+                }
                 if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     assertTrue(indicator.isMorphing)
                 }
