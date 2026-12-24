@@ -254,24 +254,24 @@ class SettingsPage internal constructor(context: Context,
     private var semesterOwner: String? = null
     private val reminderEnabled = GlassSwitch(context, "上课提醒")
     private val reminderSlider = GlassSeekBar(context).apply { max = 50 }
-    private val reminderLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val reminderLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val examReminderEnabled = GlassSwitch(context, "考试提醒")
     private val examReminderSlider = GlassSeekBar(context).apply { max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD }
-    private val examReminderLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val examReminderLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val liveEnabled = GlassSwitch(context, "上课提醒")
     private val liveEndEnabled = GlassSwitch(context, "下课提醒")
     private val examEnabled = GlassSwitch(context, "考试提醒")
-    private val examLeadLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val examLeadLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val examLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val examDurationLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val examDurationLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val examDurationSlider = GlassSeekBar(context).apply { max = 1 }
-    private val liveLeadLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val liveLeadLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val liveLeadSlider = GlassSeekBar(context).apply {
         max = PrefsRepository.MAX_LEAD - PrefsRepository.MIN_LEAD
     }
-    private val liveDurationLabel = TextView(context).apply { setAppTextSize(13f) }
+    private val liveDurationLabel = DataValueText(context).apply { setAppTextSize(13f) }
     private val liveDurationSlider = GlassSeekBar(context).apply { max = 1 }
     private val liveCapability = DataValueText(context).apply {
         setAppTextSize(13f)
@@ -699,12 +699,18 @@ class SettingsPage internal constructor(context: Context,
 
     private fun updateReminderLabel() {
         val minutes = reminderSlider.progress + PrefsRepository.MIN_LEAD
-        reminderLabel.text = "上课前 $minutes 分钟提醒"
+        showSettingValue(reminderLabel, "上课前 $minutes 分钟提醒")
     }
 
     private fun updateExamReminderLabel() {
         val minutes = examReminderSlider.progress + PrefsRepository.MIN_LEAD
-        examReminderLabel.text = "考试前 $minutes 分钟提醒"
+        showSettingValue(examReminderLabel, "考试前 $minutes 分钟提醒")
+    }
+
+    private fun showSettingValue(label: DataValueText, value: String) {
+        if (label.text.toString() == value) return
+        label.show(value, label.text.takeIf { label.isShown && it.isNotEmpty() }, numbersOnly = true,
+            duration = AppCore.prefs.animationDurationMillis.toLong())
     }
 
     fun refreshLiveCapability() = updateLiveCapability()
@@ -760,14 +766,15 @@ class SettingsPage internal constructor(context: Context,
     /** 持续时长从打开提醒开始计算，不能超过上课时间。 */
     private fun updateLiveLabels(preferredDuration: Int = liveDurationSlider.progress + 1) {
         val lead = liveLeadSlider.progress + PrefsRepository.MIN_LEAD
-        liveLeadLabel.text = "上课前 $lead 分钟开始显示"
+        showSettingValue(liveLeadLabel, "上课前 $lead 分钟开始显示")
 
         // 滑条从零开始，显示范围为 1 到提前分钟数。
         liveDurationSlider.max = lead - 1
         val duration = preferredDuration.coerceIn(1, lead)
         liveDurationSlider.progress = duration - 1
-        liveDurationLabel.text = "显示 $duration 分钟后关闭" +
+        showSettingValue(liveDurationLabel, "显示 $duration 分钟后关闭" +
             if (duration == lead) "（上课时自动关闭）" else "（最长 $lead 分钟）"
+        )
     }
 
     private fun updateSliderAvailability() {
@@ -782,12 +789,13 @@ class SettingsPage internal constructor(context: Context,
 
     private fun updateExamLabels(preferredDuration: Int = examDurationSlider.progress + 1) {
         val lead = examLeadSlider.progress + PrefsRepository.MIN_LEAD
-        examLeadLabel.text = "考试前 $lead 分钟开始显示"
+        showSettingValue(examLeadLabel, "考试前 $lead 分钟开始显示")
         examDurationSlider.max = lead - 1
         val duration = preferredDuration.coerceIn(1, lead)
         examDurationSlider.progress = duration - 1
-        examDurationLabel.text = "显示 $duration 分钟后关闭" +
+        showSettingValue(examDurationLabel, "显示 $duration 分钟后关闭" +
             if (duration == lead) "（考试时自动关闭）" else "（最长 $lead 分钟）"
+        )
     }
 
     private fun bindNotificationToggle(toggle: GlassSwitch, refreshSliders: Boolean = true,

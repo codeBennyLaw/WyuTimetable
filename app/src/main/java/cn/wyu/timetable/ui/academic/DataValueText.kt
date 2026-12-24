@@ -40,8 +40,7 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
                 .sortedByDescending { it.alpha }.take(2)
         finish()
         if (!TextUtils.equals(text, value)) text = value
-        if (old == null || TextUtils.equals(value, old) || !isAttachedToWindow ||
-            !ValueAnimator.areAnimatorsEnabled()) {
+        if (old == null || TextUtils.equals(value, old) || !ValueAnimator.areAnimatorsEnabled()) {
             onFrame?.invoke(1f)
             return
         }
@@ -61,24 +60,25 @@ internal open class DataValueText(context: Context) : AppCompatTextView(context)
                 incoming = makeLayout(numeric.third, target)
             } else incoming = makeLayout(value, target)
             outgoing = carry.ifEmpty { listOf(Glyphs(makeLayout(numeric?.first ?: old, target, oldColor), 1f)) }
-            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                startDelay = delay
-                this.duration = duration
-                interpolator = android.view.animation.DecelerateInterpolator(1.4f)
-                addUpdateListener {
-                    progress = it.animatedFraction
-                    onFrame?.invoke(progress)
-                    invalidate()
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (this@DataValueText.animation === animation) finish()
-                    }
-                })
-            }
-            animation = animator
-            animator.start()
         }
+        // 列表可能先绑定再挂载；时间轴立即推进，字形在首次绘制前按最终宽度创建。
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            startDelay = delay
+            this.duration = duration
+            interpolator = android.view.animation.DecelerateInterpolator(1.4f)
+            addUpdateListener {
+                progress = it.animatedFraction
+                onFrame?.invoke(progress)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (this@DataValueText.animation === animation) finish()
+                }
+            })
+        }
+        animation = animator
+        animator.start()
         invalidate()
     }
 

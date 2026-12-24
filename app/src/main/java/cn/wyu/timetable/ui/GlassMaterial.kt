@@ -173,9 +173,9 @@ object GlassMaterial {
         context.getColor(R.color.floating_control_foreground),
         context.getColor(R.color.floating_control_foreground_dark), nightFraction)
 
-    /** 下载浮窗沿用 Dock 液滴的折射和色散，仅增加轻微模糊。 */
-    fun applyUpdateProgress(view: LiquidGlassView, context: Context) {
-        applyInteractive(view, Tier.ACCENT, context, cornerDp = 24)
+    /** 通知与下载浮窗沿用同一套折射、色散和轻微模糊。 */
+    fun applyNotice(view: LiquidGlassView, context: Context, cornerDp: Int) {
+        applyInteractive(view, Tier.ACCENT, context, cornerDp)
         applyDockDropletRefraction(view, context)
         view.setBlurRadius(1.6f)
         view.background = null

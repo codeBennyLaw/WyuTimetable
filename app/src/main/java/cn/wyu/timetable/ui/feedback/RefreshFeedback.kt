@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui.feedback
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -19,6 +20,7 @@ import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -26,8 +28,8 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
-    private val material = Glass.surface(context, 20)
-    private val label = TextView(context).apply { setAppTextSize(14f); maxLines = 3 }
+    private val material = Glass.notice(context)
+    private val label = DataValueText(context).apply { setAppTextSize(14f); maxLines = 3 }
     private val action = TextView(context).apply {
         text = "查看"
         setAppTextSize(14f)
@@ -121,6 +123,16 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     private val body = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
             isHiding || super.dispatchTouchEvent(event)
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            if (changed) {
+                // 玻璃先完成尺寸更新，再按新高度设置胶囊，避免被旧高度限制。
+                val radius = minOf(width, height) / 2f
+                if (material is LiquidGlassView) material.setCornerRadius(radius)
+                else (material.background as GradientDrawable).cornerRadius = radius
+            }
+        }
     }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
     private val appearance = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
     private val appearanceMotion = FeedbackAppearance(appearance, this, ::finishHiding)
@@ -135,8 +147,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         (material as? LiquidGlassView)?.apply {
             setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
         }
-        AnchoredTouch.install(body, cornerDp = 20, onMotion = { speed ->
-            (material as? LiquidGlassView)?.let { GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed) }
+        AnchoredTouch.install(body, cornerDp = null, onMotion = { speed ->
+            (material as? LiquidGlassView)?.let { GlassMaterial.applyDockDropletRefraction(it, context, speed) }
         })
         Glass.bind(material, source)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -181,10 +193,11 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     internal fun present(notice: FeedbackMessage, fromProgress: Boolean = false) {
         val busy = notice.busy
+        val previousLabel = label.text.takeIf { isShown && it.isNotEmpty() }
         visibility = VISIBLE
         appearanceMotion.show()
         syncOverlayLayout()
-        label.text = notice.label
+        label.show(notice.label, previousLabel)
         val cancellation = notice.cancelRefresh?.takeIf { busy && it.canCancel }
         action.visibility = if (notice.action != null || cancellation != null) VISIBLE else GONE
         action.isEnabled = true
@@ -219,9 +232,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         action.setTextColor(palette.color(R.color.accent, t, from, to))
         indicator.retheme(t, from, to)
         val night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
-        (material as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), night, emphasized = true)
-        }
+        Glass.rethemeNotice(material, palette.color(R.color.app_bg, t, from, to),
+            palette.color(R.color.grid_line, t, from, to), night)
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {

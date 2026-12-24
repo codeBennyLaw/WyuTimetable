@@ -57,7 +57,7 @@ class GlassBoundaryTest {
                 activity.addContentView(source, ViewGroup.LayoutParams(-1, -1))
                 activity.addContentView(overlay, ViewGroup.LayoutParams(-1, -1))
                 listOf(Glass.surface(activity, 20), Glass.dockButton(activity, 28),
-                    Glass.droplet(activity, 20), Glass.updateProgress(activity)).forEachIndexed { index, view ->
+                    Glass.droplet(activity, 20), Glass.notice(activity)).forEachIndexed { index, view ->
                     val glass = view as LiquidGlassView
                     val owner = FrameLayout(activity).apply { clipChildren = false; clipToPadding = false }
                     val small = index == 2
@@ -112,6 +112,26 @@ class GlassBoundaryTest {
                 assertTrue(copied.await(5, TimeUnit.SECONDS)); assertEquals(PixelCopy.SUCCESS, result)
                 return bitmap
             }
+            val text = feedback.javaClass.getDeclaredField("label").apply { isAccessible = true }
+                .get(feedback) as android.widget.TextView
+            val textSize = text.textSize
+            val heights = mutableListOf<Int>()
+            for ((scale, message) in listOf(1f to "已更新", 1.3f to "检查课表\n考试和体测\n学分")) {
+                frame {
+                    text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize * scale)
+                    feedback.present(FeedbackMessage(message, true, FeedbackMark.PROGRESS, null))
+                }
+                main {
+                    val notice = surfaces[4]
+                    heights += notice.height
+                    assertEquals("字号和行数变化后仍为胶囊", notice.height / 2f, notice.cornerRadius, .01f)
+                }
+            }
+            assertTrue("覆盖不同通知高度", heights.last() > heights.first())
+            frame {
+                text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
+                feedback.present(FeedbackMessage("正在检查课表、考试、体测和学分", true, FeedbackMark.PROGRESS, null))
+            }
             frame { overlay.visibility = View.INVISIBLE }
             val baseline = capture()
             for (night in listOf(0f, 1f)) for (pulled in listOf(false, true)) for (opacity in listOf(.35f, 1f)) {
@@ -120,6 +140,16 @@ class GlassBoundaryTest {
                     surfaces.take(4).forEach { GlassMaterial.rethemeDockButton(it, background, night) }
                     feedback.retheme(1f, night == 1f, night == 1f)
                     download.retheme(1f, night == 1f, night == 1f)
+                    val notice = surfaces[4]
+                    val downloadSurface = surfaces[5]
+                    assertEquals("小通知两端保持完整半圆", minOf(notice.width, notice.height) / 2f, notice.cornerRadius, .01f)
+                    assertEquals(dp(24).toFloat(), downloadSurface.cornerRadius, .01f)
+                    listOf("surfaceAlpha", "tintAlpha", "tintColorRed", "tintColorGreen", "tintColorBlue",
+                        "blurRadius", "dispersion", "refractionHeight", "refractionOffset").forEach { name ->
+                        val field = LiquidGlassView::class.java.getDeclaredField(name).apply { isAccessible = true }
+                        assertEquals("通知与下载的材质一致：$name / night=$night",
+                            field.getFloat(downloadSurface), field.getFloat(notice), .001f)
+                    }
                     owners.forEach {
                         it.scaleX = if (pulled) 1.15f else 1f
                         it.scaleY = if (pulled) .9f else 1f

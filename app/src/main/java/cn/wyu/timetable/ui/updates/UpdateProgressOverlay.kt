@@ -35,6 +35,7 @@ import cn.wyu.timetable.ui.TouchGlow
 import cn.wyu.timetable.ui.feedback.FeedbackIndicator
 import cn.wyu.timetable.ui.feedback.FeedbackMark
 import cn.wyu.timetable.ui.feedback.FeedbackOverlayLayout
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.update.UpdateDownloads
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
@@ -42,8 +43,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
 class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {
     private val palette = ThemePalette(activity)
-    private val fallback = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
-    private val surface = Glass.updateProgress(activity)
+    private val surface = Glass.notice(activity, cornerDp = 28)
     private val row = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -51,7 +51,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         clipToPadding = false
         setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
     }
-    private val label = TextView(context).apply {
+    private val label = DataValueText(context).apply {
         setAppTextSize(13f)
         setSingleLine(true)
         ellipsize = TextUtils.TruncateAt.END
@@ -414,7 +414,9 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             UpdateDownloads.Stage.FAILED -> state.failure?.label ?: "下载失败"
             else -> ""
         }
-        if (label.text.toString() != copy) label.text = copy
+        if (label.text.toString() != copy) {
+            label.show(copy, label.text.takeIf { motion }, numbersOnly = true)
+        }
         val downloading = state.stage == UpdateDownloads.Stage.DOWNLOADING
         indicator.show(when {
             downloading -> FeedbackMark.PROGRESS
@@ -471,15 +473,8 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
-        if (surface is LiquidGlassView) {
-            val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
-            GlassMaterial.rethemeDockDroplet(surface, night)
-            surface.setSampleBackgroundColor(color(R.color.app_bg))
-        } else {
-            fallback.setColor(color(R.color.app_bg))
-            fallback.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
-            surface.background = fallback
-        }
+        val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
+        Glass.rethemeNotice(surface, color(R.color.app_bg), color(R.color.grid_line), night)
         label.setTextColor(color(R.color.on_surface))
         indicator.retheme(fraction, startNight, endNight)
         close.setTextColor(color(R.color.on_surface_muted))

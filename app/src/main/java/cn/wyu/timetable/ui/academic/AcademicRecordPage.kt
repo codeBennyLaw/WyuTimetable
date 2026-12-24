@@ -197,7 +197,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
     private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
     private val rowMotion = AcademicRowMotion(list) {
-        if (visibleItems.getOrNull(it) is AcademicListItem.FitnessProject) itemId(visibleItems[it]) else recordAt(it)?.let(::stableId)
+        // 固定表头拥有独立身份，列表回正时也能从原位置接续动画。
+        if (it == -1) Long.MIN_VALUE else visibleItems.getOrNull(it)?.let(::itemId)
     }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleItems.size
@@ -238,12 +239,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 return recycled
             }
             val view = when (getItemViewType(position)) {
-                1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
+                1 -> ((recycled as? DataValueText) ?: DataValueText(context).apply {
+                    setAppTextSize(16f)
                     setTypeface(typeface, Typeface.BOLD)
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply {
                     setPadding(dp(4), sectionTop, dp(4), dp(2))
-                    text = "${row.title} · ${row.value}"
+                    val previous = bindings[this]?.row?.takeIf {
+                        it.section == row.section && hostActive && this@AcademicRecordPage.isShown
+                    }?.let { "${it.title} · ${it.value}" }
+                    show("${row.title} · ${row.value}", previous, numbersOnly = true)
                     setTextColor(palette.color(AcademicCardColors.phase(row.section!!), fraction, fromNight, toNight))
                 }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
@@ -559,11 +564,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
-            if (choice != selectedSemester || searchAcrossSemesters) {
-                if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
+            if (choice != effectiveSemester() || searchAcrossSemesters) {
                 searchAcrossSemesters = false
                 selectedSemester = choice
-                render(true, transitionResults = true)
+                // 切换筛选沿用当前可见位置，不跳回顶部或另一个学期的旧阅读位置。
+                render(false, preserveReading = true, transitionResults = true)
             }
         }
     }
@@ -661,7 +666,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val today = examDate(now)
         val previousItems = visibleItems
         val previousRows = visibleRows
-        val previousCompletedCount = completedRows.size
         val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
@@ -669,8 +673,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val animateRows = hostActive && isShown &&
             (transitionResults || animateUpdate || (tab == MoreTab.EXAMS && (clockChanged || (scopeChanged && restoreScroll))))
-        fun animatedIds(records: List<Row>, completedCount: Int): Set<Long> {
-            val affected = if (transitionResults && tab == MoreTab.EXAMS) records.takeLast(completedCount) else records
+        fun animatedIds(records: List<Row>): Set<Long> {
+            val affected = if (transitionResults && tab == MoreTab.EXAMS)
+                records.dropWhile { it.section != ExamPresentation.Phase.COMPLETED } else records
             return affected.mapTo(hashSetOf(), ::stableId)
         }
         val previousPositions = if (animateRows) rowMotion.capture(includePadding = transitionResults) else emptyMap()
@@ -698,11 +703,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val changed = previousRows != projectedRows
         val byProject = tab == MoreTab.FITNESS && fitnessByProject
         val previousIds = if (animateRows && (changed || transitionResults)) {
-            if (byProject) previousItems.mapTo(hashSetOf(), ::itemId) else animatedIds(previousRows, previousCompletedCount)
+            if (byProject) previousItems.mapTo(hashSetOf(), ::itemId) else animatedIds(previousRows)
         } else emptySet()
         val nextIds = if (animateRows && (changed || transitionResults)) {
             if (byProject) fitnessHistories().mapTo(hashSetOf()) { itemId(AcademicListItem.FitnessProject(it)) }
-            else animatedIds(projectedRows, completedRows.size)
+            else animatedIds(projectedRows)
         } else emptySet()
         val removed = if (animateRows && (transitionResults || (animateUpdate && !scopeChanged))) {
             rowMotion.captureRemoved(previousIds - nextIds, includePadding = transitionResults)
@@ -755,7 +760,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (changed || scopeChanged) adapter.notifyDataSetChanged()
         else if (clockChanged) rebindVisibleExamCards()
         if (animateRows && transitionResults) {
-            rowMotion.play(previousPositions.filterKeys { it in previousIds }, nextIds - previousIds, removed, ::resultsTop)
+            // 短列表会由 ListView 校正滚动边界，学期切换时连同标题和检索栏一起衔接这段位移。
+            rowMotion.play(if (scopeChanged) previousPositions else previousPositions.filterKeys { it in previousIds },
+                nextIds - previousPositions.keys, removed, if (scopeChanged) ({ 0 }) else ::resultsTop)
         } else if (animateRows && (changed || scopeChanged)) {
             rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
         }
@@ -772,7 +779,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val position = positions[semester].takeIf { searchKeywords.isEmpty() }
             if (position == null) list.setSelection(0) else restoreReading(position)
         }
-        else if (changed && anchor != null && !searchEditing) restoreReading(anchor)
+        else if ((changed || scopeChanged) && anchor != null && !searchEditing) restoreReading(anchor)
         pruneRowIds()
         renderStatus()
         if ((animateUpdate || transitionResults) && changed) initialReveal.finish()

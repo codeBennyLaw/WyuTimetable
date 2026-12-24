@@ -1,10 +1,16 @@
 package cn.wyu.timetable.ui.agenda
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.text.Editable
 import android.text.TextWatcher
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -14,11 +20,13 @@ import cn.wyu.timetable.R
 import cn.wyu.timetable.data.AgendaTags
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.Glass
+import cn.wyu.timetable.ui.MotionTiming
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
 import cn.wyu.timetable.ui.feedback.localWriteFailure
+import cn.wyu.timetable.ui.academic.DataValueText
 import java.util.concurrent.Executor
 
 /** 标签库独立于待确认的选择，保护保存的引用和打开弹窗时的表单标签。 */
@@ -38,7 +46,10 @@ internal object AgendaTagPicker {
         fun text(value: String, size: Float = 13f, color: Int = R.color.on_surface_muted) = TextView(activity).apply {
             text = value; setAppTextSize(size); setTextColor(activity.getColor(color))
         }
-        val summary = text("").also(content::addView)
+        val summary = DataValueText(activity).apply {
+            setAppTextSize(13f)
+            setTextColor(activity.getColor(R.color.on_surface_muted))
+        }.also(content::addView)
         val search = EditText(activity).apply {
             Widgets.styleField(this); setSingleLine(true)
             hint = "搜索标签"; contentDescription = "搜索标签"
@@ -52,6 +63,25 @@ internal object AgendaTagPicker {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.also(content::addView)
         val groups = column().also(content::addView)
+        fun headingView() = DataValueText(activity).apply {
+            setAppTextSize(13f)
+            setTextColor(activity.getColor(R.color.on_surface))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, Glass.dp(activity, 12), 0, Glass.dp(activity, 4))
+        }
+        val defaultHeading = headingView()
+        val defaultRow = WrappingRow(activity)
+        val customHeading = headingView()
+        val customRow = WrappingRow(activity)
+        val emptyLabel = text("没有找到标签", 14f).apply {
+            visibility = View.GONE
+            setPadding(0, Glass.dp(activity, 16), 0, Glass.dp(activity, 16))
+        }
+        groups.addView(defaultHeading)
+        groups.addView(defaultRow)
+        groups.addView(customHeading)
+        groups.addView(customRow)
+        groups.addView(emptyLabel)
         var picker: Dialog? = null
         var adding: Dialog? = null
         var deleting: Dialog? = null
@@ -61,6 +91,7 @@ internal object AgendaTagPicker {
         var usage = emptyMap<String, Int>()
         var renderedTags: List<String>? = null
         val chips = mutableMapOf<String, AgendaTagChip>()
+        val chipViews = mutableMapOf<String, AgendaTagChip>()
         lateinit var render: () -> Unit
 
         fun reload() {
@@ -133,45 +164,65 @@ internal object AgendaTagPicker {
                 })
         }
 
-        fun heading(value: String) = groups.addView(text(value, 13f, R.color.on_surface).apply {
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, Glass.dp(activity, 12), 0, Glass.dp(activity, 4))
-        })
+        fun syncChips(row: WrappingRow, desired: List<AgendaTagChip>) {
+            val retained = desired.toSet()
+            for (index in row.childCount - 1 downTo 0) {
+                if (row.getChildAt(index) !in retained) row.removeViewAt(index)
+            }
+            desired.forEachIndexed { index, chip ->
+                if (row.getChildAt(index) !== chip) {
+                    (chip.parent as? ViewGroup)?.removeView(chip)
+                    row.addView(chip, index)
+                }
+            }
+        }
 
         render = {
-            summary.text = "已选 ${pendingTags.size} 个 · 点击切换"
+            val nextSummary = "已选 ${pendingTags.size} 个 · 点击切换"
+            if (summary.text.toString() != nextSummary) {
+                summary.show(nextSummary, summary.text.takeIf { summary.isShown && it.isNotEmpty() },
+                    duration = AppCore.prefs.animationDurationMillis.toLong())
+            }
             val conflict = AgendaTags.validationError(pendingTags)
-            selectionError.text = conflict.orEmpty()
-            selectionError.visibility = if (conflict == null) View.GONE else View.VISIBLE
+            updateInlineFeedback(content, selectionError, conflict.orEmpty())
             val query = search.text.toString().trim()
             val filtered = tags.filter { it.contains(query, ignoreCase = true) }
             val defaults = filtered.filter { it in AgendaTags.BUILT_IN }
             val custom = filtered.filter { it !in AgendaTags.BUILT_IN }
             // 切换选择仅更新现有胶囊，保留动画、焦点和滚动位置。
             if (renderedTags != filtered) {
+                val animate = renderedTags != null && groups.isLaidOut && groups.isShown &&
+                    ValueAnimator.areAnimatorsEnabled()
+                if (animate) {
+                    TransitionManager.beginDelayedTransition(groups, TransitionSet()
+                        .addTransition(ChangeBounds())
+                        .addTransition(Fade())
+                        .setDuration(MotionTiming.duration(180)))
+                }
                 renderedTags = filtered
-                groups.removeAllViews()
                 chips.clear()
                 val tones = AgendaBadge.colors(activity, tags)
-                fun addGroup(title: String, labels: List<String>, customGroup: Boolean) {
-                    if (labels.isEmpty()) return
-                    heading("$title · ${labels.size}")
-                    groups.addView(WrappingRow(activity).apply {
-                        labels.forEach { tag ->
-                            val chip = AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
+                fun updateGroup(title: String, labels: List<String>, customGroup: Boolean,
+                    heading: DataValueText, row: WrappingRow) {
+                    heading.visibility = if (labels.isEmpty()) View.GONE else View.VISIBLE
+                    row.visibility = if (labels.isEmpty()) View.GONE else View.VISIBLE
+                    if (labels.isNotEmpty()) heading.show("$title · ${labels.size}",
+                        heading.text.takeIf { animate && heading.isShown && it.isNotEmpty() })
+                    val desired = labels.map { tag ->
+                        val chip = chipViews.getOrPut(tag) {
+                            AgendaTagChip(activity, tag, tones.getValue(tag), tag in pendingTags,
                                 onSelect = { toggle(tag) }, textSizeSp = 14f,
                                 unavailableReason = AgendaTags.unavailableReason(tag, pendingTags),
                                 onLongPress = if (customGroup) ({ delete(tag) }) else null)
-                            chips[tag] = chip
-                            addView(chip)
                         }
-                    })
+                        chips[tag] = chip
+                        chip
+                    }
+                    syncChips(row, desired)
                 }
-                addGroup("默认标签", defaults, false)
-                addGroup("自建标签", custom, true)
-                if (filtered.isEmpty()) groups.addView(text("没有找到标签", 14f).apply {
-                    setPadding(0, Glass.dp(activity, 16), 0, Glass.dp(activity, 16))
-                })
+                updateGroup("默认标签", defaults, false, defaultHeading, defaultRow)
+                updateGroup("自建标签", custom, true, customHeading, customRow)
+                emptyLabel.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
             }
             chips.forEach { (tag, chip) ->
                 chip.updateState(tag in pendingTags, AgendaTags.unavailableReason(tag, pendingTags))
@@ -196,17 +247,20 @@ internal object AgendaTagPicker {
             if (busy || adding?.isShowing == true) return
             val form = column()
             val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称"; setSingleLine(true) }
-            val error = text("", color = R.color.countdown_next).apply { visibility = View.GONE }
+            val error = TextView(activity).apply {
+                setAppTextSize(13f)
+                setTextColor(activity.getColor(R.color.countdown_next))
+                visibility = View.GONE
+            }
             form.addView(input); form.addView(error)
             adding = GlassDialog.show(activity, "新增标签", content = form, positive = "添加",
                 dismissOnOutside = false, dismissOnPositive = false, onPositive = {
                     val tag = input.text.toString().trim()
                     if (tag.isBlank() || '|' in tag) {
-                        error.text = if (tag.isBlank()) "请输入标签名" else "标签不能含 |"
-                        error.visibility = View.VISIBLE
+                        updateInlineFeedback(form, error,
+                            if (tag.isBlank()) "请输入标签名" else "标签不能含 |")
                     } else if (AgendaTags.unavailableReason(tag, pendingTags) != null) {
-                        error.text = AgendaTags.unavailableReason(tag, pendingTags)
-                        error.visibility = View.VISIBLE
+                        updateInlineFeedback(form, error, AgendaTags.unavailableReason(tag, pendingTags).orEmpty())
                     } else if (!busy) {
                         busy = true
                         io.execute {
@@ -222,8 +276,7 @@ internal object AgendaTagPicker {
                                     search.setText("")
                                     reload()
                                 }.onFailure {
-                                    error.text = localWriteFailure(it, "标签保存失败")
-                                    error.visibility = View.VISIBLE
+                                    updateInlineFeedback(form, error, localWriteFailure(it, "标签保存失败"))
                                 }
                             }
                         }

@@ -35,7 +35,7 @@ internal open class AcademicRevealFrame(context: Context, private val horizontal
         expanded = show
         val previous = motion
         motion = null; previous?.cancel()
-        if (!animate || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled() || progress == target) {
+        if (!animate || !ValueAnimator.areAnimatorsEnabled() || progress == target) {
             settle(); return
         }
         visibility = VISIBLE
