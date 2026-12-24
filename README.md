@@ -4,7 +4,7 @@
 
 支持 **Android 8.0（API 26）及以上版本**。
 
-[下载最新版本](https://github.com/codeBennyLaw/WyuTimetable/releases/latest) · [版本记录](https://github.com/codeBennyLaw/WyuTimetable/releases) · [反馈问题](https://github.com/codeBennyLaw/WyuTimetable/issues)
+[下载最新版本](https://github.com/codeBennyLaw/WyuTimetable/releases/latest) · [Gitee 下载](https://gitee.com/BennyLaw/WyuTimetable/releases) · [版本记录](https://github.com/codeBennyLaw/WyuTimetable/releases) · [反馈问题](https://github.com/codeBennyLaw/WyuTimetable/issues)
 
 ## 功能特性
 
@@ -18,7 +18,7 @@
 
 ## 安装与使用
 
-1. 前往 [Releases](https://github.com/codeBennyLaw/WyuTimetable/releases/latest) 下载 APK，并在 Android 设备上安装。
+1. 前往 [GitHub Releases](https://github.com/codeBennyLaw/WyuTimetable/releases/latest) 或 [Gitee Releases](https://gitee.com/BennyLaw/WyuTimetable/releases) 下载 APK，并在 Android 设备上安装。
 2. 打开应用，在「设置」中登录教务账号，同步所需学期的课表及教务记录。
 3. 在「课表」中按周查看课程，在「更多」中查看日程、考试、成绩、体测和学分。
 4. 如需课程和考试提醒，在设置中开启相应选项，并按系统提示授予通知及闹钟权限；桌面组件可从系统桌面添加。
