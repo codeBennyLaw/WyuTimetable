@@ -42,8 +42,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
 class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {
     private val palette = ThemePalette(activity)
-    private val fallback = GradientDrawable().apply { cornerRadius = Glass.dp(context, 24).toFloat() }
-    private val surface = Glass.updateProgress(activity)
+    private val surface = Glass.notice(activity)
     private val row = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -471,15 +470,8 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
 
     fun retheme(fraction: Float, startNight: Boolean, endNight: Boolean) {
         fun color(id: Int) = palette.color(id, fraction, startNight, endNight)
-        if (surface is LiquidGlassView) {
-            val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
-            GlassMaterial.rethemeDockDroplet(surface, night)
-            surface.setSampleBackgroundColor(color(R.color.app_bg))
-        } else {
-            fallback.setColor(color(R.color.app_bg))
-            fallback.setStroke(Glass.dp(context, 1), color(R.color.grid_line))
-            surface.background = fallback
-        }
+        val night = (if (startNight) 1f - fraction else 0f) + (if (endNight) fraction else 0f)
+        Glass.rethemeNotice(surface, color(R.color.app_bg), color(R.color.grid_line), night)
         label.setTextColor(color(R.color.on_surface))
         indicator.retheme(fraction, startNight, endNight)
         close.setTextColor(color(R.color.on_surface_muted))
