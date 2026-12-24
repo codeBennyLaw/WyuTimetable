@@ -986,6 +986,22 @@ class MoreNavigationTest {
         } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
     }
 
+    @Test fun examSectionCountsCrossfadeWhenTheSemesterChanges() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 61 && settled(page) }
+        var intermediate = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            intermediate = intermediate || descendants(list(page)).filterIsInstance<DataValueText>()
+                .any { it.text.startsWith("已结束") && it.isTransitioning }
+        }
+        main { page.viewTreeObserver.addOnDrawListener(trace) }
+        try {
+            chooseGradeSemester(page, "")
+            main { assertTrue("分组标题数量应经过文字过渡", intermediate) }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
     private fun seedSemesterTransitionGrades(currentScore: Int, previousScore: Int) = main {
         val grades = JSONArray()
         for ((semester, score) in listOf("202601" to currentScore, "202502" to previousScore)) {
