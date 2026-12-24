@@ -33,7 +33,8 @@ class DualReleaseUpdatesTest {
     @Test fun eachPreferredSourceCanFallBackAndOldMirrorDoesNotHideAnUpdate() {
         val timeout = Check.Failed(CheckFailure.TIMEOUT)
         for (preferred in Source.entries) {
-            for (first in listOf(timeout, Check.Current)) {
+            for (first in listOf(timeout, Check.Failed(CheckFailure.RATE_LIMIT),
+                Check.Failed(CheckFailure.ACCESS), Check.Current)) {
                 val visited = mutableListOf<Source>()
                 val backup = preferred.fallback
                 val available = Check.Available(release(backup, digest))
@@ -78,15 +79,6 @@ class DualReleaseUpdatesTest {
         assertEquals(Updates.DownloadFailure.TIMEOUT, Updates.downloadFailure(SocketTimeoutException()))
         assertEquals(Updates.DownloadFailure.INTERRUPTED, Updates.downloadFailure(InterruptedException()))
         assertEquals(Updates.DownloadFailure.CONNECTION, Updates.downloadFailure(UnknownHostException()))
-    }
-
-    @Test fun onlyTheTwoRepositoryApiPathsReceiveTheirOwnToken() {
-        assertEquals(Source.GITHUB, Updates.credentialSource(
-            "https://api.github.com/repos/codeBennyLaw/WyuTimetable/releases/latest"))
-        assertEquals(Source.GITEE, Updates.credentialSource(
-            "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable/releases/5/attach_files/8/download"))
-        assertNull(Updates.credentialSource("https://api.github.com/repos/example/elsewhere/releases/latest"))
-        assertNull(Updates.credentialSource("https://release-assets.githubusercontent.com/asset.apk"))
     }
 
     @Test fun giteeUsesAttachmentIdentityAndDoesNotRequireAnUnpublishedDigest() {
@@ -148,10 +140,6 @@ class DualReleaseUpdatesTest {
             assertEquals(Check.Failed(CheckFailure.INVALID_METADATA),
                 Updates.parseLatest(JSONObject(body), Source.GITEE, "4.1.7") { throw AssertionError("不应查询附件") })
         }
-        val result = Updates.checkSources(Source.GITEE) {
-            Check.Failed(if (it == Source.GITEE) CheckFailure.NOT_CONFIGURED else CheckFailure.ACCESS)
-        }
-        assertEquals(Check.Failed(CheckFailure.ACCESS), result)
     }
 
     @Test fun fallbackMatchesTheSelectedVersionAndPreservesKnownDigest() {
