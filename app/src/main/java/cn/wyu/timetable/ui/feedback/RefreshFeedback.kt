@@ -26,7 +26,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
-    private val material = Glass.surface(context, 20)
+    private val material = Glass.notice(context, cornerDp = 16)
     private val label = TextView(context).apply { setAppTextSize(14f); maxLines = 3 }
     private val action = TextView(context).apply {
         text = "查看"
@@ -135,8 +135,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         (material as? LiquidGlassView)?.apply {
             setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
         }
-        AnchoredTouch.install(body, cornerDp = 20, onMotion = { speed ->
-            (material as? LiquidGlassView)?.let { GlassMaterial.applyInteractiveMotion(it, GlassMaterial.Tier.BASE, context, speed) }
+        AnchoredTouch.install(body, cornerDp = 16, onMotion = { speed ->
+            (material as? LiquidGlassView)?.let { GlassMaterial.applyDockDropletRefraction(it, context, speed) }
         })
         Glass.bind(material, source)
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
@@ -219,9 +219,8 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         action.setTextColor(palette.color(R.color.accent, t, from, to))
         indicator.retheme(t, from, to)
         val night = (if (from) 1f - t else 0f) + (if (to) t else 0f)
-        (material as? com.qmdeve.liquidglass.widget.LiquidGlassView)?.let {
-            GlassMaterial.rethemeDockButton(it, palette.color(R.color.app_bg, t, from, to), night, emphasized = true)
-        }
+        Glass.rethemeNotice(material, palette.color(R.color.app_bg, t, from, to),
+            palette.color(R.color.grid_line, t, from, to), night)
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); syncOverlayLayout() }
     override fun onDetachedFromWindow() {
