@@ -47,6 +47,14 @@
 
 克隆仓库后，在 Android Studio 中打开项目根目录，配置 Android SDK 路径并完成 Gradle 同步。也可通过 `ANDROID_HOME` 或本机 `local.properties` 中的 `sdk.dir` 指定 SDK 路径。
 
+首次构建前，将不含凭据的 Gradle 配置示例复制为本机配置：
+
+```powershell
+Copy-Item .\gradle.properties.example .\gradle.properties
+```
+
+`gradle.properties` 和 `local.properties` 仅在本机使用，不纳入版本控制。公开 Release 的访问无需配置令牌。
+
 ### 开发构建
 
 在项目根目录运行：
