@@ -2,6 +2,11 @@ package cn.wyu.timetable.ui.agenda
 
 import android.app.Activity
 import android.app.Dialog
+import android.animation.ValueAnimator
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -144,6 +149,12 @@ object AgendaEditDialog {
         form.addView(tagChips)
         lateinit var openTags: () -> Unit
         fun refreshTags() {
+            if (tagChips.isLaidOut && tagChips.isShown && ValueAnimator.areAnimatorsEnabled()) {
+                TransitionManager.beginDelayedTransition(tagChips, TransitionSet()
+                    .addTransition(ChangeBounds())
+                    .addTransition(Fade())
+                    .setDuration(cn.wyu.timetable.ui.MotionTiming.duration(180)))
+            }
             tagChips.removeAllViews()
             val tones = AgendaBadge.colors(activity, selectedTags)
             selectedTags.forEach { tag ->
