@@ -157,18 +157,20 @@ object AgendaEditDialog {
                 })
             }
         }
-        val error = label("").apply {
+        val error = TextView(activity).apply {
+            setAppTextSize(13f)
+            setTextColor(activity.getColor(R.color.countdown_next))
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        form.addView(error)
         openTags = {
             AgendaTagPicker.show(activity, io, { selectedTags }) { tags ->
                 val previousConflict = cn.wyu.timetable.data.AgendaTags.validationError(selectedTags)
                 selectedTags = tags
                 refreshTags()
                 if (previousConflict != null && error.text.toString() == previousConflict) {
-                    error.text = ""
-                    error.visibility = View.GONE
+                    updateInlineFeedback(form, error, "")
                 }
             }
         }
@@ -204,7 +206,7 @@ object AgendaEditDialog {
                     startInput.text.toString(), endInput.text.toString(), place.text.toString().trim(),
                     notes = existing?.notes.orEmpty(), tags = selectedTags)
                 (task.validationError() ?: cn.wyu.timetable.data.AgendaTags.validationError(selectedTags))?.let {
-                    error.text = it; error.visibility = View.VISIBLE
+                    updateInlineFeedback(form, error, it)
                     error.post { error.requestRectangleOnScreen(android.graphics.Rect(0, 0, error.width, error.height)) }
                 }
                     ?: submit(task)
