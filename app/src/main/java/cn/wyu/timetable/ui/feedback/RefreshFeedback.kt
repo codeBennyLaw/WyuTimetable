@@ -20,6 +20,7 @@ import cn.wyu.timetable.ui.GlassMaterial
 import cn.wyu.timetable.ui.ThemePalette
 import cn.wyu.timetable.ui.dialog.GlassDialog
 import cn.wyu.timetable.ui.dialog.setOnDialogClickListener
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.setAppTextSize
 import com.qmdeve.liquidglass.widget.LiquidGlassView
 
@@ -28,7 +29,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
     private val material = Glass.notice(context)
-    private val label = TextView(context).apply { setAppTextSize(14f); maxLines = 3 }
+    private val label = DataValueText(context).apply { setAppTextSize(14f); maxLines = 3 }
     private val action = TextView(context).apply {
         text = "查看"
         setAppTextSize(14f)
@@ -192,10 +193,11 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     }
     internal fun present(notice: FeedbackMessage, fromProgress: Boolean = false) {
         val busy = notice.busy
+        val previousLabel = label.text.takeIf { isShown && it.isNotEmpty() }
         visibility = VISIBLE
         appearanceMotion.show()
         syncOverlayLayout()
-        label.text = notice.label
+        label.show(notice.label, previousLabel)
         val cancellation = notice.cancelRefresh?.takeIf { busy && it.canCancel }
         action.visibility = if (notice.action != null || cancellation != null) VISIBLE else GONE
         action.isEnabled = true
