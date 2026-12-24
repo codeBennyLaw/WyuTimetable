@@ -93,7 +93,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         heroCaption.show(content.heroCaption, before?.heroCaption)
         footer.show(content.footer, before?.footer)
         footer.visibility = if (content.footer.isBlank()) GONE else VISIBLE
-        semesterMarker.bind(content.semester, before?.semester, animate = before != null && isShown)
+        semesterMarker.bind(content.semester, before?.semester, animate = before != null)
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE

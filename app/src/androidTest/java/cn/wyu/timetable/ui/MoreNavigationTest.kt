@@ -940,6 +940,62 @@ class MoreNavigationTest {
         }
     }
 
+    @Test fun semesterSwitchAnimatesCardsThatWereOutsideThePreviousViewport() {
+        seedReadCache(); seedSemesterTransitionGrades(currentScore = 65, previousScore = 95)
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 30 && settled(page) }
+        chooseGradeSemester(page, "")
+        var entering = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            entering = entering || descendants(list(page)).filterIsInstance<AcademicCardView>().any {
+                it.boundContent?.title?.startsWith("202601") == true && it.alpha in .01f.. .99f
+            }
+        }
+        main {
+            assertTrue("全部学期顶部是另一学期，目标卡片原本在屏幕外",
+                descendants(list(page)).filterIsInstance<AcademicCardView>().all { it.boundContent!!.title.startsWith("202502") })
+            page.viewTreeObserver.addOnDrawListener(trace)
+        }
+        try {
+            chooseGradeSemester(page, "202601")
+            main { assertTrue("数据中已有、但刚进入视口的卡片也应经过入场帧", entering) }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
+    @Test fun semesterMarkersAnimateForSharedCardsAcrossRepeatedScopeChanges() {
+        seedReadCache(); seedSemesterTransitionGrades(currentScore = 95, previousScore = 65)
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 30 && settled(page) }
+        var intermediate = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            intermediate = intermediate || descendants(list(page)).filterIsInstance<AcademicCardView>().any {
+                (field(it, "semesterMarker") as cn.wyu.timetable.ui.academic.AcademicRevealFrame).revealFraction in .01f.. .99f
+            }
+        }
+        main { page.viewTreeObserver.addOnDrawListener(trace) }
+        try {
+            for (semester in listOf("", "202601", "", "202601")) {
+                main { intermediate = false }
+                chooseGradeSemester(page, semester)
+                await { descendants(list(page)).filterIsInstance<AcademicCardView>().all {
+                    !(field(it, "semesterMarker") as cn.wyu.timetable.ui.academic.AcademicRevealFrame).isTransitioning } }
+                main { assertTrue("共用卡片的学期标签应连续展开和收起：$semester", intermediate) }
+            }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
+    private fun seedSemesterTransitionGrades(currentScore: Int, previousScore: Int) = main {
+        val grades = JSONArray()
+        for ((semester, score) in listOf("202601" to currentScore, "202502" to previousScore)) {
+            repeat(30) { index -> grades.put(JSONObject().put("kcmc", "$semester 课程 $index")
+                .put("zcj", score).put("xnxqdm", semester).put("xf", "2")) }
+        }
+        AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES",
+            JSONObject().put("rows", grades).put("total", grades.length()).toString())
+    }
+
     @Test fun settingsHasNoDataImportOrExportAndCreditsFollowFitness() {
         main {
             assertEquals(listOf("日程", "考试", "体测", "学分"), MoreTab.entries.map { it.label })

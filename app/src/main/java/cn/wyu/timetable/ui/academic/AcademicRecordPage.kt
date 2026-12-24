@@ -758,7 +758,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (animateRows && transitionResults) {
             // 短列表会由 ListView 校正滚动边界，学期切换时连同标题和检索栏一起衔接这段位移。
             rowMotion.play(if (scopeChanged) previousPositions else previousPositions.filterKeys { it in previousIds },
-                nextIds - previousIds, removed, if (scopeChanged) ({ 0 }) else ::resultsTop)
+                nextIds - previousPositions.keys, removed, if (scopeChanged) ({ 0 }) else ::resultsTop)
         } else if (animateRows && (changed || scopeChanged)) {
             rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
         }
