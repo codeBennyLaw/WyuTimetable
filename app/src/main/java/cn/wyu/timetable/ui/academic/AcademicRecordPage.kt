@@ -197,7 +197,8 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
     private var priorRecordCards = emptyMap<Long, AcademicCardContent>()
     private var priorFitnessCards = emptyMap<Long, cn.wyu.timetable.data.FitnessCardContent>()
     private val rowMotion = AcademicRowMotion(list) {
-        if (visibleItems.getOrNull(it) is AcademicListItem.FitnessProject) itemId(visibleItems[it]) else recordAt(it)?.let(::stableId)
+        // 固定表头拥有独立身份，列表回正时也能从原位置接续动画。
+        if (it == -1) Long.MIN_VALUE else visibleItems.getOrNull(it)?.let(::itemId)
     }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = visibleItems.size
@@ -559,11 +560,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             if (it.isEmpty()) "全部学期" else semesterLabel(it)
         }, selectedIndex = options.indexOf(effectiveSemester())) { index ->
             val choice = options[index]
-            if (choice != selectedSemester || searchAcrossSemesters) {
-                if (searchKeywords.isEmpty()) positions[presentedSemester] = readingPosition()
+            if (choice != effectiveSemester() || searchAcrossSemesters) {
                 searchAcrossSemesters = false
                 selectedSemester = choice
-                render(true, transitionResults = true)
+                // 切换筛选沿用当前可见位置，不跳回顶部或另一个学期的旧阅读位置。
+                render(false, preserveReading = true, transitionResults = true)
             }
         }
     }
@@ -755,7 +756,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         if (changed || scopeChanged) adapter.notifyDataSetChanged()
         else if (clockChanged) rebindVisibleExamCards()
         if (animateRows && transitionResults) {
-            rowMotion.play(previousPositions.filterKeys { it in previousIds }, nextIds - previousIds, removed, ::resultsTop)
+            // 短列表会由 ListView 校正滚动边界，学期切换时连同标题和检索栏一起衔接这段位移。
+            rowMotion.play(if (scopeChanged) previousPositions else previousPositions.filterKeys { it in previousIds },
+                nextIds - previousIds, removed, if (scopeChanged) ({ 0 }) else ::resultsTop)
         } else if (animateRows && (changed || scopeChanged)) {
             rowMotion.play(previousPositions, if (scopeChanged) emptySet() else nextIds - previousIds, removed)
         }
@@ -772,7 +775,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
             val position = positions[semester].takeIf { searchKeywords.isEmpty() }
             if (position == null) list.setSelection(0) else restoreReading(position)
         }
-        else if (changed && anchor != null && !searchEditing) restoreReading(anchor)
+        else if ((changed || scopeChanged) && anchor != null && !searchEditing) restoreReading(anchor)
         pruneRowIds()
         renderStatus()
         if ((animateUpdate || transitionResults) && changed) initialReveal.finish()
