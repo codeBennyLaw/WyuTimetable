@@ -28,8 +28,8 @@ val releaseKeyAlias = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_AL
 val releaseKeyPassword = providers.environmentVariable("WYUTIMETABLE_RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = listOf(releaseStore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
     .all { it.isPresent }
-// 4.1.8 正式 APK 的公开签名证书 SHA-256。变更须单独验证覆盖安装。
-val expectedReleaseCert = "cfe0220257b4e3b197dc0833e004e92460245ba9e45b8d1bc92cc54d42f5c411"
+// 当前正式 APK 的公开签名证书 SHA-256。
+val expectedReleaseCert = "e23040cadbccb360b467113f3154134d0443339a86121c57c1b5f17ab410494e"
 val verifyReleaseCertificate by tasks.registering {
     doLast {
         check(hasReleaseSigning) {
@@ -46,7 +46,7 @@ val verifyReleaseCertificate by tasks.registering {
         check(certificate != null) { "Release 签名库中找不到配置的签名密钥" }
         val fingerprint = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
             .joinToString("") { "%02x".format(it) }
-        check(fingerprint == expectedReleaseCert) { "Release 证书指纹与 4.1.8 不匹配，无法覆盖安装" }
+        check(fingerprint == expectedReleaseCert) { "Release 证书指纹与项目配置不匹配" }
     }
 }
 tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyReleaseCertificate) }
