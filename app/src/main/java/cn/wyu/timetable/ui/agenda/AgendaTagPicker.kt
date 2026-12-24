@@ -19,6 +19,7 @@ import cn.wyu.timetable.ui.WrappingRow
 import cn.wyu.timetable.ui.Widgets
 import cn.wyu.timetable.ui.setAppTextSize
 import cn.wyu.timetable.ui.feedback.localWriteFailure
+import cn.wyu.timetable.ui.academic.DataValueText
 import java.util.concurrent.Executor
 
 /** 标签库独立于待确认的选择，保护保存的引用和打开弹窗时的表单标签。 */
@@ -38,7 +39,10 @@ internal object AgendaTagPicker {
         fun text(value: String, size: Float = 13f, color: Int = R.color.on_surface_muted) = TextView(activity).apply {
             text = value; setAppTextSize(size); setTextColor(activity.getColor(color))
         }
-        val summary = text("").also(content::addView)
+        val summary = DataValueText(activity).apply {
+            setAppTextSize(13f)
+            setTextColor(activity.getColor(R.color.on_surface_muted))
+        }.also(content::addView)
         val search = EditText(activity).apply {
             Widgets.styleField(this); setSingleLine(true)
             hint = "搜索标签"; contentDescription = "搜索标签"
@@ -139,7 +143,11 @@ internal object AgendaTagPicker {
         })
 
         render = {
-            summary.text = "已选 ${pendingTags.size} 个 · 点击切换"
+            val nextSummary = "已选 ${pendingTags.size} 个 · 点击切换"
+            if (summary.text.toString() != nextSummary) {
+                summary.show(nextSummary, summary.text.takeIf { summary.isShown && it.isNotEmpty() },
+                    duration = AppCore.prefs.animationDurationMillis.toLong())
+            }
             val conflict = AgendaTags.validationError(pendingTags)
             selectionError.text = conflict.orEmpty()
             selectionError.visibility = if (conflict == null) View.GONE else View.VISIBLE

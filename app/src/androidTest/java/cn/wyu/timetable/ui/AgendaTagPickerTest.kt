@@ -37,6 +37,7 @@ import cn.wyu.timetable.ui.agenda.AgendaPage
 import cn.wyu.timetable.ui.agenda.AgendaTagChip
 import cn.wyu.timetable.ui.dialog.DialogFrostedColumn
 import cn.wyu.timetable.ui.dialog.GlassDialog
+import cn.wyu.timetable.ui.academic.DataValueText
 
 @RunWith(AndroidJUnit4::class)
 class AgendaTagPickerTest {
@@ -112,7 +113,7 @@ class AgendaTagPickerTest {
             option(tag, checked = true)!!.performClick()
             assertNull(described(root(), "从标签库删除标签 $tag"))
             option(tag, checked = false)!!.performLongClick()
-            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("有 1 项日程在用") })
+            assertNotNull(descendants(root()).filterIsInstance<TextView>().firstOrNull { it.text.contains("仍有 1 项日程使用") })
             click("知道了")
         }
         await { dialogs().size == 2 }
@@ -169,6 +170,9 @@ class AgendaTagPickerTest {
             assertFalse(option("补考", false)!!.isEnabled)
             assertTrue(option(unused, false)!!.isEnabled)
             option(unused, false)!!.performClick()
+            val summary = descendants(root()).filterIsInstance<DataValueText>().single()
+            assertEquals("已选 3 个 · 点击切换", summary.text.toString())
+            assertTrue("选择标签时计数摘要有文字过渡", summary.isTransitioning)
             assertTrue(option(unused, true)!!.isSelected)
             assertTrue(descendants(root()).none { it is android.widget.CheckBox || it is android.widget.ImageButton })
             val action = text(root(), "新建")!!
@@ -179,7 +183,7 @@ class AgendaTagPickerTest {
         lateinit var originalBounds: Rect
         main { originalBounds = pickerBounds() }
         filter(unused)
-        main { assertNotNull(text(root(), "已选 3 个 · 点选标签切换选择")); assertNotNull(option(unused, true)) }
+        main { assertNotNull(text(root(), "已选 3 个 · 点击切换")); assertNotNull(option(unused, true)) }
         capture("tag-picker-improved-search")
         main { assertEquals("搜索结果变少也不缩小弹窗", originalBounds, pickerBounds()) }
         filter("不存在的标签-$prefix")
@@ -298,7 +302,7 @@ class AgendaTagPickerTest {
                 option(state, false)!!.performClick()
                 assertNotNull(option(state, true))
                 assertNotNull(option("考试", true))
-                assertNotNull(text(root(), "已选 4 个 · 点选标签切换选择"))
+                assertNotNull(text(root(), "已选 4 个 · 点击切换"))
                 option(state, true)!!.performClick()
                 assertNotNull(option("考试", true))
                 option(state, false)!!.performClick()
