@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.AgendaBadge
@@ -25,9 +24,9 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
     private val palette = ThemePalette(context)
     private val fill = GradientDrawable().apply { cornerRadius = dp(16).toFloat() }
     private val title = DataValueText(context).apply { setAppTextSize(16f); includeFontPadding = false }.apply { setTypeface(typeface, Typeface.BOLD) }
-    private val badge = AgendaBadge.create(context, "", context.getColor(R.color.accent))
+    private val badge = AgendaBadge.create(DataValueText(context), "", context.getColor(R.color.accent))
     private val badges = WrappingRow(context).apply { addView(badge) }
-    private val stateTags = mutableListOf<TextView>()
+    private val stateTags = mutableListOf<DataValueText>()
     private val hero = DataValueText(context).apply { setAppTextSize(24f); includeFontPadding = false }.apply { gravity = Gravity.END; setTypeface(typeface, Typeface.BOLD); maxWidth = dp(150) }
     private val heroCaption = DataValueText(context).apply { setAppTextSize(12f); includeFontPadding = false }.apply { gravity = Gravity.END }
     private val result = LinearLayout(context).apply {
@@ -83,34 +82,27 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         before: AcademicCardContent? = null) {
         if (boundContent == content) { retheme(t, from, to); return }
         boundContent = content
-        badge.animate().cancel()
-        badge.alpha = 1f
         title.show(content.title, before?.title)
-        badge.text = content.badge
+        badge.show(content.badge, before?.badge)
         hero.show(resultText(content.hero), before?.hero?.let(::resultText))
         badge.visibility = if (content.badge.isBlank()) GONE else VISIBLE
         badges.visibility = if (content.badge.isBlank() && content.tags.isEmpty()) GONE else VISIBLE
         heroCaption.show(content.heroCaption, before?.heroCaption)
         footer.show(content.footer, before?.footer)
         footer.visibility = if (content.footer.isBlank()) GONE else VISIBLE
-        semesterMarker.bind(content.semester, before?.semester, animate = before != null && isShown)
+        semesterMarker.bind(content.semester, before?.semester, animate = before != null)
         hero.visibility = if (content.hero.isBlank()) GONE else VISIBLE
         heroCaption.visibility = if (content.heroCaption.isBlank()) GONE else VISIBLE
         result.visibility = if (content.hero.isBlank() && content.heroCaption.isBlank()) GONE else VISIBLE
         while (stateTags.size < content.tags.size) {
-            stateTags += AgendaBadge.create(context, "", context.getColor(R.color.accent)).also { badges.addView(it) }
+            stateTags += AgendaBadge.create(DataValueText(context), "", context.getColor(R.color.accent)).also { badges.addView(it) }
         }
         stateTags.forEachIndexed { index, tag ->
             val value = content.tags.getOrNull(index)
             tag.visibility = if (value == null) GONE else VISIBLE
-            tag.animate().cancel()
-            tag.alpha = 1f
             if (value != null) {
-                tag.text = value; tag.contentDescription = value
-                if (before != null && value !in before.tags && isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    tag.alpha = 0f
-                    tag.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
-                }
+                tag.show(value, before?.let { it.tags.getOrNull(index).orEmpty() })
+                tag.contentDescription = value
             }
         }
         divider.visibility = if (content.fields.isEmpty()) GONE else VISIBLE
@@ -121,7 +113,7 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
             val item = content.fields.getOrNull(index)
             fieldRows[index].visibility = if (item == null) GONE else VISIBLE
             fieldLabels[index].apply {
-                this.text = item?.first.orEmpty()
+                show(item?.first.orEmpty(), before?.fields?.getOrNull(index)?.first)
                 val target = dp((48 * resources.configuration.fontScale).toInt())
                 if (layoutParams.width != target) layoutParams = (layoutParams as LayoutParams).apply { width = target }
             }
@@ -147,12 +139,6 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         contentDescription = listOf(content.badge, content.tags.joinToString("，"), content.title, content.hero, content.heroCaption,
             content.fields.joinToString("，") { "${it.first}：${it.second}" }, content.semester?.description.orEmpty(), content.footer).joinToString("，")
         retheme(t, from, to)
-        if (before != null && before.badge != content.badge && badge.visibility == VISIBLE &&
-            isShown && android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            badge.animate().cancel()
-            badge.alpha = .55f
-            badge.animate().alpha(1f).setDuration(cn.wyu.timetable.ui.MotionTiming.duration(170)).start()
-        }
     }
 
     private fun updateFooterVisibility() {
@@ -220,6 +206,6 @@ internal class AcademicCardView(context: Context, private val source: ViewGroup,
         }
     }
 
-    private fun label(size: Int) = TextView(context).apply { setAppTextSize(size.toFloat()); includeFontPadding = false }
+    private fun label(size: Int) = DataValueText(context).apply { setAppTextSize(size.toFloat()); includeFontPadding = false }
     private fun dp(value: Int) = Glass.dp(context, value)
 }

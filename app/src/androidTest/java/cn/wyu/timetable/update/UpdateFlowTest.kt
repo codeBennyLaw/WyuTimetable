@@ -436,8 +436,11 @@ class UpdateFlowTest {
                     for (edge in listOf(at[0] - cn.wyu.timetable.ui.Glass.dp(context, 1),
                         at[0] + overlay.width + cn.wyu.timetable.ui.Glass.dp(context, 1))) {
                         val color = screenshot.getPixel(edge, y.toInt())
+                        val red = android.graphics.Color.red(color)
+                        val green = android.graphics.Color.green(color)
+                        val blue = android.graphics.Color.blue(color)
                         assertTrue("透明度 $opacity 时按压放大的左右边缘应超出静止边界，实际 ${Integer.toHexString(color)}",
-                            android.graphics.Color.red(color) > 100 && android.graphics.Color.blue(color) > 100 && android.graphics.Color.green(color) < 100)
+                            red > green + 100 && blue > green + 100)
                     }
                 } finally { screenshot.recycle() }
             }

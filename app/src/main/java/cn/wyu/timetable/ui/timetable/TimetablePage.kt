@@ -255,7 +255,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
     private var lessonCountValue: Int? = null
     private var lessonCountAnimator: ValueAnimator? = null
-    private val semesterChip = TextView(context).apply {
+    private val semesterChip = DataValueText(context).apply {
         setAppTextSize(12f)
         gravity = Gravity.CENTER_VERTICAL or Gravity.END
         setTextColor(ContextCompat.getColor(context, R.color.accent))
@@ -806,7 +806,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val overlay = if (kind != null) prepareContentTransition() else null
         if (recenter) pager.reset()
         pager.reloadColors()
-        semesterChip.text = snapshot.semesterLabel + " ▾"
+        val semesterLabel = snapshot.semesterLabel + " ▾"
+        semesterChip.show(semesterLabel, semesterChip.text.takeIf {
+            kind == ContentTransition.SEMESTER && hostActive && isShown
+        })
         val sharedColorSlots = colorSlots(snapshot)
         if (displayedSemester != semester) moveDestinations.clear()
         if (showUpdate) moveDestinations.addAll(moves.values)

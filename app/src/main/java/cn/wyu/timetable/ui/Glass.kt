@@ -2,6 +2,7 @@ package cn.wyu.timetable.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -43,8 +44,23 @@ object Glass {
             GlassMaterial.apply(view, GlassMaterial.Tier.BASE, context, cornerDp = cornerDp)
         }
 
-    fun updateProgress(context: Context): ViewGroup = create(context) { view ->
-        GlassMaterial.applyUpdateProgress(view, context)
+    /** 底部通知共用下载浮窗材质，各自指定圆角尺寸。 */
+    fun notice(context: Context, cornerDp: Int = 24): ViewGroup = create(context) { view ->
+        GlassMaterial.applyNotice(view, context, cornerDp)
+    }.apply {
+        if (this !is LiquidGlassView) background = GradientDrawable().apply {
+            cornerRadius = dp(context, cornerDp).toFloat()
+        }
+    }
+
+    internal fun rethemeNotice(surface: ViewGroup, backgroundColor: Int, outlineColor: Int, night: Float) {
+        if (surface is LiquidGlassView) {
+            GlassMaterial.rethemeDockDroplet(surface, night)
+            surface.setSampleBackgroundColor(backgroundColor)
+        } else (surface.background as GradientDrawable).apply {
+            setColor(backgroundColor)
+            setStroke(dp(surface.context, 1), outlineColor)
+        }
     }
 
     fun circle(context: Context, sizeDp: Int): ViewGroup =

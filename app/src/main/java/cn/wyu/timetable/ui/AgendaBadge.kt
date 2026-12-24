@@ -81,7 +81,9 @@ internal object AgendaBadge {
         shape.setStroke(Glass.dp(context, 1), Color.argb(92, Color.red(color), Color.green(color), Color.blue(color)))
     }
 
-    fun label(context: Context, value: String, color: Int) = TextView(context).apply {
+    fun label(context: Context, value: String, color: Int) = label(TextView(context), value, color)
+
+    fun <T : TextView> label(view: T, value: String, color: Int): T = view.apply {
         text = value; setAppTextSize(11f)
         setSingleLine()
         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -95,5 +97,8 @@ internal object AgendaBadge {
     }
 
     fun create(context: Context, value: String, color: Int, backdrop: Int = context.getColor(R.color.app_bg)) =
-        label(context, value, readableText(color, backdrop)).apply { background = surface(context, color) }
+        create(TextView(context), value, color, backdrop)
+
+    fun <T : TextView> create(view: T, value: String, color: Int, backdrop: Int = view.context.getColor(R.color.app_bg)): T =
+        label(view, value, readableText(color, backdrop)).apply { background = surface(context, color) }
 }

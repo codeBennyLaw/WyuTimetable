@@ -717,9 +717,9 @@ class MoreNavigationTest {
     @Test fun changingToASemesterWithoutGradesShowsAnEmptyState() {
         seedReadCache(); select(MoreTab.EXAMS)
         val page = records(MoreTab.EXAMS)
-        await { dataAdapter(page).count == 62 && field(page, "loading") == false }
+        await { gradeRows(page).size == 61 && field(page, "loading") == false }
         main { page.restoreState(android.os.Bundle().apply { putString("moreFilter:EXAMS", "202701") }) }
-        await { dataAdapter(page).count == 0 && field(page, "loading") == false }
+        await { (field(page, "visibleRows") as List<*>).isEmpty() && field(page, "loading") == false }
         main { assertTrue((field(page, "status") as TextView).text.contains("暂无考试")) }
     }
 
@@ -886,6 +886,130 @@ class MoreNavigationTest {
                 assertTrue("筛选和排序保持整张列表不透明", listAlpha.isNotEmpty() && listAlpha.all { it == 1f })
             }
         } finally { main { page.viewTreeObserver.removeOnPreDrawListener(observer) } }
+    }
+
+    @Test fun examSemesterSwitchPreservesTheHeadingAndAnimatesShortListClamping() {
+        seedReadCache()
+        main {
+            val grades = JSONArray()
+            for ((semester, count) in listOf("202601" to 30, "202502" to 20, "202401" to 1)) {
+                repeat(count) { index -> grades.put(JSONObject().put("kcmc", "$semester 课程 $index")
+                    .put("zcj", 80).put("xnxqdm", semester).put("xf", "2")) }
+            }
+            AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", JSONObject().put("rows", grades).put("total", grades.length()).toString())
+        }
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 30 && settled(page) }
+        val positions = mutableListOf<Int>()
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            val chip = field(page, "filter") as View
+            val location = IntArray(2)
+            chip.getLocationInWindow(location)
+            positions += location[1]
+        }
+        // 首次访问、返回已有阅读位置、短列表和全部学期都从同一可见标题衔接。
+        for ((semester, count) in listOf("" to 51, "202502" to 20, "202502" to 20, "202601" to 30, "202401" to 1, "" to 51)) {
+            main { list(page).setSelectionFromTop(0, -dp(20)) }
+            instrumentation.waitForIdleSync()
+            var headingY = 0
+            main {
+                assertEquals(0, list(page).firstVisiblePosition)
+                positions.clear()
+                trace.onDraw()
+                headingY = positions.single()
+                page.viewTreeObserver.addOnDrawListener(trace)
+            }
+            try {
+                chooseGradeSemester(page, semester)
+                await { gradeRows(page).size == count && !list(page).isLayoutRequested }
+                main {
+                    if (count == 1) {
+                        val end = positions.last()
+                        assertTrue("短列表的滚动边界调整经过中间帧：$positions",
+                            positions.any { it > headingY && it < end })
+                        val largestStep = positions.zipWithNext { a, b -> kotlin.math.abs(b - a) }.maxOrNull() ?: 0
+                        assertTrue("短列表不能在某一帧突然跳到终点：$positions", largestStep < (end - headingY) * .8f)
+                    } else {
+                        assertTrue("切换 $semester 时标题保持原位：$headingY / $positions",
+                            positions.isNotEmpty() && positions.all { kotlin.math.abs(it - headingY) <= 1 })
+                    }
+                    assertEquals("切换过程中列表不整体闪隐", 1f, list(page).alpha, 0f)
+                }
+            } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+        }
+    }
+
+    @Test fun semesterSwitchAnimatesCardsThatWereOutsideThePreviousViewport() {
+        seedReadCache(); seedSemesterTransitionGrades(currentScore = 65, previousScore = 95)
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 30 && settled(page) }
+        chooseGradeSemester(page, "")
+        var entering = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            entering = entering || descendants(list(page)).filterIsInstance<AcademicCardView>().any {
+                it.boundContent?.title?.startsWith("202601") == true && it.alpha in .01f.. .99f
+            }
+        }
+        main {
+            assertTrue("全部学期顶部是另一学期，目标卡片原本在屏幕外",
+                descendants(list(page)).filterIsInstance<AcademicCardView>().all { it.boundContent!!.title.startsWith("202502") })
+            page.viewTreeObserver.addOnDrawListener(trace)
+        }
+        try {
+            chooseGradeSemester(page, "202601")
+            main { assertTrue("数据中已有、但刚进入视口的卡片也应经过入场帧", entering) }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
+    @Test fun semesterMarkersAnimateForSharedCardsAcrossRepeatedScopeChanges() {
+        seedReadCache(); seedSemesterTransitionGrades(currentScore = 95, previousScore = 65)
+        select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 30 && settled(page) }
+        var intermediate = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            intermediate = intermediate || descendants(list(page)).filterIsInstance<AcademicCardView>().any {
+                (field(it, "semesterMarker") as cn.wyu.timetable.ui.academic.AcademicRevealFrame).revealFraction in .01f.. .99f
+            }
+        }
+        main { page.viewTreeObserver.addOnDrawListener(trace) }
+        try {
+            for (semester in listOf("", "202601", "", "202601")) {
+                main { intermediate = false }
+                chooseGradeSemester(page, semester)
+                await { descendants(list(page)).filterIsInstance<AcademicCardView>().all {
+                    !(field(it, "semesterMarker") as cn.wyu.timetable.ui.academic.AcademicRevealFrame).isTransitioning } }
+                main { assertTrue("共用卡片的学期标签应连续展开和收起：$semester", intermediate) }
+            }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
+    @Test fun examSectionCountsCrossfadeWhenTheSemesterChanges() {
+        seedReadCache(); select(MoreTab.EXAMS)
+        val page = records(MoreTab.EXAMS)
+        await { gradeRows(page).size == 61 && settled(page) }
+        var intermediate = false
+        val trace = android.view.ViewTreeObserver.OnDrawListener {
+            intermediate = intermediate || descendants(list(page)).filterIsInstance<DataValueText>()
+                .any { it.text.startsWith("已结束") && it.isTransitioning }
+        }
+        main { page.viewTreeObserver.addOnDrawListener(trace) }
+        try {
+            chooseGradeSemester(page, "")
+            main { assertTrue("分组标题数量应经过文字过渡", intermediate) }
+        } finally { main { page.viewTreeObserver.removeOnDrawListener(trace) } }
+    }
+
+    private fun seedSemesterTransitionGrades(currentScore: Int, previousScore: Int) = main {
+        val grades = JSONArray()
+        for ((semester, score) in listOf("202601" to currentScore, "202502" to previousScore)) {
+            repeat(30) { index -> grades.put(JSONObject().put("kcmc", "$semester 课程 $index")
+                .put("zcj", score).put("xnxqdm", semester).put("xf", "2")) }
+        }
+        AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES",
+            JSONObject().put("rows", grades).put("total", grades.length()).toString())
     }
 
     @Test fun settingsHasNoDataImportOrExportAndCreditsFollowFitness() {
