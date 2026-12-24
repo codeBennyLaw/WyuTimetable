@@ -4,6 +4,10 @@ import android.app.Activity
 import android.app.Dialog
 import android.text.Editable
 import android.text.TextWatcher
+import android.transition.ChangeBounds
+import android.transition.Fade
+import android.transition.TransitionManager
+import android.transition.TransitionSet
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -149,8 +153,7 @@ internal object AgendaTagPicker {
                     duration = AppCore.prefs.animationDurationMillis.toLong())
             }
             val conflict = AgendaTags.validationError(pendingTags)
-            selectionError.text = conflict.orEmpty()
-            selectionError.visibility = if (conflict == null) View.GONE else View.VISIBLE
+            updateInlineFeedback(content, selectionError, conflict.orEmpty())
             val query = search.text.toString().trim()
             val filtered = tags.filter { it.contains(query, ignoreCase = true) }
             val defaults = filtered.filter { it in AgendaTags.BUILT_IN }
@@ -204,17 +207,20 @@ internal object AgendaTagPicker {
             if (busy || adding?.isShowing == true) return
             val form = column()
             val input = EditText(activity).apply { Widgets.styleField(this); hint = "标签名称"; setSingleLine(true) }
-            val error = text("", color = R.color.countdown_next).apply { visibility = View.GONE }
+            val error = TextView(activity).apply {
+                setAppTextSize(13f)
+                setTextColor(activity.getColor(R.color.countdown_next))
+                visibility = View.GONE
+            }
             form.addView(input); form.addView(error)
             adding = GlassDialog.show(activity, "新增标签", content = form, positive = "添加",
                 dismissOnOutside = false, dismissOnPositive = false, onPositive = {
                     val tag = input.text.toString().trim()
                     if (tag.isBlank() || '|' in tag) {
-                        error.text = if (tag.isBlank()) "请输入标签名" else "标签不能含 |"
-                        error.visibility = View.VISIBLE
+                        updateInlineFeedback(form, error,
+                            if (tag.isBlank()) "请输入标签名" else "标签不能含 |")
                     } else if (AgendaTags.unavailableReason(tag, pendingTags) != null) {
-                        error.text = AgendaTags.unavailableReason(tag, pendingTags)
-                        error.visibility = View.VISIBLE
+                        updateInlineFeedback(form, error, AgendaTags.unavailableReason(tag, pendingTags).orEmpty())
                     } else if (!busy) {
                         busy = true
                         io.execute {
@@ -230,8 +236,7 @@ internal object AgendaTagPicker {
                                     search.setText("")
                                     reload()
                                 }.onFailure {
-                                    error.text = localWriteFailure(it, "标签保存失败")
-                                    error.visibility = View.VISIBLE
+                                    updateInlineFeedback(form, error, localWriteFailure(it, "标签保存失败"))
                                 }
                             }
                         }
