@@ -24,6 +24,7 @@ import java.lang.ref.WeakReference
 import java.time.LocalDate
 import java.time.ZoneId
 import cn.wyu.timetable.ui.timetable.TimetablePage
+import cn.wyu.timetable.ui.academic.DataValueText
 import cn.wyu.timetable.ui.timetable.WeekPager
 import cn.wyu.timetable.ui.dialog.GlassDialog
 
@@ -105,6 +106,10 @@ class SemesterTransitionTest {
         main { (field(page, "semesterChip") as View).performClick() }
         await { dialogs().lastOrNull()?.window?.decorView?.let { text(it, "过渡测试学期2") } != null }
         main { text(dialogs().last().window!!.decorView, "过渡测试学期2")!!.performClick() }
+        await {
+            val chip = field(page, "semesterChip") as DataValueText
+            chip.text.toString() == "过渡测试学期2 ▾" && chip.isTransitioning
+        }
         awaitSettled(1)
         main {
             assertTrue("学期在原位置缩放交替", movements.any { it.semester == codes[1] &&
