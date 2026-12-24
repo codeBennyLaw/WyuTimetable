@@ -170,7 +170,8 @@ class AgendaTagPickerTest {
             assertFalse(option("补考", false)!!.isEnabled)
             assertTrue(option(unused, false)!!.isEnabled)
             option(unused, false)!!.performClick()
-            val summary = descendants(root()).filterIsInstance<DataValueText>().single()
+            val summary = descendants(root()).filterIsInstance<DataValueText>()
+                .single { it.text.toString() == "已选 3 个 · 点击切换" }
             assertEquals("已选 3 个 · 点击切换", summary.text.toString())
             assertTrue("选择标签时计数摘要有文字过渡", summary.isTransitioning)
             assertTrue(option(unused, true)!!.isSelected)
@@ -181,9 +182,16 @@ class AgendaTagPickerTest {
         }
         capture("tag-picker-improved-library")
         lateinit var originalBounds: Rect
-        main { originalBounds = pickerBounds() }
+        lateinit var retainedChip: View
+        main {
+            originalBounds = pickerBounds()
+            retainedChip = option(unused, true)!!
+        }
         filter(unused)
-        main { assertNotNull(text(root(), "已选 3 个 · 点击切换")); assertNotNull(option(unused, true)) }
+        main {
+            assertNotNull(text(root(), "已选 3 个 · 点击切换"))
+            assertSame("筛选时保留仍匹配的标签视图", retainedChip, option(unused, true))
+        }
         capture("tag-picker-improved-search")
         main { assertEquals("搜索结果变少也不缩小弹窗", originalBounds, pickerBounds()) }
         filter("不存在的标签-$prefix")
