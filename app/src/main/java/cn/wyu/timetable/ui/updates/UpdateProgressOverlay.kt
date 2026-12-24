@@ -43,7 +43,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
 class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {
     private val palette = ThemePalette(activity)
-    private val surface = Glass.notice(activity)
+    private val surface = Glass.notice(activity, cornerDp = 28)
     private val row = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
