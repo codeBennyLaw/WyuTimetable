@@ -239,12 +239,16 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 return recycled
             }
             val view = when (getItemViewType(position)) {
-                1 -> ((recycled as? TextView) ?: label("", 16, R.color.on_surface).apply {
+                1 -> ((recycled as? DataValueText) ?: DataValueText(context).apply {
+                    setAppTextSize(16f)
                     setTypeface(typeface, Typeface.BOLD)
                     androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
                 }).apply {
                     setPadding(dp(4), sectionTop, dp(4), dp(2))
-                    text = "${row.title} · ${row.value}"
+                    val previous = bindings[this]?.row?.takeIf {
+                        it.section == row.section && hostActive && this@AcademicRecordPage.isShown
+                    }?.let { "${it.title} · ${it.value}" }
+                    show("${row.title} · ${row.value}", previous, numbersOnly = true)
                     setTextColor(palette.color(AcademicCardColors.phase(row.section!!), fraction, fromNight, toNight))
                 }
                 2 -> ((recycled as? AcademicCardView) ?: AcademicCardView(context, materialScene, onDate)).apply {
@@ -662,7 +666,6 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val today = examDate(now)
         val previousItems = visibleItems
         val previousRows = visibleRows
-        val previousCompletedCount = completedRows.size
         val anchor = if (preserveReading && list.childCount > 0) readingPosition(rememberFollowing = true) else null
         val scopeChanged = presentedSemester != semester
         val clockChanged = tab == MoreTab.EXAMS && previousRows.any { row ->
@@ -670,8 +673,9 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         }
         val animateRows = hostActive && isShown &&
             (transitionResults || animateUpdate || (tab == MoreTab.EXAMS && (clockChanged || (scopeChanged && restoreScroll))))
-        fun animatedIds(records: List<Row>, completedCount: Int): Set<Long> {
-            val affected = if (transitionResults && tab == MoreTab.EXAMS) records.takeLast(completedCount) else records
+        fun animatedIds(records: List<Row>): Set<Long> {
+            val affected = if (transitionResults && tab == MoreTab.EXAMS)
+                records.dropWhile { it.section != ExamPresentation.Phase.COMPLETED } else records
             return affected.mapTo(hashSetOf(), ::stableId)
         }
         val previousPositions = if (animateRows) rowMotion.capture(includePadding = transitionResults) else emptyMap()
@@ -699,11 +703,11 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
         val changed = previousRows != projectedRows
         val byProject = tab == MoreTab.FITNESS && fitnessByProject
         val previousIds = if (animateRows && (changed || transitionResults)) {
-            if (byProject) previousItems.mapTo(hashSetOf(), ::itemId) else animatedIds(previousRows, previousCompletedCount)
+            if (byProject) previousItems.mapTo(hashSetOf(), ::itemId) else animatedIds(previousRows)
         } else emptySet()
         val nextIds = if (animateRows && (changed || transitionResults)) {
             if (byProject) fitnessHistories().mapTo(hashSetOf()) { itemId(AcademicListItem.FitnessProject(it)) }
-            else animatedIds(projectedRows, completedRows.size)
+            else animatedIds(projectedRows)
         } else emptySet()
         val removed = if (animateRows && (transitionResults || (animateUpdate && !scopeChanged))) {
             rowMotion.captureRemoved(previousIds - nextIds, includePadding = transitionResults)

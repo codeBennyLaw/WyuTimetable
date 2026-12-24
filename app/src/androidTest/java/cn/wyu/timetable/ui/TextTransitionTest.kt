@@ -6,11 +6,17 @@ import android.graphics.Canvas
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.MainActivity
+import cn.wyu.timetable.R
+import cn.wyu.timetable.ui.academic.AcademicCardContent
+import cn.wyu.timetable.ui.academic.AcademicCardView
 import cn.wyu.timetable.ui.academic.DataValueText
 import org.junit.Assert.*
 import org.junit.Test
@@ -84,6 +90,79 @@ class TextTransitionTest {
                 labels.forEach { it.show("最终值", it.text) }
                 (host.parent as ViewGroup).removeView(host)
                 labels.forEach { assertFalse(it.isTransitioning); assertEquals("最终值", it.text.toString()) }
+            }
+        } finally { main { activity.finish() } }
+    }
+
+    @Test fun changesBoundBeforeAttachAnimateWithoutReplayingAfterALateAttach() {
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        lateinit var label: DataValueText
+        var intermediate = false
+        val trace = ViewTreeObserver.OnDrawListener {
+            intermediate = intermediate || label.isTransitioning && (field(label, "outgoing") as List<*>).isNotEmpty()
+        }
+        try {
+            main {
+                label = DataValueText(activity).apply {
+                    setAppTextSize(16f)
+                    show("已结束 · 12 门", "已结束 · 6 门", duration = 400)
+                }
+                activity.addContentView(label, ViewGroup.LayoutParams(Glass.dp(activity, 300), Glass.dp(activity, 48)))
+                label.viewTreeObserver.addOnDrawListener(trace)
+            }
+            waitFor { !label.isTransitioning }
+            main {
+                assertTrue("先绑定后挂载也有文字交叠帧", intermediate)
+                label.viewTreeObserver.removeOnDrawListener(trace)
+                (label.parent as ViewGroup).removeView(label)
+                label.show("最终值", label.text, duration = 80)
+            }
+            waitFor { !label.isTransitioning }
+            main { activity.addContentView(label, ViewGroup.LayoutParams(-1, Glass.dp(activity, 48))) }
+            waitFor { label.isShown && label.width > 0 }
+            main {
+                assertFalse("离屏期间结束的变化不在重新挂载时补播", label.isTransitioning)
+                assertTrue((field(label, "outgoing") as List<*>).isEmpty())
+                assertEquals("最终值", label.text.toString())
+            }
+        } finally { main { activity.finish() } }
+    }
+
+    @Test fun examCardStateAndFieldLabelsCrossfadeWithTheirValues() {
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        lateinit var card: AcademicCardView
+        fun labels(view: View): List<DataValueText> =
+            listOfNotNull(view as? DataValueText) + if (view is ViewGroup)
+                (0 until view.childCount).flatMap { labels(view.getChildAt(it)) } else emptyList()
+        val changed = mutableSetOf<String>()
+        val trace = ViewTreeObserver.OnDrawListener {
+            labels(card).filter { it.isTransitioning && (field(it, "outgoing") as List<*>).isNotEmpty() }
+                .forEach { changed += it.text.toString() }
+        }
+        val before = AcademicCardContent("软件工程", "待考", "2 天", "距离考试",
+            R.color.accent, listOf("时间" to "12月24日", "考场" to "北主楼201"), "", tags = listOf("重修"))
+        val after = before.copy(badge = "已出成绩", hero = "85", heroCaption = "总评成绩",
+            fields = listOf("绩点" to "3.5", "学分" to "2"), tags = listOf("缓考"))
+        try {
+            main {
+                val source = FrameLayout(activity)
+                card = AcademicCardView(activity, source) {}
+                card.bind(before, 1f, false, false)
+                source.addView(card, ViewGroup.LayoutParams(Glass.dp(activity, 300), -2))
+                activity.addContentView(source, ViewGroup.LayoutParams(-1, -1))
+            }
+            waitFor { card.width > 0 }
+            main {
+                card.viewTreeObserver.addOnDrawListener(trace)
+                card.bind(after, 1f, false, false, before)
+            }
+            waitFor { labels(card).none { it.isTransitioning } }
+            main {
+                card.viewTreeObserver.removeOnDrawListener(trace)
+                assertTrue("状态、标签、字段名与数值共同过渡：$changed",
+                    changed.containsAll(listOf("已出成绩", "85", "总评成绩", "绩点", "学分", "缓考")))
             }
         } finally { main { activity.finish() } }
     }
