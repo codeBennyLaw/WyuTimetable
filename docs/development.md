@@ -46,13 +46,13 @@
 
 APK 输出到 `app/build/outputs/apk/`。正式构建通过 `WYUTIMETABLE_RELEASE_STORE_FILE`、`WYUTIMETABLE_RELEASE_STORE_PASSWORD`、`WYUTIMETABLE_RELEASE_KEY_ALIAS` 与 `WYUTIMETABLE_RELEASE_KEY_PASSWORD` 配置签名，打包前校验项目配置的签名证书。
 
-私有 GitHub 和 Gitee 更新源沿用构建配置中的 `githubReleaseToken` 和 `giteeReleaseToken`，依次从 Gradle 属性、环境变量（`GITHUB_RELEASE_TOKEN`、`GITEE_RELEASE_TOKEN`）或本机 `local.properties` 读取。令牌会进入 APK，可从包内提取，供应用使用的令牌应仅有对应仓库的读取权限。双平台发行版使用相同版本标签和同一个正式 APK。
+GitHub 和 Gitee 更新源通过公开 Release API 匿名访问，检查更新、读取更新日志和下载安装包均无需配置访问令牌。双平台发行版使用相同版本标签和同一个正式 APK。
 
-打开更新日志或点击右下角刷新时，应用使用 `githubReleaseToken` 从 GitHub 读取发行版并更新本地缓存。联网失败时可查看此设备上次成功读取的日志。
+打开更新日志或点击右下角刷新时，应用从 GitHub 读取公开发行版并更新本地缓存。联网失败时可查看此设备上次成功读取的日志。
 
 日常开发可先构建 Debug APK；完整构建中的 `assembleRelease` 需要上述四项签名环境变量，并使用与项目预置证书指纹匹配的签名证书。未配置或证书不匹配时，Release 打包会失败。
 
-仅构建和安装 Debug 版本无需配置发行源令牌；应用内访问私有发行源时需要相应令牌。不要将本机配置文件或签名材料提交到仓库。
+发行源访问与 APK 签名分别配置；正式打包仍需上述签名环境变量。不要将本机配置文件或签名材料提交到仓库。
 
 ## 相关文档
 
