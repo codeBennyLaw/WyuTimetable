@@ -37,6 +37,8 @@
 
 ## 构建与发行配置
 
+首次构建时，将仓库根目录的 `gradle.properties.example` 复制为 `gradle.properties`。示例只提供共享构建选项，本机配置文件由 Git 忽略；Release 访问无需令牌。
+
 需要 JDK 17 和 Android SDK（编译 API 36），在项目根目录运行：
 
 ```powershell
