@@ -3,6 +3,7 @@ package cn.wyu.timetable.ui.feedback
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -26,7 +27,7 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayout(context) {
     internal var onHidden: (() -> Unit)? = null
     internal val isHiding: Boolean get() = appearanceMotion.isHiding
-    private val material = Glass.notice(context, cornerDp = 16)
+    private val material = Glass.notice(context)
     private val label = TextView(context).apply { setAppTextSize(14f); maxLines = 3 }
     private val action = TextView(context).apply {
         text = "查看"
@@ -121,6 +122,16 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
     private val body = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
             isHiding || super.dispatchTouchEvent(event)
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            if (changed) {
+                // 玻璃先完成尺寸更新，再按新高度设置胶囊，避免被旧高度限制。
+                val radius = minOf(width, height) / 2f
+                if (material is LiquidGlassView) material.setCornerRadius(radius)
+                else (material.background as GradientDrawable).cornerRadius = radius
+            }
+        }
     }.apply { clipChildren = false; clipToPadding = false; isClickable = true }
     private val appearance = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
     private val appearanceMotion = FeedbackAppearance(appearance, this, ::finishHiding)
@@ -135,7 +146,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         (material as? LiquidGlassView)?.apply {
             setTouchEffectEnabled(false); setDraggableEnabled(false); setElasticEnabled(false)
         }
-        AnchoredTouch.install(body, cornerDp = 16, onMotion = { speed ->
+        AnchoredTouch.install(body, cornerDp = null, onMotion = { speed ->
             (material as? LiquidGlassView)?.let { GlassMaterial.applyDockDropletRefraction(it, context, speed) }
         })
         Glass.bind(material, source)

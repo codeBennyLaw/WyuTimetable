@@ -159,7 +159,7 @@ internal class AnchoredTouch private constructor(
 
         fun install(
             view: View,
-            cornerDp: Int = 14,
+            cornerDp: Int? = 14,
             pull: GlassMaterial.AnchoredPull? = null,
             onMotion: ((Float) -> Unit)? = null
         ) {

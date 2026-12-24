@@ -112,6 +112,26 @@ class GlassBoundaryTest {
                 assertTrue(copied.await(5, TimeUnit.SECONDS)); assertEquals(PixelCopy.SUCCESS, result)
                 return bitmap
             }
+            val text = feedback.javaClass.getDeclaredField("label").apply { isAccessible = true }
+                .get(feedback) as android.widget.TextView
+            val textSize = text.textSize
+            val heights = mutableListOf<Int>()
+            for ((scale, message) in listOf(1f to "已更新", 1.3f to "检查课表\n考试和体测\n学分")) {
+                frame {
+                    text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize * scale)
+                    feedback.present(FeedbackMessage(message, true, FeedbackMark.PROGRESS, null))
+                }
+                main {
+                    val notice = surfaces[4]
+                    heights += notice.height
+                    assertEquals("字号和行数变化后仍为胶囊", notice.height / 2f, notice.cornerRadius, .01f)
+                }
+            }
+            assertTrue("覆盖不同通知高度", heights.last() > heights.first())
+            frame {
+                text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSize)
+                feedback.present(FeedbackMessage("正在检查课表、考试、体测和学分", true, FeedbackMark.PROGRESS, null))
+            }
             frame { overlay.visibility = View.INVISIBLE }
             val baseline = capture()
             for (night in listOf(0f, 1f)) for (pulled in listOf(false, true)) for (opacity in listOf(.35f, 1f)) {
@@ -122,7 +142,7 @@ class GlassBoundaryTest {
                     download.retheme(1f, night == 1f, night == 1f)
                     val notice = surfaces[4]
                     val downloadSurface = surfaces[5]
-                    assertEquals("小通知使用固定圆角矩形", dp(16).toFloat(), notice.cornerRadius, .01f)
+                    assertEquals("小通知两端保持完整半圆", minOf(notice.width, notice.height) / 2f, notice.cornerRadius, .01f)
                     assertEquals(dp(24).toFloat(), downloadSurface.cornerRadius, .01f)
                     listOf("surfaceAlpha", "tintAlpha", "tintColorRed", "tintColorGreen", "tintColorBlue",
                         "blurRadius", "dispersion", "refractionHeight", "refractionOffset").forEach { name ->
