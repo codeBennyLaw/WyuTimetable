@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.drawable.GradientDrawable
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import androidx.core.content.ContextCompat
 import cn.wyu.timetable.R
 import cn.wyu.timetable.ui.Glass
@@ -64,7 +66,7 @@ internal object SettingsCards {
                 setOnClickListener {
                     expandedState = !expandedState
                     onExpansionChanged(expandedState)
-                    animator = animateContent(content, chevron, expandedState, animator)
+                    animator = animateContent(host, content, chevron, expandedState, animator)
                     chevron.contentDescription = if (expandedState) "收起" else "展开"
                     contentDescription = "$title，${if (expandedState) "已展开" else "已收起"}"
                 }
@@ -81,7 +83,9 @@ internal object SettingsCards {
                 override fun onViewDetachedFromWindow(v: View) {
                     animator?.cancel(); animator = null
                     chevron.animate().cancel()
-                    content.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    (content.layoutParams as LinearLayout.LayoutParams).apply {
+                        height = ViewGroup.LayoutParams.WRAP_CONTENT; topMargin = Glass.dp(context, 4)
+                    }
                     content.visibility = if (expandedState) View.VISIBLE else View.GONE
                     content.alpha = 1f
                     chevron.rotation = if (expandedState) 180f else 0f
@@ -94,26 +98,44 @@ internal object SettingsCards {
         return container
     }
 
-    private fun animateContent(content: View, chevron: ImageView, expanded: Boolean,
+    private fun animateContent(host: View, content: View, chevron: ImageView, expanded: Boolean,
         previous: ValueAnimator?): ValueAnimator? {
         val currentHeight = when {
             content.visibility != View.VISIBLE -> 0
             content.layoutParams.height >= 0 -> content.layoutParams.height
             else -> content.height
         }
+        val normalGap = Glass.dp(content.context, 4)
+        val currentGap = if (content.visibility == View.VISIBLE)
+            (content.layoutParams as LinearLayout.LayoutParams).topMargin else 0
         val startAlpha = if (currentHeight == 0) 0f else content.alpha
+        val startRotation = chevron.rotation
         previous?.cancel()
         chevron.animate().cancel()
         fun settle() {
             content.visibility = if (expanded) View.VISIBLE else View.GONE
-            content.layoutParams = content.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+            content.layoutParams = (content.layoutParams as LinearLayout.LayoutParams).apply {
+                height = ViewGroup.LayoutParams.WRAP_CONTENT; topMargin = normalGap
+            }
             content.alpha = 1f
         }
         val parent = content.parent as ViewGroup
         val width = parent.width - parent.paddingLeft - parent.paddingRight
+        // 收起时让滚动与内容高度使用同一进度，避免 ScrollView 在末尾突然钳制位置。
+        val scroll = (host as? ScrollView)?.takeIf { !expanded }
+        val startScroll = scroll?.scrollY ?: 0
+        val targetScroll = if (scroll != null) {
+            val column = scroll.getChildAt(0)
+            val cardBounds = Rect()
+            scroll.offsetDescendantRectToMyCoords(parent, cardBounds)
+            val finalRange = (column.height - currentHeight - currentGap -
+                (scroll.height - scroll.paddingTop - scroll.paddingBottom)).coerceAtLeast(0)
+            minOf(startScroll, (cardBounds.top - column.paddingTop).coerceAtLeast(0), finalRange)
+        } else startScroll
         if (!ValueAnimator.areAnimatorsEnabled() || width <= 0) {
             settle()
             chevron.rotation = if (expanded) 180f else 0f
+            scroll?.scrollTo(0, targetScroll)
             return null
         }
         content.visibility = View.VISIBLE
@@ -124,6 +146,13 @@ internal object SettingsCards {
             content.measuredHeight
         } else 0
         val endAlpha = if (expanded) 1f else 0f
+        var requestedScroll = startScroll
+        val observer = scroll?.viewTreeObserver
+        val followScroll = android.view.ViewTreeObserver.OnPreDrawListener {
+            scroll?.scrollTo(0, requestedScroll)
+            true
+        }
+        observer?.addOnPreDrawListener(followScroll)
         val duration = cn.wyu.timetable.AppCore.prefs.animationDurationMillis.toLong()
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             this.duration = duration
@@ -131,18 +160,29 @@ internal object SettingsCards {
             addUpdateListener {
                 val progress = it.animatedValue as Float
                 val nextHeight = (currentHeight + (endHeight - currentHeight) * progress).toInt()
-                if (content.layoutParams.height != nextHeight) content.layoutParams = content.layoutParams.apply { height = nextHeight }
+                val nextGap = (currentGap + ((if (expanded) normalGap else 0) - currentGap) * progress).toInt()
+                val params = content.layoutParams as LinearLayout.LayoutParams
+                if (params.height != nextHeight || params.topMargin != nextGap) {
+                    params.height = nextHeight; params.topMargin = nextGap
+                    content.layoutParams = params
+                }
+                requestedScroll = (startScroll + (targetScroll - startScroll) * progress).toInt()
                 content.alpha = startAlpha + (endAlpha - startAlpha) * progress
+                chevron.rotation = startRotation + ((if (expanded) 180f else 0f) - startRotation) * progress
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
                 override fun onAnimationCancel(animation: Animator) { cancelled = true }
-                override fun onAnimationEnd(animation: Animator) { if (!cancelled) settle() }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (observer?.isAlive == true) observer.removeOnPreDrawListener(followScroll)
+                    if (!cancelled) {
+                        settle()
+                        scroll?.scrollTo(0, targetScroll)
+                    }
+                }
             })
         }
         animator.start()
-        chevron.animate().rotation(if (expanded) 180f else 0f).setDuration(duration)
-            .setInterpolator(DecelerateInterpolator(1.2f)).start()
         return animator
     }
 
