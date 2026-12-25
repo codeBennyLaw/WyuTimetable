@@ -170,7 +170,7 @@ class UpdateFlowTest {
             val surface = field(overlay, "surface") as com.qmdeve.liquidglass.widget.LiquidGlassView
             assertEquals(overlay.width, surface.width)
             assertEquals(overlay.height, surface.height)
-            assertTrue(overlay.height in cn.wyu.timetable.ui.Glass.dp(context, 48)..cn.wyu.timetable.ui.Glass.dp(context, 80))
+            assertEquals(cn.wyu.timetable.ui.Glass.dp(context, 46), overlay.height)
             assertSame(field(activity, "scene"), field(surface, "customSource"))
             assertNull(surface.background)
             val renderer = field(surface, "glass")!!

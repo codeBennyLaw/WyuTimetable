@@ -6,22 +6,28 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import cn.wyu.timetable.TimetableApplication
+import cn.wyu.timetable.data.PrefsRepository
+import cn.wyu.timetable.sync.RefreshCancellation
+import cn.wyu.timetable.ui.academic.DataValueText
+import cn.wyu.timetable.ui.feedback.FeedbackMark
+import cn.wyu.timetable.ui.feedback.FeedbackMessage
+import cn.wyu.timetable.ui.feedback.RefreshFeedback
+import cn.wyu.timetable.ui.timetable.TimetablePage
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import cn.wyu.timetable.ui.timetable.TimetablePage
-import cn.wyu.timetable.ui.feedback.FeedbackMark
-import cn.wyu.timetable.ui.feedback.RefreshFeedback
 
 /** 在独立模拟器注入触摸并检查真实窗口像素，不访问教务或修改业务记录。 */
 @RunWith(AndroidJUnit4::class)
@@ -64,6 +70,45 @@ class RefreshFeedbackMotionTest {
             saved.forEach { (key, value) -> AppCore.prefs.putString(key, value) }
             TimetableApplication.applyTheme(AppCore.prefs.themeMode)
         }
+    }
+
+    @Test fun singleLineNoticesKeepTheCompactHeightWhenActionsChange() {
+        val action = field(feedback, "action") as TextView
+        val label = field(feedback, "label") as DataValueText
+        val progress = FeedbackMessage("正在更新课表", true, FeedbackMark.PROGRESS, null)
+        val result = FeedbackMessage("课表已更新", false, FeedbackMark.SUCCESS, null, autoDismissMillis = 0L)
+        var viewed = false
+        val notices = listOf(
+            progress,
+            progress.copy(cancelRefresh = RefreshCancellation()),
+            result,
+            result.copy(action = { viewed = true })
+        )
+        val preview = InstrumentationRegistry.getArguments().getString("preview") == "true"
+        for (percent in listOf(100, PrefsRepository.MAX_FONT_PERCENT)) {
+            for ((index, notice) in notices.withIndex()) {
+                main {
+                    feedback.present(notice)
+                    for (view in listOf(label, action)) {
+                        val size = AppFontScale.textSizePx(activity, requireNotNull(view.appTextSize).size, percent)
+                        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+                    }
+                }
+                await { !feedback.isLayoutRequested && !label.isTransitioning }
+                main {
+                    assertEquals(1, label.lineCount)
+                    assertEquals("单行通知高度应与普通提示一致", dp(46), feedback.height)
+                    val hasAction = notice.cancelRefresh != null || notice.action != null
+                    assertEquals(hasAction, action.isShown)
+                    if (hasAction) {
+                        assertEquals(feedback.height, action.height)
+                        assertTrue(action.layout.height <= action.height)
+                    }
+                }
+                if (preview) capture("notice-$percent-$index")
+            }
+        }
+        main { action.performClick(); assertTrue(viewed) }
     }
 
     @Test fun draggingDrawsBeyondAllFourOriginalEdgesEvenDuringAFade() {
