@@ -67,7 +67,14 @@ Debug APK 输出到 `app/build/outputs/apk/debug/`。
 
 ### 完整构建
 
-Release 打包前需配置四项 `WYUTIMETABLE_RELEASE_*` 签名环境变量，且签名证书须与项目配置匹配，具体见[构建与发行配置](docs/development.md#构建与发行配置)。
+Release 打包前，请配置以下环境变量，并使用与项目配置匹配的签名证书。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `WYUTIMETABLE_RELEASE_STORE_FILE` | 密钥库文件路径 |
+| `WYUTIMETABLE_RELEASE_STORE_PASSWORD` | 密钥库密码 |
+| `WYUTIMETABLE_RELEASE_KEY_ALIAS` | 签名密钥别名 |
+| `WYUTIMETABLE_RELEASE_KEY_PASSWORD` | 签名密钥密码 |
 
 ```powershell
 .\gradlew.bat clean test assembleDebug assembleRelease
@@ -94,18 +101,11 @@ WyuTimetable/
 │       ├── test/              # 单元测试
 │       └── androidTest/       # 设备测试
 ├── liquidglass/               # 液态玻璃渲染模块
-├── docs/                      # 开发、数据库与接口文档
+├── docs/api/                  # 教务接口参考
 └── gradle/                    # Gradle Wrapper
 ```
 
 教务数据经网络层获取、同步层合并后写入 SQLite；课表、日程、提醒和组件读取本地数据。日期调换独立保存在 SharedPreferences 中，展示时应用日期映射。
-
-## 项目文档
-
-- [开发指南](docs/development.md)：模块职责、功能源码索引、构建与发行配置。
-- [数据库结构](docs/database.md)：当前数据库版本、9 张业务表、主键、约束与完整建表 SQL。
-- [教务接口参考](docs/api/chengfang-edu-api-docs/README.md)：项目内保留的非官方接口文档。
-- [答辩手册](docs/答辩.md)：项目讲解、源码速查与演示参考。
 
 ## 反馈与贡献
 
@@ -116,6 +116,6 @@ WyuTimetable/
 ## 致谢
 
 - [AndroidLiquidGlassView](https://github.com/QmDeve/AndroidLiquidGlassView)：液态玻璃渲染，项目内保留原 MIT 许可证声明。
-- [chengfang-edu-api-docs](https://github.com/xyj19/chengfang-edu-api-docs)：教务接口参考，项目内附有 [MIT 许可证](docs/api/chengfang-edu-api-docs/LICENSE)。
+- [chengfang-edu-api-docs](https://github.com/xyj19/chengfang-edu-api-docs) · [教务接口参考](docs/api/chengfang-edu-api-docs/README.md) · [MIT 许可证](docs/api/chengfang-edu-api-docs/LICENSE)
 - [Markwon](https://github.com/noties/Markwon)：Markdown 渲染。
 - [jsoup](https://github.com/jhy/jsoup)：HTML 解析。
