@@ -1510,26 +1510,32 @@ class MoreNavigationTest {
         main {
             previous = listOf(originalSemester, deferredSemester).associateWith(AppCore.exams::forSemester)
             val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-            val names = listOf("缓考通过样例", "缓考未通过样例")
+            val names = listOf("软件工程", "缓考未通过样例")
             AppCore.exams.replace(originalSemester, names.mapIndexed { index, name ->
                 cn.wyu.timetable.data.Exam("defer-old-$index", originalSemester, name, "正常考试",
-                    today.minusDays(60).toString(), "09:00", "11:00")
+                    today.minusDays(60).toString(), "09:00", "11:00",
+                    raw = if (index == 0) """{"sfhk":"1234567"}""" else "")
             })
             AppCore.exams.replace(deferredSemester, names.mapIndexed { index, name ->
-                cn.wyu.timetable.data.Exam("defer-new-$index", deferredSemester, name, "缓考",
+                cn.wyu.timetable.data.Exam("defer-new-$index", deferredSemester, name, if (index == 0) "补考" else "缓考",
                     today.minusDays(2).toString(), "09:00", "11:00")
             })
             AcademicReadRepository(AppCore.db).put(fixtureOwner, "GRADES", """{"total":4,"rows":[
-                {"kcmc":"缓考通过样例","xnxqdm":"202501","zcj":0},
+                {"kcmc":"软件工程","xnxqdm":"202501","zcj":0},
                 {"kcmc":"缓考未通过样例","xnxqdm":"202501","zcj":"不及格"},
-                {"kcmc":"缓考通过样例","xnxqdm":"202502","zcj":84,"ksxzmc":"缓考"},
+                {"kcmc":"软件工程","xnxqdm":"202502","zcj":77,"ksxzmc":"补考"},
                 {"kcmc":"缓考未通过样例","xnxqdm":"202502","zcj":50,"ksxzmc":"缓考"}]}""")
         }
         try {
             select(MoreTab.EXAMS); val page = records(MoreTab.EXAMS)
             await { settled(page) && field(page, "loaded") == true && field(page, "loading") == false }
+            chooseGradeSemester(page, "")
             main {
-                val rows = (field(page, "rows") as List<*>).filterIsInstance<cn.wyu.timetable.data.AcademicRecordRow>()
+                val rows = (field(page, "visibleRows") as List<*>)
+                    .filterIsInstance<cn.wyu.timetable.data.AcademicRecordRow>().filter { it.section == null }
+                assertEquals("两门课的原场和缓考各一张卡片", 4, rows.size)
+                assertEquals(listOf("缓考", "已缓考"), rows.filter { it.title == "软件工程" }.map { it.examTag })
+                assertTrue((field(page, "summary") as TextView).text.contains("成绩 2 门"))
                 val richCard = page.javaClass.getDeclaredMethod("richCard", cn.wyu.timetable.data.AcademicRecordRow::class.java)
                     .apply { isAccessible = true }
                 fun card(id: String) = (richCard.invoke(page, rows.single { it.exam?.id == id }) as AcademicCardContent)
@@ -1540,8 +1546,8 @@ class MoreNavigationTest {
                     assertFalse(old.tags.contains("已出成绩"))
                     assertEquals("—", old.hero)
                 }
-                assertEquals("84", card("defer-new-0").hero)
-                assertTrue(card("defer-new-0").tags.contains("已出成绩"))
+                assertEquals("77", card("defer-new-0").hero)
+                assertEquals(listOf("缓考", "已出成绩"), card("defer-new-0").tags)
                 assertFalse(card("defer-new-0").tags.contains("未通过"))
                 assertEquals("50", card("defer-new-1").hero)
                 assertTrue(card("defer-new-1").tags.contains("已出成绩"))
