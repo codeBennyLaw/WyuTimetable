@@ -13,5 +13,9 @@ internal data class AcademicRecordRow(
     val tags: List<String> = emptyList(), val credit: CreditRecord? = null, val fitnessRecord: FitnessRecord? = null,
     val localScore: Boolean = false,
     val timing: ExamPresentation.Timing? = null, val assessment: ExamAssessment = ExamAssessment.UNKNOWN
-) : ExamResultOrdering.Item
+) : ExamResultOrdering.Item {
+    // 教务会给原场填入占位低分，本地编辑的分数按实际成绩处理。
+    val hasDeferredPlaceholder: Boolean get() = !localScore && examTag == "已缓考" &&
+        grade?.let(GradePresentation::score)?.let { it < 60 } == true
+}
 

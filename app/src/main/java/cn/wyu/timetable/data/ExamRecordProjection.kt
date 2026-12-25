@@ -39,11 +39,14 @@ internal object ExamRecordProjection {
             val task = task(exam).trim()
             val code = field(exam, "kcdm").trim()
             val state = examTags[exam.id] ?: exam.intrinsicTag.orEmpty()
+            // 缓考安排在补考场次时，成绩接口也可能沿用该场次的名称。
+            val deferredInMakeup = state == "缓考" && exam.intrinsicTag == "补考"
             val candidates = (byName[key(semester, exam.name)].orEmpty() + byTask[semester to task].orEmpty() +
                 byCode[semester to code].orEmpty()).distinct()
             candidates.mapNotNull { gradeIndex ->
                 val grade = grades[gradeIndex]
-                if (conflict(task, grade.taskId) || conflict(code, grade.courseCode) || conflict(state, grade.examTag)) null
+                val sameState = !conflict(state, grade.examTag) || (deferredInMakeup && grade.examTag == "补考")
+                if (conflict(task, grade.taskId) || conflict(code, grade.courseCode) || !sameState) null
                 else Match(index, gradeIndex, when {
                     task.isNotBlank() && task == grade.taskId.trim() -> 3
                     code.isNotBlank() && code == grade.courseCode.trim() -> 2
@@ -73,7 +76,7 @@ internal object ExamRecordProjection {
             val retake = grade?.isRetake == true || candidates.map { it.retake }.distinct().singleOrNull() == true ||
                 exam?.let { e -> listOf(e.kind, field(e, "ksxzmc"), field(e, "xzfsmc"))
                     .any { it.contains("重修") } } == true
-            val state = grade?.examTag?.takeIf { it.isNotBlank() } ?: exam?.let { examTags[it.id] ?: it.intrinsicTag }.orEmpty()
+            val state = exam?.let { examTags[it.id] ?: it.intrinsicTag } ?: grade?.examTag.orEmpty()
             return listOfNotNull(state.takeIf { it.isNotBlank() }, "重修".takeIf { retake })
         }
         val result = exams.mapIndexed { index, exam ->
