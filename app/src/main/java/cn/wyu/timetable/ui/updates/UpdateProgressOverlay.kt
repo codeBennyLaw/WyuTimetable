@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.net.Uri
 import android.provider.Settings
 import android.text.TextUtils
@@ -43,13 +44,14 @@ import com.qmdeve.liquidglass.widget.LiquidGlassView
 /** 应用内下载浮窗，不占用对话框窗口，不拦截页面和底栏操作。 */
 class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayout(activity) {
     private val palette = ThemePalette(activity)
-    private val surface = Glass.notice(activity, cornerDp = 28)
+    private val surface = Glass.notice(activity)
     private val row = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = false
         clipToPadding = false
-        setPadding(Glass.dp(context, 16), Glass.dp(context, 4), Glass.dp(context, 4), Glass.dp(context, 4))
+        minimumHeight = resources.getDimensionPixelSize(R.dimen.notice_min_height)
+        setPadding(Glass.dp(context, 16), 0, Glass.dp(context, 4), 0)
     }
     private val label = DataValueText(context).apply {
         setAppTextSize(13f)
@@ -60,12 +62,16 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val statusGap = Glass.dp(context, 8)
     private val indicator = FeedbackIndicator(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+    private val actionFill = GradientDrawable().apply {
+        cornerRadius = resources.getDimension(R.dimen.glass_button_radius)
+    }
     private val action = TextView(context).apply {
         setAppTextSize(13f)
         gravity = Gravity.CENTER
-        minHeight = Glass.dp(context, 48)
+        // 只缩进底色，安装和重试按钮仍可点击整行高度。
+        val inset = Glass.dp(context, 4)
+        background = InsetDrawable(actionFill, 0, inset, 0, inset)
         setPadding(Glass.dp(context, 12), 0, Glass.dp(context, 12), 0)
-        setBackgroundResource(R.drawable.glass_button)
         setOnClickListener {
             when (UpdateDownloads.state.stage) {
                 UpdateDownloads.Stage.READY -> beginInstallation()
@@ -77,6 +83,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private val close = TextView(context).apply {
         text = "×"
         setAppTextSize(22f)
+        includeFontPadding = false
         gravity = Gravity.CENTER
         setOnClickListener {
             if (UpdateDownloads.state.stage == UpdateDownloads.Stage.DOWNLOADING) UpdateDownloads.cancel()
@@ -120,7 +127,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
     private var lastEventAt = 0L
     private var lastMotionAt = 0L
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private val glow = TouchGlow(surface, 24)
+    private val glow = TouchGlow(surface, cornerDp = null)
     private val opticalMotion = GlassMaterial.MotionEnergy(::applyMotion)
     private var feedback = GlassMaterial.PullFrame()
     private val pull = GlassMaterial.dockPull(body, reflectionView = surface) { frame ->
@@ -164,10 +171,10 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
             })
         }
         row.addView(column, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(action, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+        row.addView(action, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
             marginStart = Glass.dp(context, 8)
         })
-        row.addView(close, LinearLayout.LayoutParams(Glass.dp(context, 48), Glass.dp(context, 48)))
+        row.addView(close, LinearLayout.LayoutParams(Glass.dp(context, 48), LayoutParams.MATCH_PARENT))
         body.addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         body.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -479,7 +486,7 @@ class UpdateProgressOverlay(private val activity: ComponentActivity) : FrameLayo
         indicator.retheme(fraction, startNight, endNight)
         close.setTextColor(color(R.color.on_surface_muted))
         action.setTextColor(color(R.color.accent))
-        (action.background as? GradientDrawable)?.setColor(color(R.color.button_fill))
+        actionFill.setColor(color(R.color.button_fill))
         progress.progressTintList = ColorStateList.valueOf(color(R.color.accent))
         progress.progressBackgroundTintList = ColorStateList.valueOf(color(R.color.control_track))
     }
