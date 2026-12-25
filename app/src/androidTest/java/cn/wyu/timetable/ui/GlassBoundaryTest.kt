@@ -143,7 +143,7 @@ class GlassBoundaryTest {
                     val notice = surfaces[4]
                     val downloadSurface = surfaces[5]
                     assertEquals("小通知两端保持完整半圆", minOf(notice.width, notice.height) / 2f, notice.cornerRadius, .01f)
-                    assertEquals(dp(24).toFloat(), downloadSurface.cornerRadius, .01f)
+                    assertEquals("下载提示两端保持完整半圆", downloadSurface.height / 2f, downloadSurface.cornerRadius, .01f)
                     listOf("surfaceAlpha", "tintAlpha", "tintColorRed", "tintColorGreen", "tintColorBlue",
                         "blurRadius", "dispersion", "refractionHeight", "refractionOffset").forEach { name ->
                         val field = LiquidGlassView::class.java.getDeclaredField(name).apply { isAccessible = true }

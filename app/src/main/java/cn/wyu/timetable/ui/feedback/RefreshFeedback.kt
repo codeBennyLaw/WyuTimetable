@@ -34,7 +34,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         text = "查看"
         setAppTextSize(14f)
         gravity = Gravity.CENTER
-        minHeight = dp(48)
+        includeFontPadding = false
         setPadding(dp(8), 0, dp(8), 0)
         visibility = GONE
     }
@@ -115,10 +115,16 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         if (dismissDelay > 0L && visibility == VISIBLE) postDelayed(hide, dismissDelay)
     }
     private val contentRow = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(11), dp(14), dp(11))
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = resources.getDimensionPixelSize(R.dimen.notice_min_height)
         addView(indicator, LinearLayout.LayoutParams(dp(22), dp(24)))
-        addView(label, LinearLayout.LayoutParams(-2, -2, 1f).apply { marginStart = dp(10) })
-        addView(action, LinearLayout.LayoutParams(-2, -2))
+        // 留白跟随正文，按钮占满整行，切换操作时不会撑高单行通知。
+        addView(label, LinearLayout.LayoutParams(-2, -2, 1f).apply {
+            marginStart = dp(10)
+            topMargin = dp(8)
+            bottomMargin = dp(8)
+        })
+        addView(action, LinearLayout.LayoutParams(-2, LayoutParams.MATCH_PARENT))
     }
     private val body = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
@@ -205,8 +211,7 @@ internal class RefreshFeedback(context: Context, source: ViewGroup) : FrameLayou
         action.setAppTextSize(if (cancellation == null) 14f else 24f)
         action.minWidth = if (cancellation == null) 0 else dp(48)
         action.contentDescription = if (cancellation == null) null else "取消刷新"
-        contentRow.setPaddingRelative(dp(14), dp(if (cancellation == null) 11 else 2),
-            dp(if (cancellation == null) 14 else 4), dp(if (cancellation == null) 11 else 2))
+        contentRow.setPaddingRelative(dp(14), 0, dp(if (cancellation == null) 14 else 4), 0)
         action.setOnClickListener(null)
         if (cancellation != null) action.setOnDialogClickListener { confirmCancellation(cancellation) }
         else notice.action?.let { callback ->

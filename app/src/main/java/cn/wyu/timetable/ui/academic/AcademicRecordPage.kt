@@ -737,7 +737,7 @@ internal class AcademicRecordPage(context: Context, val tab: MoreTab, private va
                 val compactSummary = pageWidth() - listSidePadding() * 2 - semesterSlotWidth(pageWidth() - listSidePadding() * 2) <
                     android.text.Layout.getDesiredWidth("已出成绩 00 门", summary.paint)
                 val published = rows.count { (semester.isEmpty() || it.semester == semester) &&
-                    it.grade?.let(GradePresentation::isPublished) == true }
+                    !it.hasDeferredPlaceholder && it.grade?.let(GradePresentation::isPublished) == true }
                 statistics("待考 $upcoming 场", "${if (compactSummary) "成绩" else "已出成绩"} $published 门")
             }
             MoreTab.CREDITS -> {

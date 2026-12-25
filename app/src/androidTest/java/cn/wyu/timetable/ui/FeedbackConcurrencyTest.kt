@@ -230,7 +230,11 @@ class FeedbackConcurrencyTest {
         main { feedback.show("正在更新课表", true); publish(UpdateDownloads.State(UpdateDownloads.Stage.DOWNLOADING, update, 20)) }
         await { separated(feedback, download) && download.alpha == 1f && download.translationY == 0f }
         var top = 0; var task: Any? = null
-        main { top = bounds(feedback).top; task = field(UpdateDownloads, "generation") }
+        main {
+            assertEquals("下载与刷新提示同时显示时高度一致", feedback.height, download.height)
+            top = bounds(feedback).top
+            task = field(UpdateDownloads, "generation")
+        }
         for (progress in listOf(30, 40, 50, 60, 70)) {
             main { publish(UpdateDownloads.state.copy(progress = progress)) }
             SystemClock.sleep(70)
@@ -717,6 +721,9 @@ class FeedbackConcurrencyTest {
                 assertEquals(copy, label.text.toString())
                 val action = field(download, "action") as View
                 val close = field(download, "close") as View
+                assertEquals(dp(46), download.height)
+                assertEquals(download.height, action.height)
+                assertEquals(download.height, close.height)
                 assertTrue("安装／重试和关闭保持完整触摸尺寸", action.width >= dp(48) && close.width >= dp(48))
                 assertTrue("动作出现后进度文字仍能完整阅读", label.width >= kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt())
                 descendants(page).filterIsInstance<DockRefreshButton>().filter { it.isShown }.forEach {
