@@ -17,15 +17,13 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
 
-/** 两个私有发行版来源分别鉴权，重定向仅允许 HTTPS 且不携带认证。 */
+/** 匿名读取两个公开发行源，重定向仅允许 HTTPS。 */
 object ReleaseUpdates {
     const val REPOSITORY = "https://github.com/codeBennyLaw/WyuTimetable"
     private const val API = "https://api.github.com/repos/codeBennyLaw/WyuTimetable"
     private const val GITEE_API = "https://gitee.com/api/v5/repos/BennyLaw/WyuTimetable"
     private val notesRepository by lazy {
         ReleaseNotesRepository(File(AppCore.context.filesDir, "github-release-notes.json")) { page ->
-            if (sourceToken(Source.GITHUB).isBlank())
-                throw RequestFailure(CheckFailure.NOT_CONFIGURED, CheckFailure.NOT_CONFIGURED.label)
             val connection = request("$API/releases?per_page=${ReleaseNotesRepository.PAGE_SIZE}&page=$page",
                 "application/vnd.github+json", connectTimeout = 8_000, readTimeout = 12_000, revalidate = true)
             try {
@@ -62,7 +60,6 @@ object ReleaseUpdates {
         SERVER("更新服务异常"),
         INVALID_METADATA("更新信息异常"),
         MISSING_ASSET("安装包缺失", isWarning = true),
-        NOT_CONFIGURED("更新未配置", isWarning = true),
         OTHER("检查失败")
     }
 
@@ -126,12 +123,6 @@ object ReleaseUpdates {
     data class NotesPage(val notes: List<ReleaseNote>, val nextPage: Int?, val offline: Boolean = false,
         val failure: CheckFailure? = null)
 
-    internal fun credentialSource(address: String): Source? = when {
-        address.startsWith("$API/") -> Source.GITHUB
-        address.startsWith("$GITEE_API/") -> Source.GITEE
-        else -> null
-    }
-
     /** 每页最多一百个版本，打开日志时逐页向 GitHub 确认是否有变化。 */
     fun releaseNotes(page: Int = 1): NotesPage = notesRepository.load(page)
 
@@ -169,12 +160,11 @@ object ReleaseUpdates {
         if (secondVersion != null && (firstVersion == null || isNewer(secondVersion, firstVersion))) return second
         if (firstVersion != null) return first
         if (first is Check.Current || second is Check.Current) return Check.Current
-        return if (first == Check.Failed(CheckFailure.NOT_CONFIGURED)) second else first
+        return first
     }
 
     /** 304 只复用同一来源的上次响应。备用源也可发现尚未同步到首选源的版本。 */
     private fun checkLatest(source: Source): Check {
-        if (sourceToken(source).isBlank()) return Check.Failed(CheckFailure.NOT_CONFIGURED)
         return try {
             val cached = latest[source]
             val connection = releaseRequest(source, "latest", cached?.etag)
@@ -241,11 +231,6 @@ object ReleaseUpdates {
                 JSONArray(attachments.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             } finally { attachments.disconnect() }
         }
-    }
-
-    private fun sourceToken(source: Source): String = when (source) {
-        Source.GITHUB -> BuildConfig.GITHUB_RELEASE_TOKEN
-        Source.GITEE -> BuildConfig.GITEE_RELEASE_TOKEN
     }
 
     private fun releaseRequest(source: Source, path: String, etag: String? = null): HttpURLConnection {
@@ -333,8 +318,6 @@ object ReleaseUpdates {
                 if (url.host == "api.github.com") {
                     connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 }
-                val token = credentialSource(address)?.let(::sourceToken)
-                if (!token.isNullOrBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
             }
             val status = try {

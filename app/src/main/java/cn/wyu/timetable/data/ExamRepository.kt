@@ -17,7 +17,7 @@ data class Exam(
     val seat: String = "",
     val raw: String = ""
 ) {
-    /** 类型文字与明确的布尔字段共同判定，课程名、备注不参与分类。 */
+    /** 仅检查考试类型、缓考标志和教务缓考编号。 */
     val deferred: Boolean get() = kind.contains("缓考") || try {
         raw.isNotBlank() && hasDeferredFlag(JSONObject(raw))
     } catch (_: org.json.JSONException) {
@@ -27,10 +27,14 @@ data class Exam(
     companion object {
         private val deferredKeys = setOf("sfhk", "ishk", "hk", "deferred", "defer", "是否缓考", "缓考")
         private val deferredValues = setOf("1", "true", "yes", "是", "y", "✓", "✔", "缓考", "已缓考")
+        private val deferredReference = Regex("[1-9][0-9]{6}")
 
         internal fun hasDeferredFlag(row: JSONObject): Boolean = row.keys().asSequence().any { key ->
-            key.lowercase(java.util.Locale.ROOT).replace("_", "").replace("-", "") in deferredKeys &&
-                row.optString(key).trim().lowercase(java.util.Locale.ROOT) in deferredValues
+            val field = key.lowercase(java.util.Locale.ROOT).replace("_", "").replace("-", "")
+            if (field !in deferredKeys) return@any false
+            val value = row.optString(key).trim().lowercase(java.util.Locale.ROOT)
+            // 原场的 sfhk 也可能是七位缓考编号，其他标志字段只接受明确的肯定值。
+            value in deferredValues || (field == "sfhk" && deferredReference.matches(value))
         }
     }
     val intrinsicTag: String? get() = when {

@@ -2,4 +2,5 @@
 <resources>
     <dimen name="glass_field_radius">20dp</dimen>
     <dimen name="glass_button_radius">24dp</dimen>
+    <dimen name="notice_min_height">46dp</dimen>
 </resources>

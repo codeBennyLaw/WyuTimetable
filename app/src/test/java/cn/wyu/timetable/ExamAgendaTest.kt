@@ -3,6 +3,7 @@ package cn.wyu.timetable
 import cn.wyu.timetable.data.AgendaCountdown
 import cn.wyu.timetable.data.AgendaEvent
 import cn.wyu.timetable.data.Exam
+import cn.wyu.timetable.data.ExamClassification
 import cn.wyu.timetable.net.ExamParser
 import cn.wyu.timetable.sync.ExamChanges
 import org.junit.Assert.*
@@ -30,6 +31,23 @@ class ExamAgendaTest {
         assertTrue(exam.deferred)
         assertTrue(exam.kind.contains("缓考"))
         assertTrue(AgendaEvent.from(exam)?.deferred == true)
+    }
+
+    @Test fun numericDeferralReferenceLinksOriginalToLaterMakeupInFreshAndCachedExams() {
+        val body = """{"total":1,"rows":[{"kcmc":"软件工程","ksrq":"2026-06-06","kssj":"08:00--10:00",
+            "kslbmc":"期末考试","sfhk":"1234567"}]}"""
+        val original = ExamParser.decode(body, "202502").single()
+        val later = Exam("later", "202601", "软件工程", "补考", "2026-08-27", "19:30", "21:30")
+        assertTrue(original.kind.contains("缓考"))
+        val cached = original.copy(kind = "期末考试")
+        for (exam in listOf(original, cached)) {
+            val tags = ExamClassification.tags(listOf(later, exam))
+            assertEquals("已缓考", tags[exam.id])
+            assertEquals("缓考", tags[later.id])
+        }
+        val ordinary = cached.copy(raw = """{"sfhk":"0","hk":"1234567","otherHkId":"1234567"}""")
+        assertFalse(ordinary.deferred)
+        assertEquals("补考", AgendaEvent.fromRecords(emptyList(), listOf(ordinary, later), emptyList()).last().examTag)
     }
 
     @Test fun ignoresUnrelatedKeysAndFreeTextWhenClassifyingDeferredExams() {

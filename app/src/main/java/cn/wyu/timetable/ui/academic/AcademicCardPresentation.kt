@@ -53,8 +53,7 @@ internal object AcademicCardPresentation {
     private fun gradeCard(row: Row, grade: GradeRecord, arrangement: AcademicCardContent?,
         state: ExamPresentation, semesterLabel: (String) -> String?): AcademicCardContent {
         val score = GradePresentation.score(grade)
-        // 原考试已改期时，门户的低分占位不能作为该场考试的结果。
-        val postponed = !row.localScore && row.examTag == "已缓考" && score != null && score < 60
+        val postponed = row.hasDeferredPlaceholder
         val pending = postponed || !GradePresentation.isPublished(grade)
         val failed = !pending && score != null && score < 60
         val color = when { pending -> R.color.on_surface_muted; failed -> R.color.countdown_next
