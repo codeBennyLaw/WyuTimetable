@@ -20,6 +20,18 @@ internal object UpdateApk {
     fun fileName(version: String) =
         "WyuTimetable-release-v-${version.replace('.', '-')}.apk"
 
+    internal fun android8FileName(version: String) =
+        "WyuTimetable-release-android8-v-${version.replace('.', '-')}.apk"
+
+    @Suppress("DEPRECATION")
+    internal fun needsAndroid8CurrentKey(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= 28) return false
+        val signers = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+        return signers?.singleOrNull()?.let {
+            MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { byte -> "%02x".format(byte) }
+        } == "e23040cadbccb360b467113f3154134d0443339a86121c57c1b5f17ab410494e"
+    }
+
     fun download(
         context: Context,
         update: ReleaseUpdates.Update,
@@ -90,6 +102,10 @@ internal object UpdateApk {
         if (archive.versionName != version || code <= BuildConfig.VERSION_CODE) throw Failure(DownloadFailure.VERSION)
         val candidate = if (modern) archive.signingInfo?.apkContentsSigners else archive.signatures
         val current = if (modern) installed.signingInfo?.apkContentsSigners else installed.signatures
-        if (candidate.isNullOrEmpty() || candidate.toSet() != current?.toSet()) throw Failure(DownloadFailure.SIGNATURE)
+        // 使用 PackageManager 解析的 APK 签名历史，只接受从当前签名向后继签名升级。
+        val history = if (modern && archive.signingInfo?.hasMultipleSigners() == false)
+            archive.signingInfo?.signingCertificateHistory?.toList() else null
+        if (!UpdateSignatures.accepts(current?.toSet().orEmpty(), candidate?.toSet().orEmpty(), history))
+            throw Failure(DownloadFailure.SIGNATURE)
     }
 }
