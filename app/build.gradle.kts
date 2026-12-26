@@ -47,8 +47,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 84
-        versionName = "5.3.7"
+        versionCode = 85
+        versionName = "5.3.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
