@@ -188,6 +188,7 @@ object ReleaseUpdates {
     }
 
     internal fun parseLatest(release: JSONObject, source: Source, installedVersion: String,
+        android8CurrentKey: Boolean = false,
         readAttachments: ((Long) -> JSONArray)? = null): Check {
         val tag = release.optString("tag_name")
         val version = tag.removePrefix("v")
@@ -205,7 +206,8 @@ object ReleaseUpdates {
             }
         } else release.optJSONArray("assets") ?: return invalid
         val releaseAssets = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-        val asset = releaseAssets.firstOrNull { it.optString("name") == UpdateApk.fileName(version) }
+        val fileName = if (android8CurrentKey) UpdateApk.android8FileName(version) else UpdateApk.fileName(version)
+        val asset = releaseAssets.firstOrNull { it.optString("name") == fileName }
             ?: return Check.Failed(CheckFailure.MISSING_ASSET, version)
         val digest = if (asset.isNull("digest")) "" else asset.optString("digest").removePrefix("sha256:")
         val size = asset.optLong("size")
@@ -224,7 +226,8 @@ object ReleaseUpdates {
     private fun readRelease(connection: HttpURLConnection, source: Source): Check {
         val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         val release = JSONObject(body)
-        return parseLatest(release, source, BuildConfig.VERSION_NAME) { releaseId ->
+        return parseLatest(release, source, BuildConfig.VERSION_NAME,
+            android8CurrentKey = UpdateApk.needsAndroid8CurrentKey(AppCore.context)) { releaseId ->
             // 发行版详情只列附件名称与网页链接。下载接口所需的附件 ID 和字节数来自附件列表。
             val attachments = releaseRequest(Source.GITEE, "$releaseId/attach_files")
             try {

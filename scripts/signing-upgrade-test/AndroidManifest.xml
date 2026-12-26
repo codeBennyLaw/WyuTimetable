@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="cn.wyu.timetable.migrationprobe">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <application android:label="签名迁移验证" />
+    <instrumentation android:name="cn.wyu.timetable.migrationprobe.MigrationProbe"
+        android:targetPackage="cn.wyu.timetable" android:functionalTest="true" />
+</manifest>

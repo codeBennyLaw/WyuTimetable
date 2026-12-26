@@ -13,6 +13,18 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLHandshakeException
 
 class DualReleaseUpdatesTest {
+    @Test fun android8WithCurrentKeySelectsItsOwnCompatibleAsset() {
+        for (source in Source.entries) {
+            val metadata = JSONObject("""{"id":16,"tag_name":"v5.3.9","assets":[
+                {"id":32,"name":"WyuTimetable-release-v-5-3-9.apk","size":1000,"digest":"sha256:${"a".repeat(64)}"},
+                {"id":33,"name":"WyuTimetable-release-android8-v-5-3-9.apk","size":1000,"digest":"sha256:${"b".repeat(64)}"}]}""")
+            assertEquals(32L, (Updates.parseLatest(metadata, source, "5.3.8") as Check.Available).update.assetId)
+            assertEquals(33L, (Updates.parseLatest(metadata, source, "5.3.8", android8CurrentKey = true) as Check.Available).update.assetId)
+            metadata.getJSONArray("assets").remove(1)
+            assertEquals(Check.Failed(CheckFailure.MISSING_ASSET, "5.3.9"),
+                Updates.parseLatest(metadata, source, "5.3.8", android8CurrentKey = true))
+        }
+    }
     private val digest = "a".repeat(64)
 
     private fun release(source: Source, hash: String? = null): Updates.Update {

@@ -1,5 +1,12 @@
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import com.android.apksig.ApkSigner
+import com.android.apksig.ApkVerifier
+import com.android.apksig.SigningCertificateLineage
 
 plugins {
     id("com.android.application")
@@ -37,6 +44,59 @@ val verifyReleaseCertificate by tasks.registering {
 }
 tasks.matching { it.name == "packageRelease" }.configureEach { dependsOn(verifyReleaseCertificate) }
 
+// Android 8 使用旧证书的 v2 签名，Android 9 起使用携带轮换证明的新证书。
+// 此步骤属于 assembleRelease，避免发布仍无法覆盖旧版的普通签名包。
+val signReleaseMigration by tasks.registering {
+    dependsOn("packageRelease")
+    doLast {
+        val legacyCert = "cfe0220257b4e3b197dc0833e004e92460245ba9e45b8d1bc92cc54d42f5c411"
+        fun fingerprint(cert: java.security.cert.Certificate) = MessageDigest.getInstance("SHA-256")
+            .digest(cert.encoded).joinToString("") { "%02x".format(it) }
+        fun signer(source: String, expected: String): ApkSigner.SignerConfig {
+            fun setting(key: String) = providers.environmentVariable("WYUTIMETABLE_${source}_$key").orNull
+                ?: throw GradleException("缺少 ${source} 签名配置")
+            try {
+                val store = KeyStore.getInstance(rootProject.file(setting("STORE_FILE")), setting("STORE_PASSWORD").toCharArray())
+                val alias = setting("KEY_ALIAS")
+                val certificate = store.getCertificate(alias) as X509Certificate
+                check(fingerprint(certificate) == expected) { "签名证书不匹配" }
+                val key = store.getKey(alias, setting("KEY_PASSWORD").toCharArray()) as PrivateKey
+                return ApkSigner.SignerConfig.Builder(source.lowercase(), key, listOf(certificate)).build()
+            } catch (_: Exception) { throw GradleException("无法加载 $source 签名，请核对本机配置与证书") }
+        }
+        val lineage = SigningCertificateLineage.readFromFile(file("signing/release.lineage"))
+        check(lineage.certificatesInLineage.map(::fingerprint) == listOf(legacyCert, expectedReleaseCert)) {
+            "签名继承关系与历史发布证书不匹配"
+        }
+        val legacy = signer("LEGACY", legacyCert)
+        val current = signer("RELEASE", expectedReleaseCert)
+        val apk = layout.buildDirectory.file("outputs/apk/release/WyuTimetable-release-v-${android.defaultConfig.versionName!!.replace('.', '-')}.apk").get().asFile
+        val rotated = temporaryDir.resolve(apk.name)
+        // 已在 Android 8 安装过新证书版本的用户不能使用旧证书 v2 签名，另提供兼容包。
+        val android8 = apk.resolveSibling(apk.name.replace("release-v-", "release-android8-v-"))
+        ApkSigner.Builder(listOf(current)).setInputApk(apk).setOutputApk(android8)
+            .setMinSdkVersion(26).setV1SigningEnabled(false).setV2SigningEnabled(true)
+            .setV3SigningEnabled(true).setV4SigningEnabled(false).build().sign()
+        val android8Verified = ApkVerifier.Builder(android8).setMinCheckedPlatformVersion(26)
+            .setMaxCheckedPlatformVersion(27).build().verify()
+        check(android8Verified.isVerified && android8Verified.signerCertificates.map(::fingerprint) ==
+            listOf(expectedReleaseCert)) { "Android 8 兼容包签名校验失败" }
+        ApkSigner.Builder(listOf(legacy, current)).setInputApk(apk).setOutputApk(rotated)
+            .setSigningCertificateLineage(lineage).setMinSdkVersion(26).setMinSdkVersionForRotation(28)
+            .setV1SigningEnabled(false).setV2SigningEnabled(true).setV3SigningEnabled(true)
+            .setV4SigningEnabled(false).build().sign()
+        for (api in listOf(26, 28, 33, 36)) {
+            val verified = ApkVerifier.Builder(rotated).setMinCheckedPlatformVersion(api)
+                .setMaxCheckedPlatformVersion(api).build().verify()
+            check(verified.isVerified && verified.signerCertificates.map(::fingerprint) ==
+                listOf(if (api < 28) legacyCert else expectedReleaseCert)) { "API $api 的迁移签名校验失败" }
+        }
+        Files.move(rotated.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        file("${apk.path}.idsig").delete()
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(signReleaseMigration) }
+
 android {
     namespace = "cn.wyu.timetable"
     compileSdk = 36
@@ -47,8 +107,8 @@ android {
         applicationId = "cn.wyu.timetable"
         minSdk = 26
         targetSdk = 35
-        versionCode = 84
-        versionName = "5.3.7"
+        versionCode = 85
+        versionName = "5.3.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
