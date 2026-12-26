@@ -76,12 +76,29 @@ Release 打包前，请配置以下环境变量，并使用与项目配置匹配
 | `WYUTIMETABLE_RELEASE_KEY_ALIAS` | 签名密钥别名 |
 | `WYUTIMETABLE_RELEASE_KEY_PASSWORD` | 签名密钥密码 |
 
+迁移签名的正式包还需要以下旧证书配置。签名库和密码仅保存在本机，不加入仓库。
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `WYUTIMETABLE_LEGACY_STORE_FILE` | 5.3.5 及更早版本的密钥库文件路径 |
+| `WYUTIMETABLE_LEGACY_STORE_PASSWORD` | 旧密钥库密码 |
+| `WYUTIMETABLE_LEGACY_KEY_ALIAS` | 旧签名密钥别名 |
+| `WYUTIMETABLE_LEGACY_KEY_PASSWORD` | 旧签名密钥密码 |
+
+`app/signing/release.lineage` 仅包含公开证书和签名继承证明，不含私钥。`assembleRelease` 会生成迁移签名 APK，并校验不同 Android 版本使用的证书。
+
 ```powershell
 .\gradlew.bat clean test assembleDebug assembleRelease
 .\gradlew.bat :app:lintDebug
 ```
 
 APK 输出到 `app/build/outputs/apk/`。macOS / Linux 下将 `.\gradlew.bat` 替换为 `./gradlew`。
+
+### 从旧签名版本升级
+
+5.3.8 起，标准安装包包含旧、新证书的签名继承证明。Android 9 及以上用户从 5.3.5 升级时，请先从 Release 网页下载标准 APK，直接覆盖安装一次，无需卸载；旧版应用内的严格签名检查无法通过远程更新改变。此后可正常使用应用内更新。5.3.6、5.3.7 用户可使用标准包更新。
+
+Android 8 不支持签名轮换：5.3.5 及更早版本使用标准 APK；已经安装 5.3.6、5.3.7 的 Android 8 用户请从 Release 网页下载文件名带 `android8` 的兼容 APK 覆盖安装一次。兼容包的后续应用内更新会自动选择相同签名的安装包。Android 9 及以上请使用标准 APK。
 
 ## 项目结构
 
