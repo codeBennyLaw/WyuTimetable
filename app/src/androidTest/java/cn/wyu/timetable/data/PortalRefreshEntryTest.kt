@@ -47,11 +47,12 @@ class PortalRefreshEntryTest {
                 val portal = AtomicReference<Map<String, String>>(mapOf(semester to "{}"))
                 val requested = mutableListOf<String>()
                 val requestSemester = AtomicReference("")
-                val options = """<select name="xnxqdm">
+                val optionsMarkup = """<select name="xnxqdm">
                     <option value="202302">2023-2024-2</option>
                     <option value="202501">2025-2026-1</option>
                     <option value="$summer">2024年夏季学期</option>
                     </select>""".trimIndent()
+                val options = AtomicReference(optionsMarkup)
                 val dates = JSONArray((1..7).map { day -> JSONObject().put("xqmc", day)
                     .put("rq", monday.plusDays(day - 1L).toString()) }).toString()
                 val session = SessionManager(account, engineFor = { jar -> HttpEngine(jar) { url ->
@@ -59,7 +60,7 @@ class PortalRefreshEntryTest {
                         "welcome.page" -> "userName: '样例'"
                         "week.page" -> {
                             requestSemester.set(url.query.substringAfter("xnxqdm=").substringBefore('&'))
-                            options
+                            options.get()
                         }
                         "getCalendarWeekDatas" -> {
                             val code = requestSemester.get()
@@ -92,9 +93,10 @@ class PortalRefreshEntryTest {
                     assertTrue(courses.weekDates(semester, 1).isEmpty())
                     assertTrue(courses.apiRows(semester).isEmpty())
 
-                    fun restore(manual: Boolean = false, day: LocalDate = today) {
+                    fun restore(manual: Boolean = false, day: LocalDate = today, onDone: (String) -> Unit = {}) {
                         val finished = CountDownLatch(1)
                         engine.listener = object : SyncEngine.Listener {
+                            override fun onDone(semester: String, message: String) { onDone(message) }
                             override fun onRunningChanged(running: Boolean) { if (!running) finished.countDown() }
                         }
                         assertTrue(engine.syncInitialTimetables(owner, day, manual))
@@ -102,7 +104,7 @@ class PortalRefreshEntryTest {
                     }
                     restore()
                     assertTrue(courses.apiRows(semester).isEmpty())
-                    val missing = listOf(summer, "202402", semester, omitted, current, "202302")
+                    val missing = listOf(summer, "202402", semester, omitted, current)
                     assertEquals(missing, requested)
                     assertTrue(engine.timetableImportPending(owner, today))
                     assertFalse(engine.syncInitialTimetables(owner, today))
@@ -130,12 +132,21 @@ class PortalRefreshEntryTest {
                     portal.set(mapOf(current to schedule(current, "本学期课程")))
                     prefs.putString("initialTimetableRetryAt:$owner", "0")
                     restore()
-                    assertEquals(listOf("202402", current, "202302"), requested)
+                    assertEquals(listOf("202402", current), requested)
                     assertEquals("本学期课程", courses.apiRows(current).single().name)
                     assertEquals(123L, courses.semesterLastSync(saved))
                     assertEquals("已编辑的第一学期课程", courses.find(editedId)?.name)
                     assertFalse(engine.timetableImportPending(owner, today))
                     assertFalse(engine.syncInitialTimetables(owner, today))
+                    // 门户没有学期选择器时，已验证的候选学期仍应报告补齐完成。
+                    options.set("<select name=\"xnxqdm\"></select>")
+                    requested.clear()
+                    val noMoreTerms = AtomicReference("")
+                    restore(manual = true, onDone = noMoreTerms::set)
+                    assertEquals(listOf("202402", "202403", "202503"), requested)
+                    assertEquals("暂无更多课表", noMoreTerms.get())
+                    assertFalse(engine.timetableImportPending(owner, today))
+                    options.set(optionsMarkup)
                     // 某个常规学期曾合法返回空表，下一次每日检查仍能补到课表。
                     val tomorrow = today.plusDays(1)
                     assertTrue(engine.timetableImportPending(owner, tomorrow))
@@ -143,7 +154,7 @@ class PortalRefreshEntryTest {
                     portal.set(mapOf("202402" to schedule("202402", "稍后开放的课程")))
                     prefs.putString("initialTimetableRetryAt:$owner", "0")
                     restore(day = tomorrow)
-                    assertEquals(listOf("202402", "202302"), requested)
+                    assertEquals(listOf("202402"), requested)
                     assertEquals("稍后开放的课程", courses.apiRows("202402").single().name)
                     assertFalse(engine.timetableImportPending(owner, tomorrow.plusDays(1)))
                     assertNull(courses.find(legacyId))

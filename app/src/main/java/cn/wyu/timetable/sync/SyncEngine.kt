@@ -236,7 +236,7 @@ class SyncEngine internal constructor(
                 authenticated = active, skipEmpty = true, progress = {})
             if (result != null) imported += target.code else empty += target.code
         }
-        val complete = options.isNotEmpty() && !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0
+        val complete = !summary.sessionExpired && summary.failures.isEmpty() && summary.skipped == 0
         // 已开始的常规学期即使返回空表，也留到下一次每日检查重新探测。
         val first = (done + imported).minOrNull() ?: current
         val coverage = when {
