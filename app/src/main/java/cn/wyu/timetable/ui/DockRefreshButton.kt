@@ -92,6 +92,11 @@ internal class DockRefreshButton(context: Context, description: String, iconReso
         val step = Matrix()
     }
     fun describe(value: String) { button.contentDescription = value }
+
+    fun resetInteraction() {
+        AnchoredTouch.handoff(button)
+    }
+
     fun setBusy(busy: Boolean) {
         if (button.isEnabled == !busy) return
         button.isEnabled = !busy

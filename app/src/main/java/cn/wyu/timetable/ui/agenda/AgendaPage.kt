@@ -977,6 +977,8 @@ class AgendaPage(context: Context) : FrameLayout(context) {
 
     fun onHostResume() {
         if (!isAttachedToWindow || !isShown || running) return
+        AnchoredTouch.handoff(fab)
+        AnchoredTouch.handoff(addButton)
         syncDayActions(animate = false)
         if (contentDirty && !pager.isMoving()) render(animateContent = false)
         running = true
@@ -986,6 +988,11 @@ class AgendaPage(context: Context) : FrameLayout(context) {
     }
     fun onHostPause() {
         running = false
+        AnchoredTouch.handoff(fab)
+        AnchoredTouch.handoff(addButton)
+        returnButtonMotion.resetForHostPause()
+        addHolder.animate().cancel()
+        addHolder.translationY = if (day != LocalDate.now(zone)) -Glass.dp(context, 72).toFloat() else 0f
         syncDayActions(animate = false)
         timer.removeCallbacks(tick)
         initialReveal.finish()

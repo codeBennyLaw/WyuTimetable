@@ -25,6 +25,13 @@ internal class DockReturnButtonMotion(private val holder: View, private val pull
         }
     }
 
+    /** 页面离开前清除按钮的跟手和进出场状态，避免恢复页面时带入旧的绘制位移。 */
+    fun resetForHostPause() {
+        holder.animate().cancel()
+        holder.visibility = if (shown) View.VISIBLE else View.GONE
+        resetPose()
+    }
+
     private fun show(fromHidden: Boolean) {
         holder.visibility = View.VISIBLE
         // 收起途中反向时延续当前姿态，完全隐藏后才使用初始尺寸。
