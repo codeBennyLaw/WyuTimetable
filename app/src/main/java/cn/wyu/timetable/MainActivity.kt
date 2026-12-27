@@ -469,6 +469,9 @@ class MainActivity : AppCompatActivity() {
         lockPortrait()
         if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
+        if (::rootView.isInitialized) rootView.post {
+            if (!isFinishing && !isDestroyed) updateDockLayout()
+        }
         settingsPage?.refreshLiveCapability()
         if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
         else if (!resumedOnce) AppCore.loginStatus.refresh(initialOnly = true)
