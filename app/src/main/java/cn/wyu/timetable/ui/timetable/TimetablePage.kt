@@ -709,6 +709,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     fun onHostResume() {
         hostActive = true
+        AnchoredTouch.handoff(fab)
+        refreshAction.resetInteraction()
+        setFabVisible(currentTeachingWeek != null && viewedWeek != currentTeachingWeek, animate = false)
         updateClassHighlight()
     }
 
@@ -717,6 +720,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun onHostPause() {
+        AnchoredTouch.handoff(fab)
+        refreshAction.resetInteraction()
+        returnButtonMotion.resetForHostPause()
+        updateActionOffsets(returnButtonMotion.shown, animate = false)
         highlightDate = null
         weekLine.finish()
         dateLine.finish()
