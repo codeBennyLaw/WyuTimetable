@@ -470,7 +470,10 @@ class MainActivity : AppCompatActivity() {
         if (tab == BottomPillBar.Tab.TIMETABLE) timetablePage?.onHostResume()
         if (tab == BottomPillBar.Tab.AGENDA) morePage?.onHostResume()
         if (::rootView.isInitialized) rootView.post {
-            if (!isFinishing && !isDestroyed) updateDockLayout()
+            if (!isFinishing && !isDestroyed) {
+                pageTransition?.resetForHostResume()
+                updateDockLayout()
+            }
         }
         settingsPage?.refreshLiveCapability()
         if (tab == BottomPillBar.Tab.SETTINGS) settingsPage?.refreshLoginStatus()
@@ -501,6 +504,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         if (::updateProgress.isInitialized) updateProgress.pause()
+        pageTransition?.resetForHostPause()
         timetablePage?.onHostPause()
         morePage?.onHostPause(preserveSearch = true)
         super.onPause()

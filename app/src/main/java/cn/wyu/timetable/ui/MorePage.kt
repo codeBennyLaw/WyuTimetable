@@ -144,13 +144,33 @@ internal class MorePage(context: Context) : FrameLayout(context) {
     fun refreshExamClock() {
         (entries[MoreTab.EXAMS]?.view as? AcademicRecordPage)?.refreshClock()
     }
-    fun onHostResume() { active = true; if (isShown) resumeSelected() }
+    private fun resetSelectedTransition() {
+        entries.forEach { (tab, entry) ->
+            if (tab == selected) {
+                entry.view.visibility = VISIBLE
+                entry.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                entry.motion.showImmediately()
+                entry.view.alpha = 1f
+            } else {
+                entry.motion.hide()
+                entry.view.visibility = INVISIBLE
+                entry.view.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+        }
+    }
+
+    fun onHostResume() {
+        active = true
+        resetSelectedTransition()
+        if (isShown) resumeSelected()
+    }
     private fun resumeSelected() {
         if (selected == MoreTab.AGENDA) agenda.onHostResume()
         (entries[selected]?.view as? AcademicRecordPage)?.resume()
     }
     fun onHostPause(preserveSearch: Boolean = false) {
         active = false
+        resetSelectedTransition()
         agenda.onHostPause()
         entries.forEach { (tab, entry) ->
             (entry.view as? AcademicRecordPage)?.pause(preserveSearch && tab == selected && isShown)
