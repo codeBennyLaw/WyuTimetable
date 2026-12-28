@@ -144,6 +144,83 @@ class PageOriginTransitionTest {
         }
     }
 
+    @Test fun backgroundReturnKeepsTimetableButtonsOnOneHorizontalCenter() {
+        select(BottomPillBar.Tab.TIMETABLE)
+        await {
+            page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true &&
+                field(page(BottomPillBar.Tab.TIMETABLE)!!, "appliedSnapshot") != null
+        }
+        lateinit var table: TimetablePage
+        lateinit var returnHolder: View
+        lateinit var returnButton: View
+        lateinit var refreshButton: View
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            val viewedWeek = field(table, "viewedWeek") as Int
+            table.javaClass.getDeclaredField("currentTeachingWeek").apply { isAccessible = true }
+                .set(table, viewedWeek + 1)
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, false)
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+
+        fun screenCenterX(view: View): Float {
+            val bounds = android.graphics.Rect()
+            assertTrue("按钮保持完整可见", view.getGlobalVisibleRect(bounds))
+            assertEquals("按钮没有被窗口边界裁切", view.width, bounds.width())
+            assertEquals("按钮高度没有被窗口边界裁切", view.height, bounds.height())
+            return bounds.exactCenterX()
+        }
+        fun assertAligned() = main {
+            assertEquals("本周容器与刷新按钮共用中心线", screenCenterX(refreshButton), screenCenterX(returnHolder), 1f)
+            assertEquals("本周玻璃与容器共用中心线", screenCenterX(returnHolder), screenCenterX(returnButton), 1f)
+            val root = field(activity, "rootView") as View
+            val rootBounds = android.graphics.Rect()
+            val holderBounds = android.graphics.Rect()
+            assertTrue(root.getGlobalVisibleRect(rootBounds))
+            assertTrue(returnHolder.getGlobalVisibleRect(holderBounds))
+            val rightInset = field(activity, "rightInset") as Int
+            val params = returnHolder.layoutParams as FrameLayout.LayoutParams
+            assertEquals("本周按钮贴合窗口右侧安全边距",
+                (rootBounds.right - rightInset - params.rightMargin).toFloat(), holderBounds.right.toFloat(), 1f)
+        }
+
+        assertAligned()
+        val pull = (field(table, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("退后台前先建立本周按钮横向位移", returnButton.translationX > 1f)
+        }
+        backgroundActivity()
+        foregroundActivity()
+        await {
+            val resumed = page(BottomPillBar.Tab.TIMETABLE)
+            resumed?.let(::settled) == true && (field(activity, "pageTransition") as PageTransitions).isTransitioning.not()
+        }
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+        main {
+            assertEquals("恢复后本周按钮横向位移已清零", 0f, returnButton.translationX, .01f)
+            assertEquals("恢复后本周容器横向位移已清零", 0f, returnHolder.translationX, .01f)
+        }
+        assertAligned()
+        Thread.sleep(700)
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "timetable-resume-dock.png").outputStream().use {
+            screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        screenshot.recycle()
+    }
+
     @Test fun pausingDuringMorePageTransitionSettlesTheSelectedSubpage() {
         select(BottomPillBar.Tab.AGENDA)
         await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
