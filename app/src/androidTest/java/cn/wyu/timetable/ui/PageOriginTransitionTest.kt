@@ -13,6 +13,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import org.junit.After
@@ -119,6 +121,89 @@ class PageOriginTransitionTest {
         main {
             assertEquals("cached-form", descendants(settings).filterIsInstance<EditText>().first().text.toString())
             assertSame(settings, visiblePages().single())
+        }
+    }
+
+    @Test fun pausingDuringPageTransitionSettlesTheSelectedPage() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { (field(activity, "pageTransition") as PageTransitions).isTransitioning }
+
+        backgroundActivity()
+        main {
+            val transitions = field(activity, "pageTransition") as PageTransitions
+            val selected = page(BottomPillBar.Tab.AGENDA)!!
+            assertFalse("退后台时结束页面转场", transitions.isTransitioning)
+            assertTrue("当前页恢复为完整尺寸", settled(selected))
+            assertEquals("只有当前页绘制", listOf(selected), visiblePages())
+        }
+
+        foregroundActivity()
+        await {
+            !(field(activity, "pageTransition") as PageTransitions).isTransitioning &&
+                page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true
+        }
+    }
+
+    @Test fun pausingDuringMorePageTransitionSettlesTheSelectedSubpage() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
+        val more = field(activity, "morePage") as MorePage
+        val dock = field(more, "dock") as MoreTabDock
+        main { dock.onTab!!(MoreTab.EXAMS) }
+        await {
+            val entry = (field(more, "entries") as Map<*, *>)[MoreTab.EXAMS] ?: return@await false
+            (field(entry, "motion") as DialogOriginMotion).isAnimating
+        }
+
+        backgroundActivity()
+        main {
+            val entries = (field(more, "entries") as Map<*, *>).values
+            val entry = (field(more, "entries") as Map<*, *>)[MoreTab.EXAMS]!!
+            val selected = field(entry, "view") as View
+            assertFalse("退后台时结束更多页子页转场", (field(entry, "motion") as DialogOriginMotion).isAnimating)
+            assertTrue("选中子页恢复为完整尺寸", settled(selected))
+            assertEquals("只有选中子页绘制", 1, entries.count { (field(it!!, "view") as View).visibility == View.VISIBLE })
+        }
+
+        foregroundActivity()
+        await {
+            val resumedMore = field(activity, "morePage") as MorePage
+            val entry = (field(resumedMore, "entries") as Map<*, *>)[MoreTab.EXAMS] ?: return@await false
+            !(field(entry, "motion") as DialogOriginMotion).isAnimating && settled(field(entry, "view") as View)
+        }
+    }
+
+    @Test fun backgroundReturnResetsTheAgendaButtonPull() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
+        val more = field(activity, "morePage") as MorePage
+        val agenda = more.agenda
+        main { more.openAgenda(LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1)) }
+
+        val button = field(agenda, "fab") as View
+        val holder = field(agenda, "fabHolder") as View
+        val pull = (field(agenda, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        await { holder.visibility == View.VISIBLE && button.width > 0 && button.height > 0 }
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("测试先建立横向拖拽位移", button.translationX > 1f)
+        }
+
+        backgroundActivity()
+        main {
+            assertEquals("退后台清除按钮横向位移", 0f, button.translationX, .01f)
+            assertEquals(0f, button.translationY, .01f)
+            assertEquals(1f, button.scaleX, .001f)
+            assertEquals(1f, button.scaleY, .001f)
+        }
+
+        foregroundActivity()
+        await { holder.visibility == View.VISIBLE && button.translationX == 0f }
+        main {
+            assertEquals(0f, button.translationY, .01f)
+            assertEquals(1f, button.scaleX, .001f)
+            assertEquals(1f, button.scaleY, .001f)
         }
     }
 
@@ -399,6 +484,26 @@ class PageOriginTransitionTest {
     private fun panel(dialog: Dialog) = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
     private fun text(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == value }
     private fun select(tab: BottomPillBar.Tab) = main { dock.onTab!!(tab) }
+    private fun backgroundActivity() {
+        val paused = activity
+        main { assertTrue("应用进入后台", paused.moveTaskToBack(true)) }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(paused) != Stage.RESUMED }
+    }
+    private fun foregroundActivity() {
+        instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        await {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().isNotEmpty()
+        }
+        main {
+            activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().first()
+            host = field(activity, "content") as FrameLayout
+            dock = field(activity, "pill") as BottomPillBar
+        }
+        await { host.width > 0 }
+    }
     private fun tap(tab: BottomPillBar.Tab) {
         lateinit var bounds: RectF
         main { bounds = dock.originFor(tab)!!.boundsIn(activity.window.decorView)!! }
