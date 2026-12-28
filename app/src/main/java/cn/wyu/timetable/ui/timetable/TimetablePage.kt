@@ -711,6 +711,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         hostActive = true
         AnchoredTouch.handoff(fab)
         refreshAction.resetInteraction()
+        returnButtonMotion.resetForHostPause()
         setFabVisible(currentTeachingWeek != null && viewedWeek != currentTeachingWeek, animate = false)
         updateClassHighlight()
     }

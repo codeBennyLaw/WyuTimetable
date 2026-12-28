@@ -68,6 +68,7 @@ internal class DockReturnButtonMotion(private val holder: View, private val pull
         holder.alpha = 1f
         holder.scaleX = 1f
         holder.scaleY = 1f
+        holder.translationX = 0f
         holder.translationY = 0f
         pull.reset()
     }
