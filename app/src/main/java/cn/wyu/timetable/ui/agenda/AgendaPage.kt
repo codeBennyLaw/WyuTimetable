@@ -979,6 +979,7 @@ class AgendaPage(context: Context) : FrameLayout(context) {
         if (!isAttachedToWindow || !isShown || running) return
         AnchoredTouch.handoff(fab)
         AnchoredTouch.handoff(addButton)
+        returnButtonMotion.resetForHostPause()
         syncDayActions(animate = false)
         if (contentDirty && !pager.isMoving()) render(animateContent = false)
         running = true
