@@ -1038,7 +1038,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     /** 将按钮放到底栏同一行并对齐中心。 */
     internal fun alignWithDock(placement: DockPlacement) {
-        if (dockPlacement == placement) return
+        val placementChanged = dockPlacement != placement
         dockPlacement = placement
         refreshAction.alignWithDock(placement)
         val params = fabHolder.layoutParams as LayoutParams
@@ -1050,7 +1050,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 setMargins(left, 0, right, placement.actionBottomMargin)
             }
         }
-        gridScroll.post { ensureVerticalDragRange() }
+        if (placementChanged) gridScroll.post { ensureVerticalDragRange() }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

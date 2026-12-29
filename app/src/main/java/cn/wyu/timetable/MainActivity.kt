@@ -497,6 +497,7 @@ class MainActivity : AppCompatActivity() {
         } else if (timetableWindowLostFocus) {
             timetableWindowLostFocus = false
             if (!isFinishing && !isDestroyed && tab == BottomPillBar.Tab.TIMETABLE) {
+                updateDockLayout()
                 timetablePage?.onHostWindowFocusReturned()
             }
         }
