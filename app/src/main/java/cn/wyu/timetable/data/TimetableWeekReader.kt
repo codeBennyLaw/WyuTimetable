@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import cn.wyu.timetable.Course
+import cn.wyu.timetable.net.DefaultTimetablePosition
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
@@ -32,13 +33,23 @@ internal class TimetableWeekReader(
             ?: repo.weekForDate(semester, today.toString())
     }
 
+    /** 计算冷启动默认位置，优先使用完整教学日期表。 */
+    fun defaultPosition(today: LocalDate = LocalDate.now(CHINA_TIME)): DefaultTimetablePosition {
+        val fallbackSemester = WeekMath.defaultSemesterCode(today)
+        val teachingWeeks = repo.teachingWeeks()
+        // 同步课表通常已经写入 week_dates。只读取这张小表即可完成定位，
+        // 避免冷启动时扫描全部课程并统计所有学期名称。没有日期表的旧数据再回退到课程日期。
+        val datesBySemester = teachingWeeks.ifEmpty { repo.datedCourseWeeks() }
+        return WeekMath.defaultTimetablePosition(today, datesBySemester, fallbackSemester)
+    }
+
     /** 首次进入没有已选周次时，使用同一份当天教学周结果定位并构造快照。 */
     fun load(semester: String, requestedWeek: Int?, knownCurrentWeek: Int? = null,
              today: LocalDate = LocalDate.now(CHINA_TIME)): TimetableWeekSnapshot {
         val current = knownCurrentWeek ?: currentWeek(semester, today)
         val week = requestedWeek ?: current ?: 1
         val label = repo.semesterLabel(semester)
-        val projection = repo.weekCourseProjection(semester)
+        val projection = repo.weekCourseProjection(semester, setOf(week - 1, week, week + 1))
         fun cards(targetWeek: Int, knownDates: Map<Int, String>): List<Course> {
             if (targetWeek !in 0..WeekMath.MAX_WEEK) return emptyList()
             val displayed = projection.week(targetWeek, keepScheduledIfUndated = false, dates = {

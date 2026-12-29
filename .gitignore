@@ -1,5 +1,7 @@
 *.iml
 .gradle/
+/.gradle-user-home/
+/.android/
 /local.properties
 /gradle.properties
 /.idea/
@@ -10,6 +12,7 @@
 **/.kotlin/
 .verification/
 /captures/
+/artifacts/
 .externalNativeBuild/
 .cxx/
 /.vscode/

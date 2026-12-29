@@ -18,9 +18,13 @@ data class ProjectedCourse(
 class SemesterConflictProjection(
     input: List<StoredCourse>,
     private val preferences: Map<String, String> = emptyMap(),
-    stableVariant: (StoredCourse) -> String = { "" }
+    stableVariant: (StoredCourse) -> String = { "" },
+    includedWeeks: Set<Int>? = null
 ) {
-    private val rows = input.filter { it.userState != StoredCourse.STATE_DELETED }
+    private val rows = input.filter { row ->
+        row.userState != StoredCourse.STATE_DELETED &&
+            (includedWeeks == null || row.week in includedWeeks || row.week == 0 && row.date.isBlank())
+    }
     private val timelessRows = rows.filter { it.week == 0 && it.date.isBlank() }
     private val datedRowsByWeek = rows.filterNot { it.week == 0 && it.date.isBlank() }.groupBy { it.week }
     private val projectedWeeks = ConcurrentHashMap<Int, List<ProjectedCourse>>()

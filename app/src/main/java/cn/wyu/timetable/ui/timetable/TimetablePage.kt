@@ -30,6 +30,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.DaySwapEditor.Rejection
 import cn.wyu.timetable.data.TimetableWeekSnapshot
+import cn.wyu.timetable.net.DefaultTimetablePosition
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AnchoredTouch
@@ -98,12 +99,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         fun prewarm() {
             prewarmed = warmExecutor.submit<BootSnapshot> {
                 val reader = AppCore.timetableWeeks
-                val prefs = AppCore.prefs
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-                val defaultSemester = WeekMath.defaultSemesterCode(today)
-                val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
-                val savedWeek = prefs.lastWeek(semester).takeIf { it in 1..WeekMath.MAX_WEEK }
-                BootSnapshot(semester, reader.load(semester, savedWeek, today = today), today)
+                val position = reader.defaultPosition(today)
+                BootSnapshot(position.semester, reader.load(position.semester, position.week, today = today), today)
             }
         }
     }
@@ -523,17 +521,21 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val warmed = runCatching { prewarmed?.get() }.getOrNull()
                 ?.takeIf { it.capturedDate == LocalDate.now(ZoneId.of("Asia/Shanghai")) }
             prewarmed = null
-            val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
-            val savedWeek = prefs.lastWeek(selectedSemester).takeIf { it in 1..WeekMath.MAX_WEEK }
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val position = warmed?.let { DefaultTimetablePosition(it.semester, it.snapshot.week) }
+                ?: weekReader.defaultPosition(today)
+            val selectedSemester = position.semester
             val snapshot = warmed?.takeIf { it.semester == selectedSemester &&
-                (savedWeek == null || it.snapshot.week == savedWeek) }?.snapshot
-                ?: runCatching { weekReader.load(selectedSemester, savedWeek) }.getOrNull()
+                it.snapshot.week == position.week }?.snapshot
+                ?: runCatching { weekReader.load(selectedSemester, position.week, today = today) }.getOrNull()
             post {
                 // 首屏读取期间已选择其他学期时，由最新的选择完成首屏。
                 if (semester.isNotBlank()) return@post
+                prefs.selectedSemester = selectedSemester
+                prefs.setLastWeek(selectedSemester, position.week)
                 semester = selectedSemester
-                viewedWeek = snapshot?.week ?: savedWeek ?: 1
-                needsInitialWeek = snapshot == null && savedWeek == null
+                viewedWeek = snapshot?.week ?: position.week
+                needsInitialWeek = false
                 if (snapshot != null) applySnapshot(snapshot, recenter = true, animateConflict = false)
                 else refresh()
             }
@@ -709,7 +711,20 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     fun onHostResume() {
         hostActive = true
+        resetFloatingControls()
         updateClassHighlight()
+    }
+
+    internal fun onHostWindowFocusReturned() {
+        if (!hostActive) return
+        resetFloatingControls()
+    }
+
+    private fun resetFloatingControls() {
+        AnchoredTouch.handoff(fab)
+        refreshAction.resetInteraction()
+        returnButtonMotion.resetForHostPause()
+        setFabVisible(currentTeachingWeek != null && viewedWeek != currentTeachingWeek, animate = false)
     }
 
     internal fun updateClassHighlight(animate: Boolean = false) {
@@ -717,6 +732,10 @@ class TimetablePage(context: Context) : FrameLayout(context) {
     }
 
     fun onHostPause() {
+        AnchoredTouch.handoff(fab)
+        refreshAction.resetInteraction()
+        returnButtonMotion.resetForHostPause()
+        updateActionOffsets(returnButtonMotion.shown, animate = false)
         highlightDate = null
         weekLine.finish()
         dateLine.finish()
@@ -848,7 +867,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val dayChanged = highlightDate?.let { it != today } == true && hostActive && isShown && kind == null
         highlightDate = today
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value, dayChanged)
-        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
+        // 首个快照属于冷启动布局，按钮应直接落在最终锚点，后续换周再使用入场动画。
+        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive && !firstSnapshot)
         updateWeekLine(today, isCurrentWeek, dayChanged)
         val shown = snapshot.firstDate
         dateLine.show(shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) }.orEmpty(),
@@ -1021,7 +1041,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     /** 将按钮放到底栏同一行并对齐中心。 */
     internal fun alignWithDock(placement: DockPlacement) {
-        if (dockPlacement == placement) return
+        val placementChanged = dockPlacement != placement
         dockPlacement = placement
         refreshAction.alignWithDock(placement)
         val params = fabHolder.layoutParams as LayoutParams
@@ -1033,7 +1053,7 @@ class TimetablePage(context: Context) : FrameLayout(context) {
                 setMargins(left, 0, right, placement.actionBottomMargin)
             }
         }
-        gridScroll.post { ensureVerticalDragRange() }
+        if (placementChanged) gridScroll.post { ensureVerticalDragRange() }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

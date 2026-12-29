@@ -48,24 +48,29 @@ object SemesterDiscovery {
         return "${match.groupValues[1]}-${match.groupValues[2]}学年$term"
     }
 
-    /** 优先查询入学当年夏季及以后的学期，并补查门户列表遗漏的候选学期。 */
+    /** 查询入学学年起至当前学期的课表，并补查门户列表遗漏的候选学期。 */
     internal fun loginTimetableOptions(
         username: String, today: LocalDate, options: List<Option>, cachedCodes: Collection<String>
     ): List<Option> {
         val enrollment = username.takeIf { it.length >= 4 && it.all { digit -> digit in '0'..'9' } }
             ?.substring(2, 4)?.toIntOrNull()?.plus(2000)?.takeIf { it <= today.year }
         val current = candidateCodes(today).first()
+        val latest = if (today.monthValue == 7) current.take(4) + "03" else current
         val regular = if (enrollment == null) {
             if (options.isEmpty()) candidateCodes(today) else listOf(current)
         } else buildList {
             if (options.isEmpty() && enrollment > 2000) add("${enrollment - 1}03")
-            val latest = if (today.monthValue == 7) current.take(4) + "03" else current
             for (year in enrollment..current.take(4).toInt()) {
                 addAll(listOf("${year}01", "${year}02").filter { it <= latest })
                 if (options.isEmpty() && "${year}03" <= latest) add("${year}03")
             }
         }
-        val candidates = (options + (regular + cachedCodes).map { Option(it, synthesizeLabel(it)) })
+        val firstOrder = enrollment?.let { it * 10 + 2 }
+        val lastOrder = timetableOrder(Option(latest, synthesizeLabel(latest)))
+        val available = if (firstOrder == null) options else options.filter {
+            timetableOrder(it) in firstOrder..lastOrder
+        }
+        val candidates = (available + (regular + cachedCodes).map { Option(it, synthesizeLabel(it)) })
             .distinctBy { it.code }.map { it.copy(label = prettifyLabel(it.label, it.code)) }
         if (enrollment == null) return candidates.sortedByDescending { timetableOrder(it) }
         val (preferred, earlier) = candidates.partition { timetableOrder(it) >= enrollment * 10 + 2 }

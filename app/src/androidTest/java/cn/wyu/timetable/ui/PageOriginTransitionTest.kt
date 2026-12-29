@@ -3,8 +3,10 @@ package cn.wyu.timetable.ui
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -13,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.MainActivity
 import org.junit.After
@@ -119,6 +123,256 @@ class PageOriginTransitionTest {
         main {
             assertEquals("cached-form", descendants(settings).filterIsInstance<EditText>().first().text.toString())
             assertSame(settings, visiblePages().single())
+        }
+    }
+
+    @Test fun pausingDuringPageTransitionSettlesTheSelectedPage() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { (field(activity, "pageTransition") as PageTransitions).isTransitioning }
+
+        backgroundActivity()
+        main {
+            val transitions = field(activity, "pageTransition") as PageTransitions
+            val selected = page(BottomPillBar.Tab.AGENDA)!!
+            assertFalse("退后台时结束页面转场", transitions.isTransitioning)
+            assertTrue("当前页恢复为完整尺寸", settled(selected))
+            assertEquals("只有当前页绘制", listOf(selected), visiblePages())
+        }
+
+        foregroundActivity()
+        await {
+            !(field(activity, "pageTransition") as PageTransitions).isTransitioning &&
+                page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true
+        }
+    }
+
+    @Test fun backgroundReturnKeepsTimetableButtonsOnOneHorizontalCenter() {
+        select(BottomPillBar.Tab.TIMETABLE)
+        await {
+            page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true &&
+                field(page(BottomPillBar.Tab.TIMETABLE)!!, "appliedSnapshot") != null
+        }
+        lateinit var table: TimetablePage
+        lateinit var returnHolder: View
+        lateinit var returnButton: View
+        lateinit var refreshButton: View
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            val viewedWeek = field(table, "viewedWeek") as Int
+            table.javaClass.getDeclaredField("currentTeachingWeek").apply { isAccessible = true }
+                .set(table, viewedWeek + 1)
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, false)
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+
+        fun screenCenterX(view: View): Float {
+            val bounds = android.graphics.Rect()
+            assertTrue("按钮保持完整可见", view.getGlobalVisibleRect(bounds))
+            assertEquals("按钮没有被窗口边界裁切", view.width, bounds.width())
+            assertEquals("按钮高度没有被窗口边界裁切", view.height, bounds.height())
+            return bounds.exactCenterX()
+        }
+        fun assertAligned() = main {
+            assertEquals("本周容器与刷新按钮共用中心线", screenCenterX(refreshButton), screenCenterX(returnHolder), 1f)
+            assertEquals("本周玻璃与容器共用中心线", screenCenterX(returnHolder), screenCenterX(returnButton), 1f)
+            val root = field(activity, "rootView") as View
+            val rootBounds = android.graphics.Rect()
+            val holderBounds = android.graphics.Rect()
+            assertTrue(root.getGlobalVisibleRect(rootBounds))
+            assertTrue(returnHolder.getGlobalVisibleRect(holderBounds))
+            val rightInset = field(activity, "rightInset") as Int
+            val params = returnHolder.layoutParams as FrameLayout.LayoutParams
+            assertEquals("本周按钮贴合窗口右侧安全边距",
+                (rootBounds.right - rightInset - params.rightMargin).toFloat(), holderBounds.right.toFloat(), 1f)
+        }
+
+        assertAligned()
+        val pull = (field(table, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("退后台前先建立本周按钮横向位移", returnButton.translationX > 1f)
+        }
+        backgroundActivity()
+        foregroundActivity()
+        await {
+            val resumed = page(BottomPillBar.Tab.TIMETABLE)
+            resumed?.let(::settled) == true && (field(activity, "pageTransition") as PageTransitions).isTransitioning.not()
+        }
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+        main {
+            assertEquals("恢复后本周按钮横向位移已清零", 0f, returnButton.translationX, .01f)
+            assertEquals("恢复后本周容器横向位移已清零", 0f, returnHolder.translationX, .01f)
+        }
+        assertAligned()
+        Thread.sleep(700)
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()!!
+        java.io.File(activity.getExternalFilesDir(null), "timetable-resume-dock.png").outputStream().use {
+            screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        screenshot.recycle()
+    }
+
+    @Test fun firstRevealFromUnmeasuredHolderKeepsReturnButtonAtItsAnchor() {
+        val size = Glass.dp(activity, 60)
+        lateinit var holder: DockActionHost
+        lateinit var button: View
+        lateinit var motion: DockReturnButtonMotion
+        main {
+            holder = DockActionHost(activity).apply { visibility = View.GONE }
+            button = Glass.dockButton(activity)
+            holder.addView(button, FrameLayout.LayoutParams(size, size))
+            host.addView(holder, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = Glass.dp(activity, 12)
+                bottomMargin = Glass.dp(activity, 12)
+            })
+            motion = DockReturnButtonMotion(holder, GlassMaterial.dockActionPull(button))
+            motion.setVisible(true, animate = true)
+        }
+        try {
+            await { holder.isLaidOut && button.isLaidOut && holder.width == size && button.width == size }
+            Thread.sleep(500)
+            main {
+                val holderBounds = Rect()
+                val buttonBounds = Rect()
+                assertTrue("容器完整可见", holder.getGlobalVisibleRect(holderBounds))
+                assertTrue("按钮完整可见", button.getGlobalVisibleRect(buttonBounds))
+                assertEquals("按钮宽度没有被裁切", button.width, buttonBounds.width())
+                assertEquals("按钮与容器保持同一中心线", holderBounds.exactCenterX(), buttonBounds.exactCenterX(), 1f)
+                assertEquals("按钮出现后回到锚点", 0f, button.translationX, .01f)
+            }
+        } finally {
+            main { (holder.parent as? ViewGroup)?.removeView(holder) }
+        }
+    }
+
+    @Test fun timetableButtonReturnsToItsAnchorWhenWindowFocusReturnsWithoutPause() {
+        select(BottomPillBar.Tab.TIMETABLE)
+        await {
+            page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true &&
+                field(page(BottomPillBar.Tab.TIMETABLE)!!, "appliedSnapshot") != null
+        }
+        lateinit var table: TimetablePage
+        lateinit var returnHolder: View
+        lateinit var returnButton: View
+        lateinit var refreshButton: View
+        lateinit var focusDialog: Dialog
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            val viewedWeek = field(table, "viewedWeek") as Int
+            table.javaClass.getDeclaredField("currentTeachingWeek").apply { isAccessible = true }
+                .set(table, viewedWeek + 1)
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, false)
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+        val pull = (field(table, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        main {
+            focusDialog = Dialog(activity).apply {
+                setContentView(TextView(activity).apply { text = "窗口焦点测试" })
+                setCancelable(false)
+                show()
+            }
+            dialogs += focusDialog
+        }
+        await { focusDialog.isShowing && !activity.hasWindowFocus() }
+        var lifecycleStage: Stage? = null
+        main { lifecycleStage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) }
+        assertEquals(Stage.RESUMED, lifecycleStage)
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("失焦期间按钮确实产生横向位移", returnButton.translationX > 1f)
+            val staleParams = returnHolder.layoutParams as FrameLayout.LayoutParams
+            staleParams.rightMargin += Glass.dp(activity, 60)
+            returnHolder.layoutParams = staleParams
+            focusDialog.dismiss()
+        }
+        await { activity.hasWindowFocus() && returnButton.translationX == 0f && returnHolder.translationX == 0f &&
+            kotlin.math.abs(returnHolder.x - refreshButton.x) < 1f }
+        main {
+            assertEquals("窗口重新获得焦点后清除按钮横向位移", 0f, returnButton.translationX, .01f)
+            assertEquals("窗口重新获得焦点后清除按钮容器横向位移", 0f, returnHolder.translationX, .01f)
+            assertEquals("按钮重新对齐刷新入口", refreshButton.x, returnHolder.x, 1f)
+            val visibleBounds = android.graphics.Rect()
+            assertTrue("窗口重新获得焦点后按钮仍完整可见", returnHolder.getGlobalVisibleRect(visibleBounds))
+            assertEquals(returnHolder.width, visibleBounds.width())
+        }
+    }
+
+    @Test fun pausingDuringMorePageTransitionSettlesTheSelectedSubpage() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
+        val more = field(activity, "morePage") as MorePage
+        val dock = field(more, "dock") as MoreTabDock
+        main { dock.onTab!!(MoreTab.EXAMS) }
+        await {
+            val entry = (field(more, "entries") as Map<*, *>)[MoreTab.EXAMS] ?: return@await false
+            (field(entry, "motion") as DialogOriginMotion).isAnimating
+        }
+
+        backgroundActivity()
+        main {
+            val entries = (field(more, "entries") as Map<*, *>).values
+            val entry = (field(more, "entries") as Map<*, *>)[MoreTab.EXAMS]!!
+            val selected = field(entry, "view") as View
+            assertFalse("退后台时结束更多页子页转场", (field(entry, "motion") as DialogOriginMotion).isAnimating)
+            assertTrue("选中子页恢复为完整尺寸", settled(selected))
+            assertEquals("只有选中子页绘制", 1, entries.count { (field(it!!, "view") as View).visibility == View.VISIBLE })
+        }
+
+        foregroundActivity()
+        await {
+            val resumedMore = field(activity, "morePage") as MorePage
+            val entry = (field(resumedMore, "entries") as Map<*, *>)[MoreTab.EXAMS] ?: return@await false
+            !(field(entry, "motion") as DialogOriginMotion).isAnimating && settled(field(entry, "view") as View)
+        }
+    }
+
+    @Test fun backgroundReturnResetsTheAgendaButtonPull() {
+        select(BottomPillBar.Tab.AGENDA)
+        await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
+        val more = field(activity, "morePage") as MorePage
+        val agenda = more.agenda
+        main { more.openAgenda(LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1)) }
+
+        val button = field(agenda, "fab") as View
+        val holder = field(agenda, "fabHolder") as View
+        val pull = (field(agenda, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        await { holder.visibility == View.VISIBLE && button.width > 0 && button.height > 0 }
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("测试先建立横向拖拽位移", button.translationX > 1f)
+        }
+
+        backgroundActivity()
+        main {
+            assertEquals("退后台清除按钮横向位移", 0f, button.translationX, .01f)
+            assertEquals(0f, button.translationY, .01f)
+            assertEquals(1f, button.scaleX, .001f)
+            assertEquals(1f, button.scaleY, .001f)
+        }
+
+        foregroundActivity()
+        await { holder.visibility == View.VISIBLE && button.translationX == 0f }
+        main {
+            assertEquals(0f, button.translationY, .01f)
+            assertEquals(1f, button.scaleX, .001f)
+            assertEquals(1f, button.scaleY, .001f)
         }
     }
 
@@ -399,6 +653,26 @@ class PageOriginTransitionTest {
     private fun panel(dialog: Dialog) = descendants(dialog.window!!.decorView).filterIsInstance<DialogFrostedColumn>().single().parent as View
     private fun text(dialog: Dialog, value: String) = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().single { it.text.toString() == value }
     private fun select(tab: BottomPillBar.Tab) = main { dock.onTab!!(tab) }
+    private fun backgroundActivity() {
+        val paused = activity
+        main { assertTrue("应用进入后台", paused.moveTaskToBack(true)) }
+        await { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(paused) != Stage.RESUMED }
+    }
+    private fun foregroundActivity() {
+        instrumentation.targetContext.startActivity(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        await {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().isNotEmpty()
+        }
+        main {
+            activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<MainActivity>().first()
+            host = field(activity, "content") as FrameLayout
+            dock = field(activity, "pill") as BottomPillBar
+        }
+        await { host.width > 0 }
+    }
     private fun tap(tab: BottomPillBar.Tab) {
         lateinit var bounds: RectF
         main { bounds = dock.originFor(tab)!!.boundsIn(activity.window.decorView)!! }
