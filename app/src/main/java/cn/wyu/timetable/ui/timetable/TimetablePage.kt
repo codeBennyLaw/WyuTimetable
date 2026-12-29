@@ -30,6 +30,7 @@ import cn.wyu.timetable.AppCore
 import cn.wyu.timetable.R
 import cn.wyu.timetable.data.DaySwapEditor.Rejection
 import cn.wyu.timetable.data.TimetableWeekSnapshot
+import cn.wyu.timetable.net.DefaultTimetablePosition
 import cn.wyu.timetable.net.WeekMath
 import cn.wyu.timetable.ui.AgendaBadge
 import cn.wyu.timetable.ui.AnchoredTouch
@@ -98,12 +99,9 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         fun prewarm() {
             prewarmed = warmExecutor.submit<BootSnapshot> {
                 val reader = AppCore.timetableWeeks
-                val prefs = AppCore.prefs
                 val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
-                val defaultSemester = WeekMath.defaultSemesterCode(today)
-                val semester = prefs.selectedSemester.ifEmpty { defaultSemester }
-                val savedWeek = prefs.lastWeek(semester).takeIf { it in 1..WeekMath.MAX_WEEK }
-                BootSnapshot(semester, reader.load(semester, savedWeek, today = today), today)
+                val position = reader.defaultPosition(today)
+                BootSnapshot(position.semester, reader.load(position.semester, position.week, today = today), today)
             }
         }
     }
@@ -523,17 +521,21 @@ class TimetablePage(context: Context) : FrameLayout(context) {
             val warmed = runCatching { prewarmed?.get() }.getOrNull()
                 ?.takeIf { it.capturedDate == LocalDate.now(ZoneId.of("Asia/Shanghai")) }
             prewarmed = null
-            val selectedSemester = prefs.selectedSemester.ifEmpty { defaultSemesterCode() }
-            val savedWeek = prefs.lastWeek(selectedSemester).takeIf { it in 1..WeekMath.MAX_WEEK }
+            val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+            val position = warmed?.let { DefaultTimetablePosition(it.semester, it.snapshot.week) }
+                ?: weekReader.defaultPosition(today)
+            val selectedSemester = position.semester
             val snapshot = warmed?.takeIf { it.semester == selectedSemester &&
-                (savedWeek == null || it.snapshot.week == savedWeek) }?.snapshot
-                ?: runCatching { weekReader.load(selectedSemester, savedWeek) }.getOrNull()
+                it.snapshot.week == position.week }?.snapshot
+                ?: runCatching { weekReader.load(selectedSemester, position.week, today = today) }.getOrNull()
             post {
                 // 首屏读取期间已选择其他学期时，由最新的选择完成首屏。
                 if (semester.isNotBlank()) return@post
+                prefs.selectedSemester = selectedSemester
+                prefs.setLastWeek(selectedSemester, position.week)
                 semester = selectedSemester
-                viewedWeek = snapshot?.week ?: savedWeek ?: 1
-                needsInitialWeek = snapshot == null && savedWeek == null
+                viewedWeek = snapshot?.week ?: position.week
+                needsInitialWeek = false
                 if (snapshot != null) applySnapshot(snapshot, recenter = true, animateConflict = false)
                 else refresh()
             }
