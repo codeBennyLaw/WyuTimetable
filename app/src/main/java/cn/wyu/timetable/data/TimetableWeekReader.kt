@@ -1,6 +1,7 @@
 package cn.wyu.timetable.data
 
 import cn.wyu.timetable.Course
+import cn.wyu.timetable.net.DefaultTimetablePosition
 import cn.wyu.timetable.net.WeekMath
 import java.time.LocalDate
 import java.time.ZoneId
@@ -30,6 +31,23 @@ internal class TimetableWeekReader(
     fun currentWeek(semester: String, today: LocalDate = LocalDate.now(CHINA_TIME)): Int? {
         return WeekMath.currentWeekFor(today, repo.datesByWeek(semester))
             ?: repo.weekForDate(semester, today.toString())
+    }
+
+    /** 计算冷启动默认位置，优先使用完整教学日期表。 */
+    fun defaultPosition(today: LocalDate = LocalDate.now(CHINA_TIME)): DefaultTimetablePosition {
+        val fallbackSemester = WeekMath.defaultSemesterCode(today)
+        val teachingWeeks = repo.teachingWeeks()
+        val courseWeeks = repo.datedCourseWeeks()
+        val semesters = (teachingWeeks.keys + courseWeeks.keys + repo.semestersWithData().map { it.code }).toSet()
+        val datesBySemester = semesters.mapNotNull { semester ->
+            val dates = (teachingWeeks[semester].orEmpty().keys + courseWeeks[semester].orEmpty().keys)
+                .associateWith { week ->
+                    (teachingWeeks[semester].orEmpty()[week].orEmpty() +
+                        courseWeeks[semester].orEmpty()[week].orEmpty()).distinct()
+                }
+            dates.takeIf { it.isNotEmpty() }?.let { semester to it }
+        }.toMap()
+        return WeekMath.defaultTimetablePosition(today, datesBySemester, fallbackSemester)
     }
 
     /** 首次进入没有已选周次时，使用同一份当天教学周结果定位并构造快照。 */

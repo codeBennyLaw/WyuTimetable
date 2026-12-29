@@ -26,6 +26,75 @@ object WeekMath {
             dates.isNotEmpty() && today >= dates.min() && today <= dates.max()
         }?.key
 
+    /** 冷启动时按教学日期定位学期和周次，不沿用上次浏览位置。 */
+    internal fun defaultTimetablePosition(
+        today: LocalDate,
+        datesBySemester: Map<String, Map<Int, List<LocalDate>>>,
+        fallbackSemester: String
+    ): DefaultTimetablePosition {
+        data class WeekRange(val week: Int, val start: LocalDate, val end: LocalDate)
+        data class Candidate(
+            val semester: String,
+            val week: Int,
+            val distance: Long,
+            val future: Boolean
+        )
+
+        val rangesBySemester = datesBySemester.mapNotNull { (semester, weeks) ->
+            val ranges = weeks.mapNotNull { (week, dates) ->
+                if (week !in 1..MAX_WEEK || dates.isEmpty()) return@mapNotNull null
+                val monday = dates.min().minusDays((dates.min().dayOfWeek.value - 1).toLong())
+                WeekRange(week, monday, monday.plusDays(6))
+            }.sortedBy { it.week }
+            ranges.takeIf { it.isNotEmpty() }?.let { semester to it }
+        }
+
+        rangesBySemester.asSequence()
+            .flatMap { (semester, ranges) -> ranges.asSequence()
+                .filter { today >= it.start && today <= it.end }
+                .map { DefaultTimetablePosition(semester, it.week) }
+            }
+            .sortedByDescending { it.semester }
+            .firstOrNull()?.let { return it }
+
+        val candidates = rangesBySemester.mapNotNull { (semester, ranges) ->
+            val firstKnown = ranges.first()
+            val first = firstKnown.copy(
+                week = 1
+            )
+            val last = ranges.last()
+            val selected = when {
+                today < first.start -> first
+                today > last.end -> last
+                else -> ranges.minWithOrNull(
+                    compareBy<WeekRange> { rangeDistance(today, it.start, it.end) }
+                        .thenBy { today < it.start }
+                        .thenBy { it.week }
+                )
+            } ?: return@mapNotNull null
+            Candidate(
+                semester = semester,
+                week = selected.week,
+                distance = rangeDistance(today, selected.start, selected.end),
+                future = today < selected.start
+            )
+        }
+
+        val nearest = candidates.minWithOrNull(
+            compareBy<Candidate> { it.distance }
+                .thenByDescending { it.future }
+                .thenByDescending { it.semester }
+        )
+        return nearest?.let { DefaultTimetablePosition(it.semester, it.week) }
+            ?: DefaultTimetablePosition(fallbackSemester, 1)
+    }
+
+    private fun rangeDistance(today: LocalDate, start: LocalDate, end: LocalDate): Long = when {
+        today < start -> java.time.temporal.ChronoUnit.DAYS.between(today, start)
+        today > end -> java.time.temporal.ChronoUnit.DAYS.between(end, today)
+        else -> 0L
+    }
+
 /** 获取一周周一到周日的日期范围。 */
     fun rangeOf(dates: List<LocalDate>): Pair<LocalDate, LocalDate>? =
         dates.takeIf { it.isNotEmpty() }?.let { it.min() to it.max() }
@@ -50,6 +119,8 @@ object WeekMath {
 
     fun parseDate(value: String): LocalDate? = runCatching { LocalDate.parse(value) }.getOrNull()
 }
+
+internal data class DefaultTimetablePosition(val semester: String, val week: Int)
 
 /** 来源周次保留给同步身份，展示周次按应用周一到周日的顺序换算。 */
 data class PortalWeekCalendar(val firstMonday: LocalDate, val sundayFirst: Boolean) {

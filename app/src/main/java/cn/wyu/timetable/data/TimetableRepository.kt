@@ -531,6 +531,22 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
         semesters
     }
 
+    /** 课表日期表缺失时，用本地有日期的课程为冷启动定位提供学期范围。 */
+    internal fun datedCourseWeeks(): Map<String, Map<Int, List<LocalDate>>> = db.readableDatabase.rawQuery(
+        "SELECT semester, week, date FROM courses WHERE $visible AND user_state != ?" +
+            " AND week BETWEEN 1 AND ? AND trim(date) != '' ORDER BY semester, week, date",
+        arrayOf(StoredCourse.STATE_DELETED, WeekMath.MAX_WEEK.toString())
+    ).use { cursor ->
+        val semesters = linkedMapOf<String, MutableMap<Int, MutableList<LocalDate>>>()
+        while (cursor.moveToNext()) {
+            WeekMath.parseDate(cursor.getString(2))?.let { date ->
+                semesters.getOrPut(cursor.getString(0)) { linkedMapOf() }
+                    .getOrPut(cursor.getInt(1)) { mutableListOf() }.add(date)
+            }
+        }
+        semesters
+    }
+
     fun datesByWeek(semester: String): Map<Int, List<LocalDate>> =
         db.readableDatabase.query(
             "week_dates", arrayOf("week", "date"), "$owned AND semester = ?",
