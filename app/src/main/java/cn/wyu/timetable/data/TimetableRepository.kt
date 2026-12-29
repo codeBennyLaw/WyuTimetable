@@ -51,10 +51,17 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
     fun displayedWeekCourses(semester: String, week: Int): List<StoredCourse> =
         semesterConflictProjection(semester).week(week).map { it.course }
 
-    internal fun weekCourseProjection(semester: String): WeekCourseProjection =
-        WeekCourseProjection(cachedWeekProjection(semester), daySwaps.load()) { week, day ->
+    internal fun weekCourseProjection(semester: String, weeks: Set<Int> = emptySet()): WeekCourseProjection {
+        val swaps = daySwaps.load()
+        val projection = if (swaps.pairs.isEmpty() && weeks.isNotEmpty()) {
+            projectionFor(weekCoursesForProjection(semester, weeks), includedWeeks = weeks)
+        } else {
+            cachedWeekProjection(semester)
+        }
+        return WeekCourseProjection(projection, swaps) { week, day ->
             dateForWeekDay(semester, week, day)
         }
+    }
 
     private fun cachedWeekProjection(semester: String): SemesterConflictProjection {
         // 事务内可读自己的修改；未提交的结果不能提供给其他线程。
@@ -246,11 +253,30 @@ class TimetableRepository(private val db: TimetableDb, private val daySwaps: Day
             arrayOf(semester, StoredCourse.STATE_DELETED), null, null, "day_of_week, period_start, id"
         ).use { it.readList() }
 
+    private fun weekCoursesForProjection(semester: String, weeks: Set<Int>): List<StoredCourse> {
+        val visibleWeeks = weeks.filter { it in 0..WeekMath.MAX_WEEK }.distinct()
+        if (visibleWeeks.isEmpty()) return emptyList()
+        val placeholders = visibleWeeks.joinToString(",") { "?" }
+        return db.readableDatabase.query(
+            "courses", null,
+            "$visible AND semester = ? AND user_state != ? AND" +
+                " (week IN ($placeholders) OR (week = 0 AND date = ''))",
+            arrayOf(semester, StoredCourse.STATE_DELETED) + visibleWeeks.map(Int::toString).toTypedArray(),
+            null, null, "day_of_week, period_start, id"
+        ).use { it.readList() }
+    }
+
     private fun conflictSelections(): Map<String, String> = db.preferenceCache.snapshot().filterKeys { it.startsWith("conflict.v1.") }
 
-    private fun projectionFor(source: List<StoredCourse>, preferences: Map<String, String> = conflictSelections()): SemesterConflictProjection {
+    private fun projectionFor(
+        source: List<StoredCourse>,
+        preferences: Map<String, String> = conflictSelections(),
+        includedWeeks: Set<Int>? = null
+    ): SemesterConflictProjection {
         val variants = mutableMapOf<String, String>()
-        return SemesterConflictProjection(source, preferences) { row -> variants.getOrPut(row.raw) { CourseKeys.portalVariant(row.raw) } }
+        return SemesterConflictProjection(source, preferences,
+            stableVariant = { row -> variants.getOrPut(row.raw) { CourseKeys.portalVariant(row.raw) } },
+            includedWeeks = includedWeeks)
     }
 
 /** 获取学期全部接口课程，包括删除项和编辑项。 */

@@ -37,16 +37,9 @@ internal class TimetableWeekReader(
     fun defaultPosition(today: LocalDate = LocalDate.now(CHINA_TIME)): DefaultTimetablePosition {
         val fallbackSemester = WeekMath.defaultSemesterCode(today)
         val teachingWeeks = repo.teachingWeeks()
-        val courseWeeks = repo.datedCourseWeeks()
-        val semesters = (teachingWeeks.keys + courseWeeks.keys + repo.semestersWithData().map { it.code }).toSet()
-        val datesBySemester = semesters.mapNotNull { semester ->
-            val dates = (teachingWeeks[semester].orEmpty().keys + courseWeeks[semester].orEmpty().keys)
-                .associateWith { week ->
-                    (teachingWeeks[semester].orEmpty()[week].orEmpty() +
-                        courseWeeks[semester].orEmpty()[week].orEmpty()).distinct()
-                }
-            dates.takeIf { it.isNotEmpty() }?.let { semester to it }
-        }.toMap()
+        // 同步课表通常已经写入 week_dates。只读取这张小表即可完成定位，
+        // 避免冷启动时扫描全部课程并统计所有学期名称。没有日期表的旧数据再回退到课程日期。
+        val datesBySemester = teachingWeeks.ifEmpty { repo.datedCourseWeeks() }
         return WeekMath.defaultTimetablePosition(today, datesBySemester, fallbackSemester)
     }
 
@@ -56,7 +49,7 @@ internal class TimetableWeekReader(
         val current = knownCurrentWeek ?: currentWeek(semester, today)
         val week = requestedWeek ?: current ?: 1
         val label = repo.semesterLabel(semester)
-        val projection = repo.weekCourseProjection(semester)
+        val projection = repo.weekCourseProjection(semester, setOf(week - 1, week, week + 1))
         fun cards(targetWeek: Int, knownDates: Map<Int, String>): List<Course> {
             if (targetWeek !in 0..WeekMath.MAX_WEEK) return emptyList()
             val displayed = projection.week(targetWeek, keepScheduledIfUndated = false, dates = {
