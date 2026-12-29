@@ -865,7 +865,8 @@ class TimetablePage(context: Context) : FrameLayout(context) {
         val dayChanged = highlightDate?.let { it != today } == true && hostActive && isShown && kind == null
         highlightDate = today
         applyTodayHighlight(snapshot.currentWeek, today.dayOfWeek.value, dayChanged)
-        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive)
+        // 首个快照属于冷启动布局，按钮应直接落在最终锚点，后续换周再使用入场动画。
+        setFabVisible(snapshot.currentWeek != null && !isCurrentWeek, animate = hostActive && !firstSnapshot)
         updateWeekLine(today, isCurrentWeek, dayChanged)
         val shown = snapshot.firstDate
         dateLine.show(shown?.let { "%d/%d/%d".format(it.year, it.monthValue, it.dayOfMonth) }.orEmpty(),
