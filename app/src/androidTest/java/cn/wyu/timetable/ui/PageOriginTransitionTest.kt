@@ -3,8 +3,10 @@ package cn.wyu.timetable.ui
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -219,6 +221,39 @@ class PageOriginTransitionTest {
             screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
         screenshot.recycle()
+    }
+
+    @Test fun firstRevealFromUnmeasuredHolderKeepsReturnButtonAtItsAnchor() {
+        val size = Glass.dp(activity, 60)
+        lateinit var holder: DockActionHost
+        lateinit var button: View
+        lateinit var motion: DockReturnButtonMotion
+        main {
+            holder = DockActionHost(activity).apply { visibility = View.GONE }
+            button = Glass.dockButton(activity)
+            holder.addView(button, FrameLayout.LayoutParams(size, size))
+            host.addView(holder, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = Glass.dp(activity, 12)
+                bottomMargin = Glass.dp(activity, 12)
+            })
+            motion = DockReturnButtonMotion(holder, GlassMaterial.dockActionPull(button))
+            motion.setVisible(true, animate = true)
+        }
+        try {
+            await { holder.isLaidOut && button.isLaidOut && holder.width == size && button.width == size }
+            Thread.sleep(500)
+            main {
+                val holderBounds = Rect()
+                val buttonBounds = Rect()
+                assertTrue("容器完整可见", holder.getGlobalVisibleRect(holderBounds))
+                assertTrue("按钮完整可见", button.getGlobalVisibleRect(buttonBounds))
+                assertEquals("按钮宽度没有被裁切", button.width, buttonBounds.width())
+                assertEquals("按钮与容器保持同一中心线", holderBounds.exactCenterX(), buttonBounds.exactCenterX(), 1f)
+                assertEquals("按钮出现后回到锚点", 0f, button.translationX, .01f)
+            }
+        } finally {
+            main { (holder.parent as? ViewGroup)?.removeView(holder) }
+        }
     }
 
     @Test fun timetableButtonReturnsToItsAnchorWhenWindowFocusReturnsWithoutPause() {
