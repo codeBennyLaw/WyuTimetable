@@ -231,6 +231,7 @@ class PageOriginTransitionTest {
         lateinit var returnHolder: View
         lateinit var returnButton: View
         lateinit var refreshButton: View
+        lateinit var focusDialog: Dialog
         main {
             table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
             val viewedWeek = field(table, "viewedWeek") as Int
@@ -245,11 +246,25 @@ class PageOriginTransitionTest {
         await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
         val pull = (field(table, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
         main {
+            focusDialog = Dialog(activity).apply {
+                setContentView(TextView(activity).apply { text = "窗口焦点测试" })
+                setCancelable(false)
+                show()
+            }
+            dialogs += focusDialog
+        }
+        await { focusDialog.isShowing && !activity.hasWindowFocus() }
+        var lifecycleStage: Stage? = null
+        main { lifecycleStage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity) }
+        assertEquals(Stage.RESUMED, lifecycleStage)
+        main {
             pull.press()
             pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
             assertTrue("失焦期间按钮确实产生横向位移", returnButton.translationX > 1f)
-            activity.onWindowFocusChanged(false)
-            activity.onWindowFocusChanged(true)
+            focusDialog.dismiss()
+        }
+        await { activity.hasWindowFocus() && returnButton.translationX == 0f && returnHolder.translationX == 0f }
+        main {
             assertEquals("窗口重新获得焦点后清除按钮横向位移", 0f, returnButton.translationX, .01f)
             assertEquals("窗口重新获得焦点后清除按钮容器横向位移", 0f, returnHolder.translationX, .01f)
             assertEquals("按钮重新对齐刷新入口", refreshButton.x, returnHolder.x, 1f)
