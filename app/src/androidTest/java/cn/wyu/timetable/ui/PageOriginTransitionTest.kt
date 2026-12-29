@@ -261,9 +261,13 @@ class PageOriginTransitionTest {
             pull.press()
             pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
             assertTrue("失焦期间按钮确实产生横向位移", returnButton.translationX > 1f)
+            val staleParams = returnHolder.layoutParams as FrameLayout.LayoutParams
+            staleParams.rightMargin += Glass.dp(activity, 60)
+            returnHolder.layoutParams = staleParams
             focusDialog.dismiss()
         }
-        await { activity.hasWindowFocus() && returnButton.translationX == 0f && returnHolder.translationX == 0f }
+        await { activity.hasWindowFocus() && returnButton.translationX == 0f && returnHolder.translationX == 0f &&
+            kotlin.math.abs(returnHolder.x - refreshButton.x) < 1f }
         main {
             assertEquals("窗口重新获得焦点后清除按钮横向位移", 0f, returnButton.translationX, .01f)
             assertEquals("窗口重新获得焦点后清除按钮容器横向位移", 0f, returnHolder.translationX, .01f)
