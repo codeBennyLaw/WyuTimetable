@@ -709,11 +709,20 @@ class TimetablePage(context: Context) : FrameLayout(context) {
 
     fun onHostResume() {
         hostActive = true
+        resetFloatingControls()
+        updateClassHighlight()
+    }
+
+    internal fun onHostWindowFocusReturned() {
+        if (!hostActive) return
+        resetFloatingControls()
+    }
+
+    private fun resetFloatingControls() {
         AnchoredTouch.handoff(fab)
         refreshAction.resetInteraction()
         returnButtonMotion.resetForHostPause()
         setFabVisible(currentTeachingWeek != null && viewedWeek != currentTeachingWeek, animate = false)
-        updateClassHighlight()
     }
 
     internal fun updateClassHighlight(animate: Boolean = false) {

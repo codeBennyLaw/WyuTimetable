@@ -120,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     private var leftInset = 0
     private var rightInset = 0
     private var resumedOnce = false
+    private var timetableWindowLostFocus = false
     private var calendarDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
     private var notificationPermissionGranted: (() -> Unit)? = null
     private val notificationPermission = registerForActivityResult(
@@ -487,6 +488,18 @@ class MainActivity : AppCompatActivity() {
             if (resumedOnce) widgetRefresh.request()
         }
         resumedOnce = true
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            if (tab == BottomPillBar.Tab.TIMETABLE) timetableWindowLostFocus = true
+        } else if (timetableWindowLostFocus) {
+            timetableWindowLostFocus = false
+            if (!isFinishing && !isDestroyed && tab == BottomPillBar.Tab.TIMETABLE) {
+                timetablePage?.onHostWindowFocusReturned()
+            }
+        }
     }
 
     /** 页面可在后台留存数日；日期更新不改变用户正在浏览的学期和周次。 */

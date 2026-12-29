@@ -221,6 +221,44 @@ class PageOriginTransitionTest {
         screenshot.recycle()
     }
 
+    @Test fun timetableButtonReturnsToItsAnchorWhenWindowFocusReturnsWithoutPause() {
+        select(BottomPillBar.Tab.TIMETABLE)
+        await {
+            page(BottomPillBar.Tab.TIMETABLE)?.let(::settled) == true &&
+                field(page(BottomPillBar.Tab.TIMETABLE)!!, "appliedSnapshot") != null
+        }
+        lateinit var table: TimetablePage
+        lateinit var returnHolder: View
+        lateinit var returnButton: View
+        lateinit var refreshButton: View
+        main {
+            table = page(BottomPillBar.Tab.TIMETABLE) as TimetablePage
+            val viewedWeek = field(table, "viewedWeek") as Int
+            table.javaClass.getDeclaredField("currentTeachingWeek").apply { isAccessible = true }
+                .set(table, viewedWeek + 1)
+            table.javaClass.getDeclaredMethod("setFabVisible", Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(table, true, false)
+            returnHolder = field(table, "fabHolder") as View
+            returnButton = field(table, "fab") as View
+            refreshButton = field(table, "refreshAction") as View
+        }
+        await { returnHolder.visibility == View.VISIBLE && returnHolder.width > 0 && refreshButton.width > 0 }
+        val pull = (field(table, "fabPull\$delegate") as Lazy<*>).value as GlassMaterial.AnchoredPull
+        main {
+            pull.press()
+            pull.pull(Glass.dp(activity, 36).toFloat(), 0f)
+            assertTrue("失焦期间按钮确实产生横向位移", returnButton.translationX > 1f)
+            activity.onWindowFocusChanged(false)
+            activity.onWindowFocusChanged(true)
+            assertEquals("窗口重新获得焦点后清除按钮横向位移", 0f, returnButton.translationX, .01f)
+            assertEquals("窗口重新获得焦点后清除按钮容器横向位移", 0f, returnHolder.translationX, .01f)
+            assertEquals("按钮重新对齐刷新入口", refreshButton.x, returnHolder.x, 1f)
+            val visibleBounds = android.graphics.Rect()
+            assertTrue("窗口重新获得焦点后按钮仍完整可见", returnHolder.getGlobalVisibleRect(visibleBounds))
+            assertEquals(returnHolder.width, visibleBounds.width())
+        }
+    }
+
     @Test fun pausingDuringMorePageTransitionSettlesTheSelectedSubpage() {
         select(BottomPillBar.Tab.AGENDA)
         await { page(BottomPillBar.Tab.AGENDA)?.let(::settled) == true }
